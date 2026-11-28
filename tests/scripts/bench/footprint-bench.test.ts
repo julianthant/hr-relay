@@ -4,15 +4,16 @@ import { classifyProcesses, parseFootprints, spreadPercent } from "../../../scri
 describe("footprint benchmark", () => {
   it("attributes dashboard and workflow Chromium trees, including reparented crash handlers", () => {
     const rows = classifyProcesses(`
-     9   1  10 node bench
-    10   9  20 node bench --serve
-    11  10  30 node /repo/scripts/dev/secure-env-bootstrap.ts cli worker person-lookup --pool-index 0
-    12   9  40 /Chromium --user-data-dir=/tmp/copy/dashboard
-    13  12  50 /Chromium Helper --type=renderer
-    14  11  60 /Chromium --user-data-dir=/tmp/copy/worker --headless=new
-    15  14  70 /Chromium Helper --type=utility --utility-sub-type=network.mojom.NetworkService
-    16   1  80 /chrome_crashpad_handler --database=/tmp/copy/worker/Crashpad
-    17   1  90 /chrome_crashpad_handler --database=/tmp/unrelated/Crashpad
+     9   1  10 S node bench
+    10   9  20 S node bench --serve
+    11  10  30 S node /repo/scripts/dev/secure-env-bootstrap.ts cli worker person-lookup --pool-index 0
+    12   9  40 S /Google Chrome for Testing --user-data-dir=/tmp/copy/dashboard
+    13  12  50 S /Chromium Helper --type=renderer
+    14  11  60 S /Chromium --user-data-dir=/tmp/copy/worker --headless=new
+    15  14  70 S /Chromium Helper --type=utility --utility-sub-type=network.mojom.NetworkService
+    16   1  80 S /chrome_crashpad_handler --database=/tmp/copy/worker/Crashpad
+    17   1  90 S /chrome_crashpad_handler --database=/tmp/unrelated/Crashpad
+    18  10   0 Z (node)
     `, 10, "/tmp/copy/dashboard", "/tmp/copy");
     expect(rows.map(row => [row.pid, row.role, row.browserPid])).toEqual([
       [10, "dashboard backend", undefined],
@@ -27,10 +28,10 @@ describe("footprint benchmark", () => {
   });
 
   it("refuses unknown descendants and ambiguous browser ownership", () => {
-    const roots = "10 9 1 backend\n12 9 1 /Chromium --user-data-dir=/tmp/copy/dashboard";
-    expect(() => classifyProcesses(`${roots}\n11 10 1 mystery`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
+    const roots = "10 9 1 S backend\n12 9 1 S /Google Chrome for Testing --user-data-dir=/tmp/copy/dashboard";
+    expect(() => classifyProcesses(`${roots}\n11 10 1 S mystery`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
       .toThrow("unclassified-process");
-    expect(() => classifyProcesses(`${roots}\n11 10 1 /Chromium --type=renderer`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
+    expect(() => classifyProcesses(`${roots}\n11 10 1 S /Chromium --type=renderer`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
       .toThrow("unclassified-process");
   });
 

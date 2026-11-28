@@ -44,8 +44,8 @@ function within(root: string, path: string): boolean {
 
 export function classifyProcesses(ps: string, backendPid: number, dashboardDirectory: string, workspace: string): Classified[] {
   const rows = ps.split("\n").flatMap(line => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/u.exec(line);
-    return match ? [{ pid: Number(match[1]), parent: Number(match[2]), rssBytes: Number(match[3]) * 1024, command: match[4] }] : [];
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/u.exec(line);
+    return match !== null && !match[4].startsWith("Z") ? [{ pid: Number(match[1]), parent: Number(match[2]), rssBytes: Number(match[3]) * 1024, command: match[5] }] : [];
   });
   const byPid = new Map(rows.map(row => [row.pid, row]));
   const descendant = (row: ProcessRow, ancestor: number): boolean => {
@@ -58,7 +58,7 @@ export function classifyProcesses(ps: string, backendPid: number, dashboardDirec
   };
   const browsers = rows.flatMap(row => {
     const directory = / --user-data-dir=(\S+)/u.exec(row.command)?.[1];
-    if (directory === undefined || / --type=/u.test(row.command) || !/Chromium|chrome-headless-shell/u.test(row.command)) return [];
+    if (directory === undefined || / --type=/u.test(row.command) || !/Chromium|Chrome for Testing|chrome-headless-shell/u.test(row.command)) return [];
     if (directory === dashboardDirectory) return [{ row, directory, name: "dashboard Chromium" }];
     if (descendant(row, backendPid) && within(workspace, directory)) return [{ row, directory, name: "workflow Chromium" }];
     return [];
@@ -115,7 +115,7 @@ export function spreadPercent(values: readonly number[]): number {
 }
 
 async function processes(backendPid: number, dashboardDirectory: string, workspace: string) {
-  const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,ppid=,rss=,command="], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,ppid=,rss=,stat=,command="], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
   return classifyProcesses(stdout, backendPid, dashboardDirectory, workspace);
 }
 
