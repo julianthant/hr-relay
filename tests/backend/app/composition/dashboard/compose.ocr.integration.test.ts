@@ -14,7 +14,7 @@ import { createBoundProfileFixture } from "../../../../support/helpers/admission
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
 
-it("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution", async () => {
+it.each(Array.from({ length: 10 }, (_, index) => index + 1))("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution (%i)", async () => {
   const profile = await createBoundProfileFixture(), transport = await chatGptFixture(profile.admission);
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(profile.workspace, file));
   const createAccount = accounts.createChatGptAccountService;
