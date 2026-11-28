@@ -161,6 +161,7 @@ it("requires a typed PDF page and an explicit import omission when source prepar
   const rows = projectStartRows(descriptor);
   const steps = projectStartSteps(descriptor);
   assert.deepEqual(rows.map(({ key, kind, off, lockReason, manual }) => [key, kind, off, lockReason, manual?.form.fields, manual?.forces]), [
+    ["reference-check", "locked", undefined, "approval", undefined, undefined],
     ["source-page", "switch", "values", undefined, [{ key: "sourcePage", label: "PDF page", kind: "integer", min: 1 }], ["import-document"]],
     ["import-document", "switch", "manual", undefined, [], []],
   ]);

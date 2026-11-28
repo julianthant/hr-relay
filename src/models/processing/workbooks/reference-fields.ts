@@ -32,16 +32,19 @@ export type ReferenceMatch = z.output<typeof MatchSchema>;
 export type ReferenceMismatch = z.output<typeof MismatchSchema>;
 
 export const ReadReferenceFieldsRequestSchema = z.strictObject({
-  typeId: WorkbookIdSchema, key: text, columns: z.array(text).min(1),
+  typeId: WorkbookIdSchema, key: text, keyField: ReferenceKeyFieldSchema.optional(), columns: z.array(text).min(1),
 });
-export const ReadReferenceFieldsResultSchema = z.strictObject({ state: z.literal("read-fields"), sheets: ReferenceSheetsSchema });
+export const ReadReferenceFieldsResultSchema = z.strictObject({
+  state: z.literal("read-fields"), sheets: ReferenceSheetsSchema,
+  parentReview: z.strictObject({ mismatches: z.array(MismatchSchema), missingSources: z.array(text) }).optional(),
+});
 export const ReadReferenceFieldsResponseSchema = z.discriminatedUnion("state", [ReadReferenceFieldsResultSchema, WorkbookRefusalSchema]);
 
 export const CompareReferenceFields = defineTaskContract({
   id: taskId("workbooks/read-reference-fields"), title: "Compare reference fields", effect: "read",
   input: z.strictObject({
     keyField: ReferenceKeyFieldSchema, read: ReadReferenceFieldsRequestSchema.nullable(), sheets: ReferenceSheetsSchema.nullable(),
-    fields: z.array(FieldSchema), approved: z.array(ApprovedFieldSchema), last: z.boolean(),
+    fields: z.array(FieldSchema), approved: z.array(ApprovedFieldSchema), last: z.boolean(), reviewMissing: z.literal(true).optional(),
   }),
   output: z.strictObject({
     captured: ReferenceSheetsSchema.nullable(), matches: z.array(MatchSchema), mismatches: z.array(MismatchSchema),

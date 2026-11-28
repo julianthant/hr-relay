@@ -781,6 +781,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
     "fields.dob", "fields.phone", "fields.email", "fields.appointment", "fields.effectiveDate", "fields.expectedJobEndDate",
   ].map(path => ({ scope: taskOutput("crm/read-hire-data"), path, classification: "direct-identifier", transform: "digest" })),
   ...["onbase", "onbase-source-page", "onbase-import-document"].flatMap(id => onbaseTargetLeaves(workflowInput(id))),
+  ...["onbase", "onbase-source-page", "onbase-import-document"].flatMap(id => person(workflowInput(id), "referenceName")),
   ...onbaseTargetLeaves(taskOutput("onbase/read-source-page")),
   ...onbaseTargetLeaves(workflowResult("onbase-source-page")),
   ...[workflowResult("onbase"), workflowResult("onbase-import-document"), taskOutput("onbase/upload-import")].flatMap(scope => [
@@ -826,6 +827,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...open(taskOutput("workbooks/read-result"), "state", "version", "receiptState", "code", "message"),
   ...["operationId", "libraryId"].map(path => ({ scope: taskOutput("workbooks/read-result"), path, classification: "direct-identifier", transform: "digest" })),
   ...["i9-lookup", "i9-lookup-lookup"].flatMap(id => [
+    ...person(workflowInput(id), "verifiedEid"),
     ...person(workflowInput(id), "lastName", "firstName"),
     { scope: workflowInput(id), path: "ssn", classification: "direct-identifier", transform: "drop" },
   ]),

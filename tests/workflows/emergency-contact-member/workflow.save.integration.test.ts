@@ -56,7 +56,7 @@ it("emergency-contact/verified-save — commits the declared primary demotion an
   assert.equal(createTransactionHistory(f.database.authority).query({ from: date, to: date, runId: f.run.envelope.runId }).rows.length, 1);
   assert.equal(f.filing.imports(), 1, "a committed Save files exactly one Import");
   const children = f.children(); assert.equal(children.length, 1);
-  assert.deepEqual(children[0]?.input.parsed.value, { ucpathId: contact.emplId, document: f.filing.document, sourcePage: 2 });
+  assert.deepEqual(children[0]?.input.parsed.value, { ucpathId: contact.emplId, referenceName: contact.expectedName, document: f.filing.document, sourcePage: 2 });
   assert.ok(children[0]?.lifecycle.state === "terminal" && children[0].lifecycle.outcome === "done");
   assert.equal(f.database.authority.writeIntents.listByRun(children[0].envelope.runId)[0]?.status, "committed");
 });

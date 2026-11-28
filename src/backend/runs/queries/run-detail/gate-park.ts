@@ -136,6 +136,10 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
     const check = hireReviewCheckpoint(deps, authority, comparison, CompareReferenceFields.output, true);
     const lines = check?.mismatches.map(item =>
       `${item.sheet}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${item.expected}”, workflow “${item.actual}”`) ?? [];
+    if (check?.review === true && (authority.envelope.workflow === "onbase" || authority.envelope.workflow === "i9-lookup")) {
+      for (const sheet of check.captured ?? []) if (sheet.rows.length === 0) lines.push(`Not in ${sheet.sheet}`);
+      if (check.captured === null && lines.length === 0) lines.push("Employee ID is unavailable. The selected worksheets could not be checked.");
+    }
     if (check?.captured === null && check.review === true && lines.length === 0) {
       const typed = authority.envelope.stepOmissions?.find(entry => entry.workflow === undefined && entry.step === REFERENCE_CHECK_ID)?.facts.referenceResult;
       if (typed === "Unconfirmed" || typed === "Not checked") lines.push(`Reference spreadsheet result: ${typed}`);

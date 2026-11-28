@@ -77,4 +77,23 @@ describe("Emergency Contact reference spreadsheet check", () => {
     assert.deepEqual(f.nodeSpans(f.member(BLAKE), "reference-field-review-map-contact"), [["skipped", "condition-false"]]);
     assert.equal(f.saves(AVERY) + f.saves(BLAKE), 0);
   });
+
+  it("checks the inherited sheet in OnBase and carries forward the member's Continue decision", async () => {
+    const f = await world.fixture({ dryRun: true, fileInOnbase: true, checks: [BLAKE_RENAMED] });
+    await f.execute();
+    const member = f.member(BLAKE);
+    assert.equal(member.lifecycle.state, "parked-gate");
+    assert.match(f.card(member).context ?? "", /Legal name/u);
+    assert.equal(f.continueAnyway(member).state, "applied");
+
+    const parent = await f.execute();
+    assert.ok(parent?.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done", JSON.stringify(parent?.lifecycle));
+    const filing = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.workflow === "onbase");
+    assert.ok(filing?.lifecycle.state === "terminal" && filing.lifecycle.outcome === "done");
+    assert.deepEqual(f.checkLines(filing), ["Hires, row 3: Employee ID matches", "Hires, row 3: Legal name differs"]);
+    assert.ok(f.events(filing).some(({ payload }) => payload.kind === "note" && payload.note.message === "Reference review accepted by the parent run"));
+    assert.deepEqual(f.nodeSpans(filing, "reference-field-review-start"), [["skipped", "condition-false"]]);
+    assert.deepEqual(f.database.authority.gateResults.listByRun(filing.envelope.runId), []);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId), []);
+  });
 });
