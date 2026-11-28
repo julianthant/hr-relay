@@ -48,11 +48,13 @@ const sequence = z.number().int().positive();
 export const LogWriterRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("append"), sequence, mutation: WriterLogMutationSchema }),
   z.strictObject({ kind: z.enum(["flush", "reconcile", "close"]), sequence }),
+  z.strictObject({ kind: z.literal("state-version"), id: sequence }),
 ]);
 export type LogWriterRequest = z.infer<typeof LogWriterRequestSchema>;
 export const LogWriterReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
+  z.strictObject({ kind: z.literal("state-version"), id: sequence, version: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("committed"), through: sequence,
     debug: z.array(z.strictObject({ sequence, eventId: z.uuid(), result: DebugAppendResultSchema })) }),
 ]);
-export const LogWriterStartSchema = z.strictObject({ statePath: z.string().min(1), root: z.string().min(1), maxWaitMs: z.number().int().positive() });
+export const LogWriterStartSchema = z.strictObject({ statePath: z.string().min(1), root: z.string().min(1), maxWaitMs: z.number().int().positive(), through: z.number().int().nonnegative() });

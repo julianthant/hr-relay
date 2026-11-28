@@ -2,7 +2,7 @@ import { TimelineDiagnosticBudgetError, type TimelineEventRecord } from "../../.
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { assertSameClientDebugReport, DebugAppendRefusalSchema, type DebugAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
 import { createTimelineRepository, debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
-import { configureWritableConnection, existingDatabaseLocation } from "./authority-connection.js";
+import { configureWritableConnection, existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import { requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
 import { fileModified, fileChanged, fileStatus } from "../file-identity.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
@@ -459,6 +459,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       sourceRows: state.prepare(`SELECT * FROM ${sidecar.table}${sidecar.table === "timeline_events" ? " WHERE kind<>'operation-confirmed'" : ""} ORDER BY cursor`),
     }));
     return {
+      stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => tables.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
       reconcile: (restoring = false) => inTransaction(state, "BEGIN", () => {

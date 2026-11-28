@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { it } from "vitest";
 import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
@@ -13,17 +14,21 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { openAuthorityHarness, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
-it("accepts BFF debug events while state is locked and drains exact rows in emission order", async () => {
-  const { database, path, stateRoot, dispose } = await openAuthorityHarness();
-  const faults: Error[] = [];
-  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
+function ssePair() {
   const connectionId = randomUUID();
   const at = "2026-11-28T20:00:00.000Z";
-  const events = (["started", "settled"] as const).map(phase => DebugTimelineAppendSchema.parse({
+  return (["started", "settled"] as const).map(phase => DebugTimelineAppendSchema.parse({
     schemaVersion: 1, eventId: randomUUID(), scope: { kind: "transport", connectionId },
     occurredAt: at, recordedAt: at, retentionDate: "2026-11-28", source: { kind: "native" },
     payload: { kind: "debug", event: { category: "sse", phase, correlationId: connectionId, build: "fixture", pid: 1 } },
   }));
+}
+
+it("accepts BFF debug events while state is locked and drains exact rows in emission order", async () => {
+  const { database, path, stateRoot, dispose } = await openAuthorityHarness();
+  const faults: Error[] = [];
+  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
+  const events = ssePair();
   try {
     await writer.ready;
     database.bindLogPublisher(writer.publish, "writer-thread");
@@ -42,6 +47,49 @@ it("accepts BFF debug events while state is locked and drains exact rows in emis
     using state = new DatabaseSync(path, { readOnly: true });
     const payloads = "SELECT payload_json FROM debug_events ORDER BY cursor";
     assert.deepEqual(dashboard.prepare(payloads).all(), state.prepare(payloads).all());
+    assert.deepEqual(faults, []);
+  } finally {
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});
+
+it.each(["before commit", "after commit before acknowledgment"])("replays the original SSE pair after a writer exit %s", async (window) => {
+  const { database, path, stateRoot, dispose } = await openAuthorityHarness();
+  const events = ssePair(), ids = events.map(event => event.eventId), faults: Error[] = [];
+  const read = (path: string) => {
+    using db = new DatabaseSync(path, { readOnly: true });
+    return db.prepare("SELECT cursor,id,payload_json FROM debug_events ORDER BY cursor").all();
+  };
+  const dashboardPath = join(stateRoot, "dashboard.db");
+  let starts = 0, beforeReplay: { state: ReturnType<typeof read>; dashboard: ReturnType<typeof read> } | undefined;
+  const writer = startLogWriter({ statePath: path, root: stateRoot, maxWaitMs: 60_000, onFault: error => faults.push(error),
+    createWorker(entry, options) {
+      starts++;
+      if (starts > 1) {
+        beforeReplay = { state: read(path), dashboard: read(dashboardPath) };
+        return new Worker(entry, options);
+      }
+      const crash = window === "before commit"
+        ? `parentPort.on("message", request => { if (request.kind === "flush") process.exit(71); });`
+        : `const post = parentPort.postMessage.bind(parentPort);
+           parentPort.postMessage = reply => {
+             if (reply.kind === "committed" && reply.debug.length > 0) process.exit(72);
+             post(reply);
+           };`;
+      const source = `import { parentPort } from "node:worker_threads";\n${crash}\nawait import(${JSON.stringify(entry.href)});`;
+      return new Worker(new URL(`data:text/javascript,${encodeURIComponent(source)}`), options);
+    },
+  });
+  try {
+    await writer.ready;
+    const receipts = Promise.all(events.map(event => writer.appendDebug(event)));
+    await Promise.all([writer.flush(), receipts]);
+    const rows = read(path);
+    assert.deepEqual(rows.map(row => row.id), ids);
+    assert.deepEqual(read(dashboardPath), rows);
+    assert.deepEqual(database.authority.timelineEvents.debugPage({}).map(({ cursor: _cursor, ...event }) => event), events);
+    assert.deepEqual(beforeReplay, window === "before commit" ? { state: [], dashboard: [] } : { state: rows, dashboard: rows });
+    assert.equal(starts, 2);
     assert.deepEqual(faults, []);
   } finally {
     try { await writer.close(); } finally { await dispose(); }

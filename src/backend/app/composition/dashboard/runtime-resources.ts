@@ -206,11 +206,10 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
 
   const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build: appVersion });
-  const bootImport = Promise.all([
-    importLocalDebugLogViaWriter(stateRoot, logWriter.appendDebug),
-    importLocalDebugLogViaWriter(machineAdmission.stateRoot, logWriter.appendDebug),
-    logWriter.flush(),
-  ]);
+  const bootImport = (async () => {
+    await Promise.all([importLocalDebugLogViaWriter(stateRoot, logWriter.appendDebug), logWriter.flush()]);
+    await Promise.all([importLocalDebugLogViaWriter(machineAdmission.stateRoot, logWriter.appendDebug), logWriter.flush()]);
+  })();
   void bootImport.catch(() => {});
   const debugEvents = createDebugEventWriter({ enqueue: logWriter.appendDebug, clock, build: appVersion, development: frontend === "vite-dev" });
   context.attachSlowOperations(debugEvents);
@@ -245,7 +244,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   }
   profile.runtime.registerCommandActivity(profile.token, startSettingsKeepAwake({ database, debugEvents }));
   const { backfillGapNotifier, inbox: notificationInbox, observer: notificationObserver } = createTrustNotifications({
-    admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot,
+    admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,
   });
   startupCleanups.push(requiredClosure(() => notificationObserver.stop()));
 

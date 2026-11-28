@@ -4,9 +4,9 @@ import { LogWriterRequestSchema, LogWriterStartSchema, type DebugAppendResult, t
 import { createLogWriterBatch } from "./log-writer-batch.js";
 
 function run(port: NonNullable<typeof parentPort>) {
-  const { statePath, root, maxWaitMs } = LogWriterStartSchema.parse(workerData);
+  const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
   const databases = openLogDatabases(statePath, root, true);
-  let last = 0;
+  let last = through;
   try { databases.reconcile(); }
   catch (error) { databases.close(); throw error; }
   const debug: { sequence: number; eventId: string; result: DebugAppendResult }[] = [];
@@ -29,6 +29,10 @@ function run(port: NonNullable<typeof parentPort>) {
   }, acknowledge);
   port.on("message", (raw: unknown) => {
     const request = LogWriterRequestSchema.parse(raw);
+    if (request.kind === "state-version") {
+      port.postMessage({ kind: "state-version", id: request.id, version: databases.stateVersion() });
+      return;
+    }
     if (request.sequence !== last + 1) throw new Error("log-writer-sequence-gap");
     last = request.sequence;
     if (request.kind === "append") {
