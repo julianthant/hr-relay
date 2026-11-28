@@ -191,7 +191,8 @@ function reverseCreatedVersion(details: SheetEdit, current: WorkbookLibraryEntry
     const original = version("original");
     const historicalId = original?.source === "import" && original.version === 1 && current.state.revision === next
       ? (prior === 1 ? original.id : `revision:${String(prior)}`) : undefined;
-    const priorId = details.attachment.priorSelectedVersionId ?? historicalId;
+    const priorId = details.attachment.priorSelectedVersionId
+      ?? (historicalId !== undefined && version(historicalId)?.version === prior ? historicalId : undefined);
     if (priorId === undefined || priorId === selectedId || version(priorId) === undefined) {
       throw new AssistantToolRefusal("ASSISTANT_UNDO_PRIOR_UNPROVED");
     }

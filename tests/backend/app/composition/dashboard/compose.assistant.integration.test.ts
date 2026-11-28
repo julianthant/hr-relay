@@ -790,9 +790,8 @@ it.each(undoVersionScenarios)("$name within the assistant budget", async scenari
     } else {
       const sheet = "[[S1.g1]]";
       const file = { name: "synthetic.csv", mediaType: "text/csv", bytes: new TextEncoder().encode("Header\nAttachment contents\n") };
-      assert.ok(client.assistantStageAttachment);
-      const staged = scenario.kind === "attachment" ? await client.assistantStageAttachment(conversationId, file) : undefined;
-      if (staged !== undefined) assert.ok(staged.state === "staged", JSON.stringify(staged));
+      const staged = scenario.kind === "attachment" ? await client.assistantStageAttachment?.(conversationId, file) : undefined;
+      if (scenario.kind === "attachment") assert.ok(staged?.state === "staged", JSON.stringify(staged));
       const response = scenario.kind === "named"
         ? await respond('Create version "Named checkpoint" of the only spreadsheet from version "Original version".', 1, [
           readSheet, { tool: "read_spreadsheets", args: { view: "versions", sheet, limit: 5 } },
