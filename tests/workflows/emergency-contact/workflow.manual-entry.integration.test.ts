@@ -38,7 +38,7 @@ it("parses the existing stored review and checkpoint unchanged and keeps reading
     grouping: { formType: "emergency-contact", subjects: [], unidentified: [], otherForms: [], dataless: [] }, records: [] };
   const storedInput = { document: manifest.document, readingId: READING_ID, formType: "emergency-contact", roster: null,
     approval: "review-only", reading: { kind: "subscription" } };
-  assert.deepEqual(OcrInputSchema.parse(storedInput), storedInput);
+  assert.deepEqual(OcrInputSchema.parse(storedInput), { ...storedInput, rosterChoice: "not-required" });
   assert.deepEqual(OcrPageAccountingSchema.parse(stored.accounting), stored.accounting);
   assert.deepEqual(OcrReviewSeedSchema.parse(stored), stored);
   const checkpoint = OcrReviewCheckpointSchema.parse(stored);
@@ -115,7 +115,11 @@ it("refuses empty approval with a plain sentence and keeps the manual-entry revi
   assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), []);
 });
 
-it.each([false, true])("starts Emergency Contact without OCR, reviews every page and releases a hand-entered member (dryRun=%s)", async dryRun => {
+it.each([
+  { dryRun: false, resumed: false },
+  { dryRun: true, resumed: false },
+  { dryRun: true, resumed: true },
+])("starts Emergency Contact without OCR, reviews every page and releases a hand-entered member (dryRun=$dryRun, resumed=$resumed)", async ({ dryRun, resumed }) => {
   let ticks = Date.parse(contactPage.page.observedAt);
   const persistence = createDeterministicContactPersistence(UcpathContactPageSnapshotSchema.parse({ ...contactPage.page,
     displayedEid: "10800001", displayedName: "Example, Manual" }), () => new Date(++ticks).toISOString());
@@ -124,7 +128,7 @@ it.each([false, true])("starts Emergency Contact without OCR, reviews every page
     return createDeterministicUcpathPersonOrgDriver(undefined, undefined, session.port, session.save);
   }, crm: healthyCrmDriver });
   const f = await world.fixture({ coordinator: true, extractWithOcr: false, pageCount: 2, onbaseFiling: "skip", dryRun, fileName: "source.pdf",
-    ...(dryRun ? { rosterSheets: "conflicting" as const, rerunAfterRosterChoice: true } : {}),
+    ...(resumed ? { rosterSheets: "conflicting" as const, rerunAfterRosterChoice: true } : {}),
     sessions, operatorEvidence: true, member: childWorkflowModuleOf("emergency-contact", "emergency-contact-member") });
   assert.equal(EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value).extractWithOcr, false);
   assert.equal(OcrInputSchema.parse(f.run.input.parsed.value).extractWithOcr, false);
@@ -173,11 +177,15 @@ it.each([false, true])("starts Emergency Contact without OCR, reviews every page
   assert.deepEqual(input.record.fields, fields);
   assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
   if (dryRun) {
-    assert.ok(f.worksheetContinuation);
-    assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
     const result = f.database.authority.runResults.get(f.parentRun.envelope.runId); assert.ok(result);
     assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(result.result.value).externalCommit, "none");
     assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId), []);
+    if (resumed) {
+      assert.ok(f.worksheetContinuation);
+      assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
+      assert.equal(f.ocrCalls(), 0);
+      return;
+    }
     // The rerun resubmits the original PDF (same stored document, new reading) and the OCR child is admitted past its first checkpoint.
     const descriptor = DESCRIPTORS.find(entry => entry.id === "emergency-contact"); assert.ok(descriptor);
     const original = EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value);
