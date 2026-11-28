@@ -2,7 +2,6 @@ import { ActivityReportSelectionSchema, type ActivityReportSelection } from "../
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
-import type { z } from "zod";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
@@ -13,20 +12,23 @@ import {
   OperatorXlsxExportIdSchema,
   OperatorXlsxExportRequestSchema,
   OperatorXlsxActivityDocumentSchema,
-  OperatorXlsxSearchDocumentSchema,
+  OperatorXlsxSearchSelectionSchema,
   type OperatorXlsxExportEvidence,
+  type OperatorXlsxSearchDocument,
   type OperatorXlsxWorkbookDocument,
 } from "../../../models/dashboard/xlsx-export.js";
 import {
   CROSS_DATE_SEARCH_ORDER,
   CrossDateSearchPageSchema,
   CrossDateSearchQuerySchema,
+  compareCrossDateSearchResults,
   type CrossDateSearchResult,
 } from "../../../models/dashboard/search.js";
 import { ActivityReportWireSchema } from "../../../models/dashboard/activity.js";
 import type { OperatorXlsxExportRepository } from "../../storage/sqlite/authority-repositories.js";
 import type { CrossDateSearchQueryService } from "../queries/search.js";
 import { composeOperatorXlsxWorkbook } from "./operator-xlsx-workbook.js";
+import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 
 const OPERATOR_XLSX_MAX_ROWS = 5_000;
 
@@ -120,7 +122,7 @@ export function collectSearchDocument(
 export function* collectSearchDocumentChunks(
   deps: Pick<SearchDocumentDependencies, "search" | "sourceIdentity">,
   selection: SearchSelection,
-): Generator<void, z.output<typeof OperatorXlsxSearchDocumentSchema>, void> {
+): Generator<void, OperatorXlsxSearchDocument, void> {
   const query = CrossDateSearchQuerySchema.omit({ cursor: true }).parse(selection.query);
   const first = assertSnapshot(
     deps.search.searchSelected(query, selection.snapshot.token),
@@ -133,10 +135,24 @@ export function* collectSearchDocumentChunks(
     );
   }
 
-  const results: CrossDateSearchResult[] = [...first.results];
+  const results: CrossDateSearchResult[] = [];
+  const seen = new Set<string>();
   const cursors = new Set<string>();
   let page = first;
-  while (page.nextCursor.state === "present") {
+  const check = dashboardReadSlice();
+  for (;;) {
+    for (const result of page.results) {
+      if (seen.has(result.runId)) throw new Error(`search workbook repeats run ${result.runId}`);
+      const previous = results.at(-1);
+      if (previous !== undefined && compareCrossDateSearchResults(previous, result) > 0) {
+        throw new Error(`search workbook rows are not ordered by ${CROSS_DATE_SEARCH_ORDER}`);
+      }
+      seen.add(result.runId);
+      results.push(result);
+      yield* check();
+    }
+    if (results.length > first.totalMatches) throw new Error("operator XLSX search pages exceed the selected snapshot total");
+    if (page.nextCursor.state !== "present") break;
     yield;
     if (cursors.has(page.nextCursor.value)) {
       throw new Error("operator XLSX search authority repeated a continuation cursor");
@@ -153,10 +169,6 @@ export function* collectSearchDocumentChunks(
         + "inside one authority selection",
       );
     }
-    results.push(...page.results);
-    if (results.length > first.totalMatches) {
-      throw new Error("operator XLSX search pages exceed the selected snapshot total");
-    }
   }
   if (results.length !== first.totalMatches) {
     throw new Error(
@@ -164,9 +176,8 @@ export function* collectSearchDocumentChunks(
       + String(first.totalMatches),
     );
   }
-  yield;
-  return OperatorXlsxSearchDocumentSchema.parse({
-    selection: {
+  return {
+    selection: OperatorXlsxSearchSelectionSchema.parse({
       kind: "search",
       query,
       snapshot: {
@@ -177,9 +188,9 @@ export function* collectSearchDocumentChunks(
         totalMatches: first.totalMatches,
         coverage: first.coverage,
       },
-    },
+    }),
     results,
-  });
+  };
 }
 
 /** The Activity XLSX document for a selected report; pure, so a read lane collects it inside its snapshot. */

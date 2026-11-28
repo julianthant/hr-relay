@@ -311,14 +311,15 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
 
   return Object.freeze({
     apply,
-    activityMetadata(now: string) {
+    activityMetadata(now: string, page?: Readonly<{ limit: number; after?: readonly [string, string] }>) {
       const { id, kind, delivery, code, actionId, createdAt, updatedAt } = AssistantMessageRecordSchema.shape;
       const metadata = z.strictObject({ id, kind, delivery, code, actionId, createdAt, updatedAt });
       return ports.read(() => database.prepare(`SELECT m.id, m.kind, m.delivery, m.code, m.action_id AS actionId,
         m.created_at AS createdAt, m.updated_at AS updatedAt FROM assistant_messages m
         JOIN assistant_conversations c ON c.id=m.conversation_id
-        WHERE c.profile_id=? AND c.expires_at>? ORDER BY m.created_at, m.id`)
-        .all(profileId, Iso.parse(now)).map(row => metadata.parse(row)));
+        WHERE c.profile_id=? AND c.expires_at>? ${page?.after === undefined ? "" : "AND (m.created_at,m.id)>(?,?)"}
+        ORDER BY m.created_at, m.id ${page === undefined ? "" : "LIMIT ?"}`)
+        .all(profileId, Iso.parse(now), ...page?.after ?? [], ...page === undefined ? [] : [page.limit]).map(row => metadata.parse(row)));
     },
     list(now: string): AssistantHistoryView {
       return ports.read(() => {

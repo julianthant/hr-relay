@@ -58,7 +58,8 @@ export function createActivitySelectionService<ReadContext = never>(input: {
     const generatedAt=selected?.generatedAt??clock.now().toISOString();
     const report = chunked && input.chunks !== undefined ? yield* input.chunks(from,to,generatedAt,context) : input.read(from,to,generatedAt,context);
     if (chunked) yield;
-    const identity=ActivitySnapshotIdentitySchema.parse({from,to,generatedAt,sourceIdentity,authorityGeneration,
+    const identity=ActivitySnapshotIdentitySchema.parse({from,to,generatedAt,sourceIdentity,
+      authorityGeneration:selected?.authorityGeneration??(chunked?database.getMeta().authorityGeneration:authorityGeneration),
       expiresAt:selected?.expiresAt??new Date(clock.nowMs()+ACTIVITY_SNAPSHOT_LIFETIME_MS).toISOString(),reportDigest:sha256Hex(canonicalJsonStringify(report))});
     if(selected!==undefined&&identity.reportDigest!==selected.reportDigest)throw new ActivitySnapshotError("ACTIVITY_SNAPSHOT_CONTENT_MISMATCH");
     return ActivityReportSelectionSchema.parse({...report,snapshot:{...identity,token:encode(identity)}});

@@ -1,6 +1,6 @@
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { RunQueueProjection } from "../../../runs/projections/run-queue-projection.js";
-import { buildSearchMetadata, exportSearchMetadata, SearchMetadataFileSchema } from "../../../runs/exports/search-metadata-export.js";
+import { buildSearchMetadataChunks, exportSearchMetadata, SearchMetadataFileSchema } from "../../../runs/exports/search-metadata-export.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
 import { calendarLaneRead, createCalendarQuery } from "../../../runs/queries/calendar.js";
 import { randomBytes } from "node:crypto";
@@ -18,19 +18,22 @@ import { collectSearchDocumentChunks, type collectSearchDocument, type OperatorX
 import { createDashboardStreamHub, type DashboardStreamHubDeps } from "../../../transports/http/subscriptions/dashboard-stream.js";
 import type { ShellRouteDeps } from "../../../transports/http/routes/shell-types.js";
 import { composeGeneratedExports } from "./generated-exports.js";
+import { serializeDashboardRows } from "../../../storage/sqlite/dashboard-read-slice.js";
+import type { AuthorityTableName } from "../../../../models/config/authority.js";
 
 const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };
 // All three search reads share the BFF's key, including after a lane restart.
 const laneSigningKey = { signingKey: FingerprintSchema };
 const [SearchExportSelectionSchema] = OperatorXlsxExportRequestSchema.shape.selection.options;
+const searchExportTables = ["runs", "run_search", "run_checkpoints", "run_receipts", "run_results", "timeline_events"] as const satisfies readonly AuthorityTableName[];
 type SearchDocumentDependencies = Parameters<typeof collectSearchDocument>[0];
 
-function withLaneSearch<Result>(context: LaneReadContext, signingKey: string, read: (deps: SearchDocumentDependencies) => Result): Result {
+function withLaneSearch<Result>(context: LaneReadContext, signingKey: string, read: (deps: SearchDocumentDependencies) => Result, exportSelection = false): Result {
   const { history, nowMs } = context;
   const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: context.start.binding });
   const search = createAuthorityCrossDateSearchService({ database: history, sourceIdentity, clock: { now: () => new Date(nowMs) },
     cursorSigningKey: Buffer.from(signingKey, "hex"), descriptors: searchDescriptors,
-    queuedTitle: runId => storedSearchQueuedTitle(history, runId) });
+    queuedTitle: runId => storedSearchQueuedTitle(history, runId), ...(exportSelection ? { exportPageSize: 8 } : {}) });
   return withSearchSelectionRefusals(() => read({ search, sourceIdentity,
     withSearchSnapshot: work => history.withAuthorityReadSnapshot(work) }));
 }
@@ -41,7 +44,7 @@ const searchPageRead = defineLaneRead(import.meta.url, "search-page", {
 });
 
 function* searchDocumentChunks(context: LaneReadContext, signingKey: string, selection: z.output<typeof SearchExportSelectionSchema>) {
-  const document = withLaneSearch(context, signingKey, deps => collectSearchDocumentChunks(deps, selection));
+  const document = withLaneSearch(context, signingKey, deps => collectSearchDocumentChunks(deps, selection), true);
   for (;;) {
     const step = withSearchSelectionRefusals(() => document.next());
     if (step.done) return step.value;
@@ -49,19 +52,26 @@ function* searchDocumentChunks(context: LaneReadContext, signingKey: string, sel
   }
 }
 
-const searchMetadataRead = defineLaneRead(import.meta.url, "search-metadata-export", {
-  lane: "search", priority: "background", args: z.strictObject({ ...laneSigningKey,
+export const searchMetadataRead = defineLaneRead(import.meta.url, "search-metadata-export", {
+  lane: "search", priority: "background", sourceProof: "per-read", tables: searchExportTables, cache: false,
+  args: z.strictObject({ ...laneSigningKey,
     selection: SearchExportSelectionSchema, format: SearchMetadataExportRequestSchema.shape.format }),
   *chunks(context, { signingKey, selection, format }) {
     const document = yield* searchDocumentChunks(context, signingKey, selection);
     yield;
-    return buildSearchMetadata(document, format);
+    return yield* buildSearchMetadataChunks(document, format);
   },
 });
 
-const searchDocumentRead = defineLaneRead(import.meta.url, "search-xlsx-selection", {
-  lane: "search", priority: "background", args: z.strictObject({ ...laneSigningKey, selection: SearchExportSelectionSchema }),
-  chunks: (context, { signingKey, selection }) => searchDocumentChunks(context, signingKey, selection),
+export const searchDocumentRead = defineLaneRead(import.meta.url, "search-xlsx-selection", {
+  lane: "search", priority: "background", sourceProof: "per-read", tables: searchExportTables, cache: false, jsonBody: true,
+  args: z.strictObject({ ...laneSigningKey, selection: SearchExportSelectionSchema }),
+  *chunks(context, { signingKey, selection }) {
+    const document = yield* searchDocumentChunks(context, signingKey, selection);
+    yield;
+    const results = yield* serializeDashboardRows(document.results, row => JSON.stringify(row));
+    return `{"selection":${JSON.stringify(document.selection)},"results":[${results}]}`;
+  },
 });
 
 export function composeShellLaneReads(lanes: DashboardReadLanes, cursorSigningKey: Uint8Array) {

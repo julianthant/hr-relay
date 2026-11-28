@@ -29,6 +29,9 @@ import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
+import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
 
 const range = { from: "2026-10-01", to: "2026-10-01" };
 const at = "2026-10-01T12:00:00.000Z";
@@ -97,12 +100,56 @@ async function fixture() {
   const input = { database, clock, descriptors: { resolve: () => undefined }, ledger: createTransactionHistory(database.authority) };
   const service = createActivityPopulationService(input);
   cleanup.push(async () => { raw.close(); database.close(); await profile.close(); });
-  return { database, clock, raw, add, publish, service, input };
+  return { database, clock, raw, add, publish, service, input, profile };
 }
 const done = (ms: number) => ({ state: "terminal" as const, outcome: "done" as const, endedAt: new Date(Date.parse(at) + ms).toISOString() });
 const cancelled = (ms: number) => ({ state: "terminal" as const, outcome: "cancelled" as const, endedAt: new Date(Date.parse(at) + ms).toISOString() });
 
 describe("selected Analytics population", () => {
+  it("seeks every page of a workflow and matches the synchronous selection across an unrelated commit", async () => {
+    const f = await fixture();
+    const first = f.add(100, { lifecycle: done(100) });
+    for (let seed = 101; seed < 126; seed++) f.add(seed, { lifecycle: done(seed) });
+    f.add(126, { workflow: "other-workflow" });
+    const expected = f.service.read(range);
+    const chunked = createActivityPopulationService(f.input).readChunks(range);
+    expect(f.database.withAuthorityReadSnapshot(() => chunked.next()).done).toBe(false);
+    const { value, statements } = traceSqliteStatements(() => {
+      for (;;) {
+        const step = f.database.withAuthorityReadSnapshot(() => chunked.next());
+        if (step.done) return step.value;
+      }
+    });
+    const page = statements.find(({ sql }) => /runs_workflow_day_idx.*\(local_day,id\)>/su.test(sql));
+    if (page === undefined) throw new Error("Activity continuation SQL missing");
+    const queryPlan = f.raw.prepare(`EXPLAIN QUERY PLAN ${page.sql}`)
+      .all("person-lookup", "2026-10-03", range.from, first.envelope.runId, 4);
+    expect(JSON.stringify(queryPlan)).toMatch(/SEARCH .*USING INDEX runs_workflow_day_idx.*local_day,id/u);
+    expect(JSON.stringify(queryPlan)).not.toMatch(/TEMP B-TREE/u);
+    expect(value.population).toHaveLength(27);
+    expect(value.population).toEqual(expected.population);
+    expect(value.successfulTiming).toEqual(expected.successfulTiming);
+    expect(value.snapshot.populationDigest).toEqual(expected.snapshot.populationDigest);
+
+    const barrier = sliceBarrier();
+    const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
+      lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
+    try {
+      const pending = lanes.read(heldActivityRead, { signingKey: "1".repeat(64), request: { kind: "population", range } }, barrier.options);
+      try {
+        await barrier.started();
+        const now = f.clock.now().toISOString();
+        f.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+          occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
+        barrier.release();
+        const reply = JSON.parse((await pending).body);
+        const laneSelection = ActivityPopulationSelectionSchema.parse(reply.body);
+        expect(laneSelection.population).toEqual(expected.population);
+        expect(laneSelection.snapshot.populationDigest).toEqual(expected.snapshot.populationDigest);
+      } finally { barrier.release(); await pending.catch(() => {}); }
+    } finally { await lanes.close(); }
+  });
+
   it("keeps the admitted queue title when the run has no renamed title", async () => {
     const f = await fixture();
     const run = runRecordOf({ seed: 15, enqueuedAt: at, dryRun: true });

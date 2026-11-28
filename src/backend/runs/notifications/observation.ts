@@ -1,6 +1,7 @@
 import type { NotificationInbox } from "./inbox.js";
 import { deriveNotificationDedupeFingerprint, type NotificationTriggerEvent } from "../../../rules/notifications/notification-triggers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { AuthoritySnapshotChangedError } from "../../storage/sqlite/authority-errors.js";
 
 export type NotificationObservation = Readonly<{ event: NotificationTriggerEvent; source: { identity: string; occurredAt: string } }>;
 export type NotificationSourceRead = Readonly<{ observations: readonly NotificationObservation[]; diagnostics: readonly "NOTIFICATION_RECEIPT_MISSING"[] }>;
@@ -17,6 +18,7 @@ export function createNotificationObserver(deps: {
   let running: Promise<void> | undefined;
   let sourceScan: Promise<void> | undefined;
   let rerunSources = false;
+  let retrySources = false;
   let diagnostics: readonly NonNullable<NotificationObservationStatus["code"]>[] = [];
   const pendingBySource = new Map<string, NotificationObservation>();
   const queues = new Map<string, Set<NotificationObservation>>();
@@ -73,18 +75,28 @@ export function createNotificationObserver(deps: {
     if (stopped) return;
     let read: ReturnType<typeof deps.read>;
     try {
-      if (changed !== undefined && !changed() && !needsRetry() && diagnostics.length === 0) return;
+      if (changed !== undefined && !changed() && !retrySources && !needsRetry() && diagnostics.length === 0) return;
       if (sourceScan !== undefined) {
         rerunSources = true;
         return sourceScan;
       }
       read = deps.read();
-    } catch { return acceptSources(undefined); }
+    } catch (error) {
+      if (error instanceof AuthoritySnapshotChangedError) { retrySources = true; return; }
+      return acceptSources(undefined);
+    }
+    retrySources = false;
     if (!(read instanceof Promise)) return acceptSources(read);
 
     sourceScan = read.then(
       result => ({ publications: acceptSources(result) }),
-      () => ({ publications: acceptSources(undefined) }),
+      (error: unknown) => {
+        if (error instanceof AuthoritySnapshotChangedError) {
+          retrySources = true;
+          return { publications: undefined };
+        }
+        return { publications: acceptSources(undefined) };
+      },
     ).finally(() => {
       sourceScan = undefined;
       if (rerunSources) {

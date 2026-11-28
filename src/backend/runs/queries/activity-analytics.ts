@@ -20,7 +20,8 @@ import { TERMINAL_QUEUE_STATUSES } from "../../../models/dashboard/projection.js
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RunSummary } from "../../../models/run/summary.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { activityTypicalTime, successfulActivityTiming } from "./activity-timing.js";
+import { activityTypicalTime, collectSuccessfulActivityTiming } from "./activity-timing.js";
+import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 
@@ -280,7 +281,7 @@ function bucketForInstant(buckets: readonly { start: string; endExclusive: strin
   return index;
 }
 
-export function buildActivityReport(input: {
+type ActivityReportInput = {
   from: string;
   to: string;
   generatedAt: string;
@@ -289,7 +290,16 @@ export function buildActivityReport(input: {
   descriptors: { resolve(workflow: string): AnyWorkflowDescriptor | undefined };
   assistantUsage(): ActivityAssistantUsage;
   ledger(): ActivityReportWire["ledger"];
-}): ActivityReportWire {
+};
+
+export function buildActivityReport(input: ActivityReportInput): ActivityReportWire {
+  const report = buildActivityReportChunks(input, false).next();
+  if (!report.done) throw new Error("activity-report-synchronous-fold-yielded");
+  return report.value;
+}
+
+export function* buildActivityReportChunks(input: ActivityReportInput, chunked: boolean): Generator<void, ActivityReportWire, void> {
+  const check = dashboardReadSlice(chunked);
   const { from: start, to: end } = input;
   const volumeSkeleton = buildActivityVolumeBoundarySkeleton({ from: start, to: end }, PACIFIC_TIME_ZONE);
   const volumeCounts = volumeSkeleton.buckets.map(() => 0);
@@ -297,6 +307,7 @@ export function buildActivityReport(input: {
   let evidenceRows = 0;
   let unavailableRows = 0;
   for (const person of input.people) {
+    yield* check();
     if (person.state === "available") {
       identities.add(person.identity);
       evidenceRows += 1;
@@ -314,17 +325,20 @@ export function buildActivityReport(input: {
   const outcomes = new Map<string, number>();
   const failures = new Map<string, { workflowId: string; code: string; runs: number; transient: number; sample: string[] }>();
   const measured: { runId: string; ms: number }[] = [];
-  const timingRows: Pick<ActivityReportRow, "workflowId" | "status" | "parentRunId" | "durationMs">[] = [];
+  const timing = collectSuccessfulActivityTiming();
   const completion = { readBack: 0, warnings: 0, warningsUnknown: 0 };
   let unmeasured = 0;
   let terminalRuns = 0;
+  let totalRuns = 0;
 
   for (const row of input.rows) {
+    yield* check();
     const { workflowId, runId, status, durationMs, terminal } = row;
     const enqueuedAt = Date.parse(row.enqueuedAt);
     if (!Number.isFinite(enqueuedAt)) throw new Error("activity-summary-enqueued-at-invalid");
     volumeCounts[bucketForInstant(volumeSkeleton.buckets, enqueuedAt)] += 1;
-    timingRows.push({ workflowId, status, parentRunId: row.parentRunId, durationMs });
+    totalRuns += 1;
+    timing.observe(row);
 
     const counts = workflows.get(workflowId) ?? emptyActivityWorkflowCounts();
     counts.runs += 1;
@@ -361,22 +375,25 @@ export function buildActivityReport(input: {
 
   const categories = new Map<string, number>();
   let unregisteredCategoryRuns = 0;
-  const workflowTotals = [...workflows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([workflowId, counts]) => {
-    const typicalTime = activityTypicalTime(successfulActivityTiming(workflowId, timingRows));
+  const workflowTotals: ActivityWorkflowTotal[] = [];
+  for (const [workflowId, counts] of [...workflows.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    yield* check();
+    const typicalTime = activityTypicalTime(timing.read(workflowId));
     const descriptor = input.descriptors.resolve(workflowId);
     if (descriptor === undefined) {
       unregisteredCategoryRuns += counts.runs;
-      return {
+      workflowTotals.push({
         ...counts, ...analytics.workflow(workflowId), needsAttention: counts.failed, typicalTime,
         workflowId,
         registration: {
           state: "unregistered",
           reason: `workflow ${workflowId} is no longer registered; its label and category are unavailable`,
         },
-      };
+      });
+      continue;
     }
     categories.set(descriptor.category, (categories.get(descriptor.category) ?? 0) + counts.runs);
-    return {
+    workflowTotals.push({
       ...counts, ...analytics.workflow(workflowId), needsAttention: counts.failed, typicalTime,
       workflowId,
       registration: {
@@ -385,20 +402,21 @@ export function buildActivityReport(input: {
         code: descriptor.code,
         categoryId: descriptor.category,
       },
-    };
-  });
+    });
+  }
 
+  yield* check();
   const sorted = [...measured].sort((a, b) => a.ms - b.ms);
   const longest = sorted.at(-1);
   const median = sorted.length === 0 ? undefined : sorted[Math.floor((sorted.length - 1) / 2)];
   const typicalMedian = activityMedian(measured.map(entry => entry.ms));
-  if (volumeCounts.reduce((total, count) => total + count, 0) !== timingRows.length) throw new Error("activity-volume-count-mismatch");
+  if (volumeCounts.reduce((total, count) => total + count, 0) !== totalRuns) throw new Error("activity-volume-count-mismatch");
   const volume = {
     state: "complete" as const,
     timeZone: volumeSkeleton.timeZone,
     granularity: volumeSkeleton.granularity,
     interval: volumeSkeleton.interval,
-    coveredRuns: timingRows.length,
+    coveredRuns: totalRuns,
     buckets: volumeSkeleton.buckets.map((bucket, index) => ({ ...bucket, runs: volumeCounts[index] })),
   };
 
@@ -408,9 +426,9 @@ export function buildActivityReport(input: {
     to: end,
     generatedAt: input.generatedAt,
     ...input.assistantUsage(),
-    totalRuns: timingRows.length,
+    totalRuns,
     terminalRuns,
-    inFlightRuns: timingRows.length - terminalRuns,
+    inFlightRuns: totalRuns - terminalRuns,
     people,
     completion,
     outcomeSplit: analytics.outcomeSplit(),
