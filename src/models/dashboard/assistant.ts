@@ -193,6 +193,7 @@ export const ASSISTANT_FAILURES = Object.freeze({
   ASSISTANT_VALUE_NEEDS_SOURCE: ERROR_CATALOG.ASSISTANT_VALUE_NEEDS_SOURCE.text,
   ASSISTANT_EDIT_STALE: ERROR_CATALOG.ASSISTANT_EDIT_STALE.text,
   ASSISTANT_UNDO_STALE: ERROR_CATALOG.ASSISTANT_UNDO_STALE.text,
+  ASSISTANT_UNDO_PRIOR_UNPROVED: ERROR_CATALOG.ASSISTANT_UNDO_PRIOR_UNPROVED.text,
   ASSISTANT_EDIT_REFUSED: ERROR_CATALOG.ASSISTANT_EDIT_REFUSED.text,
   ASSISTANT_SPREADSHEET_REFUSED: ERROR_CATALOG.ASSISTANT_SPREADSHEET_REFUSED.text,
   ASSISTANT_AUTHORITY_INVALID: ERROR_CATALOG.ASSISTANT_AUTHORITY_INVALID.text,
@@ -342,18 +343,11 @@ export type AssistantReceipt = z.infer<typeof AssistantReceiptSchema>;
 const ReplyTextSchema = z.string().min(1).max(8000);
 const ReplyLabelSchema = z.string().min(1).max(160);
 const WorkbookCellLocationSchema = WorkbookCellChangeSchema.pick({ sheetId: true, rowId: true, fieldId: true });
-export const AssistantWorkbookLocationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("master") }),
-  z.strictObject({ kind: z.literal("sheet"), sheetId: WorkbookIdSchema }),
-  WorkbookCellLocationSchema.extend({ kind: z.literal("cell") }),
-]);
 const PersonRunIdentitySchema = z.strictObject({ runId: RunIdSchema, inputSchemaHash: FingerprintSchema, inputFingerprint: FingerprintSchema });
 export const AssistantDataTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), runId: RunIdSchema, day: LocalDateSchema, section: RunDetailSectionSchema }),
   z.strictObject({ kind: z.literal("person"), identityRef: PersonRunIdentitySchema }),
   z.strictObject({ kind: z.literal("queue"), query: CrossDateSearchQuerySchema.pick({ q: true, scope: true, facets: true }) }),
-  z.strictObject({ kind: z.literal("workbook"), libraryId: WorkbookIdSchema, revision: WorkbookRevisionSchema, location: AssistantWorkbookLocationSchema }),
-  z.strictObject({ kind: z.literal("attachment"), attachmentId: z.uuid(), sha256: FingerprintSchema, page: PositiveIntSchema.optional() }),
 ]).refine(target => !/\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/u.test(JSON.stringify(target)), "reply-target-must-be-stable");
 export type AssistantDataTarget = z.infer<typeof AssistantDataTargetSchema>;
 export const AssistantValueSourceSchema = z.discriminatedUnion("kind", [

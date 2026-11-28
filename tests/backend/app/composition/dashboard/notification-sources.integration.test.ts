@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createNotificationCompositionTestWorld } from "../../../../support/helpers/backend/notification-composition-world.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../src/models/failures/error-catalog.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createLaneNotificationSourceReader, readNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
+import { createLaneNotificationSourceReader, NOTIFICATION_SOURCE_TABLES, readNotificationSources, scanNotificationSources } from "../../../../../src/backend/app/composition/dashboard/notification-sources.js";
 import { createTrustNotifications } from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
@@ -151,6 +151,37 @@ describe("canonical notification producers", () => {
       } finally { await lanes.close(); }
     } finally { await f.close(); }
   });
+  it("rebinds the canonical run cursor after a proved unrelated commit between scan pages", async () => {
+    const f = await fixture();
+    try {
+      const now = f.clock.now().toISOString();
+      for (let seed = 1; seed <= 15; seed++) seedRun(f, runRecordOf({ seed, lifecycle: { state: "parked-gate", gateId: "confirm", parkedAt: now, resumeAt: "collect" } }));
+      let elapsed = 0;
+      const list = vi.fn((input: Parameters<typeof f.reader.list>[0]) => {
+        elapsed += 8;
+        return f.reader.list(input);
+      });
+      const scan = scanNotificationSources(f.db, { list }, true, { monotonicMs: () => elapsed });
+      const before = f.db.withAuthorityReadSnapshot(() => {
+        expect(scan.next().done).toBe(false);
+        return f.db.capturedChangeKey();
+      });
+      expect(list).toHaveBeenCalledTimes(1);
+      f.db.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+        occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
+      let generation = 0;
+      const advance = () => f.db.withAuthorityReadSnapshot(() => {
+        expect(f.db.readChangeInterval(before.changeLogSeq, NOTIFICATION_SOURCE_TABLES).clear).toBe(true);
+        generation = f.db.getMeta().authorityGeneration;
+        return scan.next();
+      });
+      let next = advance();
+      while (!next.done) next = advance();
+      expect(next.value.observations).toHaveLength(15);
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(list.mock.calls[1][0].cursor?.generation).toBe(generation);
+    } finally { await f.close(); }
+  });
   it("measures the G2-4 lane scenario with real seeded evidence and a queued interactive read", async () => {
     const f = await fixture();
     try {
@@ -165,7 +196,7 @@ describe("canonical notification producers", () => {
       expect(report.counts).toEqual({ runs: 2, failures: 1, receipts: 1, publications: 1 });
       expect(report.samples).toHaveLength(1);
       const [sample] = report.samples;
-      expect(sample.order).toEqual(["scan", "click", "rerun"]);
+      expect(sample.order).toEqual(["click", "scan", "rerun"]);
       expect(sample.scanMs).toBeGreaterThan(0);
       expect(sample.clickMs).toBeGreaterThan(0);
     } finally { await f.close(); }

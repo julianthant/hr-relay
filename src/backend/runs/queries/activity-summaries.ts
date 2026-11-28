@@ -1,4 +1,4 @@
-import { queryAssistantUsage } from "../../assistant/usage-counts.js";
+import { queryAssistantUsageChunks } from "../../assistant/usage-counts.js";
 import { z } from "zod";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { PACIFIC_TIME_ZONE } from "../../../models/dashboard/search-calendar.js";
@@ -8,9 +8,10 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import type { ActivityPopulationRun } from "../../../models/dashboard/activity-population.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { buildActivityReport, type ActivityReportRow } from "./activity-analytics.js";
+import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
+import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 
 type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
@@ -25,18 +26,37 @@ function shiftActivityDay(value:string,days:number):string {
 }
 
 export function visitActivitySummaryRange(database: AuthorityDatabase, from: string, to: string, timeZone: string, visit: (row: ActivityRun) => void) {
+  for (const page of activityRunPages(database, from, to, timeZone, false)) for (const row of page) visit(row);
+}
+
+function* activityRunPages(database: AuthorityDatabase, from: string, to: string, timeZone: string, chunked: boolean) {
   const reportDayOf = createActivityDatePartReader(timeZone);
-  for (const row of database.readActivityRuns(shiftActivityDay(from, -2), shiftActivityDay(to, 2))) {
-    const { workflow, enqueuedAt } = row.run.envelope;
-    // Separations uses canonical person evidence from inline runs as well.
-    if (timeZone === PACIFIC_TIME_ZONE && workflow !== "separations" && !row.topLevel) continue;
-    const enqueuedDay = reportDayOf(enqueuedAt);
-    const storedDayIsInRange = row.localDay >= from && row.localDay <= to;
-    if (row.localDay !== enqueuedDay) {
-      if (storedDayIsInRange || (enqueuedDay >= from && enqueuedDay <= to)) throw new Error("activity-summary-local-day-time-zone-mismatch");
-      continue;
+  const lower = shiftActivityDay(from, -2), upper = shiftActivityDay(to, 2), limit = 4;
+  const inRange = (rows: ActivityRun[]) => rows.filter(row => {
+      const { workflow, enqueuedAt } = row.run.envelope;
+      // Separations uses canonical person evidence from inline runs as well.
+      if (timeZone === PACIFIC_TIME_ZONE && workflow !== "separations" && !row.topLevel) return false;
+      const enqueuedDay = reportDayOf(enqueuedAt);
+      const storedDayIsInRange = row.localDay >= from && row.localDay <= to;
+      if (row.localDay !== enqueuedDay) {
+        if (storedDayIsInRange || (enqueuedDay >= from && enqueuedDay <= to)) throw new Error("activity-summary-local-day-time-zone-mismatch");
+        return false;
+      }
+      return storedDayIsInRange;
+  });
+  if (!chunked) {
+    yield inRange(database.readActivityRuns(lower, upper));
+    return;
+  }
+  for (const workflow of database.activityRunWorkflows()) {
+    let after: readonly [string, string] | undefined;
+    for (;;) {
+      const page = database.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
+      yield inRange(page);
+      const last = page.at(-1);
+      if (last === undefined || page.length < limit) break;
+      after = [last.localDay, last.run.envelope.runId];
     }
-    if (storedDayIsInRange) visit(row);
   }
 }
 
@@ -49,28 +69,44 @@ function failureStep(nodeId: NodeId | undefined, descriptor: AnyWorkflowDescript
   return title === undefined ? { state: "unavailable", reason: "the recorded workflow node has no registered step title" } : { state: "known", nodeId, title };
 }
 
-export function queryActivitySummaries(database: AuthorityDatabase, input: { from: string; to: string; generatedAt: string }, deps: {
+export function finishActivityRead<Result>(read: Generator<void, Result, void>): Result {
+  for (;;) {
+    const step = read.next();
+    if (step.done) return step.value;
+  }
+}
+
+type ActivitySummaryInput = { from: string; to: string; generatedAt: string };
+type ActivitySummaryDeps = {
   descriptors: { resolve(workflow: string): AnyWorkflowDescriptor | undefined };
   ledger: { foldActivityRange(from: string, to: string): ActivityReportWire["ledger"] };
-}, visitTopLevel?: (row: ActivitySummaryRun) => void): ActivityReportWire {
+};
+
+export function queryActivitySummaries(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps, visitTopLevel?: (row: ActivitySummaryRun) => void): ActivityReportWire {
+  return database.withAuthorityReadSnapshot(() => finishActivityRead(activitySummaryChunks(database, input, deps, visitTopLevel, false)));
+}
+
+export function* activitySummaryChunks(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps,
+  visitTopLevel?: (row: ActivitySummaryRun) => void, chunked = true): Generator<void, ActivityReportWire, void> {
   const bounds = z.strictObject({ from: z.iso.date(), to: z.iso.date(), generatedAt: z.iso.datetime({ offset: true }) }).parse(input);
   if (bounds.from > bounds.to) throw new Error("run-summary-range-invalid");
 
-  return database.withAuthorityReadSnapshot(() => {
-    const inRange: ActivityRun[] = [];
-    const peopleRuns: RunRecord[] = [];
-    visitActivitySummaryRange(database, bounds.from, bounds.to, PACIFIC_TIME_ZONE, row => {
-      const { run } = row;
-      if (run.envelope.workflow === "separations" && run.envelope.shape !== "operation") peopleRuns.push(run);
-      if (row.topLevel) inRange.push(row);
-    });
+  const people: ReturnType<typeof deriveCanonicalPerson>[] = [];
+  const reportRows: ActivityReportRow[] = [];
+  const check = dashboardReadSlice(chunked);
+  for (const page of activityRunPages(database, bounds.from, bounds.to, PACIFIC_TIME_ZONE, chunked)) {
+    if (chunked) yield;
+    if (page.length === 0) continue;
+    const inRange = page.filter(row => row.topLevel);
+    const peopleRuns = page.map(row => row.run).filter(run => run.envelope.workflow === "separations" && run.envelope.shape !== "operation");
     const evidence = database.readActivityEvidence({
       terminal: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" ? [run.envelope.runId] : []),
       people: peopleRuns.flatMap(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done" ? [run.envelope.runId] : []),
       failures: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" && run.lifecycle.failureId !== undefined ? [run.lifecycle.failureId] : []),
       untitled: visitTopLevel === undefined ? [] : inRange.flatMap(({ run }) => run.displayName === undefined ? [run.envelope.runId] : []),
-    });
-    const people = peopleRuns.map(run => deriveCanonicalPerson(run, evidence.people.get(run.envelope.runId) ?? null));
+    }, chunked);
+    if (chunked) yield;
+    for (const run of peopleRuns) people.push(deriveCanonicalPerson(run, evidence.people.get(run.envelope.runId) ?? null));
 
     function* rows(): Generator<ActivityReportRow> {
       for (const { run, localDay, delegationWait } of inRange) {
@@ -105,10 +141,18 @@ export function queryActivitySummaries(database: AuthorityDatabase, input: { fro
       }
     }
 
-    return buildActivityReport({
-      ...bounds, rows: rows(), people, descriptors: deps.descriptors,
-      assistantUsage: () => queryAssistantUsage(database, bounds),
-      ledger: () => deps.ledger.foldActivityRange(bounds.from, bounds.to),
-    });
-  });
+    for (const row of rows()) {
+      reportRows.push(row);
+      yield* check();
+    }
+    if (chunked) yield;
+  }
+  const assistantUsage = yield* queryAssistantUsageChunks(database, bounds, chunked);
+  if (chunked) yield;
+  const ledger = deps.ledger.foldActivityRange(bounds.from, bounds.to);
+  if (chunked) yield;
+  return yield* buildActivityReportChunks({
+    ...bounds, rows: reportRows, people, descriptors: deps.descriptors,
+    assistantUsage: () => assistantUsage, ledger: () => ledger,
+  }, chunked);
 }

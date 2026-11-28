@@ -113,23 +113,3 @@ it("rereads canonical session membership and revision each time and reuses only 
   assert.equal(readAssistantSession(part, () => ({ run: terminal, surface: finished })).stop, null);
   assert.throws(() => readAssistantSession(part, () => ({ ...current, run: RunRecordSchema.parse({ ...current.run, envelope: { ...row.envelope, runId: randomUUID() } }) })));
 });
-
-
-it("keeps workbook and attachment links bound to the exact source revision, coordinates and digest", () => {
-  const table = createAssistantReferenceTable(9), token = table.issue("S", "book", "Saved value"), value = "Saved value";
-  const binding: ServerReplyBinding = { kind: "target", reference: token, entry: table.resolve(token, ["S"]), value,
-    source: { kind: "workbook", libraryId: "book", revision: 2, sheetId: "s", rowId: "r", fieldId: "name", valueFingerprint: digest(value) },
-    target: { kind: "workbook", libraryId: "book", revision: 2, location: { kind: "cell", sheetId: "s", rowId: "r", fieldId: "name" } } };
-  assert.equal(resolveAssistantReply(token, table, [binding])[0]?.kind, "text");
-  const pinned = table.issue("S", "book", value, value, 1);
-  assert.throws(() => resolveAssistantReply(pinned, table, [{ ...binding, reference: pinned, entry: table.resolve(pinned, ["S"]) }]));
-  const wrongKind = table.issue("N", "book", value);
-  assert.throws(() => resolveAssistantReply(wrongKind, table, [{ ...binding, reference: wrongKind, entry: table.resolve(wrongKind, ["N"]) }]));
-  assert.throws(() => resolveAssistantReply(token, table, [{ ...binding, target: { kind: "workbook", libraryId: "book", revision: 3, location: { kind: "master" } } }]));
-  assert.throws(() => resolveAssistantReply(token, table, [{ ...binding, target: { kind: "workbook", libraryId: "book", revision: 2, location: { kind: "cell", sheetId: "s", rowId: "other", fieldId: "name" } } }]));
-  const id = randomUUID(), file = table.issue("A", id, "PDF page"), sha256 = "1".repeat(64);
-  const attachment: ServerReplyBinding = { kind: "target", reference: file, entry: table.resolve(file, ["A"]), value: "PDF page",
-    source: { kind: "attachment", attachmentId: id, sha256, page: 2, valueFingerprint: digest("PDF page") }, target: { kind: "attachment", attachmentId: id, sha256, page: 2 } };
-  assert.equal(resolveAssistantReply(file, table, [attachment])[0]?.kind, "text");
-  assert.throws(() => resolveAssistantReply(file, table, [{ ...attachment, target: { kind: "attachment", attachmentId: id, sha256: "0".repeat(64), page: 2 } }]));
-});

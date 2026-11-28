@@ -8,17 +8,18 @@ import { createTransactionHistory } from "../../../storage/sqlite/transaction-hi
 import type { Clock } from "../../../../rules/time/clock.js";
 import { FingerprintSchema } from "../../../../rules/identity/ids.js";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../../models/failures/error-catalog.js";
-import { ActivityPopulationExportSchema } from "../../../../models/dashboard/activity-population.js";
+import { ActivityPopulationExportSchema, type ActivityPopulationSelection } from "../../../../models/dashboard/activity-population.js";
 import type { queryActivitySummaries } from "../../../runs/queries/activity-summaries.js";
 import type { ActivityRouteDeps } from "../../../transports/http/routes/activity-types.js";
 import { SERVER_REGISTRY } from "../../registries/workflow-registry.js";
 import { activityDocumentOf } from "../../../runs/exports/operator-xlsx-export-service.js";
 import { OperatorXlsxActivityDocumentSchema, OperatorXlsxActivityExportRequestSelectionSchema } from "../../../../models/dashboard/xlsx-export.js";
+import { serializeDashboardRows } from "../../../storage/sqlite/dashboard-read-slice.js";
 
 type ActivitySummaryDeps = Parameters<typeof queryActivitySummaries>[2];
 type ActivityInput = ActivitySummaryDeps & { database: AuthorityDatabase; clock: Clock };
 type LocalPopulation = ReturnType<typeof createActivityPopulationService>;
-/** The Activity XLSX document, collected whole in the lane's snapshot. */
+/** An Activity XLSX document collected from one proved authority generation. */
 type LaneXlsx = { readActivityDocument: (selection: z.input<typeof OperatorXlsxActivityExportRequestSelectionSchema>) => Promise<z.output<typeof OperatorXlsxActivityDocumentSchema>> };
 type LocalActivity = { activity: LocalPopulation["reports"]; activityPopulation: LocalPopulation; reports: LocalPopulation["reports"] };
 
@@ -31,11 +32,17 @@ const ActivityLaneRequestSchema = z.discriminatedUnion("kind", [
 ]);
 const codesWith = <Prefix extends string>(prefix: Prefix) => z.enum(ErrorCatalogCodeSchema.options.filter(
   (code): code is Extract<ErrorCatalogCode, `${Prefix}${string}`> => code.startsWith(prefix)));
-const ActivityLaneReplySchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("served"), body: z.string() }),
+const ActivityLaneRefusalSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("snapshot-refused"), code: codesWith("ACTIVITY_SNAPSHOT_") }),
   z.strictObject({ state: z.literal("population-refused"), code: codesWith("ACTIVITY_POPULATION_") }),
 ]);
+const servedPrefix = '{"state":"served","body":';
+const ActivityCsvFileSchema = ActivityPopulationExportSchema.omit({ selection: true });
+
+function* populationJson({ population, ...selection }: ActivityPopulationSelection) {
+  const rows = yield* serializeDashboardRows(population, row => JSON.stringify(row));
+  return `${JSON.stringify(selection).slice(0, -1)},"population":[${rows}]}`;
+}
 
 const lanePopulations = new WeakMap<AuthorityDatabase, {
   signingKey: string;
@@ -44,11 +51,14 @@ const lanePopulations = new WeakMap<AuthorityDatabase, {
   service: LocalPopulation;
 }>();
 
-/** The report, population and Activity XLSX selection run in one lane snapshot, signed and validated with the runtime's key. */
-const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
-  lane: "navigation", priority: "interactive", sourceProof: "per-read",
+/** The lane proves these sources unchanged between slices. Token expiry and admission remain inside the service. */
+export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
+  lane: "navigation", priority: "background", sourceProof: "per-read", cache: false, ignoreSettingsCommands: true, jsonBody: true,
+  tables: ["runs", "deleted_runs", "run_delegations", "delegation_dependencies", "run_checkpoints", "gate_results", "commands", "command_audits",
+    "run_results", "run_receipts", "run_failures", "run_search", "write_intents",
+    "assistant_messages", "assistant_conversations", "assistant_actions", "assistant_chats"],
   args: z.strictObject({ signingKey: FingerprintSchema, request: ActivityLaneRequestSchema }),
-  run({ history, nowMs, start }, { signingKey, request }): z.infer<typeof ActivityLaneReplySchema> {
+  *chunks({ history, nowMs, start }, { signingKey, request }): Generator<void, string, void> {
     let held = lanePopulations.get(history);
     if (held?.signingKey !== signingKey) {
       const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
@@ -63,31 +73,55 @@ const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
     held.clock.nowMs = nowMs;
     const { service, sourceIdentity } = held;
     try {
-      const served = request.kind === "report" ? service.reports.read(request.from, request.to)
-        : request.kind === "population" ? service.read(request.range)
-          : request.kind === "population-selected" ? service.readSelected(request.range, request.token, request.browse)
-            : request.kind === "population-export" ? service.exportSelected(request.range, request.token)
-              : xlsxDocument(sourceIdentity, service, OperatorXlsxActivityExportRequestSelectionSchema.parse(request.selection));
-      return { state: "served", body: JSON.stringify(served) };
+      let body: string;
+      switch (request.kind) {
+        case "xlsx-document": {
+          const selection = OperatorXlsxActivityExportRequestSelectionSchema.parse(request.selection);
+          const report = yield* service.reports.readSelectedChunks(selection.from, selection.to, selection.snapshotToken);
+          yield;
+          body = JSON.stringify(activityDocumentOf(sourceIdentity, report, selection));
+          break;
+        }
+        case "report": {
+          const report = yield* service.reports.readChunks(request.from, request.to);
+          yield;
+          body = JSON.stringify(report);
+          break;
+        }
+        case "population": {
+          body = yield* populationJson(yield* service.readChunks(request.range));
+          break;
+        }
+        case "population-selected": {
+          const selected = yield* service.readSelectedChunks(request.range, request.token, request.browse);
+          const selection = yield* populationJson(selected.selection);
+          body = `{"selection":${selection},"browse":${JSON.stringify(selected.browse)}}`;
+          break;
+        }
+        case "population-export": {
+          const { selection: _selection, ...file } = yield* service.exportSelectedChunks(request.range, request.token);
+          yield;
+          body = JSON.stringify(file);
+          break;
+        }
+      }
+      return `${servedPrefix}${body}}`;
     } catch (error) {
-      if (error instanceof ActivitySnapshotError) return { state: "snapshot-refused", code: error.code };
-      if (error instanceof ActivityPopulationError) return { state: "population-refused", code: error.code };
+      if (error instanceof ActivitySnapshotError) return JSON.stringify({ state: "snapshot-refused", code: error.code });
+      if (error instanceof ActivityPopulationError) return JSON.stringify({ state: "population-refused", code: error.code });
       throw error;
     }
   },
 });
 
-function xlsxDocument(sourceIdentity: string, service: LocalPopulation, selection: z.output<typeof OperatorXlsxActivityExportRequestSelectionSchema>) {
-  return activityDocumentOf(sourceIdentity, service.reports.readSelected(selection.from, selection.to, selection.snapshotToken), selection);
-}
-
 function laneActivity(lanes: Pick<DashboardReadLanes, "read">, key: Uint8Array): ActivityRouteDeps & LaneXlsx {
   const signingKey = FingerprintSchema.parse(Buffer.from(key).toString("hex"));
   const read = async (request: z.input<typeof ActivityLaneRequestSchema>): Promise<string> => {
-    const reply = ActivityLaneReplySchema.parse(JSON.parse((await lanes.read(activityLaneRead, { signingKey, request })).body));
+    const { body } = await lanes.read(activityLaneRead, { signingKey, request });
+    if (body.startsWith(servedPrefix) && body.endsWith("}")) return body.slice(servedPrefix.length, -1);
+    const reply = ActivityLaneRefusalSchema.parse(JSON.parse(body));
     if (reply.state === "snapshot-refused") throw new ActivitySnapshotError(reply.code);
-    if (reply.state === "population-refused") throw new ActivityPopulationError(reply.code);
-    return reply.body;
+    throw new ActivityPopulationError(reply.code);
   };
   return {
     activity: {
@@ -96,7 +130,7 @@ function laneActivity(lanes: Pick<DashboardReadLanes, "read">, key: Uint8Array):
     activityPopulation: {
       read: range => read({ kind: "population", range }),
       readSelected: (range, token, browse) => read({ kind: "population-selected", range, token, ...(browse === undefined ? {} : { browse }) }),
-      exportSelected: async (range, token) => ActivityPopulationExportSchema.parse(JSON.parse(await read({ kind: "population-export", range, token }))),
+      exportSelected: async (range, token) => ActivityCsvFileSchema.parse(JSON.parse(await read({ kind: "population-export", range, token }))),
     },
     readActivityDocument: async selection => OperatorXlsxActivityDocumentSchema.parse(JSON.parse(await read({ kind: "xlsx-document", selection }))),
   };
