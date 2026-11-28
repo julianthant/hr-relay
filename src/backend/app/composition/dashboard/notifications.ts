@@ -26,6 +26,7 @@ import { createTrustRunReader } from "../../../runs/trust/canonical-reader.js";
 import { type RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
 import { listLiveTrustRuns, type TrustRunReader } from "../../../runs/trust/run-reader.js";
+import type { LogWriter } from "../../../storage/events/log-writer.js";
 
 /** Retained gate-watch adapter; production observation also includes canonical occurrence identity. */
 export function readGateParks(database: AuthorityDatabase, reader: TrustRunReader = createTrustRunReader(database)): readonly GateParkObservation[] {
@@ -44,13 +45,13 @@ export function readGateParks(database: AuthorityDatabase, reader: TrustRunReade
 }
 
 export function createTrustNotifications(input: { admission?: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; ids: IdFactory;
-  reader: Pick<RunRecordService, "read" | "list">; readLanes?: Pick<DashboardReadLanes, "read">; stateRoot?: string }) {
-  const { database, clock, ids, stateRoot } = input;
+  reader: Pick<RunRecordService, "read" | "list">; readLanes?: Pick<DashboardReadLanes, "read">; stateRoot?: string; sampleLogWriterState?: LogWriter["sampleStateVersion"] }) {
+  const { database, clock, ids, stateRoot, sampleLogWriterState } = input;
   const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: input.reader, actorId: LOCAL_OPERATOR_ACTOR_ID });
   // A stop ends a backup inspection still running in the health pass instead of waiting for it.
   const healthStop = new AbortController(), signal = healthStop.signal;
-  const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal,
-    read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal }) });
+  const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal, sampleLogWriterState,
+    read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal, sampleLogWriterState }) });
   let healthDueAt = Infinity;
   const read = input.readLanes === undefined ? () => readNotificationSources(database, input.reader) : createLaneNotificationSourceReader(input.readLanes);
   const observation = createNotificationObserver({ inbox, read,
