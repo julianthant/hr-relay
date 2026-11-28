@@ -20,6 +20,7 @@ import { OcrApprovalReferenceSchema } from "../../../src/models/workflows/ocr/re
 import { hydrateOcrReviewSeed, OcrReviewCheckpointSchema, OcrReviewSeedSchema } from "../../../src/models/workflows/ocr/review-seed.js";
 import { boundProfileCredentials } from "../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
+import { assertContinuedWorksheetReceipt } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 import { healthyCrmDriver, sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { READING_ID, SOURCE_RUN_ID, sourceFixture, submittedPage } from "../../support/fixtures/ocr/source-pages.js";
 import contactPage from "../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
@@ -123,6 +124,7 @@ it.each([false, true])("starts Emergency Contact without OCR, reviews every page
     return createDeterministicUcpathPersonOrgDriver(undefined, undefined, session.port, session.save);
   }, crm: healthyCrmDriver });
   const f = await world.fixture({ coordinator: true, extractWithOcr: false, pageCount: 2, onbaseFiling: "skip", dryRun, fileName: "source.pdf",
+    ...(dryRun ? { rosterSheets: "conflicting" as const, rerunAfterRosterChoice: true } : {}),
     sessions, operatorEvidence: true, member: childWorkflowModuleOf("emergency-contact", "emergency-contact-member") });
   assert.equal(EmergencyContactInputSchema.parse(f.parentRun.input.parsed.value).extractWithOcr, false);
   assert.equal(OcrInputSchema.parse(f.run.input.parsed.value).extractWithOcr, false);
@@ -171,6 +173,8 @@ it.each([false, true])("starts Emergency Contact without OCR, reviews every page
   assert.deepEqual(input.record.fields, fields);
   assert.equal(persistence.submissions.length, dryRun ? 0 : 1);
   if (dryRun) {
+    assert.ok(f.worksheetContinuation);
+    assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
     const result = f.database.authority.runResults.get(f.parentRun.envelope.runId); assert.ok(result);
     assert.equal(RunDelegatedDryRunPreviewResultSchema.parse(result.result.value).externalCommit, "none");
     assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId), []);

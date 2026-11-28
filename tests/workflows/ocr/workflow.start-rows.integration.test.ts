@@ -10,6 +10,7 @@ import { OcrInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { OcrWorkflowResultSchema } from "../../../src/models/workflows/ocr/result.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
 import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
+import { assertContinuedWorksheetReceipt } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 import { READ_AT, sourceFixture, submittedPage } from "../../support/fixtures/ocr/source-pages.js";
 
 const world = createOcrReviewWorld();
@@ -25,6 +26,14 @@ it.each([false, true])("applies one authenticated worksheet choice before readin
   const f = await world.fixture({ coordinator, record: coordinator, rosterSheets: "conflicting" });
   const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
   assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.eid, row.name]), [["10000001", "Example, Alexander"], ["10000002", "Example, Jamie"]]);
+});
+
+it("receipts an interrupted OCR rerun using the original worksheet choice", async () => {
+  const f = await world.fixture({ rosterSheets: "conflicting", rerunAfterRosterChoice: true });
+  assert.ok(f.worksheetContinuation);
+  const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => row.name), ["Example, Alexander", "Example, Jamie"]);
+  assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
 });
 
 it("admits a manual original page through Emergency Contact Start without the OCR account", async () => {

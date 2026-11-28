@@ -10,6 +10,7 @@ import type { AuthorityRepositories } from "../storage/sqlite/authority-reposito
 import { RunWorkbookSnapshotReferenceSchema, RunWorkbookNamedReferenceSchema, CapturedWorkbookWriteSourceSchema, parseRunWorkbookReference, encodeSavedWorkbook, type WorkbookOperationReceipt, type WorkbookOperationRecord } from "../../models/dashboard/workbooks.js";
 import { ActionDescriptorWireSchema, type ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../models/dashboard/run-decision.js";
+import { spreadsheetField } from "../../models/fields/workbook-fields.js";
 import { projectDecision } from "./decisions/project-decision.js";
 import { DECISION_CATALOG } from "./decisions/decision-catalog.js";
 import type { DecisionAnswerer } from "./decisions/decision-answer.js";
@@ -605,9 +606,6 @@ function completeBatchChoice(data: BatchRows, selections: ReadonlyMap<string, Ba
   return data.pending.every(({ key }) => selections.has(key)) ? data.complete(selections) : undefined;
 }
 
-const FIELD_LABELS: Readonly<Record<string, string>> = { email: "Email", fullName: "Legal name", livedName: "Lived name", firstName: "First name", lastName: "Last name", middleName: "Middle name",
-  "roster.livedFirstName": "Lived first name", "roster.livedLastName": "Lived last name", "roster.livedMiddleName": "Lived middle name" };
-
 type PickCandidate = Readonly<{ sheetId: string; rowId: string; label: string; rowNumber?: number;
   referenceDigest?: string; workbookVersion?: number;
   values?: z.infer<typeof WorkbookReferenceRowCandidateWireSchema>["values"] }>;
@@ -621,7 +619,7 @@ export function rowPickDecision(type: "pick-row" | "workbook-row", title: string
     ...(action.kind === "command" && action.confirm !== undefined ? { confirm: action.confirm } : {}),
     input: { kind: "candidate", table: {
       title,
-      columns: [{ id: "row", label: "Row" }, ...fields.map(fieldId => ({ id: fieldId, label: FIELD_LABELS[fieldId] ?? fieldId }))],
+      columns: [{ id: "row", label: "Row" }, ...fields.map(fieldId => ({ id: fieldId, label: spreadsheetField(fieldId).label }))],
       rows: candidates.map(candidate => ({ id: candidate.referenceDigest === undefined ? `${candidate.sheetId}/${candidate.rowId}` : `${candidate.referenceDigest}/${candidate.sheetId}/${candidate.rowId}`,
         name: candidate.label, sheetId: candidate.sheetId, rowId: candidate.rowId,
         ...(candidate.rowNumber === undefined ? {} : { rowNumber: candidate.rowNumber }),

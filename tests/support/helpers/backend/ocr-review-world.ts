@@ -30,6 +30,7 @@ import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineServiceStore, defineTaskStoreRegistry, defineWorkflowStore, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { submittedPage, READING_ID, READ_AT } from "../../fixtures/ocr/source-pages.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
+import { rerunAfterWorksheetChoice } from "./worksheet-choice-continuation.js";
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { boundProfileAdmission } from "../synthetic-database-admission.js";
@@ -82,6 +83,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       onTransactionSettled?: (run: RunRecord) => void;
       adoptExisting?: boolean; ids?: { readonly uuid: () => string }; documentBytes?: Uint8Array;
       rosterSheets?: "agreeing" | "conflicting";
+      rerunAfterRosterChoice?: boolean;
       onHarness?: (harness: Awaited<ReturnType<typeof world.executorHarness>>) => void;
       /** Extra library spreadsheets the Emergency Contact parent picks as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
       checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {
@@ -248,7 +250,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
             } }, ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } };
         };
         const result: Awaited<ReturnType<typeof canonical.execute>> = { run: database.authority.runs.get(parentRun.envelope.runId), outcomes: [] };
-        return { harness, database, path, clock, admission, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval,
+        return { harness, database, path, clock, admission, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval, worksheetContinuation: undefined,
           reading, corrected, pageBytes, command, root, resolve, stores, signerReads, pageReads, ocrCalls: () => ocrCalls, readResult: () => {
             const checkpoint = database.authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
               "read-result", run.envelope.attempt).at(-1); assert.ok(checkpoint);
@@ -303,7 +305,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
               })];
       const submission = coordinator === undefined ? request : EmergencyContactInputSchema.parse({ document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,
         ...(options.extractWithOcr === undefined ? {} : { extractWithOcr: options.extractWithOcr }), onbaseFiling: options.onbaseFiling ?? "file" });
-      const parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
+      let parentRun = canonical.start(root.descriptor, submission, { dryRun: options.dryRun ?? false,
         ...(workbookReferences === undefined ? {} : { workbookReferences }) });
       const signal = new AbortController().signal;
       const lookupAdmitted = () => database.authority.dependencies.groups(parentRun.envelope.runId)
@@ -338,6 +340,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
         return { run: database.authority.runs.get(parentRun.envelope.runId), outcomes };
       };
       let result = options.holdPages === true ? await executeToPages() : options.pauseAtLookup === true ? await executeToLookup() : await canonical.execute(parentRun, signal);
+      let worksheetContinuation: ReturnType<typeof rerunAfterWorksheetChoice> | undefined;
       if (options.rosterSheets === "conflicting") {
         const parked = result.run;
         assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
@@ -353,6 +356,10 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
         assert.equal(canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: { ...command.payload, rowId: "person-1" } }).state, "rejected");
         const applied = canonical.kernel.execute(command);
         assert.equal(applied.state, "applied", JSON.stringify(applied));
+        if (options.rerunAfterRosterChoice === true) {
+          worksheetContinuation = rerunAfterWorksheetChoice({ database, clock, canonical }, root.descriptor, parked);
+          parentRun = worksheetContinuation.rerun;
+        }
         result = await canonical.execute(parentRun, signal);
       }
       if ((failedPage || failedSigner) && options.stopAfterPageFailure !== true && result.run?.lifecycle.state === "queued") {
@@ -408,7 +415,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
             snapshotId: commandId, sourceRunId: current.envelope.runId, revision: review.revision, digest: ocrSnapshotDigest(snapshot),
           } }, ocrApproval: { expectedRevision: review.revision, reviewDigest: ocrReviewDigest(review), selectedRecordIds: snapshot.selectedRecordIds } } };
       };
-      return { harness, database, path, clock, admission, workbookReferences, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval,
+      return { harness, database, path, clock, admission, workbookReferences, artifacts, artifactReader, sources, canonical, run, parentRun, result, approval, worksheetContinuation,
         reading, corrected, pageBytes, command, root, resolve, stores, signerReads, pageReads, ocrCalls: () => ocrCalls, readResult: () => {
           const checkpoint = database.authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
             "read-result", run.envelope.attempt).at(-1); assert.ok(checkpoint);

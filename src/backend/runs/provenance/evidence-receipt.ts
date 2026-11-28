@@ -1,6 +1,5 @@
 import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
-import { ONBOARDING_ROSTER_GATE_ID,OnboardingRosterChoiceSchema } from "../../../models/workflows/onboarding/roster.js";
 import { publicTransactionKeyDigest,retainedRunProtectedBindings,valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
 
@@ -44,6 +43,7 @@ type RunEvidenceReceipt,
 } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,type FailureRecord } from "../../../models/trust/failure.js";
 import {
+findGateDecision,
 findSnapshotApprovalDecision,
 gateDecisionArm,
 gateDecisionFor,
@@ -448,15 +448,18 @@ function deriveReceipt(
       );
     }
   }
+  const nodes = descriptorRuntimeNodes(descriptor);
   const continuedGateResults = (input.continuedGateResults ?? []).map(row => GateResultRecordSchema.parse(row));
   for (const row of continuedGateResults) {
     const reference = envelope.continuation?.gates.find(reference => reference.nodeId === row.nodeId);
-    if (envelope.workflow !== "onboarding" || row.gateId !== ONBOARDING_ROSTER_GATE_ID || row.nodeId !== ONBOARDING_ROSTER_GATE_ID
+    const node = nodes.find(node => node.kind === "gate" && node.id === row.nodeId);
+    const decision = findGateDecision(envelope.workflow, row.gateId);
+    if (decision?.resolution.source !== "workbook-reference" || node?.kind !== "gate" || String(row.nodeId) !== String(row.gateId)
       || row.runId === envelope.runId || "source" in row || reference === undefined || reference.runId !== row.runId
       || reference.gateId !== row.gateId || reference.digest !== continuationEvidenceDigest(row)) {
       throw new Error("receipt-continued-gate-membership-invalid");
     }
-    schemaBoundValueSchema(OnboardingRosterChoiceSchema, deriveSchemaHash(OnboardingRosterChoiceSchema, "output")).parse(row.result);
+    schemaBoundValueSchema(node.result, deriveSchemaHash(node.result, "output")).parse(row.result);
   }
   const admittedGateResults = [...gateResults, ...continuedGateResults];
   const gateResultsByNode = new Map<string, GateResultRecord>();
@@ -602,7 +605,6 @@ function deriveReceipt(
   );
 
   const terminalResultVerificationId = entryId("verification", "completion.terminal-result");
-  const nodes = descriptorRuntimeNodes(descriptor);
   const byNode = new Map<string, NodeEvidence>();
   for (const node of nodes) {
     const id = String(node.id);

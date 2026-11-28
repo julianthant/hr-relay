@@ -21,12 +21,13 @@ import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
 import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-page/input.js";
 import { READ_AT } from "../../support/fixtures/ocr/source-pages.js";
+import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 
 describe("I-9 Start worksheet choices", () => {
   const world = createI9CheckStartWorld();
   afterAll(world.cleanup);
 
-  it("parks on conflicting retained rows and takes the selected second-sheet values", async () => {
+  it.each([false, true])("takes the selected second-sheet values and preserves the choice on interrupted Rerun %s", async rerun => {
     const f = await world.fixture({ multiSheet: "conflicting" });
     const signal = new AbortController().signal;
     for (let index = 0; index < 2; index++) {
@@ -40,17 +41,25 @@ describe("I-9 Start worksheet choices", () => {
     const choice = buildRunWorkbookSection(authority, parked).referenceChoices?.[0];
     assert.ok(choice?.resolution.state === "available");
     assert.equal(choice.key, "10000001");
+    const decision = choice.resolution.decision?.options[0]?.input;
+    assert.ok(decision?.kind === "candidate");
+    expect(Object.fromEntries(decision.table.columns.map(({ id, label }) => [id, label]))).toEqual({
+      row: "Row", eid: "Employee ID", ppsEid: "PPS ID", separationDate: "Separation Date", "roster.action": "Action",
+    });
     const row = choice.resolution.candidates.find(row => row.sheetId === "archive");
     assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
     const result = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
       family: "run", type: "resolve-workbook-reference-row", source: "run-detail", target: choice.resolution.target,
       payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } });
     assert.equal(result.state, "applied", JSON.stringify(result));
-    const settled = await f.canonical.execute(f.run, signal);
+    const continued = rerun ? rerunAfterWorksheetChoice(f, f.root.descriptor, parked) : undefined;
+    const active = continued?.rerun ?? f.run;
+    const settled = await f.canonical.execute(active, signal);
     assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "done");
-    const stored = authority.runResults.get(parked.envelope.runId); assert.ok(stored);
+    const stored = authority.runResults.get(active.envelope.runId); assert.ok(stored);
     const output = I9CheckStartResultSchema.parse(stored.result.value);
     expect(output.tracker.rows.map(row => row.ppsEid)).toEqual(["000067890", "000012345"]);
+    if (continued !== undefined) assertContinuedWorksheetReceipt(f, f.root.descriptor, continued);
   });
 });
 
