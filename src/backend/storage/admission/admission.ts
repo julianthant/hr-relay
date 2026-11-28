@@ -638,6 +638,19 @@ export class RuntimeAdmission {
     }
     return (this.#authority as InstallationLease).readProfileRegistry();
   }
+  readProfileOperations(): readonly ProfileOperation[] {
+    this.assertLive();
+    if (this.#scope !== "installation") throw new Error("profile-machine-authority-required");
+    return (this.#authority as InstallationLease).readProfileOperations();
+  }
+  async withDashboardRegistryProof(check: () => void): Promise<void> {
+    this.assertLive();
+    if (this.#scope !== "installation") throw new Error("profile-machine-authority-required");
+    await (this.#authority as InstallationLease).withDashboardRegistryProof(() => {
+      this.assertLive();
+      check();
+    });
+  }
   readStartupProfileIds(): readonly string[] {
     return this.#exclusiveInstallationLease().readStartupProfileIds();
   }
@@ -834,12 +847,7 @@ export class RuntimeAdmission {
       const document = read();
       const row = document.profiles.find(entry => entry.profileId === id);
       const path = join(root, "machine", "operations");
-      const operations = existsSync(path) ? readdirSync(path).filter(name => name.endsWith(".json")).flatMap(name => {
-        const file = readPrivateFile(join(path, name), { label: "lock", maxBytes: 1_048_576 });
-        if (file === undefined) throw new Error("profile-operation-authority-unavailable");
-        const parsed = ProfileOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-        return [parsed];
-      }) : [];
+      const operations = this.readProfileOperations();
       const pending = operations.filter((entry): entry is SignUpOperation => entry.kind === "sign-up" && entry.profileId === id);
       if (row === undefined && pending.length !== 1) throw new Error("profile-storage-claim-unregistered");
       if (row !== undefined && row.lifecycle !== "ready") throw new Error("profile-storage-claim-unavailable");
@@ -878,11 +886,7 @@ export class RuntimeAdmission {
         if (purpose !== "custody") {
           if (current.sessionGeneration !== document.sessionGeneration) throw new Error("profile-storage-claim-generation-changed");
           if (purpose === "runtime" && phase === "runtime" && current.activeProfileId !== id) throw new Error("profile-session-not-current");
-          const currentOperations = existsSync(path) ? readdirSync(path).filter(name => name.endsWith(".json")).map(name => {
-            const file = readPrivateFile(join(path, name), { label: "lock", maxBytes: 1_048_576 });
-            if (file === undefined) throw new Error("profile-storage-claim-changed");
-            return ProfileOperationSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
-          }) : [];
+          const currentOperations = this.readProfileOperations();
           // An open Duo re-enrolment keeps its profile's storage usable; only a repair of that profile waits for a recorded commit.
           if (currentOperations.some(operation => operation.kind === "logout" ? operation.phase !== "complete"
             : operation.kind === "duo-reenrol" ? purpose === "repair" && operation.profileId === id && operation.commit !== undefined

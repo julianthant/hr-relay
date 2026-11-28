@@ -34,6 +34,38 @@ import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtur
 
 import { withOperationProof, revalidateOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 
+it.skipIf(process.platform === "win32")("checks mounted dashboard registry evidence without synchronous filesystem reads on reuse", async () => {
+  const f = await createBoundProfileFixture();
+  const root = f.machine.stateRoot, machine = join(root, "machine");
+  const check = () => {
+    assert.equal(f.machine.readProfileRegistry().activeProfileId, f.admission.profileBinding.profileId);
+    assert.deepEqual(f.machine.readProfileOperations(), []);
+    f.admission.assertProfileRuntime();
+  };
+  const path = join(machine, "profiles.json"), original = readFileSync(path);
+  try {
+    await f.machine.withDashboardRegistryProof(check);
+    const isRegistryEvidence = (path: fs.PathLike) => typeof path === "string" && (path === machine || path.startsWith(machine + "/"));
+    const stat = fs.lstatSync, read = fs.readdirSync;
+    const statSpy = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
+      if (isRegistryEvidence(args[0])) throw new Error("synchronous profile witness");
+      return Reflect.apply(stat, fs, args);
+    });
+    const readSpy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
+      if (isRegistryEvidence(args[0])) throw new Error("synchronous profile inventory");
+      return Reflect.apply(read, fs, args);
+    });
+    syncBuiltinESMExports();
+    try { await f.machine.withDashboardRegistryProof(check); }
+    finally { statSpy.mockRestore(); readSpy.mockRestore(); syncBuiltinESMExports(); }
+
+    writeFileSync(path, "{}");
+    let ran = false;
+    await assert.rejects(f.machine.withDashboardRegistryProof(() => { ran = true; }));
+    assert.equal(ran, false);
+  } finally { writeFileSync(path, original); await f.close(); }
+});
+
 for (const change of ["registry-replacement", "native-stage", "unexpected-member"] as const)
   it(`keeps profile authority distinct from browser publication: ${change}`, async () => {
     const f = await createBoundProfileFixture();

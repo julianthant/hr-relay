@@ -157,10 +157,14 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       && url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === ""
       && (request.headers.get("origin") === null || request.headers.get("origin") === url.origin);
   };
-  const current = (request: Request): Selection => {
+  const authenticatedSelection = (request: Request): Selection => {
     if (!loopback(request) || transitioning || selection === undefined || !carries(request, selection.sessionId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    profileRuntime.assertCurrent(selection.token);
     return selection;
+  };
+  const current = (request: Request): Selection => {
+    const selected = authenticatedSelection(request);
+    profileRuntime.assertCurrent(selected.token);
+    return selected;
   };
   const currentOnboarding = (request: Request, operationId: string, abort = false) => {
     const draft = onboardingSelection;
@@ -260,13 +264,18 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     });
     let selectedApp: ReturnType<typeof createDashboardApp> | undefined;
     const admitted = new WeakSet<Request>();
-    guarded.all("*", c => {
+    guarded.all("*", async c => {
       const request = c.req.raw;
       try {
-        const active = current(request);
-        if (active.token !== result.token || active.profileId !== result.profileId || active.epoch !== result.epoch) {
+        const selected = authenticatedSelection(request);
+        if (selected.token !== result.token || selected.profileId !== result.profileId || selected.epoch !== result.epoch) {
           throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         }
+        await machine.withDashboardRegistryProof(() => {
+          if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+          profileRuntime.assertCurrent(selected.token);
+        });
+        if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       } catch (error) {
         if (!(error instanceof ProfileSessionRefusedError)) throw error;
         debugEvents.emit({ code: error.code, reason: "profile-session-refused" });

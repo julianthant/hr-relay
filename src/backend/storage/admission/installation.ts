@@ -9,6 +9,7 @@ closeSync,constants,existsSync,fstatSync,
 lstatSync,openSync,readFileSync,
 readdirSync,realpathSync,renameSync,rmSync,rmdirSync,unlinkSync,writeFileSync
 } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { basename,dirname,isAbsolute,join,relative,resolve } from "node:path";
 import { z } from "zod";
 import { ConfigSchema } from "../../../models/config/schema.js";
@@ -314,6 +315,8 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   offlineMaintenanceOperation(): OfflineMaintenanceOperation;
   assertOfflineMaintenance(operation: OfflineMaintenanceOperation): void;
   readProfileRegistry(): ProfileRegistryDocument;
+  readProfileOperations(): readonly ProfileOperation[];
+  withDashboardRegistryProof(check: () => void): Promise<void>;
   observeDashboardReadCustody(path: string): (() => boolean) | undefined;
   requiresFlatStoreMigration(): boolean;
   flatStoreMigrationPending(): boolean;
@@ -802,16 +805,20 @@ function readProfileEvidence<T>(path: string, schema: z.ZodType<T>): T {
   if (file === undefined) fail("profile-registry-evidence-missing");
   return schema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
 }
-function profileOperationInventory(machineRoot: string, schema: z.ZodType<{ operationId: string }> = ProfileOperationSchema) {
+function readProfileOperations<T extends { operationId: string }>(machineRoot: string, schema: z.ZodType<T>): readonly T[] {
   const directory = join(machineRoot, "machine", "operations");
   if (!lstatMaybe(directory)) return [];
   privateDirectory(directory);
   return readdirSync(directory).filter(name => name.endsWith(".json")).sort().map(name => {
-    const path = join(directory, name);
-    const operation = readProfileEvidence(path, schema);
+    const operation = readProfileEvidence(join(directory, name), schema);
     if (name !== `${operation.operationId}.json`) fail("profile-operation-identity-mismatch");
-    return { operationId: operation.operationId, digest: createHash("sha256").update(canonicalJsonStringify(operation)).digest("hex") };
+    return operation;
   });
+}
+function profileOperationInventory(machineRoot: string, schema: z.ZodType<{ operationId: string }> = ProfileOperationSchema) {
+  return readProfileOperations(machineRoot, schema).map(operation => ({
+    operationId: operation.operationId, digest: createHash("sha256").update(canonicalJsonStringify(operation)).digest("hex"),
+  }));
 }
 
 function profileRegistryWitness(installationId: string, path: string, document: ProfileRegistryDocument | StoppedProfileRegistryDocumentV4 | StoppedProfileRegistryDocumentV3,
@@ -1155,36 +1162,60 @@ function profileRegistryProofKey(control: string, locator: RuntimeLocator): stri
 class ProfileRegistryProof {
   constructor(readonly paths: readonly string[], readonly witness: string, readonly document: ProfileRegistryDocument, readonly assertUnchanged: () => void) {}
 }
-function captureProfileRegistryWitness(control: string, locator: RuntimeLocator) {
+function captureProfileRegistryWitness(control: string, locator: RuntimeLocator, includeAncestry = false) {
   const machine = join(locator.stateRoot, "machine");
   const operations = join(machine, "operations");
   const directories = [operations];
   const roots = [control, locator.stateRoot, locator.artifactRoot, machine, ...directories];
   for (const directory of roots) assertNoSymlinkComponents(directory);
   const membership = profileRegistryStatWitness(control, locator, directories);
-  const paths = [...profileEvidencePaths(control, locator), ...roots,
+  const ancestry = new Set<string>();
+  if (includeAncestry) for (const directory of roots) {
+    for (let parent = dirname(directory); !ancestry.has(parent); parent = dirname(parent)) ancestry.add(parent);
+  }
+  const paths = [...new Set([...profileEvidencePaths(control, locator), ...roots,
     join(dirname(control), "fixed-layout.json"),
-    ...["profile-publication.json", "journal.json", "profile-control-upgrade.json", "device-recertification.json"].map(name => join(control, name)),
+    ...["profile-publication.json", "journal.json", "profile-control-upgrade.json", "device-recertification.json", "account-deletion.json"].map(name => join(control, name)),
     join(locator.stateRoot, FENCE), join(locator.artifactRoot, FENCE),
-    ...directories.flatMap(directory => lstatMaybe(directory) === undefined ? [] : readdirSync(directory).sort().map(name => join(directory, name)))];
-  const witness = profileRegistryStatWitness(control, locator, paths);
+    ...directories.flatMap(directory => lstatMaybe(directory) === undefined ? [] : readdirSync(directory).sort().map(name => join(directory, name))), ...ancestry])];
+  const witness = profileRegistryStatWitness(control, locator, paths, ancestry);
   if (membership !== profileRegistryStatWitness(control, locator, directories)) fail("profile-registry-observation-changed");
-  return { paths, witness };
+  return { paths, witness, ancestry };
 }
 const BROWSER_ROOTS_STAGE = /^\.browser-roots\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
-function profileRegistryStatWitness(control: string, locator: RuntimeLocator, paths: readonly string[]): string {
+const registryMembers = (members: string[]) => JSON.stringify(members.filter(name => name !== ".browser-roots.lock"
+  && !BROWSER_ROOTS_STAGE.test(name)).sort());
+const registryIdentityOnly = (path: string, control: string, ancestry?: ReadonlySet<string>) => path === control || ancestry?.has(path) === true;
+function registryPathWitness(stat: ReturnType<typeof bigintStat>, identityOnly: boolean, members?: string): string {
+  if (stat === undefined) return "absent";
+  const identity = [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid];
+  if (members !== undefined) return [...identity, members].join(":");
+  if (identityOnly) return identity.join(":");
+  return [...identity, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+}
+const bigintStat = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+function profileRegistryStatWitness(control: string, locator: RuntimeLocator, paths: readonly string[], ancestry?: ReadonlySet<string>): string {
   for (const directory of [control, locator.stateRoot, locator.artifactRoot]) assertNoSymlinkComponents(directory);
+  const machine = join(locator.stateRoot, "machine");
   return paths.map(path => {
-    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-    // Peer mutex turnover changes control membership without changing registry evidence.
-    if (stat !== undefined && path === control) return [stat.dev, stat.ino, stat.mode, stat.uid].join(":");
-    if (stat !== undefined && path === join(locator.stateRoot, "machine")) {
-      const members = readdirSync(path).filter(name => name !== ".browser-roots.lock"
-        && !BROWSER_ROOTS_STAGE.test(name)).sort();
-      return [stat.dev, stat.ino, stat.mode, stat.uid, JSON.stringify(members)].join(":");
-    }
-    return stat === undefined ? "absent" : [stat.dev, stat.ino, stat.mode, stat.uid, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const stat = bigintStat(path);
+    return registryPathWitness(stat, registryIdentityOnly(path, control, ancestry),
+      stat !== undefined && path === machine ? registryMembers(readdirSync(path)) : undefined);
   }).join("|");
+}
+async function asyncRegistryWitness(control: string, locator: RuntimeLocator, capture: ReturnType<typeof captureProfileRegistryWitness>): Promise<string> {
+  const machine = join(locator.stateRoot, "machine");
+  const parts = await Promise.all(capture.paths.map(async path => {
+    try {
+      const stat = await lstat(path, { bigint: true });
+      return registryPathWitness(stat, registryIdentityOnly(path, control, capture.ancestry),
+        path === machine && stat.isDirectory() ? registryMembers(await readdir(path)) : undefined);
+    } catch (error) {
+      if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return "absent";
+      throw error;
+    }
+  }));
+  return parts.join("|");
 }
 function provenProfileRegistry(control: string, locator: RuntimeLocator): ProfileRegistryDocument | undefined {
   const proof = outermostOperationProof()?.witnesses.get(profileRegistryProofKey(control, locator));
@@ -1749,6 +1780,11 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   installationAdmissions.set(control, admissions);
   const locator = Object.freeze({ ...resolvedLocator });
   const publicLocator = Object.freeze({ ...locator });
+  const dashboardProofKey = profileRegistryProofKey(control, locator);
+  let dashboardProof: Readonly<{ evidence: ReturnType<typeof captureProfileRegistryWitness>;
+    document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }> | undefined;
+  const currentDashboardProof = () => dashboardProof !== undefined
+    && outermostOperationProof()?.slots.get(dashboardProofKey) === dashboardProof ? dashboardProof : undefined;
   let released = false;
   let offlineOperation: OfflineMaintenanceOperation | undefined = options?.offlineOperation;
   function assertLocalRestoreHeld(operation: OfflineMaintenanceOperation | undefined): void {
@@ -1770,12 +1806,13 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     if (options?.readonlyControl === true) fail("worker-machine-control-read-only");
     outermostOperationProof()?.slots.delete("symlink-free");
     dropProfileRegistryProof(control, locator);
+    dashboardProof = undefined;
     try { return withInstallationControl(control, callback); }
     catch (error) {
       if (rememberUnprovedSourceClosure(sourceFailures, error)) lifetime.retainSourceClosure(error);
       throw error;
     }
-    finally { dropProfileRegistryProof(control, locator); }
+    finally { dashboardProof = undefined; dropProfileRegistryProof(control, locator); }
   }
   function publishOperation(input: ProfileOperation | string, creating: boolean): void {
     mutate(held => {
@@ -2077,8 +2114,51 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
         return !defaultLayoutSources.has(workspace) && unchanged();
       };
     },
+    readProfileOperations() {
+      assertHeld();
+      return currentDashboardProof()?.operations ?? readProfileOperations(locator.stateRoot, ProfileOperationSchema);
+    },
+    async withDashboardRegistryProof(check: () => void) {
+      assertHeld();
+      if (outermostOperationProof() !== undefined || process.platform === "win32"
+        || options?.stoppedControlForward === true || defaultLayoutSources.has(workspace)) {
+        withOperationProof(check);
+        return;
+      }
+      let proof = dashboardProof;
+      if (proof === undefined || await asyncRegistryWitness(control, locator, proof.evidence) !== proof.evidence.witness
+        || proof !== dashboardProof) {
+        dashboardProof = undefined;
+        proof = withOperationProof(() => {
+          const evidence = captureProfileRegistryWitness(control, locator, true);
+          // Pending publication can depend on credential files outside the registry witness.
+          if (lstatMaybe(join(control, "profile-publication.json"))) return undefined;
+          const document = this.readProfileRegistry();
+          const operations = readProfileOperations(locator.stateRoot, ProfileOperationSchema);
+          outermostOperationProof()?.slots.delete("symlink-free");
+          if (evidence.witness !== profileRegistryStatWitness(control, locator, evidence.paths, evidence.ancestry)) fail("profile-registry-observation-changed");
+          return { evidence, document: deepFreeze(document), operations: deepFreeze(operations) };
+        });
+        dashboardProof = proof;
+      }
+      assertHeld();
+      if (proof === undefined) {
+        withOperationProof(check);
+        return;
+      }
+      const admitted = proof;
+      withOperationProof(() => {
+        const slots = outermostOperationProof()?.slots;
+        if (slots === undefined) fail("profile-registry-proof-scope-unavailable");
+        slots.set(dashboardProofKey, admitted);
+        try { check(); }
+        finally { slots.delete(dashboardProofKey); }
+      });
+    },
     readProfileRegistry() {
       assertHeld();
+      const dashboard = currentDashboardProof();
+      if (dashboard !== undefined) return dashboard.document;
       if (options?.stoppedControlForward === true
         && readProfileEvidence(join(locator.stateRoot, "machine", "profile-registry-version.json"), z.strictObject({ schemaVersion: z.number().int() })).schemaVersion === 5) {
         if (lstatMaybe(join(control, "profile-publication.json")) || lstatMaybe(join(control, "profile-control-upgrade.json"))) fail("profile-registry-publication-pending");
