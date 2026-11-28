@@ -157,7 +157,7 @@ export function spreadsheetChange(deps: Pick<AssistantPluginDeps, "workbooks" | 
                 if (ownerRevision.version !== saved.version) throw new Error("assistant-edit-workbook-version-mismatch");
                 return { details: { kind: "spreadsheets", libraryId, command: "save", ownerRevision,
                   prior: entry.version, next: saved.version, location: { kind: "workbook" },
-                  attachment: { id: attachment.id, sha256: attachment.sha256 } },
+                  attachment: { id: attachment.id, sha256: attachment.sha256, priorSelectedVersionId: entry.state.selectedVersionId } },
                   label: `Changed the saved revision of ${entry.name}`, before: String(entry.version), after: String(saved.version) };
               }
               case "rename-version": {

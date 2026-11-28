@@ -165,11 +165,10 @@ it("serves the unfinished logout after restart, truthfully refuses signup, conti
       status: 200, body: { state: "refused", code: "PROFILE_LOGOUT_INCOMPLETE" },
     });
     assert.equal((await post("sign-in", { email: fields.email, password: fields.password })).body.state, "cancelling");
-    await vi.waitFor(async () => {
-      const result = await post("sign-in", { email: fields.email, password: fields.password });
-      assert.equal(result.status, 200); assert.equal(result.body.state, "active");
-    });
-    assert.equal(existsSync(f.operationPath), false); f.assertRetained();
+    await vi.waitFor(() => assert.equal(existsSync(f.operationPath), false));
+    const result = await post("sign-in", { email: fields.email, password: fields.password });
+    assert.equal(result.status, 200); assert.equal(result.body.state, "active");
+    f.assertRetained();
     await app.stop(); app = undefined;
   } finally { await app?.stop(); await stopped.close(); }
 });

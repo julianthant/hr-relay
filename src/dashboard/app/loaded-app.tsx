@@ -24,6 +24,7 @@ import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
 import { routeWithoutTakeovers } from "./navigation/url-state.js";
+import type { AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { resolveDateSelection, routeForStartedRun } from "./navigation/date-state-model.js";
 import { RunLaunchHost } from "../surfaces/run-start/run-launch.js";
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
@@ -479,6 +480,19 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       });
     });
   },[client,commandScope,day,dayWire,canSelectWorkflowId,setActiveWorkflowId,leaveSettings,setRoute,toast]);
+  const openAssistantTarget = useCallback((target: AssistantDataTarget): void => {
+    if (target.kind === "queue") { leaveSettings(() => setRoute(current => ({ ...routeWithoutTakeovers(current), view: { ...current.view, search: true, searchQuery: target.query.q } }))); return; }
+    const open = (runId: string, partitionDay: string, section = "logs") => leaveSettings(() => setRoute(current => ({
+      ...routeForCrossDateSearchResult(current, { runId, partitionDay }), section, view: { ...current.view, queueMember: undefined } })));
+    if (target.kind === "run") { open(target.runId, target.day, target.section); return; }
+    // A person link carries only its run; the search index names that run's day.
+    const { runId } = target.identityRef;
+    void client.searchRuns({ q: runId, scope: "run" }).then(page => {
+      const hit = page.results.find(result => result.runId === runId);
+      if (hit === undefined) toast({ tone: "danger", title: "Run unavailable", description: notificationTargetUnavailable() });
+      else open(runId, hit.partitionDay);
+    }, () => toast({ tone: "danger", title: "Run unavailable", description: notificationTargetUnavailable() }));
+  }, [client, leaveSettings, setRoute, toast]);
   const openQueueMember = useCallback<NonNullable<QueueHandlers["onOpenMember"]>>(member => {
     const target = member.target;
     const partitionDay = dayWire?.queueSurfaces.some(row => row.runId === target.runId) ? day : target.partitionDay;
@@ -1066,7 +1080,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       </div>
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} settingsOpen={settingsOpen} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
+      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={settingsOpen} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
         if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
         else void onProfileLogout();
       })} />

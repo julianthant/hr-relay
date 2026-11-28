@@ -15,7 +15,7 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 const ID = "00000000-0000-4000-8000-000000000001";
 const AT = "2026-11-26T09:31:00.000Z";
 const ATTRIBUTION = ({ kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "session", actionId: ID } });
-const TARGET = { kind: "workbook", libraryId: "tracker", revision: 1, location: { kind: "master" } } as const;
+const TARGET = { kind: "queue", query: { q: "tracker", scope: "all", facets: {} } } as const;
 const TEXT = { label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" };
 const SESSION = AssistantReplyPartsSchema.parse([{ kind: "session", runId: ID, ...TEXT }])[0];
 

@@ -61,19 +61,7 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
   } else if (target.kind === "run") {
     if (row === undefined || entry.kind !== "R" || entry.target !== row.envelope.runId || target.runId !== row.envelope.runId
       || target.day !== searchPartitionDay(new Date(row.envelope.enqueuedAt))) refuse("ASSISTANT_READ_STALE");
-  } else {
-    if (protectedSubject) refuse();
-    const source = binding.source === undefined ? undefined : AssistantValueSourceSchema.parse(binding.source);
-    if (source === undefined || source.valueFingerprint !== fingerprint(binding.value)) refuse();
-    if (target.kind === "workbook") table.resolve(binding.reference, ["S"]);
-    if (target.kind === "attachment") table.resolve(binding.reference, ["A"]);
-    if (target.kind === "workbook" && (source.kind !== "workbook" || source.libraryId !== target.libraryId || source.revision !== target.revision || entry.version !== undefined && entry.version !== target.revision
-      || entry.target !== target.libraryId || target.location.kind !== "master" && source.sheetId !== target.location.sheetId
-      || target.location.kind === "cell" && (source.rowId !== target.location.rowId || source.fieldId !== target.location.fieldId))) refuse("ASSISTANT_READ_STALE");
-    if (target.kind === "attachment" && (source.kind !== "attachment" || entry.target !== target.attachmentId || source.attachmentId !== target.attachmentId
-      || source.sha256 !== target.sha256 || target.page !== undefined && source.page !== target.page)) refuse("ASSISTANT_READ_STALE");
-    if (target.kind === "queue") refuse();
-  }
+  } else refuse(); // queue links come only from assistantListParts
   return AssistantInlineSchema.parse({ kind: "link", label: protectedSubject ? "Protected test subject" : binding.value, target });
 }
 
