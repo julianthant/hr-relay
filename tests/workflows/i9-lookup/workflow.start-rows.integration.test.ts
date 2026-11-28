@@ -53,7 +53,7 @@ it("uses the typed lookup result without opening I-9 Complete", async () => {
   const { database, path } = h.authority;
   const execution = canonicalChildExecution(h.deps, database, path, id => id === descriptor.id ? descriptor : undefined);
   const run = execution.start(descriptor, { lastName: "Example", firstName: "Person" }, {
-    dryRun: false, selectedStepKeys: [], stepOmissions: [{ step: "lookup", facts: signer }],
+    dryRun: false, selectedStepKeys: ["reference-check"], stepOmissions: [{ step: "lookup", facts: signer }],
   });
   const { run: settled } = await execution.execute(run, world.SIGNAL);
   assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");

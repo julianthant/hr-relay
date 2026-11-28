@@ -120,9 +120,14 @@ export function compareReferenceCapture(input: z.output<typeof CompareReferenceF
   for (const mismatch of compared.mismatches) lines.push(`${mismatch.sheet}, row ${mismatch.row}: ${spreadsheetField(mismatch.field).label} differs`);
   const approved = new Set(parentReview?.mismatches.map(mismatch => canonicalJsonStringify(mismatch)));
   const differencesNeedReview = compared.mismatches.some(mismatch => !approved.has(canonicalJsonStringify(mismatch)));
-  const missesNeedReview = input.reviewMissing === true && (unavailable || missing.some(sheet => !parentReview?.missingSources.includes(sheet.source)));
-  if (parentReview !== undefined && !differencesNeedReview && !missesNeedReview && (compared.mismatches.length > 0 || missing.length > 0)) {
+  const missingKey = input.reviewMissing === true && unavailable ? input.keyField : undefined;
+  const missingRows = input.reviewMissing === true ? missing.filter(sheet => !parentReview?.missingSources.includes(sheet.source)) : [];
+  const review = differencesNeedReview || missingKey !== undefined || missingRows.length > 0 ? true as const : null;
+  if (parentReview !== undefined && review === null && (compared.mismatches.length > 0 || missing.length > 0)) {
     lines.push("Reference review accepted by the parent run");
   }
-  return { output: { captured, ...compared, review: differencesNeedReview || missesNeedReview ? true as const : null }, lines };
+  return { output: { captured, ...compared, review,
+    ...(missingKey === undefined ? {} : { missingKey }),
+    ...(missingRows.length === 0 ? {} : { missingRows: missingRows.map(sheet => sheet.sheet) }),
+  }, lines };
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { buildRunGate } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import { createI9Driver } from "../../../src/backend/systems/i9/driver/interpreter.js";
+import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { fakeI9Page } from "../../support/helpers/browser/fake-i9-page.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
@@ -17,7 +18,7 @@ it("pauses a pre-hire lookup with a picked sheet and no Employee ID, then contin
   const run = f.start({ firstName: "Person", lastName: "Example" }, [pick]);
   const parked = await f.execute(run);
   assert.equal(parked.lifecycle.state, "parked-gate");
-  const gate = buildRunGate(f.gateDeps, run.envelope.runId, undefined, parked);
+  const gate = GateDecisionWireSchema.parse(buildRunGate(f.gateDeps, run.envelope.runId, undefined, parked));
   assert.ok(gate.state === "open" && gate.decision !== undefined);
   assert.deepEqual(gate.decision.options.map(option => option.label), ["Continue anyway", "Cancel run"]);
   assert.match(gate.decision.context ?? "", /Employee ID is unavailable/u);

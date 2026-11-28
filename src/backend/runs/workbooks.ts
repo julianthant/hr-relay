@@ -151,11 +151,6 @@ function onbaseParentReferenceReview(repositories: AuthorityRepositories, run: R
       || gate.result.schemaHash !== deriveSchemaHash(ReferenceReviewSchema, "output")
       || !ReferenceReviewSchema.safeParse(gate.result.value).success
       || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)) return [];
-    const answer = repositories.commands.get(gate.commandId), audit = repositories.commandAudits.findByCommand(gate.commandId);
-    if (answer?.type !== "resolve-gate" || answer.target.runId !== edge.runId || answer.target.gateId !== gate.gateId
-      || answer.target.expectedVersion !== gate.expectedVersion || answer.requestedBy !== gate.resolvedBy
-      || canonicalJsonStringify(answer.payload.result) !== canonicalJsonStringify(gate.result)
-      || audit?.result.state !== "applied" || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(answer)) return [];
     const comparison = comparisonAt(nodeId, gate.resolvedAt);
     if (comparison?.review !== true) return [];
     return [{

@@ -107,7 +107,7 @@ it("onbase/unknown — parks a lost Import acknowledgement without another click
 
 it("records an import done outside Relay without preparing it or creating a write intent", async () => {
   const fixture = await runOnbase("committed", {
-    selectedStepKeys: ["source-page"], stepOmissions: [{ step: "import-document", facts: {} }],
+    selectedStepKeys: ["reference-check", "source-page"], stepOmissions: [{ step: "import-document", facts: {} }],
   });
   const { run, runId, intents, stored, sourceOpens, actions, database, clock, stateRoot, resolve, reader } = fixture;
   assert.equal(sourceOpens, 1);

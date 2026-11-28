@@ -31,7 +31,7 @@ export function buildOnbaseFiling(author: WorkflowAuthor<typeof EmergencyContact
   const filing = author.delegate({ id: "onbase-filing", label: "Import this person's page to OnBase",
     target: { id: WorkflowIdSchema.parse("onbase"), input: OnbaseWorkflowInputSchema, result: OnbaseResultSchema },
     edgeId: "onbase-filing", cardinality: "many", await: "terminal", join: "all",
-    policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
+    policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "hidden-unless-failed" },
   }, [], { bind: ({ input }) => {
     if (input.onbaseFiling !== "file" || input.sourcePage === null) return [];
     const { emplId, expectedName } = approvedEmergencyContact(input.record);

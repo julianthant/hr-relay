@@ -322,12 +322,12 @@ export function readOcrQueueMembers(repositories: AuthorityRepositories, reader:
   return readOcrRecordPresentation(repositories,reader,runId,workflowLabel,true);
 }
 
-/** An open member's own delegated child that failed or is held on an unsure write: the person reads that state and their line opens that child's logs. */
+/** The person's row opens the logs of a delegated child that needs an operator decision. */
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {
     const status = deriveRunStatus({ ...child.child,delegationWait: repositories.dependencies.waitState(child.child.envelope.runId) });
-    if (status === "failed" || status === "blocked") return { run: child.child, status, history: child.history };
+    if (status === "failed" || status === "blocked" || status === "awaiting-approval") return { run: child.child, status, history: child.history };
   }
   return undefined;
 }
@@ -386,7 +386,7 @@ function approvedParentMembers(repositories: AuthorityRepositories, reader: Pick
     const waiting = held.get(row.record.recordId);
     if (waiting !== undefined) {
       const run = waiting.run;
-      return { ...row, status: waiting.status, statusLabel: waiting.status === "failed" ? "Failed" : "Blocked",
+      return { ...row, status: waiting.status, statusLabel: waiting.status === "failed" ? "Failed" : waiting.status === "blocked" ? "Blocked" : "Needs review",
         childRunIds: [...new Set([...row.childRunIds,...member.history,...waiting.history])],
         target: { runId: run.envelope.runId, workflowId: run.envelope.workflow,
           partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), label: resolve(run.envelope.workflow)?.label ?? run.envelope.workflow,

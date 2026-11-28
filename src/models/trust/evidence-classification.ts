@@ -872,8 +872,8 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...open(workflowResult("person-lookup-cross-verify"), "verifiedCrm.state", "verifiedCrm.code", "verifiedCrm.reason"),
   ...activeStatusLeaves(workflowResult("person-lookup-active-status"), ""),
   ...["person-lookup-crm-dates", "person-lookup-reference-check"].flatMap(id => personLookupResultLeaves(workflowResult(id))),
-  ...open(taskOutput("workbooks/read-reference-fields"), "review", "matches"),
-  ...["captured", "mismatches"].map(path => ({
+  ...open(taskOutput("workbooks/read-reference-fields"), "review", "matches", "missingKey"),
+  ...["captured", "mismatches", "missingRows"].map(path => ({
     scope: taskOutput("workbooks/read-reference-fields"), path, classification: "sensitive-hr", transform: "drop",
   })),
 

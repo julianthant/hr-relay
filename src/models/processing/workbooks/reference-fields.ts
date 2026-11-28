@@ -48,6 +48,7 @@ export const CompareReferenceFields = defineTaskContract({
   }),
   output: z.strictObject({
     captured: ReferenceSheetsSchema.nullable(), matches: z.array(MatchSchema), mismatches: z.array(MismatchSchema),
+    missingKey: ReferenceKeyFieldSchema.optional(), missingRows: z.array(text).min(1).optional(),
     review: z.literal(true).nullable(),
   }),
   providers: ["workbooks.library"],

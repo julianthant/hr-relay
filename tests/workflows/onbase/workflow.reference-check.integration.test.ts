@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { buildRunGate } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
+import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { ONBASE_EXAMPLE_INPUT } from "../../../src/models/systems/onbase/import-document.js";
 import { onbaseFilingFixture } from "../../support/helpers/backend/onbase-filing-fixture.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
@@ -22,7 +23,7 @@ it("pauses before preparing the import when the selected sheet lacks the Employe
   const run = f.start({ ...ONBASE_EXAMPLE_INPUT, document: filing.document, referenceName: "Example, Person" }, [pick], true);
   const parked = await f.execute(run);
   assert.equal(parked.lifecycle.state, "parked-gate");
-  const gate = buildRunGate(f.gateDeps, run.envelope.runId, undefined, parked);
+  const gate = GateDecisionWireSchema.parse(buildRunGate(f.gateDeps, run.envelope.runId, undefined, parked));
   assert.ok(gate.state === "open" && gate.decision !== undefined);
   assert.deepEqual(gate.decision.options.map(option => option.label), ["Continue anyway", "Cancel run"]);
   assert.match(gate.decision.context ?? "", /Not in Hires/u);
