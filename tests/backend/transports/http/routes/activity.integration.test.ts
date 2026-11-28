@@ -6,6 +6,7 @@ import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity-selection.js";
 import { ACTIVITY_MEDIAN_ABSENT_REASON } from "../../../../../src/models/dashboard/activity.js";
+import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { DAY } from "../../../../support/helpers/backend/dashboard-harness.js";
 
 async function startFixtureRun(h: Awaited<ReturnType<typeof harness>>) {
@@ -169,4 +170,21 @@ it("logs population failure metadata without retaining the caught value and serv
   assert.equal(diagnostic.payload.event.reason, "operation-failed");
   assert.equal(diagnostic.payload.event.route, "/api/v1/reports/activity/population");
   assert.equal(JSON.stringify(diagnostic).includes(detail), false);
+});
+
+it("keeps population snapshot changes retryable", async () => {
+  const h = await harness();
+  const base = "/api/v1/reports/activity/population";
+  const range = `from=${DAY}&to=${DAY}`;
+  const initial = await h.app.request(`${base}?${range}`);
+  const { snapshot } = ActivityPopulationSelectionSchema.parse(await initial.json());
+  const spy = vi.spyOn(h.database, "withAuthorityReadSnapshot").mockImplementation(() => { throw new AuthoritySnapshotChangedError(); });
+  try {
+    for (const path of [`${base}?${range}`, `${base}/selected?${range}&snapshot=${snapshot.token}`,
+      `${base}.csv?${range}&snapshot=${snapshot.token}`]) {
+      const response = await h.app.request(path);
+      assert.equal(response.status, 503);
+      assert.equal((await json(response)).code, "STORAGE_SNAPSHOT_CHANGED");
+    }
+  } finally { spy.mockRestore(); }
 });
