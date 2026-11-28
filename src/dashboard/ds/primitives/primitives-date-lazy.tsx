@@ -7,7 +7,7 @@ type Date = typeof import("./primitives-date.js");
 function lazyDate<Props extends object>(load: (module: Date) => ComponentType<Props>) {
   const date = preloadable<Props>(() => import("./primitives-date.js").then(load));
   const Shown = date.Component;
-  requestIdleCallback(() => { date.preload().catch(() => undefined); });
+  setTimeout(() => { date.preload().catch(() => undefined); }, 0);
   return (props: Props) => <Suspense fallback={null}><Shown {...props} /></Suspense>;
 }
 
