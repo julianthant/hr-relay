@@ -14,7 +14,7 @@ import { createBoundProfileFixture } from "../../../../support/helpers/admission
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
 
-it.each(Array.from({ length: 10 }, (_, index) => index + 1))("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution (%i)", async () => {
+it("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution", async () => {
   const profile = await createBoundProfileFixture(), transport = await chatGptFixture(profile.admission);
   for (const file of ["package.json", "package-lock.json"]) copyFileSync(file, join(profile.workspace, file));
   const createAccount = accounts.createChatGptAccountService;
@@ -86,7 +86,10 @@ it.each(Array.from({ length: 10 }, (_, index) => index + 1))("the actual selecte
     const beforeMirrorSchema = mirrorSchema.all(), beforeMirrorOwner = mirrorOwner.all();
     const beforeFault = faultAuthoritySnapshot(faultOwner);
     const before = profileBytes();
-    const unchanged = async (diagnostics: number) => {
+    type DebugIdentity = readonly [area: string, code: string];
+    const expectedDebug: DebugIdentity[] = [];
+    const unchanged = async (...added: DebugIdentity[]) => {
+      expectedDebug.push(...added);
       await writer.value.flush();
       const after = profileBytes(); assert.deepEqual([...after.keys()], [...before.keys()]);
       for (const [path, value] of after) {
@@ -102,7 +105,10 @@ it.each(Array.from({ length: 10 }, (_, index) => index + 1))("the actual selecte
           }
         }
       }
-      assertHttpFaultOnly(faultOwner, beforeFault, diagnostics);
+      assertHttpFaultOnly(faultOwner, beforeFault, expectedDebug.length);
+      const newDebug = context.database.authority.timelineEvents.debugPage({ limit: 500 }).slice(beforeFault.debug.length);
+      assert.deepEqual(newDebug.map(({ payload }) => payload.kind === "debug" ? [payload.event.area, payload.event.code] : payload.kind),
+        expectedDebug, "Test OCR appends only the expected diagnostics");
       assertDebugMirror();
       assert.deepEqual(mirrorSchema.all(), beforeMirrorSchema, "dashboard.db schema stays unchanged");
       assert.deepEqual(mirrorOwner.all(), beforeMirrorOwner, "dashboard.db owner stays unchanged");
@@ -110,11 +116,12 @@ it.each(Array.from({ length: 10 }, (_, index) => index + 1))("the actual selecte
     };
     assert.equal((await (await invoke('{"page":"foreign"}')).json() as { state: string }).state, "refused");
     assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 0);
-    await unchanged(1);
+    await unchanged(["request", "CHATGPT_OCR_INVALID"]);
     const response = await invoke(); assert.deepEqual(await response.json(), { state: "completed", model: CHATGPT_OCR_MODEL });
-    assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 1); await unchanged(1);
+    assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 1); await unchanged();
     transport.setResponse(() => Response.json({ error: { code: "subscription_sharing_unsupported_capability" } }, { status: 400 }));
-    const failed = await invoke(); assert.equal((await failed.json() as { code: string }).code, "CHATGPT_REQUEST_REJECTED"); await unchanged(3);
+    const failed = await invoke(); assert.equal((await failed.json() as { code: string }).code, "CHATGPT_REQUEST_REJECTED");
+    await unchanged(["chatgpt-inference", "CHATGPT_REQUEST_REJECTED"], ["request", "CHATGPT_REQUEST_REJECTED"]);
     const inferenceFaults = context.database.authority.timelineEvents.debugPage({ limit: 500 }).filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
     assert.equal(inferenceFaults.length, 2);
     assert.deepEqual(inferenceFaults[0], unsignedFaults[0]);
@@ -139,7 +146,8 @@ it.each(Array.from({ length: 10 }, (_, index) => index + 1))("the actual selecte
       transport: { source: "injected", status: 400, contentType: "application/json", hasBody: true, redirected: false, target: "missing" } });
     const cancellation = new AbortController();
     transport.setResponse(() => { cancellation.abort(); return new Response(completedOcrStream("synthetic"), { headers: { "content-type": "text/event-stream" } }); });
-    const cancelled = await invoke("{}", cancellation.signal); assert.equal((await cancelled.json() as { code: string }).code, "CHATGPT_OCR_CANCELLED"); await unchanged(5);
+    const cancelled = await invoke("{}", cancellation.signal); assert.equal((await cancelled.json() as { code: string }).code, "CHATGPT_OCR_CANCELLED");
+    await unchanged(["chatgpt-inference", "CHATGPT_OCR_CANCELLED"], ["request", "CHATGPT_OCR_CANCELLED"]);
     assert.equal(context.database.getMeta().authorityGeneration, generation);
     assert.equal(factory.mock.calls[0]?.[0].admission, context.admission);
     assert.equal(factory.mock.calls[0]?.[0].stateRoot, profile.stateRoot);
