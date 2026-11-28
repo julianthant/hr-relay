@@ -419,7 +419,7 @@ function resultOf(
   });
 }
 
-export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps): CrossDateSearchQueryService {
+export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exportPageSize?: number): CrossDateSearchQueryService {
   const sourceIdentity = FingerprintSchema.parse(deps.sourceIdentity);
   const cursorSigningKey = Buffer.from(CursorSigningKeySchema.parse(deps.cursorSigningKey));
   const search = (
@@ -427,6 +427,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps): Cr
     selectedSnapshot?: CrossDateSearchSnapshotTokenPayload,
   ): CrossDateSearchPage => {
     const queryHash = queryHashOf(query);
+    const limit = Math.min(query.limit, exportPageSize ?? query.limit);
     const cursor = query.cursor === undefined
       ? undefined
       : decodeCursor(query.cursor, cursorSigningKey, sourceIdentity, queryHash);
@@ -451,10 +452,10 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps): Cr
         };
         const readRows = (after: CrossDateSearchCursorPayload["after"] | undefined, pages = 1) =>
           RunSearchAuthorityPageSchema.parse(snapshot.searchRuns({
-            ...sourceQuery, limit: pages * query.limit + 1, ...(after === undefined ? {} : { after }),
+            ...sourceQuery, limit: pages * limit + 1, ...(after === undefined ? {} : { after }),
           }));
         const projectPage = (authorityPage: ReturnType<typeof readRows>, offset = 0) => {
-          const end = offset + query.limit;
+          const end = offset + limit;
           const visibleRows = authorityPage.rows.slice(offset, end);
           const lastVisible = visibleRows.at(-1);
           const hasLaterPage = authorityPage.rows.length > end;
@@ -479,20 +480,20 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps): Cr
         if (cursor !== undefined && cursor.served.generation !== authorityGeneration) {
           let digest: z.infer<typeof FingerprintSchema> | null = null;
           let after: CrossDateSearchCursorPayload["after"] | undefined;
-          const pagesPerRead = Math.floor(CROSS_DATE_SEARCH_PAGE_LIMIT / query.limit);
+          const pagesPerRead = Math.floor(CROSS_DATE_SEARCH_PAGE_LIMIT / limit);
           for (let checked = 0; checked < cursor.served.pages;) {
             const count = Math.min(pagesPerRead, cursor.served.pages - checked);
             const includesNext = count < pagesPerRead;
             const rows = readRows(after, count + (includesNext ? 1 : 0));
             for (let index = 0; index < count; index += 1) {
-              const served = projectPage(rows, index * query.limit);
+              const served = projectPage(rows, index * limit);
               digest = servedDigest(digest, served);
               after = served.next;
               if (after === undefined) break;
             }
             if (after === undefined) break;
             checked += count;
-            if (includesNext) readAhead = { rows, offset: count * query.limit };
+            if (includesNext) readAhead = { rows, offset: count * limit };
           }
           if (digest !== cursor.served.digest || after === undefined
             || canonicalJsonStringify(after) !== canonicalJsonStringify(cursor.after)) {
@@ -580,11 +581,15 @@ export function createAuthorityCrossDateSearchService(input: {
   cursorSigningKey: Uint8Array;
   descriptors: { resolve(id: string): AnyWorkflowDescriptor | undefined };
   queuedTitle: (runId: string) => string | undefined;
+  /** Only for an export whose lane proves all its source tables unchanged between pages. */
+  exportPageSize?: number;
 }): CrossDateSearchQueryService {
-  const { database, sourceIdentity, clock, cursorSigningKey, descriptors, queuedTitle } = input;
+  const { database, sourceIdentity, clock, cursorSigningKey, descriptors, queuedTitle, exportPageSize } = input;
+  let exportGeneration: number | undefined;
   return createCrossDateSearchService({ clock, cursorSigningKey, descriptors, sourceIdentity,
     authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
-      authorityGeneration: database.getMeta().authorityGeneration,
+      authorityGeneration: exportPageSize === undefined ? database.getMeta().authorityGeneration
+        : exportGeneration ??= database.getMeta().authorityGeneration,
       searchRuns: searchInput => database.authority.runs.search(searchInput),
       displayTitle: run => {
         if (run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0) return run.displayName;
@@ -598,5 +603,5 @@ export function createAuthorityCrossDateSearchService(input: {
           ?? queuedTitle(runId) ?? runId;
       },
     })) },
-  });
+  }, exportPageSize);
 }
