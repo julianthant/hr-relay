@@ -1,7 +1,7 @@
 {
  "wireVersion": 1,
  "appVersion": "0.1.0",
- "descriptorHash": "d4851f36063e2cc609e4e5bb2607f0a01ce0737cd1920cca0a4df57f1ba75661",
+ "descriptorHash": "1ba801b0db076d1f6a09f269dc213b238e2d7ad3bd88a9a4d021199567377916",
  "settingsSchemaHash": "fbfbae972dfc97e52b8b69a9d0b9e7cc17ffddc95aac788835707483f82719e1",
  "protectedSchemaHash": "2d7ec6671675d59980e74b368875e40b3828f94b1a817a1029b0867ad7f4e3f6",
  "projectionGeneration": 1,
@@ -23,7 +23,7 @@
    "label": "Person Lookup",
    "icon": "Search",
    "categoryId": "search",
-   "descriptorFingerprint": "2dd9ad20614d934c35fe0bfb24562e22d8c1df5b4c5aea292a998ece5987fc61",
+   "descriptorFingerprint": "8826a4321925a8f0f36ce2df5ab29295a551bb1b97f9f5380cb1f72f6b592e80",
    "availability": {
     "state": "available"
    },
