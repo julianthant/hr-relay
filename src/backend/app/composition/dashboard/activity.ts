@@ -54,7 +54,7 @@ const lanePopulations = new WeakMap<AuthorityDatabase, {
 /** The lane proves these sources unchanged between slices. Token expiry and admission remain inside the service. */
 export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
   lane: "navigation", priority: "background", sourceProof: "per-read", cache: false, ignoreSettingsCommands: true, jsonBody: true,
-  tables: ["runs", "deleted_runs", "run_delegations", "delegation_dependencies", "commands", "command_audits",
+  tables: ["runs", "deleted_runs", "run_delegations", "delegation_dependencies", "run_checkpoints", "gate_results", "commands", "command_audits",
     "run_results", "run_receipts", "run_failures", "run_search", "write_intents",
     "assistant_messages", "assistant_conversations", "assistant_actions", "assistant_chats"],
   args: z.strictObject({ signingKey: FingerprintSchema, request: ActivityLaneRequestSchema }),

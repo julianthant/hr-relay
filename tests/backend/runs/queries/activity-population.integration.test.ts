@@ -17,6 +17,7 @@ import { historyWorld, historyClock, HISTORY_NOW } from "../../../support/helper
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunCompletionSchema } from "../../../../src/models/run/completion.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
 
@@ -132,6 +133,9 @@ describe("selected Analytics population", () => {
     expect(value.population).toEqual(expected.population);
     expect(value.successfulTiming).toEqual(expected.successfulTiming);
     expect(value.snapshot.populationDigest).toEqual(expected.snapshot.populationDigest);
+    expect(value.snapshot.populationDigest).toEqual(sha256Hex(canonicalJsonStringify({
+      population: value.population, successfulTiming: value.successfulTiming,
+    })));
 
     const barrier = sliceBarrier();
     const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
