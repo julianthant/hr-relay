@@ -2,8 +2,6 @@
  * import { Button, Panel, StatusPill, … } from "../ds/ui.js" */
 
 import "./theme/tokens.css";
-import { Suspense, type ComponentType } from "react";
-import { preloadable } from "../lib/preloadable.js";
 
 export { Collapsible, CollapsibleTrigger, CollapsibleContent } from "./primitives/shadcn-collapsible.js";
 export { PageBreadcrumbs } from "./primitives/page-breadcrumbs.js";
@@ -148,20 +146,7 @@ export {
 } from "./primitives/primitives-form.js";
 export type { UnitFieldProps, SecretFieldProps } from "./primitives/primitives-form.js";
 
-
-type DatePrimitives = typeof import("./primitives/primitives-date.js");
-/** The date primitives pull in the calendar libraries; they load after the first screen and wait on first use. */
-function lazyDate<Props extends object>(pick: (module: DatePrimitives) => ComponentType<Props>) {
-  const date = preloadable<Props>(() => import("./primitives/primitives-date.js").then(pick));
-  const Shown = date.Component;
-  setTimeout(() => { date.preload().catch((error: unknown) => { window.reportError(error); }); }, 0);
-  return (props: Props) => <Suspense fallback={null}><Shown {...props} /></Suspense>;
-}
-export const Calendar = lazyDate<Parameters<DatePrimitives["Calendar"]>[0]>(module => module.Calendar);
-export const DateInput = lazyDate<Parameters<DatePrimitives["DateInput"]>[0]>(module => module.DateInput);
-export const DatePicker = DateInput;
-export const DateRangeInput = lazyDate<Parameters<DatePrimitives["DateRangeInput"]>[0]>(module => module.DateRangeInput);
-export const RangeCalendar = lazyDate<Parameters<DatePrimitives["RangeCalendar"]>[0]>(module => module.RangeCalendar);
+export { Calendar, DateInput, DateInput as DatePicker, DateRangeInput, RangeCalendar } from "./primitives/primitives-date.js";
 export { ChoicePicker, SegmentedChoice } from "./primitives/primitives-choice.js";
 export { ToggleGroup, ToggleGroupItem } from "./primitives/base-toggle-group.js";
 
