@@ -158,7 +158,7 @@ async function admitCopy(workspace: string) {
   const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
   const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
   const { systemIdFactory } = await import("../../src/rules/identity/identifiers.js");
-  const { deriveSettingsPatchFingerprint, SettingsPatchSchema } = await import("../../src/models/config/settings.js");
+  const { deriveSettingsPatchFingerprint, mergeSettingsPatch, SettingsPatchSchema } = await import("../../src/models/config/settings.js");
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
@@ -190,29 +190,34 @@ async function admitCopy(workspace: string) {
             const location = saved.settings.paths?.[key];
             return location !== undefined && !within(workspace, location);
           });
-          if (outside.length > 0) {
-            const patch = SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }])));
+          const patch = outside.length > 0 ? SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }]))) : undefined;
+          authority.withAuthorityTransaction(repositories => {
+            if (repositories.runtimeConfig.get() === undefined) throw new Error("footprint-active-settings-required");
+            const admission = repositories.runs.admission();
+            if (admission.state === "draining" && admission.hold !== "shutdown") throw new Error("footprint-development-admission-held");
+            const candidate = patch === undefined ? saved.settings : mergeSettingsPatch(saved.settings, patch);
+            const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolveSettings(candidate);
+            const { duoExtensionDir: _extension, ...writablePaths } = config.paths;
+            if (Object.values(writablePaths).some(location => !within(workspace, location))) throw new Error("footprint-external-settings-path-refused");
+            const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
+            repositories.configSnapshots.insert({ configSnapshotId, revision: saved.revision, config, fingerprint, provenance, preferences,
+              preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
+            repositories.runtimeConfig.activate({ settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint,
+              configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
+          });
+          if (patch !== undefined) {
             const applied = executeSettingsCommand({ authority,
               settings: createSettingsApplicationExecutor(resolveSettings, credentials), clock: systemClock, ids: systemIdFactory }, {
               commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
               source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
               payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
             });
-            if (applied.state !== "applied") throw new Error("footprint-clone-output-path-reset-refused");
+            if (applied.state !== "applied") {
+              process.stderr.write(`Clone path reset: ${applied.state}\n`);
+              throw new Error("footprint-clone-output-path-reset-refused");
+            }
             process.stderr.write(`Clone output paths reset: ${outside.join(", ")}\n`);
           }
-          authority.withAuthorityTransaction(repositories => {
-            const current = readBootSettings(repositories);
-            if (repositories.runtimeConfig.get() === undefined) throw new Error("footprint-active-settings-required");
-            const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolveSettings(current.settings);
-            const { duoExtensionDir: _extension, ...writablePaths } = config.paths;
-            if (Object.values(writablePaths).some(location => !within(workspace, location))) throw new Error("footprint-external-settings-path-refused");
-            const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
-            repositories.configSnapshots.insert({ configSnapshotId, revision: current.revision, config, fingerprint, provenance, preferences,
-              preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
-            repositories.runtimeConfig.activate({ settingsRevision: current.revision, settingsFingerprint: current.settingsFingerprint,
-              configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
-          });
         } finally { authority.close(); }
         return row.profileId;
       } finally { person.release(); }
