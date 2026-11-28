@@ -1403,6 +1403,7 @@ export function ensureRunEvidenceReceipt(
     ? undefined
     : RunEvidenceReceiptSchema.parse(existingRaw);
   const result = store.getResult(runId);
+  const citeDelegations = existing !== undefined || (lifecycle.outcome === "done" && run.envelope.continuation !== undefined);
   const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
   const { receipt: derived } = deriveReceipt({
     ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
@@ -1416,7 +1417,7 @@ export function ensureRunEvidenceReceipt(
     writes: store.listWritesByRun(runId),
     gateResults: store.listGateResultsByRun(runId),
     continuedGateResults: store.listContinuedGateResultsByRun?.(runId),
-    ...(store.listDelegationsByRun === undefined ? {} : { delegations: store.listDelegationsByRun(runId, existing === undefined ? undefined : RunResultRecordSchema.parse(result)) }),
+    ...(store.listDelegationsByRun === undefined ? {} : { delegations: store.listDelegationsByRun(runId, citeDelegations ? RunResultRecordSchema.parse(result) : undefined) }),
     ...(store.authenticateSnapshotApproval === undefined ? {} : { authenticateSnapshotApproval: store.authenticateSnapshotApproval }),
   }, composition, existing);
   const stored = store.insertReceipt(derived);

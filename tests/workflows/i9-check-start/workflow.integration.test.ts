@@ -59,7 +59,11 @@ describe("I-9 Start worksheet choices", () => {
     const stored = authority.runResults.get(active.envelope.runId); assert.ok(stored);
     const output = I9CheckStartResultSchema.parse(stored.result.value);
     expect(output.tracker.rows.map(row => row.ppsEid)).toEqual(["000067890", "000012345"]);
-    if (continued !== undefined) assertContinuedWorksheetReceipt(f, f.root.descriptor, continued);
+    if (continued !== undefined) {
+      assert.ok(stored.dependencies.some(dependency => dependency.state === "delegation-resolved" && dependency.nodeId === "read-documents"
+        && dependency.parentRunId === parked.envelope.runId));
+      assertContinuedWorksheetReceipt(f, f.root.descriptor, continued);
+    }
   });
 });
 
