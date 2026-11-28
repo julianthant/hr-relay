@@ -104,7 +104,7 @@ async function harness(nested = false, finishManual?: StepManualDeclaration) {
     return response.snapshot;
   };
   return { database, path, execution, parent: parent.descriptor, rerun,
-    useAdmissionDescriptors(manual: StepManualDeclaration, exposeChild: boolean) {
+    useAdmissionDescriptors: (manual: StepManualDeclaration, exposeChild: boolean) => {
       const updated = workflows(nested, false, manual, exposeChild);
       assert.equal(updated.parent.descriptor.contractFingerprint, parent.descriptor.contractFingerprint);
       resolve = id => id === parent.descriptor.id && exposeChild ? parent.descriptor
@@ -142,15 +142,15 @@ it("hands a typed child entry to the one released child, which records it under 
   assert.deepEqual(snapshot.children?.[0]?.steps[0]?.nodes, [{ nodeId: "read", state: "unfinished", reason: "operator-asserted" }]);
 });
 
-it.each([
+const admissionRefusals: readonly { reason: string; stepOmissions?: typeof TYPED; manual?: StepManualDeclaration; exposeChild?: boolean }[] = [
   { reason: "non-empty facts", stepOmissions: TYPED },
   { reason: "off is absent", manual: { form: { fields: [] }, produces: {}, skips: ["finish"] } },
   { reason: "own Start only", manual: { ...FINISH_MANUALLY, ownStartOnly: true } },
-  { reason: "input binding", manual: { ...FINISH_MANUALLY, bindInput: (input: Parameters<NonNullable<StepManualDeclaration["bindInput"]>>[0]) => input } },
+  { reason: "input binding", manual: { ...FINISH_MANUALLY, bindInput: input => input } },
   { reason: "synthetic outputs", manual: { ...FINISH_MANUALLY, produces: { finish: () => plan1Contract.example }, skips: [] } },
   { reason: "unexposed child step", manual: FINISH_MANUALLY, exposeChild: false },
-] satisfies readonly { reason: string; stepOmissions?: typeof TYPED; manual?: StepManualDeclaration; exposeChild?: boolean }[])
-("refuses admission before creating any of several children when the omission has $reason", async ({ stepOmissions, manual, exposeChild }) => {
+];
+it.each(admissionRefusals)("refuses admission before creating any of several children when the omission has $reason", async ({ stepOmissions, manual, exposeChild }) => {
   const { database, execution, parent, useAdmissionDescriptors } = await harness(false, FINISH_MANUALLY);
   const root = execution.start(parent, { emplId: "10800000", text: "same", mode: "repeat" },
     { dryRun: false, selectedStepKeys: ["members"], stepOmissions: stepOmissions ?? [{ workflow: CHILD, step: "finish", facts: {} }] });
