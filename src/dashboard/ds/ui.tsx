@@ -146,7 +146,7 @@ export {
 } from "./primitives/primitives-form.js";
 export type { UnitFieldProps, SecretFieldProps } from "./primitives/primitives-form.js";
 
-export { Calendar, DateInput, DateInput as DatePicker, DateRangeInput, RangeCalendar } from "./primitives/primitives-date.js";
+export { Calendar, DateInput, DateInput as DatePicker, DateRangeInput, RangeCalendar } from "./primitives/primitives-date-lazy.js";
 export { ChoicePicker, SegmentedChoice } from "./primitives/primitives-choice.js";
 export { ToggleGroup, ToggleGroupItem } from "./primitives/base-toggle-group.js";
 
