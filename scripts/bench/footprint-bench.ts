@@ -20,6 +20,7 @@ node --import tsx scripts/bench/footprint-bench.ts --test-data <absolute-local-t
 Requires macOS, installed Chromium, and custody of the stopped, enrolled isolated development copy
 (prepared with npm run profile:development). Runs three fresh copies. Opens one dashboard window
 per trial and runs one headless Person Lookup dry run on the configured person-lookup-canary.
+Saved output paths that leave the clone are reset to its defaults.
 RSS sums include shared pages. Private charge is macOS phys_footprint (kernel task accounting).
 The tables exclude the harness and its measurement utilities.`;
 const profile = "development";
@@ -154,6 +155,10 @@ async function admitCopy(workspace: string) {
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
   const { readBootSettings } = await import("../../src/backend/runtime/settings/settings-runtime.js");
+  const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
+  const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
+  const { systemIdFactory } = await import("../../src/rules/identity/identifiers.js");
+  const { deriveSettingsPatchFingerprint, SettingsPatchSchema } = await import("../../src/models/config/settings.js");
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
@@ -178,17 +183,34 @@ async function admitCopy(workspace: string) {
           systemClock, undefined, undefined, undefined, credentials);
         try {
           const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+          const pair = { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot };
+          const resolveSettings = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock, pair);
+          const saved = readBootSettings(authority.authority);
+          const outside = (["reportsDir", "downloadsDir", "onboardingDocsDir", "i9CheckTrackerPath"] as const).filter(key => {
+            const location = saved.settings.paths?.[key];
+            return location !== undefined && !within(workspace, location);
+          });
+          if (outside.length > 0) {
+            const patch = SettingsPatchSchema.parse(Object.fromEntries(outside.map(key => [`paths.${key}`, { clear: true }])));
+            const applied = executeSettingsCommand({ authority,
+              settings: createSettingsApplicationExecutor(resolveSettings, credentials), clock: systemClock, ids: systemIdFactory }, {
+              commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+              source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
+              payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+            });
+            if (applied.state !== "applied") throw new Error("footprint-clone-output-path-reset-refused");
+            process.stderr.write(`Clone output paths reset: ${outside.join(", ")}\n`);
+          }
           authority.withAuthorityTransaction(repositories => {
-            const saved = readBootSettings(repositories);
+            const current = readBootSettings(repositories);
             if (repositories.runtimeConfig.get() === undefined) throw new Error("footprint-active-settings-required");
-            const { config, fingerprint, provenance, preferences, preferencesFingerprint } =
-              resolveConfigWithProvenance(saved.settings, host, systemClock, { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot });
+            const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolveSettings(current.settings);
             const { duoExtensionDir: _extension, ...writablePaths } = config.paths;
             if (Object.values(writablePaths).some(location => !within(workspace, location))) throw new Error("footprint-external-settings-path-refused");
             const configSnapshotId = randomUUID(), at = systemClock.now().toISOString();
-            repositories.configSnapshots.insert({ configSnapshotId, revision: saved.revision, config, fingerprint, provenance, preferences,
+            repositories.configSnapshots.insert({ configSnapshotId, revision: current.revision, config, fingerprint, provenance, preferences,
               preferencesFingerprint, capturedAt: at, capturedBy: LOCAL_OPERATOR_ACTOR_ID });
-            repositories.runtimeConfig.activate({ settingsRevision: saved.revision, settingsFingerprint: saved.settingsFingerprint,
+            repositories.runtimeConfig.activate({ settingsRevision: current.revision, settingsFingerprint: current.settingsFingerprint,
               configSnapshotId, configFingerprint: fingerprint, activatedAt: at });
           });
         } finally { authority.close(); }
@@ -290,6 +312,18 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
   const active = AbortSignal.any([signal, stopped.signal]);
   let browser: OwnedBrowserProcess | undefined;
   const dashboardDirectory = join(workspace, "dashboard-browser");
+  const shutdown = async () => {
+    startup.removeEventListener("abort", expire);
+    if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill("SIGTERM");
+    const browserClosed = browser === undefined || await browser.stop(timeoutMs, true).then(() => true, () => false);
+    const wait = new AbortController();
+    const backendClosed = await Promise.race([closed, delay(SHUTDOWN_BACKUP_WAIT_MS + timeoutMs, false, { signal: wait.signal })]);
+    wait.abort();
+    if (!browserClosed || !backendClosed && child.pid !== undefined) {
+      retainClone();
+      throw new Error(!browserClosed ? "footprint-dashboard-Chromium-closure-unproved" : "footprint-backend-clean-shutdown-unproved");
+    }
+  };
   try {
     await Promise.race([ready.promise, closed.then(() => { throw new Error("footprint-backend-closed-before-ready"); })]);
     startup.removeEventListener("abort", expire);
@@ -336,6 +370,7 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
     FrontendBootstrapWireSchema.parse(await bootstrap.json());
     await page.getByRole("complementary", { name: "Workspace" }).waitFor();
     const readyMs = systemClock.monotonicMs() - start;
+    process.stderr.write("Dashboard ready; starting the 60-second idle window\n");
     const sample = async (checkpoint: Sample["checkpoint"], rows?: Classified[]): Promise<Sample> => {
       active.throwIfAborted();
       if (browserFailed || context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
@@ -355,6 +390,7 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
     await delay(60_000, undefined, { signal: active });
     const idle = await sample(checkpoints[0]);
     const runId = await launchLookup(client, submission);
+    process.stderr.write("Person Lookup dry run admitted\n");
     const readRun = async () => {
       const detail = await client.runDetail(runId, active);
       if (detail.runId !== runId || detail.header.workflowId !== workflow) throw new Error("footprint-dry-run-identity-mismatch");
@@ -385,26 +421,11 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
       await delay(running === undefined ? 200 : 1000, undefined, { signal: runDeadline });
     }
     if (running === undefined) throw new Error("footprint-dry-run-sample-missed");
+    process.stderr.write("Dry run completed; starting the six-minute idle window\n");
     await delay(Math.max(0, endedAt + 360_000 - systemClock.nowMs()), undefined, { signal: active });
     return { readyMs, backendReadyMs, startLoad, samples: [idle, running, await sample(checkpoints[2])] };
   } finally {
-    startup.removeEventListener("abort", expire);
-    if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) child.kill("SIGTERM");
-    try {
-      if (browser !== undefined) await browser.stop(timeoutMs, true);
-    } catch {
-      retainClone();
-      throw new Error("footprint-dashboard-Chromium-closure-unproved");
-    } finally {
-      const wait = new AbortController();
-      try {
-        const clean = await Promise.race([closed, delay(SHUTDOWN_BACKUP_WAIT_MS + timeoutMs, false, { signal: wait.signal })]);
-        if (!clean && child.pid !== undefined) {
-          retainClone();
-          throw new Error("footprint-backend-clean-shutdown-unproved");
-        }
-      } finally { wait.abort(); }
-    }
+    await shutdown();
   }
 }
 
