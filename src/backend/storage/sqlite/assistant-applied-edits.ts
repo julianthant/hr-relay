@@ -31,9 +31,9 @@ const EditDetailsSchema = z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("workbook") }),
     z.strictObject({ kind: z.literal("version"), versionId: WorkbookIdSchema }),
     z.strictObject({ kind: z.literal("cell"), sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema, column: z.number().int().nonnegative() }),
-  ]), command: z.enum(["rename", "metadata", "link", "use-version", "rename-version", "create-version", "save"]),
+  ]), command: z.enum(["rename", "metadata", "link", "use-version", "rename-version", "create-version", "delete-version", "save"]),
     ownerRevision: WorkbookRevision, prior: JsonValueSchema, next: JsonValueSchema,
-    attachment: z.strictObject({ id: z.uuid(), sha256: FingerprintSchema }).optional() }),
+    attachment: z.strictObject({ id: z.uuid(), sha256: FingerprintSchema, priorSelectedVersionId: WorkbookIdSchema.optional() }).optional() }),
 ]);
 export type AssistantEditDetails = z.infer<typeof EditDetailsSchema>;
 
