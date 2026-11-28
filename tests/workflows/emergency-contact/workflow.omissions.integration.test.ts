@@ -76,9 +76,46 @@ it.each([
   }
 });
 
+it.each(["contact-preview", "onbase-filing"])("accounts for both members after Retry and Resume with %s omitted", async step => {
+  const omission = { step, facts: {} };
+  const f = await world.startWithSteps({ selectedStepKeys: allSteps,
+    stepOmissions: [{ workflow: "emergency-contact-member", ...omission }] }, { failApprovedRecordOnce: true });
+  const { canonical, database, parentRun } = f;
+  const { runId } = parentRun.envelope;
+  const signal = new AbortController().signal;
+  const interrupted = await canonical.execute(parentRun, signal);
+  assert.equal(interrupted.outcomes.at(-1)?.state, "failed");
+  const settled = await canonical.execute(parentRun, signal);
+  assert.partialDeepStrictEqual(settled.run?.lifecycle, { state: "terminal", outcome: "done" });
+  const result = () => EmergencyContactResultSchema.parse(database.authority.runResults.get(runId)?.result.value);
+  const before = result();
+  assert.deepEqual(before.members.map(member => member.state).sort(), ["done", "failed"]);
+  createReceiptService({ database, runReader: canonical.lifecycle, descriptors: [descriptor] }).ensureReceipt(runId);
+  const failed = f.children().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
+  assert.ok(failed);
+
+  const retry = canonical.kernel.execute(f.runCommand("retry", failed));
+  assert.equal(retry.state, "applied", JSON.stringify(retry));
+  const replacement = await canonical.step(parentRun, signal);
+  assert.equal(replacement.run.envelope.retryOf, failed.envelope.runId);
+  assert.deepEqual(replacement.run.envelope.stepOmissions, [{ ...omission, labels: {} }]);
+  assert.equal(replacement.outcome.state, "done", JSON.stringify(replacement.outcome));
+
+  const resume = canonical.kernel.execute(f.runCommand("resume", f.current()));
+  assert.equal(resume.state, "applied", JSON.stringify(resume));
+  const resumed = await canonical.step(parentRun, signal);
+  assert.equal(resumed.run.envelope.runId, runId);
+  assert.equal(resumed.outcome.state, "done", JSON.stringify(resumed.outcome));
+  assert.partialDeepStrictEqual(f.current().lifecycle, { state: "terminal", outcome: "done" });
+  assert.deepEqual(result().members.map(member => [member.runId, member.state]), before.members.map(member =>
+    [member.state === "failed" ? replacement.run.envelope.runId : member.runId, "done"]));
+  assert.equal([...f.persistence.values()].flatMap(({ submissions }) => submissions).length, step === "contact-preview" ? 0 : 2);
+  assert.equal(f.filing.imports(), step === "onbase-filing" ? 0 : 2);
+});
+
 it.each([false, true])("stops before starting any members when reading existing contacts is off (dry run %s)", async dryRun => {
   const f = await world.startWithSteps({ selectedStepKeys: allSteps.filter(key => key !== "members"),
-    stepOmissions: [{ step: "members", facts: {} }] }, dryRun);
+    stepOmissions: [{ step: "members", facts: {} }] }, { dryRun });
   const { database, parentRun } = f;
   const { runId } = parentRun.envelope;
   const signal = new AbortController().signal;

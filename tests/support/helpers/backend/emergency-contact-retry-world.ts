@@ -379,8 +379,9 @@ export function createEmergencyContactRetryWorld() {
     return template;
   }
   process.on("exit", releaseTemplates);
-  return { prepareTemplate, reopenTemplate: reopen, releaseTemplates, async startWithSteps(startSteps: OcrFixtureStartSteps, dryRun = false) {
-    const { live, ...started } = await build({ failures: 0 }, startSteps, dryRun);
+  return { prepareTemplate, reopenTemplate: reopen, releaseTemplates, async startWithSteps(startSteps: OcrFixtureStartSteps,
+    { dryRun = false, failApprovedRecordOnce = false } = {}) {
+    const { live, ...started } = await build({ failures: 0, failApprovedRecordOnce }, startSteps, dryRun);
     return present(started, live);
   }, async releaseSources() {
     releaseTemplates();
