@@ -10,7 +10,7 @@ import { StoryFrame } from "./story-frame.js";
 const noop = () => undefined;
 const ID = "00000000-0000-4000-8000-0000000000c1";
 const AT = "2026-11-26T09:31:00.000Z";
-const TARGET: AssistantDataTarget = { kind: "workbook", libraryId: "separations-tracker", revision: 1, location: { kind: "master" } };
+const TARGET: AssistantDataTarget = { kind: "queue", query: { q: "separations", scope: "all", facets: {} } };
 
 const plain = (text: string): AssistantInline => ({ kind: "plain", text });
 const say = (...runs: AssistantInline[]) => ({ kind: "text", runs });
