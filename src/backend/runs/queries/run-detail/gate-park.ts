@@ -939,9 +939,10 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
   if (parked.readBack) {
     const system = record?.system ?? parked.system;
+    const saved = actions.find(action => action.kind === "command" && action.command === "recheck-write" && action.key !== READ_BACK_CHECK_KEY);
     return projectDecision("read-back-failed", [
       ...sending("check-again", find("check-parked-write") ?? actions.find(action => action.key === READ_BACK_CHECK_KEY), {}),
-      ...sending("saved", find("recheck-write"), transaction === undefined ? {} : { hint: "Relay verifies this number first." }, transaction),
+      ...sending("saved", saved, transaction === undefined ? {} : { hint: "Relay verifies this number first." }, transaction),
       ...sending("not-saved", find("resolve-write-absent"), system === undefined ? {} : { label: withdrawnFileAgainLabel(system) }),
       ...sending("mark-as-failed", find("fail-read-back"), {}),
     ], record === undefined ? {} : parkedWriteText(record, true, parked.recordId));

@@ -57,7 +57,7 @@ describe("parkedWriteDecision", () => {
   });
 
   it("says the system accepted the write but its status could not be read when the saved-effect read failed", () => {
-    const decision = parkedWriteDecision({ ...TERMINATION, readBack: true, recordId: "10807012" }, [RECHECK, ABSENT, QUEUED_CHECK, FAIL]);
+    const decision = parkedWriteDecision({ ...TERMINATION, readBack: true, recordId: "10807012" }, [QUEUED_CHECK, RECHECK, ABSENT, FAIL]);
     assert.equal(decision.title, "Termination saved, but the read-back failed");
     assert.equal(decision.context, "UCPath accepted the submit; status unreadable. Check Smart HR Transactions for 10807012.");
     assert.deepEqual(decision.options.map(({ label, send, recommended }) => [label, send, recommended]), [
