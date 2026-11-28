@@ -41,9 +41,12 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     const invoke = (body = "{}", signal?: AbortSignal) => actualApp.request("http://127.0.0.1/api/v1/settings/chatgpt-account/test-ocr", { method: "POST", headers, body, signal });
     const missing = await invoke(); assert.equal((await missing.json() as { state: string }).state, "refused");
     assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 0);
-    const unsignedFaults = runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
-      .filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
-    assert.equal(unsignedFaults.length, 1);
+    const unsignedFaults = await vi.waitFor(() => {
+      const records = runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
+        .filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
+      assert.equal(records.length, 1);
+      return records;
+    });
     const attempt = await account.signIn({ usePlan: true }); await transport.callback(attempt); await attempt.completion;
     transport.setResponse(init => {
       assert.equal(typeof init.body, "string");

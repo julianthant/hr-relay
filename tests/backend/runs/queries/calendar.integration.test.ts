@@ -16,6 +16,7 @@ import { createSettingsAuthorityTestWorld } from "../../../support/helpers/backe
 import { foundationFixture,id } from "../../../support/helpers/database-foundation/fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 
 it("reads bounded real month counts and chronological bounds without whole-history readers or writes", async () => {
   const f = await summaryFixture();
@@ -129,6 +130,30 @@ it("authenticates linked days that can change the month or bounds", async () => 
       assert.equal(calendar.lastDay, "2026-09-09");
       assert.deepEqual(inspected, [5001, 5003, 5004, 5005].map(id));
     } finally { raw.close(); }
+  } finally { await f.dispose(); }
+});
+
+it("shares Calendar's proved parent classifications with Queue and invalidates them on a run write", async () => {
+  const f = await summaryFixture();
+  try {
+    const day = "2026-08-03", at = `${day}T12:00:00.000Z`;
+    const enqueue = (key: number, parent?: string) => {
+      const run = RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope, runId: id(key), itemId: id(key),
+        enqueuedAt: at, ...(parent === undefined ? {} : { parent: { runId: parent, tracePrefix: f.run.envelope.traceId, edgeId: "searching" } }) },
+      lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at });
+      f.db.authority.runs.enqueue(run);
+      return run.envelope;
+    };
+    const parent = enqueue(5100);
+    const child = enqueue(5101, parent.runId);
+    const childrenReads = (read: () => unknown) => traceSqliteStatements(read).statements
+      .filter(({ sql }) => /FROM runs WHERE parent_id = \? ORDER BY/u.test(sql)).length;
+    const calendar = createCalendarQuery(f.db, f.clock);
+    assert.ok(childrenReads(() => f.db.withDashboardQueueRead(() => calendar.read({ month: "2026-08", day }))) > 0);
+    const queueParents = () => f.db.withDashboardQueueRead(() => f.db.authority.dependencies.parents([child]));
+    assert.equal(childrenReads(() => assert.equal(queueParents().get(child.runId)?.visibility, "linked")), 0);
+    const sibling = enqueue(5102, parent.runId);
+    assert.ok(childrenReads(() => assert.equal(queueParents().get(sibling.runId)?.visibility, "linked")) > 0);
   } finally { await f.dispose(); }
 });
 
