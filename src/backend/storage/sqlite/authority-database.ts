@@ -301,6 +301,7 @@ export class AuthorityDatabase implements Disposable {
   #validatedExternalDataVersion: number | undefined;
   #snapshotExternalDataVersion: number | undefined;
   #lifecycleCommandReadSnapshot: LifecycleCommandBatch | undefined;
+  #activityRunPage = false;
   #projectionRowReads: ProjectionRowReads | undefined;
   /** Absent below schema 31, whose readers run the whole-store check after every peer commit. */
   #changeReader: ChangeLogReader | undefined;
@@ -2393,51 +2394,70 @@ export class AuthorityDatabase implements Disposable {
   readActivityRuns(from: string, to: string, page?: Readonly<{ workflow: string; limit: number; after?: readonly [string, string] }>) {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
-      const after = page?.after;
-      const runs = (page === undefined
-        ? this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_day_idx")}
-          WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
-        : this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_workflow_day_idx")}
-          WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
-          ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], page.limit))
-        .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
-      const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
-      const unresolved = runs.flatMap(({ run: { envelope } }) => {
-        const parent = envelope.parent;
-        if (parent === undefined) return [];
-        let binding = bindings.get(parent.runId);
-        if (binding === undefined) {
-          const owner = this.authority.runs.get(parent.runId);
-          if (owner === undefined) throw new Error("activity-run-parent-unavailable");
-          binding = { traceId: owner.envelope.traceId, manifests: retainedDelegationManifests(this.authority, parent.runId) };
-          bindings.set(parent.runId, binding);
-        }
-        if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
-        const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
-        const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
-        // Every retained policy for this directly admitted member agrees it belongs under its parent.
-        return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
-      });
-      const parents = this.authority.dependencies.parents(unresolved);
-      for (const { runId } of unresolved) if (!parents.has(runId)) throw new Error("activity-run-parent-unavailable");
-      return runs.map(({ run, localDay }) => {
-        const parent = parents.get(run.envelope.runId);
-        const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
-        const delegationWait = run.lifecycle.state === "queued" && topLevel ? this.#readDelegationWaitState(run) : null;
-        return { run, localDay, topLevel, delegationWait };
-      });
+      const prior = this.#activityRunPage;
+      this.#activityRunPage = page !== undefined;
+      try {
+        const after = page?.after;
+        const runs = (page === undefined
+          ? this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_day_idx")}
+            WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
+          : this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_workflow_day_idx")}
+            WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
+            ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], page.limit))
+          .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
+        const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
+        const unresolved = runs.flatMap(({ run: { envelope } }) => {
+          const parent = envelope.parent;
+          if (parent === undefined) return [];
+          let binding = bindings.get(parent.runId);
+          if (binding === undefined) {
+            const owner = this.authority.runs.get(parent.runId);
+            if (owner === undefined) throw new Error("activity-run-parent-unavailable");
+            binding = { traceId: owner.envelope.traceId, manifests: retainedDelegationManifests(this.authority, parent.runId) };
+            bindings.set(parent.runId, binding);
+          }
+          if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
+          const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
+          const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
+          // Every retained policy for this directly admitted member agrees it belongs under its parent.
+          return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
+        });
+        const parents = this.authority.dependencies.parents(unresolved);
+        for (const { runId } of unresolved) if (!parents.has(runId)) throw new Error("activity-run-parent-unavailable");
+        return runs.map(({ run, localDay }) => {
+          const parent = parents.get(run.envelope.runId);
+          const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
+          const delegationWait = run.lifecycle.state === "queued" && topLevel ? this.#readDelegationWaitState(run) : null;
+          return { run, localDay, topLevel, delegationWait };
+        });
+      } finally { this.#activityRunPage = prior; }
     });
   }
 
-  readActivityEvidence(input: { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] }) {
+  readActivityEvidence(input: { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] }, paged = false) {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
-      const selectCurrent = (ids: readonly string[], receipts: boolean) => ids.length === 0 ? [] : this.#database.prepare(`
-        SELECT ${receipts ? "receipt" : "settlement"}.* FROM json_each(?) selected
-        CROSS JOIN runs run ON run.id=selected.value
-        CROSS JOIN run_results settlement ON settlement.run_id=run.id
-        ${receipts ? "CROSS JOIN run_receipts receipt ON receipt.run_id=run.id AND receipt.settlement_version=settlement.settlement_version" : ""}
-        WHERE ${CURRENT_RUN_SETTLEMENT_SQL}`).all(JSON.stringify(ids));
+      const selectCurrent = (ids: readonly string[], receipts: boolean) => {
+        if (ids.length === 0) return [];
+        if (paged) {
+          if (!receipts) return ids.flatMap(id => {
+            const settlement = readRunSettlementRow(this.#database, id);
+            return settlement === undefined ? [] : [settlement];
+          });
+          const lookup = this.#database.prepare(`
+            SELECT receipt.* FROM run_receipts receipt
+            JOIN run_results settlement ON settlement.run_id=receipt.run_id AND settlement.settlement_version=receipt.settlement_version
+            JOIN runs run ON run.id=settlement.run_id
+            WHERE receipt.run_id=? AND settlement.run_id=? AND run.id=? AND ${CURRENT_RUN_SETTLEMENT_SQL}`);
+          return ids.flatMap(id => lookup.all(id, id, id));
+        }
+        return this.#database.prepare(`
+          SELECT ${receipts ? "receipt" : "settlement"}.* FROM json_each(?) selected
+          CROSS JOIN runs run ON run.id=selected.value
+          CROSS JOIN run_results settlement ON settlement.run_id=run.id
+          ${receipts ? "CROSS JOIN run_receipts receipt ON receipt.run_id=run.id AND receipt.settlement_version=settlement.settlement_version" : ""}
+          WHERE ${CURRENT_RUN_SETTLEMENT_SQL}`).all(JSON.stringify(ids));
+      };
       const unique = <Row>(rows: readonly Row[], key: (row: Row) => string) => {
         const indexed = new Map(rows.map(row => [key(row), row]));
         if (indexed.size !== rows.length) throw new Error("activity-run-evidence-ambiguous");
@@ -3748,7 +3768,8 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #projectionLifecycleRows(key: string, index: "run" | "manifest" = "run"): readonly LifecycleLookupRow[] | undefined {
-    if (this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
+    // An Activity page uses the journal's indexed lookups for its own run IDs.
+    if (this.#activityRunPage || this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
       || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion) return undefined;
     if (this.#lifecycleCommandReadSnapshot === undefined) {
       const batch: LifecycleCommandBatch = { byRun: new Map(), byManifest: new Map() };

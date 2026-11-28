@@ -71,6 +71,13 @@ export function createNotificationObserver(deps: {
     statusMoved();
     if (active.size > 0) return Promise.all(active.values()).then(() => {});
   };
+  const sourceFailure = (error: unknown): Promise<void> | undefined => {
+    if (error instanceof AuthoritySnapshotChangedError) {
+      retrySources = true;
+      return;
+    }
+    return acceptSources(undefined);
+  };
   const observeSources = (changed?: () => boolean): Promise<void> | undefined => {
     if (stopped) return;
     let read: ReturnType<typeof deps.read>;
@@ -81,22 +88,13 @@ export function createNotificationObserver(deps: {
         return sourceScan;
       }
       read = deps.read();
-    } catch (error) {
-      if (error instanceof AuthoritySnapshotChangedError) { retrySources = true; return; }
-      return acceptSources(undefined);
-    }
+    } catch (error) { return sourceFailure(error); }
     retrySources = false;
     if (!(read instanceof Promise)) return acceptSources(read);
 
     sourceScan = read.then(
       result => ({ publications: acceptSources(result) }),
-      (error: unknown) => {
-        if (error instanceof AuthoritySnapshotChangedError) {
-          retrySources = true;
-          return { publications: undefined };
-        }
-        return { publications: acceptSources(undefined) };
-      },
+      (error: unknown) => ({ publications: sourceFailure(error) }),
     ).finally(() => {
       sourceScan = undefined;
       if (rerunSources) {

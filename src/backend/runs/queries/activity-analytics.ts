@@ -8,7 +8,7 @@ import {
   type ActivityMedianDuration,
   type ActivityOutcomeSplit,
 } from "../../../models/dashboard/activity.js";
-import { ErrorCodeSchema, NodeIdSchema, type NodeId } from "../../../rules/identity/ids.js";
+import { ErrorCodeSchema, NodeIdSchema, WorkflowIdSchema, type NodeId } from "../../../rules/identity/ids.js";
 import type { QueueStatusSchema } from "../../../models/dashboard/projection.js";
 import type { z } from "zod";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
@@ -378,13 +378,14 @@ export function* buildActivityReportChunks(input: ActivityReportInput, chunked: 
   const workflowTotals: ActivityWorkflowTotal[] = [];
   for (const [workflowId, counts] of [...workflows.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     yield* check();
+    const registeredId = WorkflowIdSchema.parse(workflowId);
     const typicalTime = activityTypicalTime(timing.read(workflowId));
     const descriptor = input.descriptors.resolve(workflowId);
     if (descriptor === undefined) {
       unregisteredCategoryRuns += counts.runs;
       workflowTotals.push({
         ...counts, ...analytics.workflow(workflowId), needsAttention: counts.failed, typicalTime,
-        workflowId,
+        workflowId: registeredId,
         registration: {
           state: "unregistered",
           reason: `workflow ${workflowId} is no longer registered; its label and category are unavailable`,
@@ -395,7 +396,7 @@ export function* buildActivityReportChunks(input: ActivityReportInput, chunked: 
     categories.set(descriptor.category, (categories.get(descriptor.category) ?? 0) + counts.runs);
     workflowTotals.push({
       ...counts, ...analytics.workflow(workflowId), needsAttention: counts.failed, typicalTime,
-      workflowId,
+      workflowId: registeredId,
       registration: {
         state: "registered",
         label: descriptor.label,

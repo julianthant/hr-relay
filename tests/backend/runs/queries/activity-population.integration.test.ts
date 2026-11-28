@@ -3,6 +3,7 @@ import { createBoundProfileFixture } from "../../../support/helpers/admission-fi
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "csv-parse/sync";
+import { z } from "zod";
 import { createActivityPopulationService, ActivityPopulationError } from "../../../../src/backend/runs/queries/activity-population.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -28,7 +29,7 @@ import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
@@ -111,6 +112,7 @@ describe("selected Analytics population", () => {
     const first = f.add(100, { lifecycle: done(100) });
     for (let seed = 101; seed < 126; seed++) f.add(seed, { lifecycle: done(seed) });
     f.add(126, { workflow: "other-workflow" });
+    f.publish();
     const expected = f.service.read(range);
     const chunked = createActivityPopulationService(f.input).readChunks(range);
     expect(f.database.withAuthorityReadSnapshot(() => chunked.next()).done).toBe(false);
@@ -135,15 +137,16 @@ describe("selected Analytics population", () => {
     const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
       lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
     try {
-      const pending = lanes.read(heldActivityRead, { signingKey: "1".repeat(64), request: { kind: "population", range } }, barrier.options);
+      const signingKey = FingerprintSchema.parse("1".repeat(64));
+      const pending = lanes.read(heldActivityRead, { signingKey, request: { kind: "population", range } }, barrier.options);
       try {
         await barrier.started();
         const now = f.clock.now().toISOString();
         f.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
           occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
         barrier.release();
-        const reply = JSON.parse((await pending).body);
-        const laneSelection = ActivityPopulationSelectionSchema.parse(reply.body);
+        const laneSelection = z.strictObject({ state: z.literal("served"), body: ActivityPopulationSelectionSchema })
+          .parse(JSON.parse((await pending).body)).body;
         expect(laneSelection.population).toEqual(expected.population);
         expect(laneSelection.snapshot.populationDigest).toEqual(expected.snapshot.populationDigest);
       } finally { barrier.release(); await pending.catch(() => {}); }
