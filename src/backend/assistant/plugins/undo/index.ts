@@ -187,8 +187,10 @@ function reverseCreatedVersion(details: SheetEdit, current: WorkbookLibraryEntry
       || selectedId !== `revision:${String(next)}`) return stale();
     removed = version(selectedId);
     if (removed === undefined || removed.version !== next) return stale();
-    // Equal revisions rule out later selection-only actions. A plain save adds revision:N; use-version does not.
-    const historicalId = current.state.revision === next ? (prior === 1 ? "original" : `revision:${String(prior)}`) : undefined;
+    // An original import starts both counters at one. Equal counters rule out catalogue-only actions.
+    const original = version("original");
+    const historicalId = original?.source === "import" && original.version === 1 && current.state.revision === next
+      ? (prior === 1 ? original.id : `revision:${String(prior)}`) : undefined;
     const priorId = details.attachment.priorSelectedVersionId ?? historicalId;
     if (priorId === undefined || priorId === selectedId || version(priorId) === undefined) {
       throw new AssistantToolRefusal("ASSISTANT_UNDO_PRIOR_UNPROVED");

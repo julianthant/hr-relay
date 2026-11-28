@@ -790,6 +790,7 @@ it.each(undoVersionScenarios)("$name within the assistant budget", async scenari
     } else {
       const sheet = "[[S1.g1]]";
       const file = { name: "synthetic.csv", mediaType: "text/csv", bytes: new TextEncoder().encode("Header\nAttachment contents\n") };
+      assert.ok(client.assistantStageAttachment);
       const staged = scenario.kind === "attachment" ? await client.assistantStageAttachment(conversationId, file) : undefined;
       if (staged !== undefined) assert.ok(staged.state === "staged", JSON.stringify(staged));
       const response = scenario.kind === "named"
