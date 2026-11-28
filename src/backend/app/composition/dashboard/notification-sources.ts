@@ -12,7 +12,7 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { createTrustRunReader } from "../../../runs/trust/canonical-reader.js";
 import { defineLaneRead, type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
-import { systemClock } from "../../../../rules/time/clock.js";
+import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 
 function observation(event: z.input<typeof NotificationTriggerEventSchema>, identity: string, occurredAt: string): NotificationObservation {
   return { event: NotificationTriggerEventSchema.parse(event), source: { identity: sha256Hex(`notification-occurrence:${event.kind}:${identity}`), occurredAt } };
@@ -25,12 +25,13 @@ const NotificationSourceReadSchema = z.strictObject({
 });
 
 /** Private canonical evidence is narrowed here to closed events, never passed to the day wire. */
-function* scanNotificationSources(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, unpublishedOnly = false): Generator<void, NotificationSourceRead, void> {
-  let deadline = systemClock.monotonicMs() + 8;
+export function* scanNotificationSources(database: AuthorityDatabase, reader: Pick<RunRecordService, "list">, unpublishedOnly = false,
+  elapsed: Pick<Clock, "monotonicMs"> = systemClock): Generator<void, NotificationSourceRead, void> {
+  let deadline = elapsed.monotonicMs() + 8;
   function* yieldIfDue() {
-    if (unpublishedOnly && systemClock.monotonicMs() >= deadline) {
+    if (unpublishedOnly && elapsed.monotonicMs() >= deadline) {
       yield;
-      deadline = systemClock.monotonicMs() + 8;
+      deadline = elapsed.monotonicMs() + 8;
     }
   }
   const failures = new Map<string, FailureRecord>();

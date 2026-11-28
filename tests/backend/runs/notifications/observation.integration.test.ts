@@ -1,6 +1,19 @@
 import { describe,expect,it } from "vitest";
 import { createNotificationObserver } from "../../../../src/backend/runs/notifications/observation.js";
+import { AuthoritySnapshotChangedError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 describe("canonical notification producers", () => {
+  it("schedules another source scan after snapshot churn without marking source health failed", async () => {
+    let reads = 0;
+    const observer = createNotificationObserver({ async read() {
+      if (++reads === 1) throw new AuthoritySnapshotChangedError();
+      return { observations: [], diagnostics: [] };
+    }, health: async () => {}, inbox: { publish: async () => { throw new Error("unused"); } } });
+    await observer.observeSources(() => true);
+    expect(observer.status()).toEqual({ state: "ready", pending: 0 });
+    await observer.observeSources(() => false);
+    expect(reads).toBe(2);
+    await observer.stop();
+  });
   it("serializes reads, exposes publication failure, retries and drains shutdown", async () => {
     let release: (() => void) | undefined; let reads = 0; let fail = true;
     const observer = createNotificationObserver({ read: () => { reads += 1; return { observations: [], diagnostics: [] }; }, health: async () => { await new Promise<void>(resolve => { release = resolve; }); if (fail) throw new Error("private diagnostic"); }, inbox: { publish: async () => { throw new Error("unused"); } } });

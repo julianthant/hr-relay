@@ -67,6 +67,17 @@ export const laneBackgroundChunks = defineLaneRead(import.meta.url, "lane-backgr
   },
 });
 
+let scopedStarts = 0;
+export const laneScopedBackgroundChunks = defineLaneRead(import.meta.url, "lane-scoped-background-chunks", {
+  lane: "navigation", priority: "background", tables: ["worker_pools"], args: BarrierSchema,
+  *chunks(context, args) {
+    const start = ++scopedStarts;
+    barrier({ ...args, dir: join(args.dir, String(start)) });
+    yield;
+    return { start, workers: context.history.authority.workerPools.get("person-lookup")?.desiredWorkers ?? 0 };
+  },
+});
+
 /** Search-lane read; shape A routes it to the navigation worker. */
 export const laneSearch = defineLaneRead(import.meta.url, "lane-search", { lane: "search", priority: "interactive", args: SleepSchema,
   run: (_context, args) => sleep(args) });

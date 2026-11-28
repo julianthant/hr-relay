@@ -238,6 +238,14 @@ function changeLogIntervalClear(database: DatabaseSync, cursor: number, through:
     && database.prepare(`SELECT 1 FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND table_name IN (SELECT value FROM json_each(?)) LIMIT 1`).get(cursor, selected) === undefined;
 }
 
+function isSettingsCommandChange(change: ReturnType<typeof readAuthorityChanges>[number]): boolean {
+  if (change.table !== "commands" && change.table !== "command_audits") return false;
+  const settingsImages = change.keys.filter(key => key === "family:settings").length;
+  if (change.keys.some(key => key.startsWith("run:"))) return false;
+  return change.op === "insert" ? settingsImages === 1
+    : change.table === "commands" && change.op === "update" && settingsImages === 2;
+}
+
 /** Calendar proves run ancestry and delegation evidence. Settings and notification-health writes cannot change that proof. */
 function calendarChangeIntervalClear(database: DatabaseSync, from: number, through: number): boolean {
   const count = through - from;
@@ -248,11 +256,7 @@ function calendarChangeIntervalClear(database: DatabaseSync, from: number, throu
     if (change.seq !== from + index + 1) return false;
     if (change.table === "settings" || change.table === "notification_states") return change.op === "update";
     if (change.table === "settings_snapshots") return change.op === "insert";
-    if (change.table !== "commands" && change.table !== "command_audits") return false;
-    const settingsImages = change.keys.filter(key => key === "family:settings").length;
-    if (change.keys.some(key => key.startsWith("run:"))) return false;
-    return change.op === "insert" ? settingsImages === 1
-      : change.table === "commands" && change.op === "update" && settingsImages === 2;
+    return isSettingsCommandChange(change);
   });
 }
 
@@ -297,6 +301,7 @@ export class AuthorityDatabase implements Disposable {
   #validatedExternalDataVersion: number | undefined;
   #snapshotExternalDataVersion: number | undefined;
   #lifecycleCommandReadSnapshot: LifecycleCommandBatch | undefined;
+  #activityRunPage = false;
   #projectionRowReads: ProjectionRowReads | undefined;
   /** Absent below schema 31, whose readers run the whole-store check after every peer commit. */
   #changeReader: ChangeLogReader | undefined;
@@ -1630,11 +1635,19 @@ export class AuthorityDatabase implements Disposable {
    * Inside a read snapshot: the change log's high water, and whether (since, high water] is proved to touch none of tables.
    * The same interval test trackAuthorityTables runs.
    */
-  readChangeInterval(since: number, tables: readonly AuthorityTableName[]): Readonly<{ through: number; clear: boolean }> {
+  readChangeInterval(since: number, tables: readonly AuthorityTableName[], ignoreSettingsCommands = false): Readonly<{ through: number; clear: boolean }> {
     this.#assertOpen();
     if (this.#transactionMode !== "read") throw new Error("change-interval-read-snapshot-required");
     const through = changeLogHighWater(this.#database);
-    return Object.freeze({ through, clear: changeLogIntervalClear(this.#database, since, through, JSON.stringify(z.array(AuthorityTableNameSchema).min(1).parse(tables))) });
+    const selected = z.array(AuthorityTableNameSchema).min(1).parse(tables);
+    let clear = changeLogIntervalClear(this.#database, since, through, JSON.stringify(selected));
+    if (!clear && ignoreSettingsCommands && through > since && through - since <= 256) {
+      const changes = readAuthorityChanges(this.#database, since, through - since);
+      const relevant = new Set<string>(selected);
+      clear = changes.length === through - since && changes.every((change, index) =>
+        change.seq === since + index + 1 && (!relevant.has(change.table) || isSettingsCommandChange(change)));
+    }
+    return Object.freeze({ through, clear });
   }
 
   /**
@@ -2372,52 +2385,80 @@ export class AuthorityDatabase implements Disposable {
       envelopes => this.authority.dependencies.parents(envelopes)).query(this.getMeta().authorityGeneration,query) });
   }
 
-  readActivityRuns(from: string, to: string, page?: Readonly<{ limit: number; after?: readonly [string, string, string] }>) {
+  activityRunWorkflows() {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
-      const after = page?.after;
-      const runs = this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_day_idx")}
-        WHERE local_day BETWEEN ? AND ? ${after === undefined ? "" : "AND (workflow,local_day,id)>(?,?,?)"}
-        ORDER BY workflow,local_day,id ${page === undefined ? "" : "LIMIT ?"}`)
-        .all(from, to, ...after ?? [], ...page === undefined ? [] : [page.limit])
-        .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
-      const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
-      const unresolved = runs.flatMap(({ run: { envelope } }) => {
-        const parent = envelope.parent;
-        if (parent === undefined) return [];
-        let binding = bindings.get(parent.runId);
-        if (binding === undefined) {
-          const owner = this.authority.runs.get(parent.runId);
-          if (owner === undefined) throw new Error("activity-run-parent-unavailable");
-          binding = { traceId: owner.envelope.traceId, manifests: retainedDelegationManifests(this.authority, parent.runId) };
-          bindings.set(parent.runId, binding);
-        }
-        if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
-        const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
-        const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
-        // Every retained policy for this directly admitted member agrees it belongs under its parent.
-        return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
-      });
-      const parents = this.authority.dependencies.parents(unresolved);
-      for (const { runId } of unresolved) if (!parents.has(runId)) throw new Error("activity-run-parent-unavailable");
-      return runs.map(({ run, localDay }) => {
-        const parent = parents.get(run.envelope.runId);
-        const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
-        const delegationWait = run.lifecycle.state === "queued" && topLevel ? this.#readDelegationWaitState(run) : null;
-        return { run, localDay, topLevel, delegationWait };
-      });
+      return listRunWorkflows(this.#database);
     });
   }
 
-  readActivityEvidence(input: { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] }) {
+  readActivityRuns(from: string, to: string, page?: Readonly<{ workflow: string; limit: number; after?: readonly [string, string] }>) {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
-      const selectCurrent = (ids: readonly string[], receipts: boolean) => ids.length === 0 ? [] : this.#database.prepare(`
-        SELECT ${receipts ? "receipt" : "settlement"}.* FROM json_each(?) selected
-        CROSS JOIN runs run ON run.id=selected.value
-        CROSS JOIN run_results settlement ON settlement.run_id=run.id
-        ${receipts ? "CROSS JOIN run_receipts receipt ON receipt.run_id=run.id AND receipt.settlement_version=settlement.settlement_version" : ""}
-        WHERE ${CURRENT_RUN_SETTLEMENT_SQL}`).all(JSON.stringify(ids));
+      const prior = this.#activityRunPage;
+      this.#activityRunPage = page !== undefined;
+      try {
+        const after = page?.after;
+        const runs = (page === undefined
+          ? this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_day_idx")}
+            WHERE local_day BETWEEN ? AND ? ORDER BY workflow,local_day,id`).all(from, to)
+          : this.#database.prepare(`SELECT * FROM runs ${runIndex(this.#database, "runs_workflow_day_idx")}
+            WHERE workflow=? AND local_day<=? AND ${after === undefined ? "local_day>=?" : "(local_day,id)>(?,?)"}
+            ORDER BY local_day,id LIMIT ?`).all(page.workflow, to, ...after ?? [from], page.limit))
+          .map(row => ({ run: runRecordFromRow(row), localDay: z.iso.date().parse(row.local_day) }));
+        const bindings = new Map<string, { traceId: string; manifests: readonly DelegationManifest[] }>();
+        const unresolved = runs.flatMap(({ run: { envelope } }) => {
+          const parent = envelope.parent;
+          if (parent === undefined) return [];
+          let binding = bindings.get(parent.runId);
+          if (binding === undefined) {
+            const owner = this.authority.runs.get(parent.runId);
+            if (owner === undefined) throw new Error("activity-run-parent-unavailable");
+            binding = { traceId: owner.envelope.traceId, manifests: retainedDelegationManifests(this.authority, parent.runId) };
+            bindings.set(parent.runId, binding);
+          }
+          if (binding.traceId !== parent.tracePrefix) throw new Error("activity-run-parent-trace-mismatch");
+          const edge = binding.manifests.filter(manifest => manifest.edgeId === parent.edgeId);
+          const admitted = edge.some(manifest => manifest.children.some(child => child.childRunId === envelope.runId && child.childItemId === envelope.itemId));
+          // Every retained policy for this directly admitted member agrees it belongs under its parent.
+          return admitted && edge.every(manifest => manifest.policy.visibility !== "linked") ? [] : [envelope];
+        });
+        const parents = this.authority.dependencies.parents(unresolved);
+        for (const { runId } of unresolved) if (!parents.has(runId)) throw new Error("activity-run-parent-unavailable");
+        return runs.map(({ run, localDay }) => {
+          const parent = parents.get(run.envelope.runId);
+          const topLevel = run.envelope.parent === undefined || (parent !== undefined && isQueueTopLevel({ parent }));
+          const delegationWait = run.lifecycle.state === "queued" && topLevel ? this.#readDelegationWaitState(run) : null;
+          return { run, localDay, topLevel, delegationWait };
+        });
+      } finally { this.#activityRunPage = prior; }
+    });
+  }
+
+  readActivityEvidence(input: { terminal: readonly string[]; people: readonly string[]; failures: readonly string[]; untitled: readonly string[] }, paged = false) {
+    return this.withAuthorityReadSnapshot(() => {
+      this.#validateExternalQuerySources();
+      const selectCurrent = (ids: readonly string[], receipts: boolean) => {
+        if (ids.length === 0) return [];
+        if (paged) {
+          if (!receipts) return ids.flatMap(id => {
+            const settlement = readRunSettlementRow(this.#database, id);
+            return settlement === undefined ? [] : [settlement];
+          });
+          const lookup = this.#database.prepare(`
+            SELECT receipt.* FROM run_receipts receipt
+            JOIN run_results settlement ON settlement.run_id=receipt.run_id AND settlement.settlement_version=receipt.settlement_version
+            JOIN runs run ON run.id=settlement.run_id
+            WHERE receipt.run_id=? AND settlement.run_id=? AND run.id=? AND ${CURRENT_RUN_SETTLEMENT_SQL}`);
+          return ids.flatMap(id => lookup.all(id, id, id));
+        }
+        return this.#database.prepare(`
+          SELECT ${receipts ? "receipt" : "settlement"}.* FROM json_each(?) selected
+          CROSS JOIN runs run ON run.id=selected.value
+          CROSS JOIN run_results settlement ON settlement.run_id=run.id
+          ${receipts ? "CROSS JOIN run_receipts receipt ON receipt.run_id=run.id AND receipt.settlement_version=settlement.settlement_version" : ""}
+          WHERE ${CURRENT_RUN_SETTLEMENT_SQL}`).all(JSON.stringify(ids));
+      };
       const unique = <Row>(rows: readonly Row[], key: (row: Row) => string) => {
         const indexed = new Map(rows.map(row => [key(row), row]));
         if (indexed.size !== rows.length) throw new Error("activity-run-evidence-ambiguous");
@@ -3729,7 +3770,8 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #projectionLifecycleRows(key: string, index: "run" | "manifest" = "run"): readonly LifecycleLookupRow[] | undefined {
-    if (this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
+    // An Activity page uses the journal's indexed lookups for its own run IDs.
+    if (this.#activityRunPage || this.#transactionMode !== "read" || this.#changeReader === undefined || this.#snapshotExternalDataVersion === undefined
       || this.#validatedExternalDataVersion !== this.#snapshotExternalDataVersion) return undefined;
     if (this.#lifecycleCommandReadSnapshot === undefined) {
       const batch: LifecycleCommandBatch = { byRun: new Map(), byManifest: new Map() };

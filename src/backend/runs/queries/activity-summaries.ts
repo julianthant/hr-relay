@@ -1,4 +1,4 @@
-import { queryAssistantUsage } from "../../assistant/usage-counts.js";
+import { queryAssistantUsageChunks } from "../../assistant/usage-counts.js";
 import { z } from "zod";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { PACIFIC_TIME_ZONE } from "../../../models/dashboard/search-calendar.js";
@@ -8,9 +8,10 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import type { ActivityPopulationRun } from "../../../models/dashboard/activity-population.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { buildActivityReport, type ActivityReportRow } from "./activity-analytics.js";
+import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
+import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 
 type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
@@ -30,12 +31,8 @@ export function visitActivitySummaryRange(database: AuthorityDatabase, from: str
 
 function* activityRunPages(database: AuthorityDatabase, from: string, to: string, timeZone: string, chunked: boolean) {
   const reportDayOf = createActivityDatePartReader(timeZone);
-  const lower = shiftActivityDay(from, -2), upper = shiftActivityDay(to, 2), limit = 16;
-  let after: readonly [string, string, string] | undefined;
-  for (;;) {
-    const page = chunked ? database.readActivityRuns(lower, upper, { limit, ...(after === undefined ? {} : { after }) })
-      : database.readActivityRuns(lower, upper);
-    yield page.filter(row => {
+  const lower = shiftActivityDay(from, -2), upper = shiftActivityDay(to, 2), limit = 4;
+  const inRange = (rows: ActivityRun[]) => rows.filter(row => {
       const { workflow, enqueuedAt } = row.run.envelope;
       // Separations uses canonical person evidence from inline runs as well.
       if (timeZone === PACIFIC_TIME_ZONE && workflow !== "separations" && !row.topLevel) return false;
@@ -46,10 +43,20 @@ function* activityRunPages(database: AuthorityDatabase, from: string, to: string
         return false;
       }
       return storedDayIsInRange;
-    });
-    const last = page.at(-1);
-    if (!chunked || last === undefined || page.length < limit) return;
-    after = [last.run.envelope.workflow, last.localDay, last.run.envelope.runId];
+  });
+  if (!chunked) {
+    yield inRange(database.readActivityRuns(lower, upper));
+    return;
+  }
+  for (const workflow of database.activityRunWorkflows()) {
+    let after: readonly [string, string] | undefined;
+    for (;;) {
+      const page = database.readActivityRuns(lower, upper, { workflow, limit, ...(after === undefined ? {} : { after }) });
+      yield inRange(page);
+      const last = page.at(-1);
+      if (last === undefined || page.length < limit) break;
+      after = [last.localDay, last.run.envelope.runId];
+    }
   }
 }
 
@@ -86,16 +93,18 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
 
   const people: ReturnType<typeof deriveCanonicalPerson>[] = [];
   const reportRows: ActivityReportRow[] = [];
+  const check = dashboardReadSlice(chunked);
   for (const page of activityRunPages(database, bounds.from, bounds.to, PACIFIC_TIME_ZONE, chunked)) {
+    if (chunked) yield;
+    if (page.length === 0) continue;
     const inRange = page.filter(row => row.topLevel);
     const peopleRuns = page.map(row => row.run).filter(run => run.envelope.workflow === "separations" && run.envelope.shape !== "operation");
-    if (chunked) yield;
     const evidence = database.readActivityEvidence({
       terminal: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" ? [run.envelope.runId] : []),
       people: peopleRuns.flatMap(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done" ? [run.envelope.runId] : []),
       failures: inRange.flatMap(({ run }) => run.lifecycle.state === "terminal" && run.lifecycle.failureId !== undefined ? [run.lifecycle.failureId] : []),
       untitled: visitTopLevel === undefined ? [] : inRange.flatMap(({ run }) => run.displayName === undefined ? [run.envelope.runId] : []),
-    });
+    }, chunked);
     if (chunked) yield;
     for (const run of peopleRuns) people.push(deriveCanonicalPerson(run, evidence.people.get(run.envelope.runId) ?? null));
 
@@ -132,12 +141,18 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
       }
     }
 
-    for (const row of rows()) reportRows.push(row);
+    for (const row of rows()) {
+      reportRows.push(row);
+      yield* check();
+    }
     if (chunked) yield;
   }
-  return buildActivityReport({
+  const assistantUsage = yield* queryAssistantUsageChunks(database, bounds, chunked);
+  if (chunked) yield;
+  const ledger = deps.ledger.foldActivityRange(bounds.from, bounds.to);
+  if (chunked) yield;
+  return yield* buildActivityReportChunks({
     ...bounds, rows: reportRows, people, descriptors: deps.descriptors,
-    assistantUsage: () => queryAssistantUsage(database, bounds),
-    ledger: () => deps.ledger.foldActivityRange(bounds.from, bounds.to),
-  });
+    assistantUsage: () => assistantUsage, ledger: () => ledger,
+  }, chunked);
 }
