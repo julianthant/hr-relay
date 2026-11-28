@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { z } from "zod";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
@@ -86,6 +87,6 @@ it("opens a person link in the Logs of its run, with the day taken from search",
 it("opens a Queue link in the search palette with its query", async () => {
   const view = await mount();
   await view.click("Show in Queue");
-  const route = JSON.parse(view.params().get("view") ?? "{}");
+  const route = z.object({ search: z.boolean(), searchQuery: z.string() }).parse(JSON.parse(view.params().get("view") ?? "{}"));
   assert.equal(route.search, true); assert.equal(route.searchQuery, "Ortega");
 });
