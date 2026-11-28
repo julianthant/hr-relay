@@ -74,12 +74,16 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     const unchanged = (diagnostics: number) => {
       const after = profileBytes(); assert.deepEqual([...after.keys()], [...before.keys()]);
       for (const [path, value] of after) {
-        const prior = before.get(path); assert.ok(prior);
-        assert.equal(value.device, prior.device); assert.equal(value.inode, prior.inode); assert.equal(value.mode, prior.mode);
-        assert.equal(value.bytes === undefined, prior.bytes === undefined);
+        const prior = before.get(path); assert.ok(prior, path);
+        assert.equal(value.device, prior.device, `profile device changed: ${path}`);
+        assert.equal(value.inode, prior.inode, `profile inode changed: ${path}`);
+        assert.equal(value.mode, prior.mode, `profile mode changed: ${path}`);
+        assert.equal(value.bytes === undefined, prior.bytes === undefined, `profile file type changed: ${path}`);
         if (value.bytes !== undefined) {
           assert.ok(prior.bytes);
-          if (!["state.db", "state.db-wal", "state.db-shm"].includes(path)) assert.equal(value.bytes.equals(prior.bytes), true);
+          if (!["state.db", "state.db-wal", "state.db-shm"].includes(path)) {
+            assert.equal(value.bytes.equals(prior.bytes), true, `profile bytes changed: ${path}`);
+          }
         }
       }
       assertHttpFaultOnly(faultOwner, beforeFault, diagnostics);
