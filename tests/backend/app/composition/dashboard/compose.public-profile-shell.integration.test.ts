@@ -43,7 +43,7 @@ it("leaves the machine boot spool untouched when the profile spool is corrupt an
   const start = (profile: ReturnType<typeof openProfile>) => composeDashboardRuntime({ admission: f.machine, lifetimeLock: f.lifetime,
     profile, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
   const mark = (stateRoot: string) => {
-    appendLocalDebug({ stateRoot, build: "fixture", now: systemClock.now(), event: { category: "boot", phase: "settled", area: "boot-import" } });
+    appendLocalDebug({ stateRoot, build: "fixture", now: systemClock.now(), event: { category: "boot", phase: "settled", area: "boot-import", pinned: false } });
     const spool = readLocalDebugLog(stateRoot);
     assert.equal(spool.state, "present");
     const marker = spool.records.at(-1);

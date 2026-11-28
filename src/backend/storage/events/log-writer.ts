@@ -5,7 +5,7 @@ import { workerExecArgv } from "../sqlite/backup-inspection-worker.js";
 import { LogWriterReplySchema, type DebugAppendResult, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 
 type Pending = {
-  request: LogWriterRequest;
+  request: Exclude<LogWriterRequest, { kind: "state-version" }>;
   debug?: DebugTimelineAppend;
   settle?(result?: DebugAppendResult): void;
   reject?(error: Error): void;

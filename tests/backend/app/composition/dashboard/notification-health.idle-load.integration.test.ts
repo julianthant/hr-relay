@@ -25,7 +25,6 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
   const f = await fixture();
   try {
     using peer = churn === "mixed" ? new DatabaseSync(f.path) : undefined;
-    peer?.exec("CREATE TABLE external_probe (x INTEGER)");
     seedRun(f, RunRecordSchema.parse(QUEUED_RUN));
     const directory = join(f.root, "backups", "authority"); mkdirSync(directory, { recursive: true });
     const service = new AuthorityBackupService(f.db, { directory }, f.clock);
@@ -55,8 +54,12 @@ async function idleReads(backups: number, churn?: "debug" | "mixed"): Promise<Re
           expect(f.db.changeKey().dataVersion).not.toBe(before.dataVersion);
           if (elapsed === IDLE_MS / 2 && peer !== undefined) {
             const captured = f.db.capturedChangeKey();
-            peer.exec("INSERT INTO external_probe VALUES (1)");
+            const beforePeer = f.db.changeKey();
+            peer.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(f.clock.now().toISOString());
             expect(f.db.capturedChangeKey()).toEqual(captured);
+            const afterPeer = f.db.changeKey();
+            expect(afterPeer.authorityGeneration).toBe(beforePeer.authorityGeneration);
+            expect(afterPeer.dataVersion).not.toBe(beforePeer.dataVersion);
           }
         }
         await observer.observe();
