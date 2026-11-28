@@ -15,14 +15,12 @@ import type { RunChecksState } from "../../../../../../src/dashboard/surfaces/ru
 import {
   RUN_DIALOG_ACTOR, RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG, RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG, RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED, RUN_DIALOG_WORKFLOW,
   never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning, runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
-  RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
+  RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
 } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { RUN_DIALOG_CRM_SHAPE, RUN_DIALOG_REFERENCE_READS, runDialogReferenceReads } from "../../../../fixtures/dashboard/run-dialog-reference-fixtures.js";
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../../fixtures/dashboard/fixture-chatgpt-account.js";
-import { buildWorkflowCatalog } from "../../../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
-import type { RunStartWorkflow } from "../../../../../../src/dashboard/surfaces/run-start/run-start.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { SceneBinding } from "./scene-binding.js";
 import { StoryFrame } from "./story-frame.js";
@@ -208,15 +206,8 @@ const chooseThree = async (page: Page) => { await chooseRoster(page);
   for (const name of ["Nov. 16", "Nov 9"]) await page.getByRole("menuitemcheckbox", { name }).click(); };
 const several = (title: string, then: (page: Page) => Promise<void>) => reference(title, runDialogReferenceReads(SHEETS, "onboarding-roster", RUN_DIALOG_CRM_SHAPE), RUN_DIALOG_SEVERAL_SHEETS_CATALOG, { then, workflowId: RUN_DIALOG_CRM });
 const onboarding = compileWorkflow(onboardingWorkflow).descriptor;
-const onboardingReference = onboarding.workbookReference, onboardingInput = onboarding.surfaces.inputRun;
-if (onboardingReference === undefined || onboardingInput === undefined) throw new Error("The Onboarding story requires saved roster input");
-const onboardingFlow: RunStartWorkflow = {
-  workflowId: onboarding.id, label: onboarding.label, categoryId: onboarding.category, role: onboardingWorkflow.role, icon: onboarding.icon,
-  enqueue: onboarding.enqueue, version: onboarding.version, spreadsheetIntake: false, requiredWorkbookFields: onboarding.requiredWorkbookFields,
-  workbookReference: onboardingReference, inputRun: { state: "present", surface: onboardingInput },
-  steps: onboarding.timeline.map(({ key, label }) => ({ key, label, includedByDefault: true, control: { state: "required", reason: "This workflow requires every node in this step." } })),
-};
-const onboardingCatalog = buildWorkflowCatalog([onboardingFlow], { [onboarding.id]: "served" });
+const onboardingReference = onboarding.workbookReference;
+if (onboardingReference === undefined) throw new Error("The Onboarding story requires saved roster input");
 const onboardingReads = runDialogReferenceReads(["People", "Archive"], onboardingReference.id, {
   workflowId: onboarding.id, label: onboarding.label, keyFieldId: onboardingReference.keyFieldId,
   fields: onboarding.requiredWorkbookFields, writableFields: onboardingReference.writableFields,
@@ -250,7 +241,7 @@ const REFERENCE = {
   "one-of-several": several("A reference that takes several worksheets, one chosen", chooseRoster),
   "three-worksheets": several("Three reference worksheets chosen, the menu closed", async page => { await chooseThree(page); await page.keyboard.press("Escape"); await worksheetSearch(page).waitFor({ state: "hidden" }); }),
   "several-menu": several("The worksheet menu of a several-worksheet reference, three checked", chooseThree),
-  "two-start": reference("Onboarding Start with People and Archive selected", onboardingReads, onboardingCatalog, { workflowId: onboarding.id, then: async page => {
+  "two-start": reference("Onboarding Start with People and Archive selected", onboardingReads, RUN_DIALOG_ONBOARDING_CATALOG, { workflowId: onboarding.id, then: async page => {
     await chooseRoster(page);
     await dialog(page).getByRole("checkbox", { name: /^Select Archive/u }).click();
     await dialog(page).getByRole("button", { name: "Roster worksheets, Archive" }).click();
@@ -265,7 +256,9 @@ const REFERENCE = {
       spreadsheets: ["first", "sheet-1"].map(sheetId => ({ typeId: onboardingReference.id, libraryId: "roster", versionId: "version", sheetId })),
       steps: onboarding.timeline.map(({ key, nodes }) => ({ key, state: "unfinished", nodes: nodes.map(({ id }) => ({ nodeId: id, state: "unfinished", reason: "not-recorded" })) })),
     },
-  }) }), "Steps", { catalog: onboardingCatalog, workflowId: onboarding.id, rerun: true, then: async page => {
+  }) }), "Steps", { catalog: RUN_DIALOG_ONBOARDING_CATALOG, workflowId: onboarding.id, rerun: true, then: async page => {
+    const includeEntrySheet = dialog(page).getByRole("switch", { name: "Include Read entry sheet" });
+    if (!await includeEntrySheet.isEnabled()) throw new Error("The Onboarding entry sheet step must be editable");
     await twoWorksheetPicker(page).click();
     await waitForTwoWorksheets(page);
     await page.keyboard.press("ArrowDown");

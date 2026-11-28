@@ -1,0 +1,893 @@
+{
+  "id": "onboarding",
+  "code": "on",
+  "label": "Onboarding",
+  "icon": "UserPlus",
+  "categoryId": "onboarding",
+  "descriptorFingerprint": "383c7e2b352f8ea8e4a560f523e149fcd792e3f7e43165d9dd353ef45db0aac1",
+  "availability": {
+    "state": "available"
+  },
+  "role": {
+    "kind": "composition"
+  },
+  "start": {
+    "readiness": {
+      "scope": "workbook-sources",
+      "state": "unavailable",
+      "reason": "Import a Library spreadsheet before choosing a source.",
+      "reasonCode": "WORKBOOK_LIBRARY_EMPTY",
+      "fixAction": {
+        "kind": "import-workbook",
+        "workflowId": "onboarding"
+      }
+    },
+    "summary": "Review CRM hire data, independently confirmed UCPath identities and complete transaction findings. Create or reuse the I-9 record, verify the filed hire and fill result cells through the captured master reference.",
+    "enqueue": "reject-active",
+    "version": 4,
+    "inputRun": {
+      "placeholder": "Email from the saved roster row",
+      "parser": {
+        "split": {
+          "kind": "whole-text"
+        },
+        "rules": [
+          {
+            "when": {
+              "kind": "pattern",
+              "pattern": "email"
+            },
+            "emit": "email"
+          }
+        ]
+      },
+      "workbookRows": {
+        "typeId": "onboarding-roster",
+        "inputField": "email"
+      },
+      "typedInput": {
+        "modeField": "mode",
+        "modeLabel": "Hire mode",
+        "initialMode": null,
+        "description": "Choose saved roster rows and a hire mode. Each selected row starts one run.",
+        "modes": [
+          {
+            "value": "new-hire",
+            "label": "New hire",
+            "inputLabel": "Email",
+            "placeholder": "hire@example.test",
+            "defaults": [],
+            "parser": {
+              "kind": "entries",
+              "spec": {
+                "split": {
+                  "kind": "whole-text"
+                },
+                "rules": [
+                  {
+                    "when": {
+                      "kind": "pattern",
+                      "pattern": "email"
+                    },
+                    "emit": "email"
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "first-present",
+              "fields": [
+                "email"
+              ]
+            },
+            "identityFields": [
+              "email"
+            ]
+          },
+          {
+            "value": "rehire",
+            "label": "Rehire",
+            "inputLabel": "Email",
+            "placeholder": "hire@example.test",
+            "defaults": [],
+            "parser": {
+              "kind": "entries",
+              "spec": {
+                "split": {
+                  "kind": "whole-text"
+                },
+                "rules": [
+                  {
+                    "when": {
+                      "kind": "pattern",
+                      "pattern": "email"
+                    },
+                    "emit": "email"
+                  }
+                ]
+              }
+            },
+            "display": {
+              "kind": "first-present",
+              "fields": [
+                "email"
+              ]
+            },
+            "identityFields": [
+              "email"
+            ]
+          }
+        ],
+        "controls": []
+      },
+      "supportsDryRun": true
+    },
+    "spreadsheetIntake": false,
+    "requiredWorkbookFields": [
+      "email",
+      "fullName",
+      "livedName",
+      "eid",
+      "transactionNumber"
+    ],
+    "workbookReference": {
+      "id": "onboarding-roster",
+      "keyFieldId": "email",
+      "mode": "keys",
+      "writableFields": [
+        "eid",
+        "transactionNumber"
+      ]
+    },
+    "workbookCheck": {
+      "id": "reference-check",
+      "keyFieldId": "email"
+    },
+    "steps": [
+      {
+        "key": "reference-check",
+        "label": "Reference spreadsheets",
+        "includedByDefault": true,
+        "systems": [],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": [
+              {
+                "key": "referenceResult",
+                "label": "Reference spreadsheet result",
+                "kind": "enum",
+                "values": [
+                  "Confirmed",
+                  "Unconfirmed",
+                  "Not checked"
+                ]
+              }
+            ]
+          },
+          "forces": []
+        }
+      },
+      {
+        "key": "crm-data",
+        "label": "Read and validate hire data",
+        "includedByDefault": true,
+        "systems": [
+          "crm"
+        ],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": [
+              {
+                "key": "recordUrl",
+                "label": "CRM record URL",
+                "help": "Use the CRM record link in the format https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=…",
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "firstName",
+                "label": "First name",
+                "kind": "text"
+              },
+              {
+                "key": "lastName",
+                "label": "Last name",
+                "kind": "text"
+              },
+              {
+                "key": "middleName",
+                "label": "Middle name",
+                "optional": true,
+                "kind": "text"
+              },
+              {
+                "key": "personalEmail",
+                "label": "Personal email on CRM record",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "workEmail",
+                "label": "Work email on CRM record",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "email",
+                "label": "Email on entry sheet",
+                "help": "The entry-sheet email and the roster email must each match a personal or work email on the CRM record.",
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "dob",
+                "label": "Date of birth",
+                "withheld": true,
+                "kind": "us-date"
+              },
+              {
+                "key": "ssn",
+                "label": "SSN (if listed)",
+                "help": "Use XXX-XX-XXXX.",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "phone",
+                "label": "Phone",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "address",
+                "label": "Address",
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "addressLine2",
+                "label": "Address line 2",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "city",
+                "label": "City",
+                "kind": "text"
+              },
+              {
+                "key": "state",
+                "label": "State",
+                "kind": "text"
+              },
+              {
+                "key": "postalCode",
+                "label": "Postal code",
+                "kind": "text"
+              },
+              {
+                "key": "positionNumber",
+                "label": "Position number",
+                "kind": "text"
+              },
+              {
+                "key": "department",
+                "label": "Department including number",
+                "help": "Use the entry-sheet format, such as Dining (000412).",
+                "kind": "text"
+              },
+              {
+                "key": "recruitmentNumber",
+                "label": "Recruitment number",
+                "optional": true,
+                "kind": "text"
+              },
+              {
+                "key": "appointment",
+                "label": "Appointment including classification",
+                "help": "Use the entry-sheet format, such as 5 Student: Casual/Restricted.",
+                "kind": "text"
+              },
+              {
+                "key": "wage",
+                "label": "Hourly rate",
+                "help": "Include the dollar sign, such as $17.75.",
+                "kind": "text"
+              },
+              {
+                "key": "effectiveDate",
+                "label": "Effective date",
+                "kind": "us-date"
+              },
+              {
+                "key": "expectedJobEndDate",
+                "label": "Expected job end date",
+                "help": "Leave blank to use the configured job end date.",
+                "optional": true,
+                "kind": "us-date"
+              }
+            ]
+          },
+          "forces": []
+        }
+      },
+      {
+        "key": "ucpath-search",
+        "label": "Check UCPath duplicates",
+        "includedByDefault": true,
+        "systems": [
+          "ucpath"
+        ],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": [
+              {
+                "key": "match",
+                "label": "UCPath match result",
+                "kind": "enum",
+                "values": [
+                  "Found",
+                  "No match",
+                  "Unresolved"
+                ]
+              },
+              {
+                "key": "emplId",
+                "label": "Matched employee ID",
+                "optional": true,
+                "requiredWhen": {
+                  "field": "match",
+                  "equals": "Found"
+                },
+                "withheld": true,
+                "kind": "eid"
+              }
+            ]
+          },
+          "forces": [
+            "i9-search",
+            "hire-review",
+            "i9-creation",
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "i9-search",
+        "label": "Search I-9 profiles",
+        "includedByDefault": true,
+        "systems": [],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": [
+              {
+                "key": "i9Status",
+                "label": "I-9 lookup result",
+                "kind": "enum",
+                "values": [
+                  "Signed",
+                  "Unsigned",
+                  "Historical",
+                  "Not found",
+                  "Unresolved"
+                ]
+              },
+              {
+                "key": "profileId",
+                "label": "I-9 profile ID",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              }
+            ]
+          },
+          "forces": [
+            "hire-review",
+            "i9-creation",
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "hire-review",
+        "label": "Review UCPath hire findings",
+        "includedByDefault": true,
+        "systems": [
+          "ucpath"
+        ],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": [
+              {
+                "key": "decision",
+                "label": "Hire review decision",
+                "kind": "enum",
+                "values": [
+                  "New hire",
+                  "Existing person",
+                  "Undecided"
+                ]
+              },
+              {
+                "key": "emplId",
+                "label": "Reviewed employee ID",
+                "optional": true,
+                "requiredWhen": {
+                  "field": "decision",
+                  "equals": "Existing person"
+                },
+                "withheld": true,
+                "kind": "eid"
+              }
+            ]
+          },
+          "forces": [
+            "i9-creation",
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "i9-creation",
+        "label": "Create or reuse the I-9 record",
+        "includedByDefault": true,
+        "systems": [
+          "i9"
+        ],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": []
+          },
+          "forces": [
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "ucpath-hire",
+        "label": "File and verify the UCPath hire",
+        "includedByDefault": true,
+        "systems": [
+          "ucpath"
+        ],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": []
+          },
+          "forces": [
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "master-results",
+        "label": "Fill verified master results",
+        "includedByDefault": true,
+        "systems": [],
+        "control": {
+          "state": "omittable",
+          "form": {
+            "fields": []
+          },
+          "forces": []
+        }
+      }
+    ],
+    "rows": [
+      {
+        "key": "crm-data",
+        "label": "Read entry sheet",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "values",
+        "members": [
+          {
+            "step": "crm-data"
+          }
+        ],
+        "target": {
+          "step": "crm-data"
+        },
+        "manual": {
+          "form": {
+            "fields": [
+              {
+                "key": "recordUrl",
+                "label": "CRM record URL",
+                "help": "Use the CRM record link in the format https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=…",
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "firstName",
+                "label": "First name",
+                "kind": "text"
+              },
+              {
+                "key": "lastName",
+                "label": "Last name",
+                "kind": "text"
+              },
+              {
+                "key": "middleName",
+                "label": "Middle name",
+                "optional": true,
+                "kind": "text"
+              },
+              {
+                "key": "personalEmail",
+                "label": "Personal email on CRM record",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "workEmail",
+                "label": "Work email on CRM record",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "email",
+                "label": "Email on entry sheet",
+                "help": "The entry-sheet email and the roster email must each match a personal or work email on the CRM record.",
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "dob",
+                "label": "Date of birth",
+                "withheld": true,
+                "kind": "us-date"
+              },
+              {
+                "key": "ssn",
+                "label": "SSN (if listed)",
+                "help": "Use XXX-XX-XXXX.",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "phone",
+                "label": "Phone",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "address",
+                "label": "Address",
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "addressLine2",
+                "label": "Address line 2",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              },
+              {
+                "key": "city",
+                "label": "City",
+                "kind": "text"
+              },
+              {
+                "key": "state",
+                "label": "State",
+                "kind": "text"
+              },
+              {
+                "key": "postalCode",
+                "label": "Postal code",
+                "kind": "text"
+              },
+              {
+                "key": "positionNumber",
+                "label": "Position number",
+                "kind": "text"
+              },
+              {
+                "key": "department",
+                "label": "Department including number",
+                "help": "Use the entry-sheet format, such as Dining (000412).",
+                "kind": "text"
+              },
+              {
+                "key": "recruitmentNumber",
+                "label": "Recruitment number",
+                "optional": true,
+                "kind": "text"
+              },
+              {
+                "key": "appointment",
+                "label": "Appointment including classification",
+                "help": "Use the entry-sheet format, such as 5 Student: Casual/Restricted.",
+                "kind": "text"
+              },
+              {
+                "key": "wage",
+                "label": "Hourly rate",
+                "help": "Include the dollar sign, such as $17.75.",
+                "kind": "text"
+              },
+              {
+                "key": "effectiveDate",
+                "label": "Effective date",
+                "kind": "us-date"
+              },
+              {
+                "key": "expectedJobEndDate",
+                "label": "Expected job end date",
+                "help": "Leave blank to use the configured job end date.",
+                "optional": true,
+                "kind": "us-date"
+              }
+            ]
+          },
+          "forces": []
+        }
+      },
+      {
+        "key": "ucpath-search",
+        "label": "Match existing person",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "values",
+        "members": [
+          {
+            "step": "ucpath-search"
+          }
+        ],
+        "target": {
+          "step": "ucpath-search"
+        },
+        "manual": {
+          "form": {
+            "fields": [
+              {
+                "key": "match",
+                "label": "UCPath match result",
+                "kind": "enum",
+                "values": [
+                  "Found",
+                  "No match",
+                  "Unresolved"
+                ]
+              },
+              {
+                "key": "emplId",
+                "label": "Matched employee ID",
+                "optional": true,
+                "requiredWhen": {
+                  "field": "match",
+                  "equals": "Found"
+                },
+                "withheld": true,
+                "kind": "eid"
+              }
+            ]
+          },
+          "forces": [
+            "i9-search",
+            "hire-review",
+            "i9-creation",
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "i9-search",
+        "label": "Search I-9 profiles",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "values",
+        "members": [
+          {
+            "step": "i9-search"
+          }
+        ],
+        "target": {
+          "step": "i9-search"
+        },
+        "manual": {
+          "form": {
+            "fields": [
+              {
+                "key": "i9Status",
+                "label": "I-9 lookup result",
+                "kind": "enum",
+                "values": [
+                  "Signed",
+                  "Unsigned",
+                  "Historical",
+                  "Not found",
+                  "Unresolved"
+                ]
+              },
+              {
+                "key": "profileId",
+                "label": "I-9 profile ID",
+                "optional": true,
+                "withheld": true,
+                "kind": "text"
+              }
+            ]
+          },
+          "forces": [
+            "hire-review",
+            "i9-creation",
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "hire-review",
+        "label": "Review hire findings",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "values",
+        "members": [
+          {
+            "step": "hire-review"
+          }
+        ],
+        "target": {
+          "step": "hire-review"
+        },
+        "manual": {
+          "form": {
+            "fields": [
+              {
+                "key": "decision",
+                "label": "Hire review decision",
+                "kind": "enum",
+                "values": [
+                  "New hire",
+                  "Existing person",
+                  "Undecided"
+                ]
+              },
+              {
+                "key": "emplId",
+                "label": "Reviewed employee ID",
+                "optional": true,
+                "requiredWhen": {
+                  "field": "decision",
+                  "equals": "Existing person"
+                },
+                "withheld": true,
+                "kind": "eid"
+              }
+            ]
+          },
+          "forces": [
+            "i9-creation",
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "reference-check",
+        "label": "Reference spreadsheets",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "values",
+        "members": [
+          {
+            "step": "reference-check"
+          }
+        ],
+        "target": {
+          "step": "reference-check"
+        },
+        "manual": {
+          "form": {
+            "fields": [
+              {
+                "key": "referenceResult",
+                "label": "Reference spreadsheet result",
+                "kind": "enum",
+                "values": [
+                  "Confirmed",
+                  "Unconfirmed",
+                  "Not checked"
+                ]
+              }
+            ]
+          },
+          "forces": []
+        }
+      },
+      {
+        "key": "i9-creation",
+        "label": "Create I-9 profile",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "manual",
+        "members": [
+          {
+            "step": "i9-creation"
+          }
+        ],
+        "target": {
+          "step": "i9-creation"
+        },
+        "manual": {
+          "form": {
+            "fields": []
+          },
+          "forces": [
+            "ucpath-hire",
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "ucpath-hire",
+        "label": "Submit hire",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "manual",
+        "members": [
+          {
+            "step": "ucpath-hire"
+          }
+        ],
+        "target": {
+          "step": "ucpath-hire"
+        },
+        "manual": {
+          "form": {
+            "fields": []
+          },
+          "forces": [
+            "master-results"
+          ]
+        }
+      },
+      {
+        "key": "master-results",
+        "label": "Fill master results",
+        "includedByDefault": true,
+        "kind": "switch",
+        "off": "manual",
+        "members": [
+          {
+            "step": "master-results"
+          }
+        ],
+        "target": {
+          "step": "master-results"
+        },
+        "manual": {
+          "form": {
+            "fields": []
+          },
+          "forces": []
+        }
+      }
+    ]
+  }
+}
