@@ -224,8 +224,8 @@ describe("registered Person Lookup and Separations served launch", () => {
   afterEach(readiness.cleanup);
   const cases = [
     { workflowId: "person-lookup", text: "10000001", submission: { mode: "search", emplId: "10000001",
-      crmCheck: true, keepNonHdh: false, includeCrmDates: true }, dryRun: false },
-    { workflowId: "separations", text: "4510", submission: { documentNumber: "4510" }, dryRun: true },
+      crmCheck: true, keepNonHdh: false, includeCrmDates: true }, dryRun: false, failedNode: "searching" },
+    { workflowId: "separations", text: "4510", submission: { documentNumber: "4510" }, dryRun: true, failedNode: "resolve-action" },
   ] as const;
 
   const startName = (entry: typeof cases[number]) => entry.dryRun ? "Start dry run" : "Start run";
@@ -310,7 +310,7 @@ describe("registered Person Lookup and Separations served launch", () => {
 
     it(`reruns a genuinely settled pre-write ${entry.workflowId} failure as fresh work and preserves its source`, async () => {
       const h = await readiness.setup(entry.workflowId);
-      const source = await h.failedSource(entry.submission, entry.dryRun), before = h.retained(source);
+      const source = await h.failedSource(entry.submission, entry.dryRun, entry.failedNode), before = h.retained(source);
       const view = await readiness.mount(h, source);
       await vi.waitFor(() => assert.ok([...document.querySelectorAll("button")]
         .some(button => button.textContent?.trim() === "Next" && !button.disabled)));
@@ -342,7 +342,7 @@ describe("registered Person Lookup and Separations served launch", () => {
     const plan = StartPlanRequestSchema.parse(h.submissions.at(-1));
     assert.deepEqual(plan.submissions, [{ mode: "match", lastName: "Example", firstName: "Person", ssn: "123456789",
       crmCheck: false, includeCrmDates: false }]);
-    assert.deepEqual(plan.selectedStepKeys, ["searching", "active-status", "reference-check"]);
+    assert.deepEqual(plan.selectedStepKeys, ["reference-check", "searching", "active-status"]);
     // The harness keeps the dialog mounted after Start; the applied dialog returns to Input and echoes what was typed there.
     assert.equal(readiness.text().replace("Example, Person, x, 123456789", "").includes("123456789"), false);
   });

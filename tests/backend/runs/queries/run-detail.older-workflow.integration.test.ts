@@ -49,8 +49,10 @@ it.each([0, 1])("loads older run detail and Logs with current names after a fing
   const { w, run, descriptor, deps } = await fixture();
   descriptor.contractFingerprint = FingerprintSchema.parse(HASH_B);
   descriptor.version += versionDelta;
-  descriptor.timeline[0].label = "Current person search";
-  descriptor.timeline[0].nodes[0].label = "Current search task";
+  const search = descriptor.timeline.find(category => category.key === "searching");
+  const searchTask = search?.nodes.find(node => node.id === "searching");
+  assert.ok(searchTask);
+  searchTask.label = "Current search task";
   taskEventsOf(w, 81, "searching", "done");
   const at = w.clock.now().toISOString();
   w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: run.envelope.workflow,
@@ -63,15 +65,17 @@ it.each([0, 1])("loads older run detail and Logs with current names after a fing
   assert.ok(row);
 
   const detail = buildRunDetail(deps, run.envelope.runId);
-  assert.equal(detail.timeline.steps?.[0].label, "Current person search");
-  assert.equal(detail.timeline.steps?.[0].members[0].label, "Current search task");
+  const step = detail.timeline.steps?.find(step => step.key === "searching");
+  assert.equal(step?.label, "Current person search");
+  assert.equal(step.members.find(member => member.nodeId === "searching")?.label, "Current search task");
   const logs = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), run);
   const snapshot = await readRunLogs({ runDetail: async () => buildRunDetail(deps, run.envelope.runId), runSection: async () => logs },
     { row, workflowLabel: "Person lookup" }, new AbortController().signal);
   const projected = projectRunLogs(snapshot, { artifactUrl: () => "unused" });
-  assert.equal(projected.timeline[0].label, "Current person search");
-  assert.equal(projected.steps[0].title, "Current person search");
-  assert.match(JSON.stringify(projected.steps[0].entries), /Quillan, Petra A\./u);
+  assert.equal(projected.timeline.find(stage => stage.id === "searching")?.label, "Current person search");
+  const projectedStep = projected.steps.find(step => step.title === "Current person search");
+  assert.ok(projectedStep);
+  assert.match(JSON.stringify(projectedStep.entries), /Quillan, Petra A\./u);
 });
 
 it("opens a historical run's timeline across attempts when its earlier screenshot is unavailable", async () => {
@@ -180,7 +184,10 @@ it.each(["version", "fingerprint", "current"] as const)("reads removed task memb
   if (drift === "fingerprint") descriptor.contractFingerprint = FingerprintSchema.parse(HASH_B);
   if (drift === "version") descriptor.version++;
   taskEventsOf(w, 81, "searching", "done");
-  descriptor.timeline[0].nodes = descriptor.timeline[0].nodes.filter(node => node.id !== "searching");
+  w.projection.ingestFromTimeline();
+  const search = descriptor.timeline.find(category => category.key === "searching");
+  assert.ok(search?.nodes.some(node => node.id === "searching"));
+  search.nodes = search.nodes.filter(node => node.id !== "searching");
   if (drift === "current") {
     assert.throws(() => buildRunDetail(deps, run.envelope.runId), LogIdentityRefusedError);
     return;
@@ -241,8 +248,11 @@ it.each([false, true])("retains an unmapped action-only node (declared operation
 it("refuses ambiguous recorded membership while preserving the explicit no-timeline mode", async () => {
   const { w, run, descriptor, deps } = await fixture();
   taskEventsOf(w, 81, "searching", "done");
+  w.projection.ingestFromTimeline();
   descriptor.version++;
-  descriptor.timeline.push({ ...descriptor.timeline[0], key: "duplicate" });
+  const search = descriptor.timeline.find(category => category.key === "searching");
+  assert.ok(search?.nodes.some(node => node.id === "searching"));
+  descriptor.timeline.push({ ...search, key: "duplicate" });
   assert.throws(() => buildRunDetail(deps, run.envelope.runId), LogIdentityRefusedError);
   const detail = buildRunDetail({ ...deps, descriptors: { resolve: () => undefined } }, run.envelope.runId);
   assert.equal(detail.timeline.steps, undefined);
