@@ -32,6 +32,7 @@ import { buildWorkflowCatalog } from "../../../src/dashboard/surfaces/workflows/
 import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workflow-kit/workflow.js";
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
+import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
@@ -78,7 +79,8 @@ async function openSeededDashboard(workspace: string) {
     repoRoot: workspace, clock, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {},
     preflightRunnerFactory: preflight, workerProcess: { spawn } });
   cleanups.push(() => dashboard.stop());
-  return { client: createDashboardClient({ baseUrl: `http://127.0.0.1:${String(dashboard.port)}` }), outbound, spawn, preflight };
+  const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
+  return { client: createDashboardClient({ baseUrl }), baseUrl, outbound, spawn, preflight };
 }
 
 function isolatedHome() {
@@ -226,18 +228,19 @@ it("replaces its synthetic history and retains imported rows outside operational
   assert.deepEqual(await readHistory(), seeded);
   expect(readFileSync(copy.path)).toEqual(localBefore);
 
-  const { client, outbound, spawn, preflight } = await openSeededDashboard(workspace);
+  const { client, baseUrl, outbound, spawn, preflight } = await openSeededDashboard(workspace);
   const days = [...new Set([imported, ...seeded.generated].map(row => searchPartitionDay(new Date(row.envelope.enqueuedAt))))];
   expect(days).toHaveLength(90);
-  const rows = new Map<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>();
-  const concurrentReads = 4;
-  for (let offset = 0; offset < days.length; offset += concurrentReads) {
-    const frames = await Promise.all(days.slice(offset, offset + concurrentReads).map(day => client.dashboardDay(day)));
+  const rows = new Map<string, DashboardDayWire["queueSurfaces"][number]>();
+  // Each tab's newest day request supersedes its previous request.
+  const readClients = Array.from({ length: 4 }, () => createDashboardClient({ baseUrl }));
+  for (let offset = 0; offset < days.length; offset += readClients.length) {
+    const frames = await Promise.all(days.slice(offset, offset + readClients.length).map((day, index) => readClients[index].dashboardDay(day)));
     for (const frame of frames) for (const row of frame.queueSurfaces) rows.set(row.runId, row);
   }
   const notificationIds = (await client.notificationSnapshot()).map(row => row.notificationId);
   expect(notificationIds).toEqual(expect.arrayContaining([importedNotice, ...seeded.notices].map(row => row.notificationId)));
-  await expectTimelines(client, seeded.generated, rows, concurrentReads);
+  await expectTimelines(readClients, seeded.generated, rows);
   await expectLiveSamples(client, seeded.generated, preflight);
   expect(outbound).toEqual([]);
   expect(spawn).not.toHaveBeenCalled();
@@ -284,9 +287,10 @@ const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Runn
   paused: "Paused", waiting: "Review", succeeded: "Done", failed: "Failed", cancelled: "Cancelled", "needs-review": "Write parked" };
 
 /** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
-async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
-  rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>, concurrentReads: number) {
-  const checkRun = async (run: RunRecord) => {
+async function expectTimelines(clients: readonly ReturnType<typeof createDashboardClient>[], generated: readonly RunRecord[],
+  rows: ReadonlyMap<string, DashboardDayWire["queueSurfaces"][number]>) {
+  const checkRun = async (run: RunRecord, index: number) => {
+    const client = clients[index];
     const row = rows.get(run.envelope.runId), name = run.displayName ?? "";
     assert.ok(row !== undefined, name);
     const state = name.split(" ").at(-1) ?? "";
@@ -338,8 +342,8 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     else if (state === "needs-review") expect(cards[0]?.title, name).toBe("Run not responding");
     for (const card of cards) expect(card.index, name).toBeGreaterThanOrEqual(noted.at(-1)?.index ?? -1);
   };
-  for (let offset = 0; offset < generated.length; offset += concurrentReads) {
-    await Promise.all(generated.slice(offset, offset + concurrentReads).map(checkRun));
+  for (let offset = 0; offset < generated.length; offset += clients.length) {
+    await Promise.all(generated.slice(offset, offset + clients.length).map(checkRun));
   }
   expect(generated.filter(run => run.lifecycle.state === "parked-write").map(run => run.envelope.workflow)).toEqual(["separations"]);
 }
