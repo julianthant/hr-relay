@@ -43,7 +43,7 @@ export function readFailurePatternPage(database: DatabaseSync, hasArchive: boole
       json_extract(f.payload_json,'$.nodeId') AS node,f.code,f.created_at AS failedAt
     FROM page s LEFT JOIN ${store}.runs r ON r.id=s.run_id AND r.outcome='failed' AND r.workflow=s.workflow
       AND r.local_day=s.local_day AND r.dry_run=s.dry_run AND r.version=s.source_version
-    LEFT JOIN ${store}.run_failures f ON f.id=json_extract(r.lifecycle_json,'$.failureId') AND f.run_id=r.id AND f.code=s.failure_code
+    LEFT JOIN ${store}.run_failures f ON f.id=json_extract(r.lifecycle_json,'$.lifecycle.failureId') AND f.run_id=r.id AND f.code=s.failure_code
     ORDER BY s.local_day,s.run_id`).all(through, ...(after === undefined ? [] : [after.day, after.runId])).map(row => FailurePatternIndexRowSchema.parse(row));
   const rows = from("main");
   if (hasArchive) {

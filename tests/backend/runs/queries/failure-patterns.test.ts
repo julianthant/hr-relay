@@ -31,7 +31,7 @@ function store() {
     seed(number: number, failedAt: string, options: { nodeId?: string; workflow?: string; dryRun?: boolean; code?: string; enqueuedAt?: string } = {}) {
       const { nodeId = first.id, workflow: owner = workflow, dryRun = false, code = "UNEXPECTED_PAGE_STATE", enqueuedAt = failedAt } = options;
       const id = runId(number), failureId = runId(number + 100_000), day = searchPartitionDay(new Date(enqueuedAt));
-      addRun.run(id, owner, day, Number(dryRun), number, JSON.stringify({ failureId }));
+      addRun.run(id, owner, day, Number(dryRun), number, JSON.stringify({ lifecycle: { failureId } }));
       indexRun.run(id, day, owner, Number(dryRun), code);
       addFailure.run(failureId, id, code, failedAt, JSON.stringify({ nodeId, summary: "Private fixture failure details" }));
     },
