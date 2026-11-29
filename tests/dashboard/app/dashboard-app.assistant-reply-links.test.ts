@@ -173,7 +173,8 @@ it.each([
       assert.ok(headings.some(heading => heading.textContent === BOOK_NAME), "the exact workbook opens");
     }
     const panel = mounted.host.querySelector<HTMLElement>("#hub-shell-assistant");
-    assert.ok(panel && !panel.hidden && panel.contains(document.activeElement));
+    assert.ok(panel && !panel.hidden, "the assistant panel stays open");
+    assert.equal(document.activeElement, mounted.composer(), "the composer keeps keyboard focus");
     assert.match(panel.querySelector('[role="log"]')?.textContent ?? "", /Opened\./u);
     assert.equal(push.mock.calls.length, 1);
   });

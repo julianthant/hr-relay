@@ -76,21 +76,40 @@ function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, lo
   const navigation = useRef({ onOpenTarget, conversationId: model.currentId, list });
   navigation.current = { onOpenTarget, conversationId: model.currentId, list };
   const focusComposer = useRef<string | undefined>(undefined);
+  const takeoverFocus = useRef<AbortController | undefined>(undefined);
   const panel = panelPosition.element;
+  const restoreComposer = useCallback((conversationId: string) => {
+    const element = panel.current, owner = navigation.current;
+    if (!assistantOpen.get() || element === null || element.hidden || owner.list || owner.conversationId !== conversationId) return;
+    element.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.focus({ preventScroll: true });
+  }, [panel]);
+  useEffect(() => () => takeoverFocus.current?.abort(), []);
   const onNavigation = useCallback((target: AssistantDataTarget, conversationId: string) => {
     const owner = navigation.current, element = panel.current;
     if (!assistantOpen.get() || element === null || element.hidden || owner.list || owner.conversationId !== conversationId || owner.onOpenTarget === undefined) return;
-    if (element.contains(document.activeElement) || document.activeElement === document.body) focusComposer.current = conversationId;
+    takeoverFocus.current?.abort();
+    if (element.contains(document.activeElement) || document.activeElement === document.body) {
+      focusComposer.current = conversationId;
+      if (target.kind === "page" || target.kind === "workbook") {
+        // The takeover takes focus on mount, including after its lazy page resolves.
+        const watch = new window.AbortController();
+        takeoverFocus.current = watch;
+        document.addEventListener("pointerdown", () => watch.abort(), { capture: true, signal: watch.signal });
+        document.addEventListener("focusin", event => {
+          const next = event.target;
+          if (!(next instanceof HTMLElement) || element.contains(next)) return;
+          watch.abort();
+          if (next.classList.contains("settings-takeover")) restoreComposer(conversationId);
+        }, { signal: watch.signal });
+      }
+    }
     owner.onOpenTarget(target);
-  }, [panel]);
+  }, [panel, restoreComposer]);
   const servedController = useAssistantController(assistant.client, authority, subjectRef, false, model.currentId, commands, { history, preferenceChanged, readModels: assistantOpened, toast, onNavigation });
   useLayoutEffect(() => {
     const conversationId = focusComposer.current;
-    if (conversationId === undefined) return;
     focusComposer.current = undefined;
-    const element = panel.current;
-    if (element === null || element.hidden || list || model.currentId !== conversationId) return;
-    element.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.focus({ preventScroll: true });
+    if (conversationId !== undefined) restoreComposer(conversationId);
   });
   const { models: catalog, chooseModel } = servedController;
   const choose = useRef(chooseModel);
