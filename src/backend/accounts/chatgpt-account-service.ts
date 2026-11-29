@@ -115,8 +115,8 @@ export interface ChatGptAccountServiceOptions {
 }
 // Only the sign-in callback is Relay's own contract; provider payloads below stay projections of open standards.
 const CallbackSchema = z.union([
-  z.strictObject({ code: z.string().min(1).max(8192), state: z.string(), client_id: z.string().optional(), scope: z.string().optional() }),
-  z.strictObject({ error: z.string().min(1), state: z.string(), error_description: z.string().optional(), error_uri: z.string().optional() }),
+  z.strictObject({ code: z.string().min(1).max(8192), state: z.string(), client_id: z.string().optional(), scope: z.string().optional(), iss: z.literal(AUTH).optional() }),
+  z.strictObject({ error: z.string().min(1), state: z.string(), error_description: z.string().optional(), error_uri: z.string().optional(), iss: z.literal(AUTH).optional() }),
 ]);
 const DiscoverySchema = z.object({ issuer: z.literal(AUTH), jwks_uri: z.url(), revocation_endpoint: z.url(), id_token_signing_alg_values_supported: z.array(z.string()) });
 const TokenSchema = z.object({ access_token: z.string().min(1).max(16_384), refresh_token: z.string().min(1).max(16_384).optional(),
