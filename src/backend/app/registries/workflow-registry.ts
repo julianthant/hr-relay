@@ -24,8 +24,8 @@ export function composeRegisteredWorkflow(definition: AnyWorkflowDefinition): Wo
   return composeWorkflowModule(compileWorkflow(definition), taskStoreRegistry.stores);
 }
 
-export const WORKFLOW_MODULES = Object.freeze(PUBLIC_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
-export const CHILD_ONLY_WORKFLOW_MODULES = Object.freeze(CHILD_ONLY_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
+export const WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze(PUBLIC_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
+export const CHILD_ONLY_WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze(CHILD_ONLY_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
 export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
   publicEntries: readonly PublicModule[],
   childOnlyEntries: readonly WorkflowModule[],
