@@ -388,12 +388,17 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
 
   const envelope = (source: string) => ({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source });
   const [running] = claimed;
-  for (const sample of [running, ...live.filter(row => row.lifecycle.state !== "running")]) {
-    await Promise.all((["pause", "cancel", "resume", "retry"] as const).map(async type => {
-      const command = { ...envelope("queue-row"), family: "run", type, target: { runId: sample.envelope.runId, expectedVersion: sample.version } };
-      expect(await client.executeCommand(command)).toEqual({ state: "rejected", commandId: command.commandId, code: "SAMPLE_RUN_REFUSED", message: "Sample run: nothing runs." });
+  const samples = [running, ...live.filter(row => row.lifecycle.state !== "running")];
+  const samplesPerBatch = 4;
+  for (let offset = 0; offset < samples.length; offset += samplesPerBatch) {
+    await Promise.all(samples.slice(offset, offset + samplesPerBatch).map(async sample => {
+      const target = { runId: sample.envelope.runId, expectedVersion: sample.version };
+      await Promise.all((["pause", "cancel", "resume", "retry"] as const).map(async type => {
+        const command = { ...envelope("queue-row"), family: "run", type, target };
+        expect(await client.executeCommand(command)).toEqual({ state: "rejected", commandId: command.commandId, code: "SAMPLE_RUN_REFUSED", message: "Sample run: nothing runs." });
+      }));
+      expect(await client.rerunValues(target)).toEqual({ state: "refused", code: "sample-run" });
     }));
-    expect(await client.rerunValues({ runId: sample.envelope.runId, expectedVersion: sample.version })).toEqual({ state: "refused", code: "sample-run" });
   }
   // The review card's own answers are refused too, before any resolver reads the sample's intent.
   const underReview = live.find(row => row.lifecycle.state === "parked-write");
