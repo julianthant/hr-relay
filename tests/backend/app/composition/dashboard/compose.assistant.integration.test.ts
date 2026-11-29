@@ -150,7 +150,8 @@ type ServedAssistantOwner = {
 let servedAssistantOwner: ServedAssistantOwner | undefined;
 async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Promise<void>,
   workerProcess?: Parameters<typeof composeDashboardRuntime>[0]["workerProcess"],
-  preflightRunnerFactory: Parameters<typeof composeDashboardRuntime>[0]["preflightRunnerFactory"] = healthyRuntimePreflightRunners) {
+  preflightRunnerFactory: Parameters<typeof composeDashboardRuntime>[0]["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
+  beforeDashboard?: (context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) => void) {
   if (servedAssistantOwner !== undefined) {
     const error = servedAssistantOwner.primary === undefined ? servedAssistantOwner.unsettled : servedAssistantOwner.primary.error;
     if (error instanceof Error) throw error;
@@ -184,6 +185,7 @@ async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Pr
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
     const context = runtime.selectedContext(active.token);
     const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
+    beforeDashboard?.(context, clock);
     const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
       clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
       ...(workerProcess === undefined ? {} : { workerProcess }) });
@@ -430,6 +432,7 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
     try {
       const chip = await vi.waitFor(async () => {
         const view = await client.assistantConversation?.(conversationId);
+        assert.ok(view);
         assert.equal(view?.chain?.state, 'running');
         const chip = view.sessions[0];
         assert.ok(chip?.stop);
@@ -458,6 +461,32 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
     }
   }, { spawn: request => new ScriptedWorkerChild(7002, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
 }, 45_000);
+
+it('starts with an interrupted chain stopped and resumes only on an explicit Retry', async () => {
+  const conversationId = randomUUID(), id = randomUUID(), stepId = randomUUID();
+  await withServedAssistant(async ({ context, transport, origin }) => {
+    transport.setResponse(() => { throw new Error('Retry must not call the model'); });
+    const client = createDashboardClient({ baseUrl: origin });
+    const before = await client.assistantConversation?.(conversationId);
+    assert.ok(before);
+    assert.equal(before.chain?.state, 'stopped');
+    assert.match(replyText(before.chain.parts), /Stopped/u);
+    assert.equal(context.database.authority.assistantChains.read(id)?.steps[0]?.events.length, 2);
+    const result = await client.assistantRespond({ conversationId, expectedRevision: before.revision,
+      messageId: randomUUID(), message: 'retry' });
+    assert.ok(result.kind === 'result' && result.result.state === 'answered');
+    assert.equal(context.database.authority.assistantChains.read(id)?.state, 'done');
+    assert.deepEqual(context.database.authority.assistantChains.read(id)?.steps[0]?.events.map(event => event.phase),
+      ['started', 'stopped', 'started', 'done']);
+  }, undefined, undefined, (context, clock) => {
+    const at = clock.now().toISOString(), { assistantChains, assistantHistory } = context.database.authority;
+    assert.equal(assistantHistory.apply({ operation: 'create', conversationId, title: 'Chat' }, at).state, 'saved');
+    const chain = assistantChains.create({ id, conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at,
+      steps: [{ id: stepId, kind: 'read-only', operation: { kind: 'lookup', query: ['Missing synthetic person'] } }] });
+    assistantChains.recordProgress({ id, expectedRevision: chain.revision, at, state: 'running',
+      step: { id: stepId, state: 'running', event: { phase: 'started' } } });
+  });
+});
 
 it('recovers a served read-only session after a lost reply, serves it in Queue and Logs, and cancels it with Stop', async () => {
   // A worker that never becomes ready keeps the started run queued, so Stop has a live run to cancel.
