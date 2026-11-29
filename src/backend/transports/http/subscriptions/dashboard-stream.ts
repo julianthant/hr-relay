@@ -820,15 +820,15 @@ export class DashboardStreamHub {
     for (const [runId, records] of byRun) {
       const subscribers = [...this.#subscribers].filter(subscriber => subscriber.run === runId && subscriber.phase.state === "open");
       if (subscribers.length === 0) continue;
-      const projectNotes = this.#runPanels?.notes;
-      if (projectNotes === undefined) {
+      const runPanels = this.#runPanels;
+      if (runPanels?.notes === undefined) {
         this.#publishRows([runId], this.#projection.position());
         continue;
       }
       let envelope: DashboardStreamEnvelope;
       try {
         envelope = DashboardStreamEnvelopeSchema.parse({
-          type: "run-notes", runId, projectionGeneration: this.#projection.generation(), notes: projectNotes(runId, records),
+          type: "run-notes", runId, projectionGeneration: this.#projection.generation(), notes: runPanels.notes(runId, records),
         });
       } catch (error) {
         if (!(error instanceof TargetNotFoundError)) throw error;

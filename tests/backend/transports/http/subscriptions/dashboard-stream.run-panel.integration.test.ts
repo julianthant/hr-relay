@@ -115,7 +115,8 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
   const clock = { ms: 0 };
   const hub = createDashboardStreamHub({
     projection: w.projection,
-    runPanels: { read: reader.read, notes: (runId, records) => readCommittedRunNotes({ runReader: w.runReader }, runId, records) },
+    runPanels: { read: (runId, signal) => reader.read(runId, signal),
+      notes: (runId, records) => readCommittedRunNotes({ runReader: w.runReader }, runId, records) },
     schedule: timers.schedule,
     clock: { monotonicMs: () => clock.ms },
     ...(options.maxPending === undefined ? {} : { maxPending: options.maxPending }),
