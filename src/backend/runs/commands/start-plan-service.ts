@@ -5,6 +5,7 @@ import { hasProtectedWorkbookReference, sourceBrowserMode } from "../start/rerun
 import { failureCorrectionSubmission, gateCorrectionSubmission } from "../start/failure-correction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";
+import type { RunRecord } from "../../../models/run/record.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import { reviewedRunSettingsCurrent, selectNewRunIdentity } from "../settings/run-settings.js";
@@ -66,6 +67,15 @@ export interface StartPlanService {
   plan(input: unknown): StartPlanWire;
 }
 
+interface RerunInput {
+  readonly input: RunRecord["input"]["parsed"];
+  readonly testSubject: string | undefined;
+  readonly submissions?: StartPlanIngress["submissions"];
+  readonly interruptedRun?: RunRecord;
+  readonly stepOmissions?: StartPlanRecord["stepOmissions"];
+  readonly supersedeRunId?: string;
+}
+
 export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanService {
   const assertAdmission = (runs: Pick<AuthorityRepositories["runs"], "admission"> = deps.authorityRead.authority.runs) => {
     if (runs.admission().state !== "open") throw new RerunRefusedError("invalid-state", "Relay is pausing work to quit.");
@@ -107,7 +117,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       throw new Error("Rerun source selection must equal submitted selection");
     }
     const rerunSource = ingress.rerunSource;
-    const source = rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction(repositories => {
+    const source = rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
       if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
       const run = repositories.runs.get(rerunSource.runId);
       if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
