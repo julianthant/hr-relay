@@ -239,6 +239,16 @@ describe("runtime environment inventory coverage", () => {
     assert.deepEqual(occurrences, []);
   });
 
+  it("finds environment reads introduced by escaped names", () => {
+    const source = [
+      String.raw`import { env as importedEnv } from "node:pr\u006fcess";`,
+      String.raw`const first = pr\u006fcess.env.FIRST;`,
+      String.raw`const second = global\u0054his["pr\u006fcess"].env.SECOND;`,
+      "const third = importedEnv.THIRD;",
+    ].join("\n");
+    assert.deepEqual(inventoryEnvironmentAccesses("fixture.ts", source).map(({ key }) => key), ["FIRST", "SECOND", "THIRD"]);
+  });
+
   it("fails closed for new exact, computed, relocated, or changed readers", () => {
     const exact = inventoryEnvironmentAccesses("src/new-reader.ts", "export const value = process.env.NEW_KEY;");
     assert.match(auditOccurrences(exact).join("\n"), /unregistered environment key NEW_KEY/);

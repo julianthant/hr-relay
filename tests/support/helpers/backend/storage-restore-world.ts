@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { vi } from "vitest";
 import { FakeKeyringEntry, credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
 import { acquireEntrypointAdmission } from '../../../../src/backend/storage/admission/bootstrap-admission.js';
 import { registerBoundProfile, unregisterBoundProfile, createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
@@ -32,6 +33,13 @@ import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/b
 function isNotOurProcess(error: unknown): boolean {
   const code = error instanceof Error && "code" in error ? error.code : undefined;
   return code === "ESRCH" || code === "EPERM";
+}
+
+async function waitForAttemptProcessExit(pid: number): Promise<void> {
+  await vi.waitFor(() => {
+    assert.throws(() => process.kill(pid, 0), isNotOurProcess, "attempt process still present");
+    assert.throws(() => process.kill(-pid, 0), isNotOurProcess, "attempt process group still present");
+  });
 }
 
 export interface DrillPaths {
@@ -176,9 +184,7 @@ export function createStorageRestoreTestWorld() {
         assert.equal(result.status, 'fulfilled');
         assert.deepEqual(result.value, [null, 'SIGKILL']);
       }
-      for (const pid of [receipt.pid, -receipt.pid]) {
-        assert.throws(() => process.kill(pid, 0), isNotOurProcess);
-      }
+      await waitForAttemptProcessExit(receipt.pid);
       const descriptors = spawnSync('lsof', ['-nP', '-t', '+D', receipt.workspace], { encoding: 'utf8' });
       assert.equal(descriptors.error, undefined);
       assert.equal(descriptors.status, 1);
@@ -325,9 +331,7 @@ export function createStorageRestoreTestWorld() {
     for (const [child, ending] of attemptChildren) {
       if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, 'SIGKILL');
       await ending;
-      if (child.pid !== undefined) for (const pid of [child.pid, -child.pid]) {
-        assert.throws(() => process.kill(pid, 0), isNotOurProcess);
-      }
+      if (child.pid !== undefined) await waitForAttemptProcessExit(child.pid);
     }
     attemptChildren.clear();
     if (attemptClosureFailures.size !== 0) throw new AggregateError([...attemptClosureFailures], 'storage-restore-attempt-closure-retained');
