@@ -390,7 +390,14 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal),
-      notes: (runId, records) => readCommittedRunNotes(runDetailDeps, runId, records) },
+      committedNotes: {
+        subscribe: listener => logWriter.onTimelineCommitted(notes => {
+          try { listener(notes); }
+          catch (error) { projection.backgroundReadFailed(error); }
+        }),
+        project: (runId, records) => readCommittedRunNotes(runDetailDeps, runId, records),
+      },
+    },
     settings: { read: settingsBoundary.editable, onChange: listener => {
       settingsChanges.add(listener);
       const stop = settingsBoundary.onChange(listener);

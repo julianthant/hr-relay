@@ -69,7 +69,10 @@ interface DashboardStreamProjection {
 /** Reads one run's panel by the queries its routes serve; a refusal throws as the route's would. */
 export interface DashboardStreamRunPanels {
   read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
-  notes?(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
+  committedNotes?: {
+    subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;
+    project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
+  };
 }
 
 export interface DashboardStreamHubDeps {
@@ -334,6 +337,7 @@ export class DashboardStreamHub {
   /** Cursor of the newest shared entry dropped from the retained window; 0 at the start of a generation. */
   #evictedThrough = 0;
   #disposeProjection: () => void;
+  readonly #disposeNotes?: () => void;
   #disposePublications?: () => void;
   #sourcesDisposed = false;
 
@@ -346,6 +350,7 @@ export class DashboardStreamHub {
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#clock = deps.clock ?? systemClock;
     this.#disposeProjection = deps.projection.onChange((change) => this.#onProjectionChange(change));
+    this.#disposeNotes = deps.runPanels?.committedNotes?.subscribe(notes => this.#publishNotes(notes));
     const publications = deps.notificationPublications;
     this.#disposePublications = publications?.subscribe(publication => {
       if (publication.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
@@ -502,6 +507,7 @@ export class DashboardStreamHub {
 
   close(): void {
     this.#disposeProjection();
+    this.#disposeNotes?.();
     this.#disposePublications?.();
     for (const source of this.#syncRows) {
       source.dispose?.();
@@ -767,10 +773,6 @@ export class DashboardStreamHub {
       }
       return;
     }
-    if (change.kind === "committed-notes") {
-      this.#publishNotes(change.notes);
-      return;
-    }
     if (change.kind === "runs") {
       this.#publishRows(change.runIds, change.position);
       return;
@@ -810,6 +812,8 @@ export class DashboardStreamHub {
   }
 
   #publishNotes(notes: readonly TimelineEventRecord[]): void {
+    const source = this.#runPanels?.committedNotes;
+    if (source === undefined || this.#projection.health().state !== "live") return;
     const byRun = new Map<RunId, TimelineEventRecord[]>();
     for (const note of notes) {
       if (note.scope.kind !== "run") throw new Error("dashboard stream received a committed note without a run");
@@ -820,15 +824,10 @@ export class DashboardStreamHub {
     for (const [runId, records] of byRun) {
       const subscribers = [...this.#subscribers].filter(subscriber => subscriber.run === runId && subscriber.phase.state === "open");
       if (subscribers.length === 0) continue;
-      const runPanels = this.#runPanels;
-      if (runPanels?.notes === undefined) {
-        this.#publishRows([runId], this.#projection.position());
-        continue;
-      }
       let envelope: DashboardStreamEnvelope;
       try {
         envelope = DashboardStreamEnvelopeSchema.parse({
-          type: "run-notes", runId, projectionGeneration: this.#projection.generation(), notes: runPanels.notes(runId, records),
+          type: "run-notes", runId, projectionGeneration: this.#projection.generation(), notes: source.project(runId, records),
         });
       } catch (error) {
         if (!(error instanceof TargetNotFoundError)) throw error;

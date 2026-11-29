@@ -24,7 +24,7 @@ export const LOG_BATCH_SIZE = 50;
 export function isLiveRunNote(record: TimelineEventRecord): boolean {
   if (record.source.kind !== "native" || record.scope.kind !== "run" || record.payload.kind !== "note") return false;
   const { note } = record.payload;
-  return "runId" in note && note.level === "step" && note.action?.kind !== "screenshot"
+  return "runId" in note && note.level === "step" && note.action === undefined
     && note.confirmedAction === undefined && note.recoveryActivityId === undefined;
 }
 

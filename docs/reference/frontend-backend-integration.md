@@ -396,12 +396,12 @@ own rows are in, so one connection's slow read holds no other connection. A read
 connection still has the run open. A refusal the read returned is not retried. Overflow, close and
 generation change empty the outbox and abort reads nobody else is owed.
 
-Eligible native step notes ride a `run-notes` envelope after the timeline writer commits them.
+Eligible native step notes ride a `run-notes` envelope directly from the timeline writer after commit.
 It leaves the day cursor alone and can pass a pending panel read once the run's initial panel has
 arrived. The browser applies notes above the full log's timeline position to the matching run
 and keeps them until a full panel covers that position. The handoff reads the whole log on
-reconnect. Screenshot, confirmed-action and recovery notes use the full panel path, which
-verifies captures through the existing queries.
+reconnect. Action notes use the full panel path to reconcile recorded step membership and verify
+captures through the existing queries. Confirmed-action and recovery notes also use that path.
 
 Notification subjects use the registered title projection and the matching retained evidence receipt when a workflow declares one, through the same canonical title resolver as Queue. Unavailable or refused title authority withholds the subject without falling back to a checkpoint or guessed name; a readable linked run and descriptor still serve the workflow-only context. Other declared subject projections retain their checkpoint identity checks. Workflow-only previews omit the subject and retain the reason. A retained failed-row summary can supply that reason when the source publication is unavailable only if it exactly matches a current error-catalog sentence; other retained summaries leave the reason unavailable. Toast eligibility still requires the source-event policy. Run rows show the unavailable notice when their context or display reason cannot be read. This display context belongs only to the served inbox; durable notification summaries and OS delivery are unchanged.
 

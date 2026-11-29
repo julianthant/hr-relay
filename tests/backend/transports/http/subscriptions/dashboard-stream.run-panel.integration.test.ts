@@ -13,6 +13,7 @@ import { dashboardEventStreamBody } from "../../../../../src/backend/transports/
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
 import { NotePageSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
 import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
@@ -113,10 +114,15 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
   const reader = options.reader ?? heldReader();
   const timers = manualTimers();
   const clock = { ms: 0 };
+  let noteListener: ((notes: readonly TimelineEventRecord[]) => void) | undefined;
   const hub = createDashboardStreamHub({
     projection: w.projection,
     runPanels: { read: (runId, signal) => reader.read(runId, signal),
-      notes: (runId, records) => readCommittedRunNotes({ runReader: w.runReader }, runId, records) },
+      committedNotes: {
+        subscribe(listener) { noteListener = listener; return () => { noteListener = undefined; }; },
+        project: (runId, records) => readCommittedRunNotes({ runReader: w.runReader }, runId, records),
+      },
+    },
     schedule: timers.schedule,
     clock: { monotonicMs: () => clock.ms },
     ...(options.maxPending === undefined ? {} : { maxPending: options.maxPending }),
@@ -129,7 +135,7 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
     },
   });
   hubs.push(hub);
-  return { w, hub, gaps, reader, timers, clock };
+  return { w, hub, gaps, reader, timers, clock, commitNotes: (notes: readonly TimelineEventRecord[]) => noteListener?.(notes) };
 }
 
 const Q = RunIdSchema.parse(uuidOf(1));
@@ -182,7 +188,7 @@ function rowOf(day: DashboardDayWire | undefined, runId: string) {
 
 describe("dashboard stream run panel rows", () => {
   it("delivers a committed note past an unfinished panel read on the open run", async () => {
-    const { w, hub, reader } = await harness();
+    const { w, hub, reader, commitNotes } = await harness();
     seedTwoRuns(w);
     const open = await hub.connect({ day: DAY, run: R });
     reader.reads[0]?.resolve(3);
@@ -199,7 +205,7 @@ describe("dashboard stream run panel rows", () => {
     const note = records.page({ runId: R }).findLast(record => record.payload.kind === "note");
     assert.ok(note);
     const next = open.next(), unrelated = other.next();
-    w.projection.publishCommittedNotes([note]);
+    commitNotes([note]);
     const update = await settledWithin(next);
     assert.ok(typeof update === "object" && update.type === "run-notes");
     assert.deepEqual(update.notes.map(row => row.message), ["Committed while the panel is reading"]);

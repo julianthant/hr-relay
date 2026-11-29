@@ -119,7 +119,9 @@ it("publishes a committed worker note while the timeline read is in flight", asy
     const published: string[] = [];
     const unsubscribe = projection.onChange(change => {
       if (change.kind === "runs") published.push(...change.runIds);
-      if (change.kind === "committed-notes") for (const { payload } of change.notes) {
+    });
+    const unsubscribeNotes = logs.onTimelineCommitted(notes => {
+      for (const { payload } of notes) {
         if (payload.kind === "note") published.push(payload.note.message);
       }
     });
@@ -131,9 +133,9 @@ it("publishes a committed worker note while the timeline read is in flight", asy
       expect(published).toEqual(["Worker note committed while Logs is open"]);
       release.resolve();
       await runtime.settled();
-      expect(published).toEqual(["Worker note committed while Logs is open"]);
+      expect(published).toEqual(["Worker note committed while Logs is open", runId]);
       expect(faults).toEqual([]);
-    } finally { unsubscribe(); }
+    } finally { unsubscribeNotes(); unsubscribe(); }
   } finally {
     release.resolve();
     vi.useRealTimers();
