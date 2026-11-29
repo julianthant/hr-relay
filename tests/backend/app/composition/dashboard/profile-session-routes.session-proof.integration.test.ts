@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { rmSync } from "node:fs";
 import { createServer, request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
 import { it, vi } from "vitest";
 import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
@@ -74,6 +77,25 @@ it("completes authenticated onboarding without sending a host cookie", async () 
     assert.equal((await fresh.resumeProfile()).state, "active");
     assert.equal(fixture.machine.readProfileRegistry().sessionGeneration, epoch);
     await fresh.bootstrap();
+    {
+      const session = response.headers.get("x-relay-session");
+      assert.ok(session);
+      const registryPath = join(fixture.machine.stateRoot, "machine", "profiles.json");
+      const lstat = fs.lstatSync;
+      const witness = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
+        assert.notEqual(args[0], registryPath, "a warmed mounted route must observe the registry asynchronously");
+        return Reflect.apply(lstat, fs, args);
+      });
+      syncBuiltinESMExports();
+      try {
+        const missing = await fetch(origin + "/api/v1/missing", { headers: { "x-relay-session": session } });
+        assert.equal(missing.status, 404);
+        const state = await fetch(origin + "/api/v1/profile/state", { headers: { "x-relay-session": session } });
+        assert.equal(state.status, 200);
+        assert.equal(PublicProfileStateSchema.parse(await state.json()).state, "active");
+      }
+      finally { witness.mockRestore(); syncBuiltinESMExports(); }
+    }
   } finally {
     await runtime?.stop();
     fixture.machine.release();
