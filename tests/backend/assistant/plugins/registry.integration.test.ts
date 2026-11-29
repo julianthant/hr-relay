@@ -7,6 +7,7 @@ import { createAssistantM1Service } from "../../../../src/backend/assistant/serv
 import { replyText } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantToolRefusal } from "../../../../src/backend/assistant/plugins/plugin.js";
 import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
+import { assistantNavigation } from "../../../../src/backend/assistant/replies.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { PersonLookupCanonicalInput } from "../../../../src/models/workflows/person-lookup/input.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
@@ -265,6 +266,25 @@ it("withholds protected Lookup identities before extracting them and keeps the s
     actorId: "local-operator", conversationId: randomUUID(), operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} });
   assert.deepEqual(output, { people: [], more: false });
 
+});
+
+it("serves a person destination only for the current, admitted Lookup run", async () => {
+  const o = await lookupOwners(), row = queuedLookup("10000001");
+  o.w.database.authority.runs.enqueue(row);
+  const tool = createAssistantPlugins(o.deps).flatMap(plugin => plugin.tools).find(candidate => candidate.name === "navigate");
+  assert.ok(tool?.kind === "read");
+  const runId = row.envelope.runId, references = createAssistantReferenceTable(1);
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+    operatorText: "Show this person.", assertCurrent() {}, assertRetainedCurrent() {} };
+  const stale = references.issue("R", runId, "Lookup", runId, row.version + 1);
+  await assert.rejects(tool.invoke({ target: { kind: "person", run: stale } }, context), readRefused("ASSISTANT_READ_STALE"));
+  assert.equal(assistantNavigation(context), undefined);
+  const run = references.issue("R", runId, "Lookup", runId, row.version);
+  assert.deepEqual(await tool.invoke({ target: { kind: "person", run } }, context), { status: "ready" });
+  const target = assistantNavigation(context);
+  assert.ok(target?.kind === "person");
+  assert.equal(target.identityRef.runId, runId);
+  assert.equal(target.identityRef.inputSchemaHash, row.input.parsed.schemaHash);
 });
 
 it("keeps queued exact-EID relationships token-only in provider requests, including a selected member", async () => {

@@ -4,7 +4,7 @@ import { RunDetailWireSchema, RunDetailSectionResponseSchema, RunWorkbookWritesW
 import { HASH_A, NOW, UUID_1, UUID_2, UUID_3 } from './phase1c-contract-fixtures.js';
 export function workbookReferenceChoice(version = 4, runId = UUID_1, traceId = 'onb-120000-0001') {
   const target = { runId, expectedVersion: version, libraryId: UUID_2, typeId: 'roster', referenceDigest: HASH_A,
-    key: 'example@example.edu', workbookVersion: version - 1, gateId: 'choose-roster-row' };
+    key: 'example@fixture-mail.example.org', workbookVersion: version - 1, gateId: 'choose-roster-row' };
   const candidates = [
     { sheetId: 'july', rowId: 'person-1', label: 'July 6 · Row 2', values: [{ fieldId: 'email', value: target.key }, { fieldId: 'fullName', value: 'Example, Person' }] },
     { sheetId: 'august', rowId: 'person-2', label: 'August 2 · Row 3', values: [{ fieldId: 'email', value: target.key }, { fieldId: 'fullName', value: 'Another, Person' }] },

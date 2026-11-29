@@ -40,9 +40,10 @@ export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cance
 /** Runs a writing workflow through the real start plan, start command, write sequencer and executor against real library spreadsheets. */
 export function createReferenceCheckWriteWorld() {
   const world = createRunExecutorTestWorld();
-  return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined) {
+  return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined,
+    artifacts?: RunExecutorDependencies["artifacts"]) {
     const h = await world.executorHarness({ descriptor, sessions });
-    const { database, path, clock } = h.authority, admission = boundProfileAdmission(path);
+    const { database, path, clock, stateRoot } = h.authority, admission = boundProfileAdmission(path);
     const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
     const snapshot = ConfigSnapshotRecordSchema.parse({ ...PREFERENCES_SNAPSHOT, configSnapshotId: randomUUID(), revision: settings.revision,
@@ -55,7 +56,8 @@ export function createReferenceCheckWriteWorld() {
     const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
       sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
       operator: "local-operator", log: h.deps.log });
-    const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer };
+    const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
+      ...(artifacts === undefined ? {} : { artifacts }) };
     const execution = canonicalChildExecution(deps, database, path, resolve, undefined, { workbooks: library, protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper", profileInitials: "TQ" }),
       resources: (_reader, run) => ({ providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
         adapters: { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
@@ -108,6 +110,6 @@ export function createReferenceCheckWriteWorld() {
     const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
       projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
       canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-    return { database, clock, start, execute, current, continueAnyway, approveIdentity, cancel, retry, events, checkLines, nodeSpans, spreadsheet, gateDeps };
+    return { database, clock, stateRoot, start, execute, current, continueAnyway, approveIdentity, cancel, retry, events, checkLines, nodeSpans, spreadsheet, gateDeps };
   } };
 }

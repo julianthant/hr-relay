@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SeparationsProtectedInputBindingsSchema } from "../../../../models/write-safety/protected-input.js";
 import { UcpathReadJobSummary } from "../../../../models/systems/ucpath/read-job-summary.js";
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
 import {
@@ -430,7 +431,7 @@ export const SeparationsIdentityCheckCanonicalInput = defineCanonicalInput(
   [
     {
       documentNumber: "4510",
-      employeeName: "Battistessa, Johnnie",
+      employeeName: "Sampleworker, Casefixture",
       emplId: "10873698",
       emplIdSource: "document-eid",
       documentEid: { state: "present", value: "10873698" },
@@ -447,7 +448,7 @@ export const SeparationsIdentityCheckCanonicalInput = defineCanonicalInput(
     },
     {
       documentNumber: "4502",
-      employeeName: "Hernandez, Jose Santos",
+      employeeName: "Exampleperson, Identity Middle",
       emplId: "10401814",
       emplIdSource: "name-resolved",
       documentEid: {
@@ -520,7 +521,7 @@ export function buildIdentity({ task, gate, group }: Author, extraction: Extract
       const timekeeperBinding = protectedInputBindings?.find(({ name }) => name === "timekeeperName");
       if (timekeeperBinding === undefined) throw new Error("protected input timekeeperName binding is absent");
       return {
-        ...(protectedInputBindings === undefined ? {} : { protectedBindings: [...protectedInputBindings] }),
+        protectedBindings: SeparationsProtectedInputBindingsSchema.parse(protectedInputBindings),
         documentNumber: input.documentNumber,
         documentName: outputs["plan"].employeeName,
         documentEid: outputs["document"].employee.eid,

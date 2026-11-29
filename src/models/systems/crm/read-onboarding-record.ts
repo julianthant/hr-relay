@@ -51,7 +51,7 @@ export const CrmReadOnboardingRecord = defineTaskContract({
     record: {
       recordId: "ONB-40213",
       emplId: "10873698",
-      fullName: "Battistessa, Johnnie",
+      fullName: "Sampleworker, Casefixture",
       rawStage: "Completed",
     },
   },

@@ -219,7 +219,7 @@ it("shows the extra name as Fill and hire-date evidence as Read, hiding identifi
 });
 
 const STEP_SYSTEMS: Readonly<Record<string, readonly (string | undefined)[]>> = {
-  "i9-check-start": [undefined, undefined, "ucpath", undefined], "i9-check": ["local", "ucpath", "ucpath", undefined], "i9-lookup": ["i9"],
+  "i9-check-start": [undefined, undefined, "ucpath", undefined], "i9-check": ["local", "ucpath", "ucpath", undefined], "i9-lookup": ["local", "i9"],
 };
 
 it("serves each step's Logs title, description, checks and complete fictional page rows with traceable sources", async () => {
@@ -284,7 +284,7 @@ it("keeps operator prose and samples free of task names, failure codes and Socia
                 : block.target)]),
       Object.values(spec.sources).map(source => [source.origin, source.detail, source.reads.map(read => [read.page, read.field])]),
     ]);
-    assert.doesNotMatch(text, /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|Battistessa|Johnnie|workflow:|read-people|read-requests|match-outcome|lookup-source/u);
+    assert.doesNotMatch(text, /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|Sampleworker|Casefixture|workflow:|read-people|read-requests|match-outcome|lookup-source/u);
     for (const node of workflow.nodes) for (const task of node.tasks) {
       assert.ok(!text.includes(task.taskId), task.taskId);
       for (const code of task.errorCodes) assert.ok(!text.includes(code), code);

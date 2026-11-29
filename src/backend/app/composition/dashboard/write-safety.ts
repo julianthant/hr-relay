@@ -9,7 +9,7 @@ import { INTAKE_PROJECTIONS } from "../../registries/workflow-registry.js";
 import type { createOperatorProjection } from "./queue.js";
 import { createOperatorRunDetail, detailDescriptors, runDetailLane } from "./run-detail.js";
 import type { prepareDashboardRuntime } from "./runtime-resources.js";
-import { createTrustReadDependencies } from "./trust.js";
+import { createTrustReadDependencies, resolveDashboardRunReceipt } from "./trust.js";
 import { bindRunDetailReadLane } from "../../../runs/queries/run-detail.js";
 
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -47,8 +47,7 @@ export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
     ...historicalReads.trust,
     receiptAvailable: (id: string) => database.authority.runs.get(id) !== undefined || history.authority.evidenceReceipts.findByRun(id) !== undefined,
     ensureReceipt: (id: string) => {
-      if (database.authority.runs.get(id) !== undefined) return trustReads.trust.ensureReceipt(id);
-      const receipt = history.authority.evidenceReceipts.findByRun(id);
+      const receipt = resolveDashboardRunReceipt(database, history, trustReads.trust, id);
       if (receipt === undefined) throw new Error("isolated-history-receipt-missing");
       return receipt;
     },

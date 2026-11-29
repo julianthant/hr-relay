@@ -1,4 +1,4 @@
-import { ProtectedInputBindingsSchema } from "../write-safety/protected-input.js";
+import { SeparationsProtectedInputBindingsSchema } from "../write-safety/protected-input.js";
 /** Stage all fields once, save once, then verify exact staged values after reload. */
 import { z } from "zod";
 import {
@@ -235,7 +235,7 @@ export const KUALI_RRSS_FINALIZATION_WIRE_ASSERTED: readonly KualiFinalizationFi
 
 /** The run's whole address for this write: the document, the person, and the variables. */
 export const KualiFinalizationTargetSchema = z.strictObject({
-  protectedBindings: ProtectedInputBindingsSchema.optional(),
+  protectedBindings: SeparationsProtectedInputBindingsSchema.optional(),
   actionId: KualiActionIdSchema,
   documentNumber: KualiDocumentNumberSchema,
   emplId: EidSchema,

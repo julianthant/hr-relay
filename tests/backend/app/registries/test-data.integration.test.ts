@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join as join_m0, relative } from "node:path";
 import { afterEach, describe, it } from "vitest";
 import { absentTestDataInputSource, assertNoDuplicateKeys, createTestDataInputSource, parseTestDataSharedConfig, planTestDataLocalMerge, readTestDataFileBytes, readTestDataLocalConfig, readTestDataShared, TEST_DATA, testDataFile, testDataInputSourceFrom, testDataLocalFilePath, testDataLocalPath, testDataLocalPresence, testDataSamples, writeTestDataLocalConfig, type TestDataLocalWriteAccess } from "../../../../src/backend/app/registries/test-data.js";
-import { TEST_TARGET_REGISTRY } from "../../../../src/backend/app/registries/test-target-registry.js";
+import { resolveWorkflowDryRunCanary, TEST_TARGET_REGISTRY } from "../../../../src/backend/app/registries/test-target-registry.js";
 import { TEST_DATA_CONFIG_PATH, TEST_DATA_INPUT_NAMES, TEST_DATA_LOCAL_CONFIG_PATH, TEST_DATA_LOCAL_MAXIMUM_BYTES, TestDataConfigError, TestDataLocalConfigError, TestDataLocalConfigSchema, TestDataSharedConfigSchema } from "../../../../src/models/config/test-data.js";
 import { KualiDocumentNumberSchema } from "../../../../src/models/ui/kuali-document-identity.js";
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
@@ -115,7 +115,7 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(readTestDataFileBytes(shared, "synthetic-sample-pdf").bytes, expected);
   });
 
-  it("refuses a missing, empty, non-PDF, or symlinked-out file by name", () => {
+  it("refuses a missing, empty, non-PDF, non-file, or symlinked-out file by name", () => {
     const root = scratch("hrauto-test-data-files-");
     mkdirSync(join_m0(root, "config"));
     mkdirSync(join_m0(root, "docs"));
@@ -123,6 +123,7 @@ afterEach(_afterEachFixture0);
     writeFileSync(join_m0(outside, "real.pdf"), "%PDF-1.4 outside");
     writeFileSync(join_m0(root, "docs", "empty.pdf"), "");
     writeFileSync(join_m0(root, "docs", "text.pdf"), "not a pdf");
+    mkdirSync(join_m0(root, "docs", "directory.pdf"));
     symlinkSync(join_m0(outside, "real.pdf"), join_m0(root, "docs", "escape.pdf"));
     const config = (path: string) => ({
       schemaVersion: 1,
@@ -134,6 +135,7 @@ afterEach(_afterEachFixture0);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/missing.pdf"), "probe"), /probe is missing at its declared path/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/empty.pdf"), "probe"), /probe is empty/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/text.pdf"), "probe"), /probe is not a PDF document/u);
+    assert.throws(() => readTestDataFileBytes(sharedFor("../docs/directory.pdf"), "probe"), /probe is not a regular file/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/escape.pdf"), "probe"), /probe resolves outside the repository/u);
     // A declared path that leaves the repository is a config defect before any read.
     assert.throws(() => sharedFor("../../../../../../elsewhere.pdf"), TestDataConfigError);
@@ -185,10 +187,7 @@ afterEach(_afterEachFixture0);
     const presence = testDataLocalPresence(outcome);
     assert.deepEqual(presence, {
       state: "valid",
-      inputs: [
-        { name: "separationsKualiFinalizationCanaryDocumentNumber", present: true },
-        { name: "personLookupCanaryEid", present: true },
-      ],
+      inputs: TEST_DATA_INPUT_NAMES.map((name) => ({ name, present: Object.hasOwn(configuredInputs, name) })),
       files: ["absolute", "private-sample"],
     });
     assert.equal(JSON.stringify(presence).includes(SYNTHETIC_DOCUMENT), false);
@@ -472,11 +471,16 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(shared.subjects.map(({ label, workflows }) => ({ label, workflows })), [
       { label: "finalization-canary", workflows: ["separations", "separations-kuali-finalization"] },
       { label: "person-lookup-canary", workflows: ["person-lookup"] },
+      { label: "emergency-contact-canary", workflows: ["emergency-contact"] },
+      { label: "onboarding-canary", workflows: ["onboarding"] },
+      { label: "work-study-canary", workflows: ["work-study"] },
+      { label: "crm-doc-download-canary", workflows: ["crm-doc-download"] },
+      { label: "i9-check-canary", workflows: ["i9-check-start"] },
     ]);
     assert.deepEqual(shared.files, [{ name: "synthetic-sample-pdf", kind: "pdf", state: "readable" }]);
     assert.equal(shared.samples.eids > 0 && shared.samples.kualiDocumentNumbers > 0 && shared.samples.timekeeperNames > 0, true);
-    assert.deepEqual(plain.report.local, { path: "config/test-data.local.json", state: "absent", files: [], inputs: [
-      { name: "separationsKualiFinalizationCanaryDocumentNumber", present: false }, { name: "personLookupCanaryEid", present: false }] });
+    assert.deepEqual(plain.report.local, { path: "config/test-data.local.json", state: "absent", files: [],
+      inputs: TEST_DATA_INPUT_NAMES.map((name) => ({ name, present: false })) });
 
     const blocked = await run(root, ["check", "--json", "--subject", "person-lookup-canary"]);
     assert.equal(blocked.exitCode, 1);
@@ -506,8 +510,8 @@ afterEach(_afterEachFixture0);
     noValues(ready.report);
     assert.equal(ready.exitCode, 0);
     assert.equal(ready.report.status, "ok");
-    assert.deepEqual(ready.report.local, { path: "config/test-data.local.json", state: "valid", files: [], inputs: [
-      { name: "separationsKualiFinalizationCanaryDocumentNumber", present: false }, { name: "personLookupCanaryEid", present: true }] });
+    assert.deepEqual(ready.report.local, { path: "config/test-data.local.json", state: "valid", files: [],
+      inputs: TEST_DATA_INPUT_NAMES.map((name) => ({ name, present: name === "personLookupCanaryEid" })) });
     assert.deepEqual(ready.report.subjects, [{ label: "person-lookup-canary", workflow: "person-lookup", state: "ready" }]);
 
     // Every declared arm is reported: the standalone finalization arm stays a blocked manifest witness by design.
@@ -532,6 +536,136 @@ afterEach(_afterEachFixture0);
     assert.equal(corrupt.exitCode, 2);
     assert.deepEqual(Object.keys(corrupt.report).sort(), ["command", "shared", "status"]);
     assert.equal((corrupt.report.shared as { state: string }).state, "invalid");
+  });
+
+  it("reports a requested file for a pending subject without reading private configuration", async () => {
+    const root = checkout();
+    writeFileSync(testDataLocalPath(root), "{malformed", { mode: 0o600 });
+    const args = ["check", "--json", "--subject", "work-study-canary", "--file"];
+    const shared = await run(root, [...args, "synthetic-sample-pdf"]);
+    assert.equal(shared.exitCode, 1);
+    assert.deepEqual(shared.report.file, { name: "synthetic-sample-pdf", source: "shared", state: "readable" });
+    const local = await run(root, [...args, "private-scan"]);
+    assert.equal(local.exitCode, 1);
+    assert.deepEqual(local.report.file, { name: "private-scan", source: "local", state: "not-read" });
+
+    const sample = relative(REPO_ROOT, testDataFile(TEST_DATA, "synthetic-sample-pdf").path);
+    const outside = mkdtempSync(join_m0(tmpdir(), "hr-test-data-outside-"));
+    roots.push(outside);
+    const target = join_m0(outside, "escape.pdf");
+    writeFileSync(target, "%PDF-1.4 outside");
+    rmSync(join_m0(root, sample));
+    symlinkSync(target, join_m0(root, sample));
+    const escaped = await run(root, [...args, "synthetic-sample-pdf"]);
+    assert.equal(escaped.exitCode, 2);
+    assert.equal(escaped.report.status, "defect");
+    assert.deepEqual(escaped.report.local, { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" });
+    assert.deepEqual(escaped.report.file, { name: "synthetic-sample-pdf", source: "shared", state: "invalid",
+      reason: "test-data file synthetic-sample-pdf resolves outside the repository" });
+    assert.deepEqual((escaped.report.shared as { files: unknown }).files, [{ name: "synthetic-sample-pdf", kind: "pdf", state: "invalid" }]);
+    assert.equal(JSON.stringify(escaped.report).includes(target), false);
+  });
+
+  it("reports gone and unknown subjects without reading private configuration", async () => {
+    const root = checkout();
+    const sharedPath = join_m0(root, TEST_DATA_CONFIG_PATH);
+    const shared = JSON.parse(readFileSync(sharedPath, "utf8")) as { subjects: { targets: { label: string; availability: { state: string } }[] } };
+    const gone = shared.subjects.targets.find(target => target.label === "work-study-canary");
+    assert.ok(gone);
+    gone.availability.state = "gone";
+    writeFileSync(sharedPath, JSON.stringify(shared));
+    writeFileSync(testDataLocalPath(root), "{malformed", { mode: 0o600 });
+    for (const [label, reason] of [[gone.label, /registry says gone/u], ["unknown-subject", /no such subject/u]] as const) {
+      const result = await run(root, ["check", "--json", "--subject", label]);
+      assert.equal(result.exitCode, 1);
+      assert.deepEqual(result.report.local, { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" });
+      assert.match(JSON.stringify(result.report.subjects), reason);
+    }
+  });
+
+  const rosterRow = { libraryId: "fixture-library", versionId: "fixture-version", sheetId: "fixture-sheet", rowId: "fixture-row" };
+  const cases = [
+    { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },
+      startInput: { documentPath: "/fixture/contact.pdf" } },
+    { workflow: "onboarding", kind: "saved-roster-row", label: "onboarding-canary", values: { onboardingCanaryRosterRow: rosterRow },
+      startInput: { rosterRow } },
+    { workflow: "work-study", kind: "paypath-employee", label: "work-study-canary", values: { workStudyCanaryEid: SYNTHETIC_EID },
+      startInput: { emplId: SYNTHETIC_EID } },
+    { workflow: "crm-doc-download", kind: "document-search-by-eid", label: "crm-doc-download-canary", values: { crmDocDownloadCanaryEid: SYNTHETIC_EID },
+      startInput: { people: SYNTHETIC_EID } },
+    { workflow: "i9-check-start", kind: "packet-and-action-history", label: "i9-check-canary", values: {
+      i9CheckCanaryPdf: "/fixture/packet.pdf", i9CheckCanaryActionHistory: "/fixture/action-history.xlsx",
+    }, startInput: { documentPath: "/fixture/packet.pdf", referenceWorkbookPath: "/fixture/action-history.xlsx" } },
+  ] as const;
+
+  it.each(cases)("admits $label only with all of its private Start inputs", async ({ workflow, kind, label, values, startInput }) => {
+    const root = checkout();
+    const path = testDataLocalPath(root);
+    const args = ["check", "--json", "--subject", label, "--workflow", workflow];
+    assert.equal(TEST_TARGET_REGISTRY.targets.find((target) => target.label === label)?.availability.state,
+      workflow === "emergency-contact" ? "available" : "pending");
+    if (workflow !== "emergency-contact") {
+      writeFileSync(path, "{malformed", { mode: 0o600 });
+      const pending = await run(root, args);
+      assert.equal(pending.exitCode, 1);
+      assert.deepEqual(pending.report.local, { path: "config/test-data.local.json", state: "not-read" });
+      assert.match(JSON.stringify(pending.report.subjects), /registry says pending/u);
+      const shared = join_m0(root, TEST_DATA_CONFIG_PATH);
+      const document = JSON.parse(readFileSync(shared, "utf8")) as { subjects: { targets: { label: string; availability: { state: string } }[] } };
+      const target = document.subjects.targets.find((target) => target.label === label);
+      assert.ok(target);
+      target.availability.state = "available";
+      writeFileSync(shared, JSON.stringify(document));
+      rmSync(path);
+    }
+    const registry = readTestDataShared(root).subjects;
+    const missing = await run(root, args);
+    assert.equal(missing.exitCode, 1);
+    assert.deepEqual(missing.report.subjects, [{ label, workflow, state: "blocked",
+      reason: `blocked: needs ${label}; missing ${Object.keys(values).join(", ")} in config/test-data.local.json` }]);
+
+    const entries = Object.entries<string | typeof rosterRow>(values);
+    const writeInputs = (configured: typeof entries) => writeFileSync(path, JSON.stringify({ schemaVersion: 1,
+      inputs: Object.fromEntries(configured.map(([name, value], index) => [name, {
+        valueId: `d0000000-0000-4000-8000-00000000000${index + 1}`, value, updatedAt: NOW,
+      }])), files: {},
+    }), { mode: 0o600 });
+    writeInputs(entries.slice(0, -1));
+    const incomplete = createTestDataInputSource(path);
+    const pending = resolveWorkflowDryRunCanary(registry, label, workflow, {
+      has: incomplete.has,
+      read: () => assert.fail("pending subjects must not read private values"),
+    });
+    assert.deepEqual(pending, { state: "blocked", label,
+      reason: `blocked: needs ${label}; missing ${entries.at(-1)?.[0]} in config/test-data.local.json` });
+
+    writeInputs(entries);
+    const resolved = resolveWorkflowDryRunCanary(registry, label, workflow, createTestDataInputSource(path));
+    assert.equal(resolved.state, "ready");
+    if (resolved.state === "ready") assert.deepEqual({ label: resolved.label, workflow: resolved.workflow, kind: resolved.kind, startInput: resolved.startInput },
+      { label, workflow, kind, startInput });
+    const ready = await run(root, args.slice(0, -2));
+    assert.equal(ready.exitCode, 0);
+    assert.deepEqual(ready.report.subjects, [{ label, workflow, state: "ready" }]);
+    for (const report of [missing.report, ready.report]) {
+      for (const [, value] of entries) {
+        const leaves = typeof value === "string" ? [value] : Object.values(value);
+        for (const leaf of leaves) assert.equal(JSON.stringify(report).includes(leaf), false, "private value leaked");
+      }
+      assert.equal(JSON.stringify(report).includes("d0000000-0000-4000-8000-000000000001"), false, "private source id leaked");
+    }
+  });
+
+  it.each(["gone", "pending"] as const)("refuses a %s canary before checking its local input", (state) => {
+    const target = TEST_TARGET_REGISTRY.targets.find(({ label }) => label === "emergency-contact-canary");
+    assert.ok(target);
+    const registry = { schemaVersion: 2 as const,
+      targets: [{ ...target, availability: { ...target.availability, state } }] };
+    const result = resolveWorkflowDryRunCanary(registry, target.label, "emergency-contact", {
+      has: () => assert.fail("unavailable subjects must not check private input presence"),
+      read: () => assert.fail("unavailable subjects must not read private values"),
+    });
+    assert.equal(result.state, "blocked");
   });
 });
 }

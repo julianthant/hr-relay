@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeActivity } from "../../../../src/backend/app/composition/dashboard/activity.js";
 import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
@@ -43,8 +44,24 @@ async function importedCopy() {
   cleanups.push(() => { peer.close(); });
   let seed = 885;
   const commit = () => { peer.authority.runs.enqueue(runRecordOf({ seed: seed++, enqueuedAt: clock.now().toISOString() })); };
-  return { copy, history: copy.database.dashboardHistory(), archivedId: archived.envelope.runId, commit };
+  return { copy, history: copy.database.dashboardHistory(), archivedId: archived.envelope.runId, commit,
+    insertSnapshot: (id: string) => peer.authority.configSnapshots.insert({ ...CONFIG_SNAPSHOT, configSnapshotId: id }), archivedSnapshotId: configSnapshotId };
 }
+
+it("checks new settings snapshot identities without scanning unchanged history tables", async () => {
+  const { history, archivedSnapshotId, insertSnapshot } = await importedCopy();
+  const read = () => history.withAuthorityReadSnapshot(() => history.authority.runs.listByWorkflow("person-lookup"));
+  expect(read()).toHaveLength(1);
+  const snapshot = ConfigSnapshotIdSchema.parse(randomUUID());
+  insertSnapshot(snapshot);
+  const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
+  expect(read()).toHaveLength(1);
+  expect(sql.mock.calls.some(([statement]) => statement.includes("history.settings_snapshots") && statement.includes("main.settings_snapshots"))).toBe(true);
+  expect(sql.mock.calls.some(([statement]) => statement.includes("history.run_checkpoints JOIN main.run_checkpoints"))).toBe(false);
+  sql.mockRestore();
+  insertSnapshot(archivedSnapshotId);
+  expect(read).toThrow("isolated-history-local-id-collision: settings_snapshots");
+});
 
 it("opens the queue stream while a worker commits during its day read", async () => {
   const { copy, history, archivedId, commit } = await importedCopy();

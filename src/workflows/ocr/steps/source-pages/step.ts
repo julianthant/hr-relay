@@ -16,7 +16,8 @@ import { ExtractPdfPages, PDF_PAGE_LIMIT } from "../../../../models/processing/e
 import { admitManualOcrPageValues, OcrPageWorkflowInputSchema, parseManualOcrDocumentValues } from "../../../../models/workflows/ocr-page/input.js";
 import { OcrInputSchema } from "../../../../models/workflows/ocr/input.js";
 import { ocrPersonLookupRequests, ocrSignerLookupRequests } from "../../../../models/workflows/ocr/lookup.js";
-import { I9LookupInputSchema, I9SignerOutputSchema } from "../../../../models/systems/i9/read-section2-signer.js";
+import { I9SignerOutputSchema } from "../../../../models/systems/i9/read-section2-signer.js";
+import { I9LookupWorkflowInputSchema } from "../../../../models/workflows/i9-lookup/input.js";
 import { OcrPageReadingSchema, type OcrPageOutcome, type OcrPageReading } from "../../../../models/workflows/ocr/page-accounting.js";
 import { ReadOcrResult } from "../../../../models/workflows/ocr/read-result.js";
 import { ReadOcrReviewSeed } from "../../../../models/workflows/ocr/read-review-seed.js";
@@ -165,7 +166,7 @@ export function buildOcr(author: WorkflowAuthor<typeof OcrInputSchema>) {
   });
   const signers = delegate({
     id: "lookup-signers", label: "Look up official signers",
-    target: { id: WorkflowIdSchema.parse("i9-lookup"), input: I9LookupInputSchema, result: I9SignerOutputSchema },
+    target: { id: WorkflowIdSchema.parse("i9-lookup"), input: I9LookupWorkflowInputSchema, result: I9SignerOutputSchema },
     edgeId: "ocr-signers", cardinality: "many", await: "terminal", join: "all-settled", policy: childPolicy
   }, [review, pages, rosterChoice], {
     bind: ({ input, outputs }) => ocrSignerLookupRequests(reviewSeed(input, outputs)).map(request => request.input),

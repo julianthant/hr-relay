@@ -41,7 +41,7 @@ it("composes actual selected resources without transport and revokes retained or
   let context: ReturnType<typeof composeSelectedProfileStorage> | undefined;
   try {
     await repository.withLock(async transaction => transaction.replace(ChatGptCredentialRecordSchema.parse({ schemaVersion: 1, revision: 1,
-      hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_synthetic", registration: { subject: "synthetic", name: "Synthetic Operator", email: "synthetic@example.edu" },
+      hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_synthetic", registration: { subject: "synthetic", name: "Synthetic Operator", email: "synthetic@fixture-mail.example.org" },
       session: { accessToken: "synthetic-access", refreshToken: null, idToken: "synthetic-id", expiresAt: "2026-10-21T13:00:00.000Z",
         earliestRefreshAt: null, scopes: ["offline_access", "resource.invoke", "chatgpt.tokens.use.direct"], usePlan: true, usage: "available" },
     }), null));
@@ -154,7 +154,7 @@ for (const dimension of ["account", "settings"] as const) it(`revalidates real c
     const context = runtime.selectedContext(active.token);
     const repository = createChatGptCredentialRepository({ admission: context.admission, stateRoot: context.admission.stateRoot });
     await repository.withLock(async transaction => transaction.replace(ChatGptCredentialRecordSchema.parse({ schemaVersion: 1, revision: 1,
-      hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_synthetic", registration: { subject: "fixture", name: "Synthetic", email: "synthetic@example.edu" },
+      hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_synthetic", registration: { subject: "fixture", name: "Synthetic", email: "synthetic@fixture-mail.example.org" },
       session: { accessToken: "synthetic-g4-access", refreshToken: null, idToken: "synthetic-g4-id", expiresAt: "2026-10-21T13:00:00.000Z",
         earliestRefreshAt: null, scopes: ["offline_access", "resource.invoke", "chatgpt.tokens.use.direct"], usePlan: true, usage: "available" },
     }), null));

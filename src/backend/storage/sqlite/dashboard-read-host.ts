@@ -1,3 +1,6 @@
+import { channel } from "node:diagnostics_channel";
+import { watch, type FSWatcher } from "node:fs";
+import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isMainThread, parentPort, Worker, workerData, type MessagePort } from "node:worker_threads";
 import { z } from "zod";
@@ -20,6 +23,11 @@ const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;
 const LANE_RESTART_LIMIT = 3;
+export const readLaneSlices = channel("relay.dashboard.read-lane-slice");
+export const ReadLaneSliceSchema = z.strictObject({
+  read: z.string(), lane: ReadLaneNameSchema, elapsedMs: z.number().nonnegative(),
+  outcome: z.enum(["yielded", "completed", "failed"]),
+});
 export const WAL_CHECKPOINT_DEFAULTS: Readonly<{ thresholdBytes: number; minRetryMs: number; maxRetryMs: number }> = Object.freeze({ thresholdBytes: 4 * 1024 * 1024, minRetryMs: 250, maxRetryMs: 2_000 });
 
 export const ReadPositionSchema = z.strictObject({
@@ -52,41 +60,65 @@ export interface LaneReadContext {
 /** What a read's warm step sees at lane boot: no request, so no process facts and no position to report. */
 export type LaneWarmContext = Pick<LaneReadContext, "start" | "native" | "history" | "nowMs" | "retain">;
 
-export interface LaneReadDefinition<Args, Result> {
+type AtomicLaneRead<Args, Result> = {
+  readonly priority: "interactive" | "background";
+  readonly source?: never;
+  run(this: void, context: LaneReadContext, args: Args): Result;
+  readonly chunks?: never;
+};
+type ChunkedLaneRead<Args, Result> = {
+  readonly priority: "background";
+  readonly source?: "native";
+  /** The generator serializes its complete JSON body in bounded steps. */
+  readonly jsonBody?: true;
+  readonly run?: never;
+  chunks(this: void, context: LaneReadContext, args: Args): Generator<void, Result, void>;
+};
+type LaneReadExecution<Args, Result> = AtomicLaneRead<Args, Result> | ChunkedLaneRead<Args, Result>;
+
+export type LaneReadDefinition<Args, Result> = LaneReadExecution<Args, Result> & {
   readonly id: string;
   readonly module: string;
   readonly name: string;
   readonly lane: ReadLaneName;
-  readonly priority: "interactive" | "background";
-  /** A cached body is reused while the change log proves none of these tables changed; empty disables the cache. */
+  /** Tables that invalidate a continuation or a cached body. */
   readonly tables: readonly AuthorityTableName[];
+  readonly cache: boolean;
+  readonly ignoreSettingsCommands: boolean;
   readonly timeline: boolean;
   readonly processFacts: boolean;
   readonly cacheMs: number | undefined;
   readonly args: z.ZodType<Args>;
-  run(context: LaneReadContext, args: Args): Result;
   /** Runs once in its lane's read snapshot before the lane reports ready; a throw fails the lane's boot. */
   readonly warm: ((context: LaneWarmContext) => void) | undefined;
   /** Runs once after the lane reports ready, before its first read, in its own read snapshot; a refusal of that snapshot or a throw only skips it. */
   readonly prebuild: ((context: LaneWarmContext) => void) | undefined;
   /** per-statement (the default) proves the store's source on every statement; per-read, once at the snapshot and once before the result. */
   readonly sourceProof: "per-statement" | "per-read";
-}
+};
 
 const definitions = new Map<string, LaneReadDefinition<unknown, unknown>>();
 const laneReadId = (module: string, name: string) => `${module}#${name}`;
 
-/** Declares a read a lane can run, loaded by its lane entry and addressed by id. */
-export function defineLaneRead<Args, Result>(module: string, name: string, spec: Readonly<{
-  lane: ReadLaneName; priority: "interactive" | "background"; args: z.ZodType<Args>; tables?: readonly AuthorityTableName[];
-  timeline?: boolean; processFacts?: boolean; cacheMs?: number; run(context: LaneReadContext, args: Args): Result;
+type LaneReadOptions<Args> = Readonly<{
+  lane: ReadLaneName; args: z.ZodType<Args>; tables?: readonly AuthorityTableName[]; cache?: boolean; ignoreSettingsCommands?: boolean;
+  timeline?: boolean; processFacts?: boolean; cacheMs?: number;
   warm?(context: LaneWarmContext): void; prebuild?(context: LaneWarmContext): void; sourceProof?: "per-statement" | "per-read";
-}>): LaneReadDefinition<Args, Result> {
+}>;
+
+/** Declares a read a lane can run, loaded by its lane entry and addressed by id. */
+export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & AtomicLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & AtomicLaneRead<Args, Result>;
+export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & ChunkedLaneRead<Args, Result>): LaneReadDefinition<Args, Result> & ChunkedLaneRead<Args, Result>;
+export function defineLaneRead<Args, Result>(module: string, name: string, spec: LaneReadOptions<Args> & LaneReadExecution<Args, Result>): LaneReadDefinition<Args, Result> {
   const id = laneReadId(module, name);
   if (definitions.has(id)) throw new Error(`read-lane-read-duplicate: ${name}`);
-  const definition: LaneReadDefinition<Args, Result> = Object.freeze({ id, module, name, lane: spec.lane, priority: spec.priority,
-    tables: Object.freeze([...spec.tables ?? []]), timeline: spec.timeline ?? false, processFacts: spec.processFacts ?? false,
-    cacheMs: spec.cacheMs, args: spec.args, run: spec.run, warm: spec.warm, prebuild: spec.prebuild,
+  const execution = spec.chunks === undefined ? { priority: spec.priority, run: spec.run }
+    : { priority: spec.priority, chunks: spec.chunks, ...(spec.source === undefined ? {} : { source: spec.source }),
+      ...(spec.jsonBody === undefined ? {} : { jsonBody: spec.jsonBody }) };
+  const definition: LaneReadDefinition<Args, Result> = Object.freeze({ id, module, name, lane: spec.lane, ...execution,
+    tables: Object.freeze([...spec.tables ?? []]), cache: spec.cache !== false && (spec.tables?.length ?? 0) > 0,
+    ignoreSettingsCommands: spec.ignoreSettingsCommands ?? false, timeline: spec.timeline ?? false, processFacts: spec.processFacts ?? false,
+    cacheMs: spec.cacheMs, args: spec.args, warm: spec.warm, prebuild: spec.prebuild,
     sourceProof: spec.sourceProof ?? "per-statement" });
   definitions.set(id, definition);
   return definition;
@@ -129,7 +161,7 @@ const readingAt = (lane: number) => 1 + lane;
 
 const RequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("read"), id: z.number().int().positive(), beginSeq: z.number().int().nonnegative(), module: z.string().min(1), name: z.string().min(1), key: z.string().min(1), args: z.unknown(),
-    priority: z.enum(["interactive", "background"]), nowMs: z.number().int(), processRevision: z.number().int().nonnegative().nullable(), processFacts: z.unknown() }),
+    priority: z.enum(["initial-snapshot", "interactive", "background"]), nowMs: z.number().int(), processRevision: z.number().int().nonnegative().nullable(), processFacts: z.unknown() }),
   z.strictObject({ kind: z.literal("cancel"), id: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("checkpoint"), id: z.number().int().positive() }),
   z.strictObject({ kind: z.literal("close") }),
@@ -167,6 +199,7 @@ export interface DashboardReadOptions {
   readonly slot?: Readonly<{ subscriberId: string; slot: string }>;
   readonly processFacts?: Readonly<{ revision: number; facts: unknown }>;
   readonly signal?: AbortSignal;
+  readonly initialSnapshot?: true;
 }
 
 export interface WalCheckpointAttempt {
@@ -197,6 +230,7 @@ interface LaneReadRequest {
   readonly lane: Lane;
   readonly key: string;
   readonly definition: LaneReadDefinition<unknown, unknown>;
+  readonly priority: LaneReadMessage["priority"];
   readonly args: unknown;
   readonly processRevision: number | null;
   readonly processFacts: unknown;
@@ -223,12 +257,12 @@ interface Lane {
 
 /**
  * The main thread's side of the read lanes: waiters with latest-wins slots, posting reads to their lane as soon as it can
- * take them, lane restarts, and the WAL checkpoint window. Each lane orders its own messages (checkpoint, then interactive,
- * then background), so no handoff between two lane messages waits on the main thread. The main thread runs no SQLite for a
+ * take them, lane restarts, and the WAL checkpoint window. Each lane orders its own messages, so no handoff between two lane
+ * messages waits on the main thread. The main thread runs no SQLite for a
  * lane read.
  */
 export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock;
-  /** The workers to start; a read whose lane has no worker runs on navigation (shape A). Both lanes by default (shape B). */
+  /** Navigation is the default. Reads whose lane has no worker run on navigation. */
   lanes?: readonly ReadLaneName[]; checkpoint?: Partial<typeof WAL_CHECKPOINT_DEFAULTS>;
   /** The module each lane worker runs: it imports its read modules and calls runReadLaneWorker. Relay's lane entry by default. */
   entry?: URL;
@@ -238,11 +272,12 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   const { database, clock } = input;
   const policy = { ...WAL_CHECKPOINT_DEFAULTS, ...input.checkpoint };
   const entry = input.entry ?? new URL("./dashboard-read-lane.js", import.meta.url);
-  const names = [...new Set(input.lanes ?? ReadLaneNameSchema.options)];
+  const names = [...new Set<ReadLaneName>(input.lanes ?? ["navigation"])];
   const starts = new Map(names.map(name => [name, prepareReadLaneStart(owner, database, name)] as const));
   const navigationStart = starts.get("navigation");
   if (navigationStart === undefined) throw new Error("read-lane-navigation-required");
   const walPath = `${navigationStart.path}-wal`;
+  const walName = basename(walPath);
   const gate = new Int32Array(new SharedArrayBuffer(GATE_LENGTH * Int32Array.BYTES_PER_ELEMENT));
   const slots = new Map<string, LaneReadRequest>();
   const lanes = new Map<ReadLaneName, Lane>();
@@ -252,7 +287,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   let closing = false, checkpointing = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelayMs = policy.minRetryMs;
   const readyWaits: Promise<void>[] = [];
-  let releaseCustody: (() => void) | undefined, walWatch: ReturnType<typeof setInterval> | undefined;
+  let releaseCustody: (() => void) | undefined, walWatch: FSWatcher | undefined;
   const deferred = new Map<Lane, PromiseWithResolvers<void>>();
 
   const admit = (start: ReadLaneStart) => withOperationProof(() => {
@@ -297,7 +332,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   const post = (lane: Lane, request: LaneReadRequest) => {
     if (lane.worker === undefined) throw new Error("read-lane-post-unready");
     const message: LaneRequest = { kind: "read", id: request.id, beginSeq: dispatchSeq, module: request.definition.module,
-      name: request.definition.name, key: request.key, args: request.args, priority: request.definition.priority, nowMs: clock.nowMs(), processRevision: request.processRevision,
+      name: request.definition.name, key: request.key, args: request.args, priority: request.priority, nowMs: clock.nowMs(), processRevision: request.processRevision,
       processFacts: request.processFacts };
     try { lane.worker.postMessage(message); }
     catch (error) {
@@ -307,11 +342,12 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     request.postedSeq = message.beginSeq;
     lane.sent.set(request.id, request);
   };
-  /** Reads held while the lane booted go out interactive first, in arrival order within each class. */
+  /** Reads held during boot go out in arrival order within their priority. */
   const flush = (lane: Lane) => {
     const held = lane.held.splice(0);
-    for (const request of [...held.filter(request => request.definition.priority === "interactive"),
-      ...held.filter(request => request.definition.priority !== "interactive")]) post(lane, request);
+    for (const priority of ["initial-snapshot", "interactive", "background"] as const) {
+      for (const request of held) if (request.priority === priority) post(lane, request);
+    }
   };
 
   const beginCheckpoint = () => {
@@ -348,25 +384,29 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     else retryDelayMs = policy.minRetryMs;
   }
 
-  /** The navigation lane checkpoints for the writer; with no automatic checkpoints, a watch checks the WAL between reads. */
-  const takeCheckpointCustody = () => {
+  /** Watch the directory so the WAL's creation and replacement still signal writes. */
+  const takeCheckpointCustody = (fail: (error: unknown) => void) => {
     if (releaseCustody !== undefined || closing) return;
     releaseCustody = database.holdCheckpointCustody();
-    walWatch = setInterval(observeWal, policy.minRetryMs);
-    walWatch.unref();
+    walWatch = watch(dirname(walPath), { persistent: false }, (_event, name) => {
+      if (name !== walName && name !== null) return;
+      try { observeWal(); } catch (error) { fail(error); }
+    });
+    walWatch.on("error", fail);
+    observeWal();
   };
   const returnCheckpointCustody = () => {
-    if (walWatch !== undefined) clearInterval(walWatch);
+    walWatch?.close();
     walWatch = undefined;
     releaseCustody?.();
     releaseCustody = undefined;
   };
 
-  const onReply = (lane: Lane, proveCustody: () => void, message: unknown) => {
+  const onReply = (lane: Lane, proveCustody: () => void, fail: (error: unknown) => void, message: unknown) => {
     const reply: LaneReply = ReplySchema.parse(message);
     if (reply.kind === "ready") {
       lane.ready = true;
-      if (lane.name === "navigation") { takeCheckpointCustody(); startDeferredLanes(); }
+      if (lane.name === "navigation") { takeCheckpointCustody(fail); startDeferredLanes(); }
       flush(lane);
       return;
     }
@@ -406,7 +446,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       lane.sent.delete(request.id);
       settleRequest(request, outcome);
     }
-    observeWal();
   };
 
   function startDeferredLanes() {
@@ -441,6 +480,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     Atomics.store(gate, readingAt(lane.index), 0);
     Atomics.notify(gate, readingAt(lane.index));
     if (lane.name === "navigation") {
+      returnCheckpointCustody();
       Atomics.store(gate, GATE_FLAG, 0);
       Atomics.notify(gate, GATE_FLAG);
     }
@@ -475,20 +515,21 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     const bootStartedAt = clock.nowMs();
     let booted = false;
     let failure: Error | undefined;
+    const fail = (error: unknown) => {
+      failure ??= error instanceof Error ? error : new Error("read-lane-reply-invalid", { cause: error });
+      void worker.terminate();
+    };
     worker.on("message", (message: unknown) => {
       // A lane that sent one invalid reply is terminating; nothing it sends after that settles a waiter.
       if (failure !== undefined) return;
       try {
-        onReply(lane, proveCustody, message);
+        onReply(lane, proveCustody, fail, message);
         if (lane.ready && !booted) {
           booted = true;
           bootMs.push(clock.nowMs() - bootStartedAt);
           ready.resolve();
         }
-      } catch (error) {
-        failure ??= error instanceof Error ? error : new Error("read-lane-reply-invalid", { cause: error });
-        void worker.terminate();
-      }
+      } catch (error) { fail(error); }
     });
     worker.on("error", (error: unknown) => { failure ??= error instanceof Error ? error : new Error("read-lane-worker-failed", { cause: error }); });
     worker.on("messageerror", (error: Error) => { failure ??= error; void worker.terminate(); });
@@ -546,12 +587,14 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       const admitted = registered.args.safeParse(args);
       if (!admitted.success) return Promise.reject(admitted.error);
       const parsed: unknown = admitted.data;
+      if (options.initialSnapshot === true && registered.priority !== "interactive") return Promise.reject(new Error("read-lane-snapshot-priority-refused"));
+      const priority = options.initialSnapshot === true ? "initial-snapshot" : registered.priority;
       if (registered.processFacts && options.processFacts === undefined) return Promise.reject(new Error("read-lane-process-facts-required"));
       const processRevision = registered.processFacts ? options.processFacts?.revision ?? null : null;
       const processFacts = registered.processFacts ? options.processFacts?.facts ?? null : null;
       const signal = options.signal;
       const onAbort = () => { detach(request, signal?.reason instanceof Error ? signal.reason : new Error("read-aborted")); };
-      const request: LaneReadRequest = { id: ++messageId, dispatchSeq: ++dispatchSeq, lane, definition: registered, args: parsed,
+      const request: LaneReadRequest = { id: ++messageId, dispatchSeq: ++dispatchSeq, lane, definition: registered, priority, args: parsed,
         key: canonicalJsonStringify({ lane: lane.name, read: registered.id, args: parsed }), processRevision, processFacts,
         slot: options.slot === undefined ? undefined : canonicalJsonStringify(options.slot), settle: Promise.withResolvers(),
         release: () => signal?.removeEventListener("abort", onAbort), waiting: true, postedSeq: undefined };
@@ -562,7 +605,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
         slots.set(request.slot, request);
         if (previous !== undefined) detach(previous, new ReadSupersededError());
       }
-      observeWal();
       if (canPost(lane)) post(lane, request);
       else lane.held.push(request);
       return request.settle.promise;
@@ -599,6 +641,12 @@ interface CacheEntry {
   beginSeq: number;
 }
 
+interface ReadJob {
+  readonly requests: LaneReadMessage[];
+  chunks?: { iterator: Generator<void, unknown, void>; position: ReadPosition };
+  restarted?: true;
+}
+
 function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<string, () => Promise<unknown>>) {
   const { start: record, gate, clock } = LaneDataSchema.parse(data);
   const lane = admitReadLane(record);
@@ -622,7 +670,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     .map(identity => `${identity.device}:${identity.inode}`).join("+") + `@${String(start.cursorOffset)}`;
   const cache = new Map<string, CacheEntry>();
   const checkpoints: number[] = [];
-  const interactive: LaneReadMessage[] = [], background: LaneReadMessage[] = [];
+  const queueByPriority: Record<LaneReadMessage["priority"], ReadJob[]> = { "initial-snapshot": [], interactive: [], background: [] };
+  const queues = Object.values(queueByPriority);
   let scheduled = false, closed = false, gateWait = false, waitingForReaders = false;
   let loading = false;
   const unloaded = new Map(readModules);
@@ -642,22 +691,23 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     return read();
   };
 
-  const serve = (definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage) => {
+  const serve = (definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob) => {
     const args = definition.args.parse(message.args);
-    const cached = definition.tables.length === 0 ? undefined : cache.get(message.key);
-    return history.withAuthorityReadSnapshot(() => proved(definition, () => {
+    const database = definition.source === "native" ? native : history;
+    const cached = definition.cache ? cache.get(message.key) : undefined;
+    return database.withAuthorityReadSnapshot(() => proved(definition, () => {
       // A read that waited in the lane checks expiry at its own snapshot, not at the host's post.
       const nowMs = clock === "system" ? systemClock.nowMs() : message.nowMs;
-      const meta = history.getMeta(), change = history.capturedChangeKey();
-      const timelineThrough = definition.timeline ? history.authority.timelineEvents.highWaterMark() : null;
+      const meta = database.getMeta(), change = database.capturedChangeKey();
+      const timelineThrough = definition.timeline ? database.authority.timelineEvents.highWaterMark() : null;
       const base = { source, schemaVersion: meta.schemaVersion, schemaCookie: change.schemaCookie, authorityGeneration: meta.authorityGeneration };
-      if (cached !== undefined) {
+      if (job.chunks === undefined && cached !== undefined) {
         const held = cached.position;
         // Every authority commit moves the generation, so the proved change-log interval, not the generation, decides reuse.
         const reusable = held.source === base.source && held.schemaVersion === base.schemaVersion && held.schemaCookie === base.schemaCookie
           && (held.validUntil === null || nowMs < held.validUntil)
           && held.processRevision === message.processRevision && held.timelineThrough === timelineThrough
-          && history.readChangeInterval(held.changeLogSeq, definition.tables).clear;
+          && database.readChangeInterval(held.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear;
         if (reusable) {
           cached.position = { ...held, authorityGeneration: base.authorityGeneration, changeLogSeq: change.changeLogSeq };
           cached.beginSeq = message.beginSeq;
@@ -666,14 +716,34 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
       }
       let own: Parameters<LaneReadContext["snapshotAt"]>[0] | undefined;
       const context: LaneReadContext = { start, native, history, nowMs, processFacts: message.processFacts,
-        snapshotAt: position => { own = { schemaVersion: position.schemaVersion, schemaCookie: position.schemaCookie,
-          authorityGeneration: position.authorityGeneration, changeLogSeq: position.changeLogSeq }; },
+        snapshotAt: position => {
+          if (definition.chunks !== undefined) throw new Error("read-lane-chunk-snapshot-override");
+          own = { schemaVersion: position.schemaVersion, schemaCookie: position.schemaCookie,
+            authorityGeneration: position.authorityGeneration, changeLogSeq: position.changeLogSeq };
+        },
         retain: resource => { resources.push(resource); } };
-      const body = JSON.stringify(definition.run(context, args));
-      const position: ReadPosition = { ...base, changeLogSeq: change.changeLogSeq, ...own, timelineThrough,
+      const position: ReadPosition = { ...base, changeLogSeq: change.changeLogSeq, timelineThrough,
         processRevision: message.processRevision, validUntil: definition.cacheMs === undefined ? null : nowMs + definition.cacheMs };
-      if (definition.tables.length > 0) cache.set(message.key, { body, position, beginSeq: message.beginSeq });
-      return { body, position, cached: false, beginSeq: message.beginSeq };
+      let result: unknown;
+      if (definition.chunks === undefined) result = definition.run(context, args);
+      else {
+        const previous = job.chunks?.position;
+        if (previous !== undefined && (previous.schemaCookie !== position.schemaCookie || previous.timelineThrough !== position.timelineThrough
+          || (definition.tables.length === 0 ? previous.authorityGeneration !== position.authorityGeneration || previous.changeLogSeq !== position.changeLogSeq
+            : !database.readChangeInterval(previous.changeLogSeq, definition.tables, definition.ignoreSettingsCommands).clear))) {
+          if (definition.tables.length === 0 || job.restarted === true) throw new AuthoritySnapshotChangedError();
+          delete job.chunks;
+          job.restarted = true;
+        }
+        const iterator = job.chunks?.iterator ?? definition.chunks(context, args);
+        const next = iterator.next();
+        if (!next.done) { job.chunks = { iterator, position }; return undefined; }
+        result = next.value;
+      }
+      const body = definition.chunks !== undefined && definition.jsonBody === true ? z.string().parse(result) : JSON.stringify(result);
+      const completed = { ...position, ...own };
+      if (definition.cache) cache.set(message.key, { body, position: completed, beginSeq: message.beginSeq });
+      return { body, position: completed, cached: false, beginSeq: message.beginSeq };
     }));
   };
 
@@ -732,27 +802,39 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
    * Runs the next read, under the lane's reading mark, with every queued twin of it: same key and process revision. None of them had started, so one run
    * after all of their dispatches answers each. The latest message carries the run's clock and begin position.
    */
-  const runRead = (definition: LaneReadDefinition<unknown, unknown>, picked: LaneReadMessage, queue: LaneReadMessage[]) => {
-    const twins = [picked];
-    for (let index = 0; index < queue.length;) {
-      const queued = queue[index];
-      if (queued.key === picked.key && queued.processRevision === picked.processRevision) {
-        twins.push(queued);
-        queue.splice(index, 1);
-      } else index += 1;
+  const runRead = (definition: LaneReadDefinition<unknown, unknown>, job: ReadJob, queue: ReadJob[]) => {
+    const started = readLaneSlices.hasSubscribers ? systemClock.monotonicMs() : undefined;
+    const twins = job.requests, picked = twins[0];
+    if (job.chunks === undefined) {
+      const pending = picked.priority === "initial-snapshot" ? [queue, queueByPriority.interactive] : [queue];
+      for (const candidates of pending) {
+        for (let index = 0; index < candidates.length;) {
+          const queued = candidates[index];
+          if (queued.chunks === undefined && queued.requests[0].key === picked.key && queued.requests[0].processRevision === picked.processRevision) {
+            twins.push(...queued.requests);
+            candidates.splice(index, 1);
+          } else index += 1;
+        }
+      }
     }
     const ids = twins.map(twin => twin.id);
     const latest = twins.reduce((last, twin) => twin.beginSeq > last.beginSeq ? twin : last);
-    let reply: LaneReply;
-    try { reply = { kind: "read", ids, ...serve(definition, latest) }; }
+    let reply: LaneReply | undefined;
+    try {
+      const result = serve(definition, latest, job);
+      if (result === undefined) queue.unshift(job);
+      else reply = { kind: "read", ids, ...result };
+    }
     catch (error) {
       reply = { kind: "read-failed", ids, message: error instanceof Error && error.message !== "" ? error.message : "read-lane-read-failed",
         ...(error instanceof AuthoritySnapshotChangedError ? { code: error.code } : {}) };
     }
     // A failed rollback leaves a transaction that would pin the WAL: exit, which releases the mark, and let the host restart the lane.
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
-    send(reply);
+    if (reply !== undefined) send(reply);
     leaveRead();
+    if (started !== undefined) readLaneSlices.publish({ read: definition.name, lane: start.lane, elapsedMs: systemClock.monotonicMs() - started,
+      outcome: reply === undefined ? "yielded" : reply.kind === "read" ? "completed" : "failed" });
   };
 
   const accept = (input: unknown) => {
@@ -764,22 +846,24 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
       return;
     }
     if (message.kind === "cancel") {
-      // A message that already started is not in a queue: its reply answers the host instead.
-      for (const queue of [interactive, background]) {
-        const index = queue.findIndex(queued => queued.id === message.id);
-        if (index === -1) continue;
-        queue.splice(index, 1);
+      for (const queue of queues) {
+        const jobIndex = queue.findIndex(queued => queued.requests.some(request => request.id === message.id));
+        if (jobIndex === -1) continue;
+        const { requests } = queue[jobIndex];
+        requests.splice(requests.findIndex(request => request.id === message.id), 1);
+        if (requests.length === 0) queue.splice(jobIndex, 1);
         send({ kind: "cancelled", id: message.id });
         return;
       }
       return;
     }
-    (message.priority === "interactive" ? interactive : background).push(message);
+    queueByPriority[message.priority].push({ requests: [message] });
   };
   function takeRead() {
-    const queue = interactive.length > 0 ? interactive : background;
-    const message = queue[0];
-    if (message === undefined || loading) return;
+    const queue = queues.find(pending => pending.length > 0);
+    if (queue === undefined || loading) return;
+    const job = queue[0];
+    const message = job.requests[0];
     const definition = definitions.get(laneReadId(message.module, message.name));
     const load = definition === undefined ? unloaded.get(message.module) : undefined;
     if (load !== undefined) {
@@ -792,16 +876,17 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
       }, () => process.exit(LANE_FAILURE_EXIT_CODE));
       return;
     }
-    if (definition === undefined || definition.priority !== message.priority) {
+    const priority = message.priority === "initial-snapshot" ? "interactive" : message.priority;
+    if (definition?.priority !== priority) {
       queue.shift();
       send({ kind: "read-failed", ids: [message.id], message: "read-lane-read-unknown" });
       return;
     }
     if (!tryEnterRead()) { waitForGate(); return; }
     queue.shift();
-    runRead(definition, message, queue);
+    runRead(definition, job, queue);
   }
-  /** The lane takes its own next message: a checkpoint, then interactive reads, then background ones. */
+  /** Take a checkpoint, an initial snapshot, an interactive read or a background read in that order. */
   const step = () => {
     scheduled = false;
     if (closed) return;
@@ -815,7 +900,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
   // One event-loop turn between messages lets every message that arrived during a read join the queues before the next pick.
   function schedule() {
     const checkpointReady = checkpoints.length > 0 && !waitingForReaders;
-    if (scheduled || closed || gateWait || (!checkpointReady && (loading || interactive.length + background.length === 0))) return;
+    if (scheduled || closed || gateWait || (!checkpointReady && (loading || queues.every(queue => queue.length === 0)))) return;
     scheduled = true;
     setImmediate(() => {
       // A failed send or close leaves the lane in an unknown state; the host restarts it from its exit.

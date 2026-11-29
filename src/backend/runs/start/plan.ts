@@ -17,7 +17,7 @@ import {
   IsoInstantSchema,
   PositiveIntSchema,
 } from "../../../rules/identity/ids.js";
-import type { BrowserPresentationMode, InstanceSelection, RunPriority, RunShape } from "../../../models/run/envelope.js";
+import type { BrowserPresentationMode, InstanceSelection, RunEnvelope, RunPriority, RunShape } from "../../../models/run/envelope.js";
 import type { StepOmissions } from "../../../models/workflow/step-omission.js";
 import { InstanceSelectionSchema } from "../../../models/run/envelope.js";
 import { isTerminalRunState, type RunRecord } from "../../../models/run/record.js";
@@ -64,6 +64,7 @@ export interface StartPlanRequest {
   readonly submissions: readonly unknown[];
   readonly requestedInstance?: InstanceSelection;
   readonly dryRun: boolean;
+  readonly testSubject?: string;
   // Dashboard starts require explicit choices; retained non-dashboard callers may omit them.
   readonly browserMode?: BrowserPresentationMode;
   /** Omission retains the pre-capture behavior (no browser screenshot). */
@@ -79,6 +80,8 @@ export interface StartPlanRequest {
   /** A gate correction replaces exactly this parked run, which must be the item's only active run. */
   readonly supersedeRunId?: string;
 }
+
+export type ActiveStartConflict = Pick<RunEnvelope, "itemId" | "runId">;
 
 export function resolveInstances(
   descriptor: AnyWorkflowDescriptor,
@@ -155,7 +158,7 @@ function applyTypedDates(descriptor: AnyWorkflowDescriptor, submissions: readonl
   return { submissions: submissions.map((submission, index) => records[index] ?? submission) };
 }
 
-export function planStart(deps: StartPlannerDeps, request: StartPlanRequest): StartPlanRecord {
+export function planStart(deps: StartPlannerDeps, request: StartPlanRequest, onActiveConflict?: (conflict: ActiveStartConflict) => void): StartPlanRecord {
   const { descriptor, interruptedRun } = request;
   const selections = WorkbookActiveSelectionSchema.array().parse(request.workbookReferences ?? []);
   const omittedSteps = request.stepOmissions?.filter(omission => omission.workflow === undefined).map(omission => omission.step);
@@ -325,9 +328,11 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest): St
       refuse("active-run-exists", `${matchKey} is not the item of the run this correction replaces`);
       continue;
     }
-    const blocking = active.filter((run) => run.envelope.runId !== request.supersedeRunId);
-    if (descriptor.enqueue === "reject-active" && blocking.length > 0) {
-      refuse("active-run-exists", `${matchKey} already has an active run (${blocking[0].envelope.traceId})`);
+    const blocker = active.find((run) => run.envelope.runId !== request.supersedeRunId);
+    if (descriptor.enqueue === "reject-active" && blocker !== undefined) {
+      const { envelope } = blocker;
+      onActiveConflict?.({ itemId: envelope.itemId, runId: envelope.runId });
+      refuse("active-run-exists", `${matchKey} already has an active run (${envelope.traceId})`);
       continue;
     }
 
@@ -358,12 +363,13 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest): St
     configSnapshotId: request.configSnapshotId,
     ingressSchemaHash,
     canonicalInputSchemaHash: canonicalSchemaHash,
-    inputFingerprint: derivePlannedInputFingerprint(planned, ingressSchemaHash, canonicalSchemaHash, request.rerun, request.stepOmissions),
+    inputFingerprint: derivePlannedInputFingerprint(planned, ingressSchemaHash, canonicalSchemaHash, request.rerun, request.stepOmissions, request.testSubject),
     ...(request.requestedInstance === undefined ? {} : { requestedInstance: request.requestedInstance }),
     resolvedInstance,
     shape: request.shape,
     priority: request.priority,
     dryRun: request.dryRun,
+    ...(request.testSubject === undefined ? {} : { testSubject: request.testSubject }),
     ...(request.browserMode === undefined ? {} : { browserMode: request.browserMode }),
     captureBrowserScreenshots: request.captureBrowserScreenshots ?? false,
     ...(request.stepOmissions === undefined ? {} : { stepOmissions: request.stepOmissions }),

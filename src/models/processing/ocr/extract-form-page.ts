@@ -61,7 +61,7 @@ export const ExtractFormPage = defineTaskContract({
         { state: "read", path: "employeeId", raw: "10873698", value: "10873698", confidence: 0.93 },
         { state: "read", path: "employeeSigned", raw: "yes", value: true, confidence: 0.99 },
         { state: "absent", path: "officerSigned", reason: "blank" },
-        { state: "read", path: "printedName", raw: "Battistessa, Johnnie", value: "Battistessa, Johnnie", confidence: 0.97 },
+        { state: "read", path: "printedName", raw: "Sampleworker, Casefixture", value: "Sampleworker, Casefixture", confidence: 0.97 },
         { state: "read", path: "signatureDate", raw: "07/21/2026", value: "2026-07-21", confidence: 0.95 },
       ],
       blockingPaths: ["officerSigned"],

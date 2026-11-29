@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { copyFileSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
+import * as logs from "../../../../../src/backend/storage/events/log-writer.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
-import { faultAuthoritySnapshot, assertHttpFaultOnly } from "../../../../support/helpers/backend/http-route-harness.js";
+import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
 
 it("the actual selected dashboard Test OCR uses its account, fixed page and shared reader without a workflow execution", async () => {
   const profile = await createBoundProfileFixture(), transport = await chatGptFixture(profile.admission);
@@ -25,19 +27,26 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("synthetic selected context required");
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
+  const writerFactory = vi.spyOn(logs, "startLogWriter");
   try {
     dashboard = await composeDashboardRuntime({ lifetimeLock: profile.lifetime, admission: profile.machine, profile: { runtime, token: active.token },
       repoRoot: profile.workspace, clock: transport.clock, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {},
+      loopDelay: exactHttpFaultLoopDelay,
       httpServerStarter: async input => { app = input.app; return { port: 12345, close: async () => undefined }; } });
     assert.ok(app); assert.ok(account);
+    const writer = writerFactory.mock.results[0];
+    assert.ok(writer?.type === "return", "composed log writer started");
     const headers = { host: "127.0.0.1", origin: "http://127.0.0.1", "content-type": "application/json" };
     const actualApp = app;
     const invoke = (body = "{}", signal?: AbortSignal) => actualApp.request("http://127.0.0.1/api/v1/settings/chatgpt-account/test-ocr", { method: "POST", headers, body, signal });
     const missing = await invoke(); assert.equal((await missing.json() as { state: string }).state, "refused");
     assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 0);
-    const unsignedFaults = runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
-      .filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
-    assert.equal(unsignedFaults.length, 1);
+    const unsignedFaults = await vi.waitFor(() => {
+      const records = runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
+        .filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
+      assert.equal(records.length, 1);
+      return records;
+    });
     const attempt = await account.signIn({ usePlan: true }); await transport.callback(attempt); await attempt.completion;
     transport.setResponse(init => {
       assert.equal(typeof init.body, "string");
@@ -69,29 +78,53 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     };
     const context = runtime.selectedContext(active.token), metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
     const faultOwner = { database: context.database, stateRoot: profile.stateRoot };
+    using state = new DatabaseSync(join(profile.stateRoot, "state.db"), { readOnly: true });
+    using mirror = new DatabaseSync(join(profile.stateRoot, "dashboard.db"), { readOnly: true });
+    const debugRows = (db: DatabaseSync) => db.prepare("SELECT * FROM debug_events ORDER BY cursor").all();
+    const assertDebugMirror = () => assert.deepEqual(debugRows(mirror), debugRows(state), "dashboard.db mirrors the checked debug rows");
+    await writer.value.flush();
+    assertDebugMirror();
+    const mirrorSchema = mirror.prepare("SELECT * FROM sqlite_schema ORDER BY type, name");
+    const mirrorOwner = mirror.prepare("SELECT * FROM log_owner");
+    const beforeMirrorSchema = mirrorSchema.all(), beforeMirrorOwner = mirrorOwner.all();
     const beforeFault = faultAuthoritySnapshot(faultOwner);
     const before = profileBytes();
-    const unchanged = (diagnostics: number) => {
+    type DebugIdentity = readonly [area: string, code: string];
+    const expectedDebug: DebugIdentity[] = [];
+    const unchanged = async (...added: DebugIdentity[]) => {
+      expectedDebug.push(...added);
+      await writer.value.flush();
       const after = profileBytes(); assert.deepEqual([...after.keys()], [...before.keys()]);
       for (const [path, value] of after) {
-        const prior = before.get(path); assert.ok(prior);
-        assert.equal(value.device, prior.device); assert.equal(value.inode, prior.inode); assert.equal(value.mode, prior.mode);
-        assert.equal(value.bytes === undefined, prior.bytes === undefined);
+        const prior = before.get(path); assert.ok(prior, path);
+        assert.equal(value.device, prior.device, `profile device changed: ${path}`);
+        assert.equal(value.inode, prior.inode, `profile inode changed: ${path}`);
+        assert.equal(value.mode, prior.mode, `profile mode changed: ${path}`);
+        assert.equal(value.bytes === undefined, prior.bytes === undefined, `profile file type changed: ${path}`);
         if (value.bytes !== undefined) {
           assert.ok(prior.bytes);
-          if (!["state.db", "state.db-wal", "state.db-shm"].includes(path)) assert.equal(value.bytes.equals(prior.bytes), true);
+          if (!["state.db", "state.db-wal", "state.db-shm", "dashboard.db-wal", "dashboard.db-shm"].includes(path)) {
+            assert.equal(value.bytes.equals(prior.bytes), true, `profile bytes changed: ${path}`);
+          }
         }
       }
-      assertHttpFaultOnly(faultOwner, beforeFault, diagnostics);
+      assertHttpFaultOnly(faultOwner, beforeFault, expectedDebug.length);
+      const newDebug = context.database.authority.timelineEvents.debugPage({ limit: 500 }).slice(beforeFault.debug.length);
+      assert.deepEqual(newDebug.map(({ payload }) => payload.kind === "debug" ? [payload.event.area, payload.event.code] : payload.kind),
+        expectedDebug, "Test OCR appends only the expected diagnostics");
+      assertDebugMirror();
+      assert.deepEqual(mirrorSchema.all(), beforeMirrorSchema, "dashboard.db schema stays unchanged");
+      assert.deepEqual(mirrorOwner.all(), beforeMirrorOwner, "dashboard.db owner stays unchanged");
       assert.deepEqual(context.database.getMeta(), metadata);
     };
     assert.equal((await (await invoke('{"page":"foreign"}')).json() as { state: string }).state, "refused");
     assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 0);
-    unchanged(1);
+    await unchanged(["request", "CHATGPT_OCR_INVALID"]);
     const response = await invoke(); assert.deepEqual(await response.json(), { state: "completed", model: CHATGPT_OCR_MODEL });
-    assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 1); unchanged(1);
+    assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 1); await unchanged();
     transport.setResponse(() => Response.json({ error: { code: "subscription_sharing_unsupported_capability" } }, { status: 400 }));
-    const failed = await invoke(); assert.equal((await failed.json() as { code: string }).code, "CHATGPT_REQUEST_REJECTED"); unchanged(3);
+    const failed = await invoke(); assert.equal((await failed.json() as { code: string }).code, "CHATGPT_REQUEST_REJECTED");
+    await unchanged(["chatgpt-inference", "CHATGPT_REQUEST_REJECTED"], ["request", "CHATGPT_REQUEST_REJECTED"]);
     const inferenceFaults = context.database.authority.timelineEvents.debugPage({ limit: 500 }).filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
     assert.equal(inferenceFaults.length, 2);
     assert.deepEqual(inferenceFaults[0], unsignedFaults[0]);
@@ -116,9 +149,10 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
       transport: { source: "injected", status: 400, contentType: "application/json", hasBody: true, redirected: false, target: "missing" } });
     const cancellation = new AbortController();
     transport.setResponse(() => { cancellation.abort(); return new Response(completedOcrStream("synthetic"), { headers: { "content-type": "text/event-stream" } }); });
-    const cancelled = await invoke("{}", cancellation.signal); assert.equal((await cancelled.json() as { code: string }).code, "CHATGPT_OCR_CANCELLED"); unchanged(5);
+    const cancelled = await invoke("{}", cancellation.signal); assert.equal((await cancelled.json() as { code: string }).code, "CHATGPT_OCR_CANCELLED");
+    await unchanged(["chatgpt-inference", "CHATGPT_OCR_CANCELLED"], ["request", "CHATGPT_OCR_CANCELLED"]);
     assert.equal(context.database.getMeta().authorityGeneration, generation);
     assert.equal(factory.mock.calls[0]?.[0].admission, context.admission);
     assert.equal(factory.mock.calls[0]?.[0].stateRoot, profile.stateRoot);
-  } finally { if (dashboard !== undefined) await dashboard.stop(); else await runtime.close(); factory.mockRestore(); await transport.cleanup(); await profile.close(); }
+  } finally { if (dashboard !== undefined) await dashboard.stop(); else await runtime.close(); writerFactory.mockRestore(); factory.mockRestore(); await transport.cleanup(); await profile.close(); }
 });

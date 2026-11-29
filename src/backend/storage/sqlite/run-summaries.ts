@@ -3,7 +3,7 @@ import { CURRENT_RUN_SETTLEMENT_SQL } from "./run-settlement-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { timelineEventFromRow } from "./timeline-repository.js";
 import { failureResolutionFromRow } from "./failure-resolution.js";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { CalendarStoreQuerySchema, CalendarWireSchema } from "../../../models/dashboard/calendar.js";
 import { QueueStatusSchema } from "../../../models/dashboard/projection.js";
@@ -24,28 +24,32 @@ export const RunSummaryQuerySchema = SummaryQuerySchema.extend({
   { message: "run-summary-range-invalid" });
 export type RunSummaryQuery = z.infer<typeof RunSummaryQuerySchema>;
 
-/** Every workflow with a stored run, in order: one seek of the workflow index per workflow instead of a scan of every run. */
-export function listRunWorkflows(database: DatabaseSync): string[] {
-  return database.prepare(`WITH RECURSIVE workflows(workflow) AS (SELECT min(workflow) FROM runs
-    UNION ALL SELECT (SELECT min(workflow) FROM runs WHERE workflow>workflows.workflow) FROM workflows WHERE workflow IS NOT NULL)
-    SELECT workflow FROM workflows WHERE workflow IS NOT NULL`).all().map(row => z.object({ workflow: z.string() }).parse(row).workflow);
-}
-
 export function createRunSummaries(database: DatabaseSync, waitState: (run: RunRecord) => DelegationWaitState | null,
   parentage: (envelopes: readonly RunRecord["envelope"][]) => ReadonlyMap<string, QueueParent | null>) {
+  // SQL varies only by filter and index shape. Query values are bound parameters.
+  const cache = new Map<string, StatementSync>();
+  const statements = {
+    prepare(sql: string): StatementSync {
+      const existing = cache.get(sql);
+      if (existing !== undefined) return existing;
+      const statement = database.prepare(sql);
+      cache.set(sql, statement);
+      return statement;
+    },
+  };
   const snapshot = (sourceGeneration: number, selected?: readonly RunRecord[], waits?: ReadonlyMap<string, DelegationWaitState | null>,
     parentFacts?: ReadonlyMap<string, QueueParent | null>) => {
-    const runs = selected ?? database.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow);
+    const runs = selected ?? statements.prepare("SELECT * FROM runs ORDER BY id").all().map(runRecordFromRow);
     const parents = parentFacts ?? parentage(runs.map(run => run.envelope));
     const ids = JSON.stringify(runs.map(run => run.envelope.runId));
     const selectSources = (table: string, key: string, suffix: string) => selected === undefined
-      ? database.prepare(`SELECT * FROM ${table} ${suffix}`).all()
-      : database.prepare(`SELECT * FROM ${table} WHERE ${key} IN (SELECT value FROM json_each(?)) ${suffix}`).all(ids);
+      ? statements.prepare(`SELECT * FROM ${table} ${suffix}`).all()
+      : statements.prepare(`SELECT * FROM ${table} WHERE ${key} IN (SELECT value FROM json_each(?)) ${suffix}`).all(ids);
     const sources=(table:"run_results"|"run_receipts"|"run_failures")=>{
       const grouped=new Map<string,unknown>();
       const resolutions=new Map<string,unknown>();
       const selectedRows = table === "run_failures" ? selectSources(table,"run_id","ORDER BY run_id")
-        : database.prepare(`SELECT source.* FROM ${table} source JOIN runs run ON run.id=source.run_id
+        : statements.prepare(`SELECT source.* FROM ${table} source JOIN runs run ON run.id=source.run_id
           JOIN run_results settlement ON settlement.run_id=run.id ${table === "run_receipts" ? "AND settlement.settlement_version=source.settlement_version" : "AND settlement.id=source.id"}
           WHERE ${CURRENT_RUN_SETTLEMENT_SQL} ${selected === undefined ? "" : "AND source.run_id IN (SELECT value FROM json_each(?))"} ORDER BY source.run_id`)
           .all(...(selected === undefined ? [] : [ids]));
@@ -64,8 +68,8 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     const byRun=new Map(runs.map(run=>[String(run.envelope.runId),run]));
     const eventFilter = "kind IN ('run.queued','run.claimed')";
     const eventRows = selected === undefined
-      ? database.prepare(`SELECT * FROM timeline_events WHERE ${eventFilter} ORDER BY cursor`).all()
-      : database.prepare(`SELECT * FROM timeline_events WHERE run_id IN (SELECT value FROM json_each(?)) AND ${eventFilter} ORDER BY run_id,cursor`).all(ids);
+      ? statements.prepare(`SELECT * FROM timeline_events WHERE ${eventFilter} ORDER BY cursor`).all()
+      : statements.prepare(`SELECT * FROM timeline_events WHERE run_id IN (SELECT value FROM json_each(?)) AND ${eventFilter} ORDER BY run_id,cursor`).all(ids);
     for(const raw of eventRows) {
       const event=timelineEventFromRow(raw);
       if(event.scope.kind !== "run" || event.payload.kind !== "span"
@@ -78,7 +82,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
         queueTitle:prior.queueTitle ?? (span.t === "run.queued" ? span.title ?? null : null)});
     }
     const children = new Map<string, { runId: string; state: string; outcome: string | null }[]>();
-    const childRuns = selected === undefined ? runs : database.prepare(`SELECT * FROM runs ${runIndex(database, "runs_parent_idx")} WHERE parent_id IN (SELECT value FROM json_each(?)) ORDER BY parent_id,id`).all(ids).map(runRecordFromRow);
+    const childRuns = selected === undefined ? runs : statements.prepare(`SELECT * FROM runs ${runIndex(database, "runs_parent_idx")} WHERE parent_id IN (SELECT value FROM json_each(?)) ORDER BY parent_id,id`).all(ids).map(runRecordFromRow);
     for (const run of childRuns) {
       const parent = run.envelope.parent?.runId;
       if (parent === undefined) continue;
@@ -88,8 +92,8 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     }
     const dependencies = new Map<string, string[]>();
     const dependencyRows = selected === undefined
-      ? database.prepare("SELECT * FROM delegation_dependencies ORDER BY id").all()
-      : database.prepare("SELECT * FROM delegation_dependencies WHERE parent_run_id IN (SELECT value FROM json_each(?)) ORDER BY parent_run_id,id").all(ids);
+      ? statements.prepare("SELECT * FROM delegation_dependencies ORDER BY id").all()
+      : statements.prepare("SELECT * FROM delegation_dependencies WHERE parent_run_id IN (SELECT value FROM json_each(?)) ORDER BY parent_run_id,id").all(ids);
     for (const raw of dependencyRows) {
       const dependency=DependencyRecordSchema.parse(nativeOrdinaryRecordFromRow("delegation_dependencies",raw));
       const group = dependencies.get(dependency.parentRunId) ?? [];
@@ -112,8 +116,11 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     return summaries.sort((a, b) => a.localDay.localeCompare(b.localDay) || a.runId.localeCompare(b.runId));
   };
   return {
-    workflows(_sourceGeneration: number) {
-      return listRunWorkflows(database);
+    workflows() {
+      // Seek the workflow index once per stored workflow.
+      return statements.prepare(`WITH RECURSIVE workflows(workflow) AS (SELECT min(workflow) FROM runs
+        UNION ALL SELECT (SELECT min(workflow) FROM runs WHERE workflow>workflows.workflow) FROM workflows WHERE workflow IS NOT NULL)
+        SELECT workflow FROM workflows WHERE workflow IS NOT NULL`).all().map(row => z.object({ workflow: z.string() }).parse(row).workflow);
     },
     read(sourceGeneration: number) {
       return snapshot(sourceGeneration).map(({ cancelRequested, ...summary }) => { void cancelRequested; return summary; });
@@ -143,7 +150,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
       for (;;) {
         const cursorClause = after === undefined ? "" : " AND (local_day>? OR (local_day=? AND id>?))";
         const cursorValues = after === undefined ? [] : [after.localDay, after.localDay, after.runId];
-        const candidates = database.prepare(`SELECT * FROM runs ${runIndex(database, "runs_workflow_day_idx")} WHERE ${clauses.join(" AND ")}${cursorClause}
+        const candidates = statements.prepare(`SELECT * FROM runs ${runIndex(database, "runs_workflow_day_idx")} WHERE ${clauses.join(" AND ")}${cursorClause}
           ORDER BY local_day,id LIMIT ?`).all(...values, ...cursorValues, query.limit + 1).map(runRecordFromRow);
         if (query.topLevel === true) {
           const missing = candidates.filter(run => !parents.has(run.envelope.runId));
@@ -163,7 +170,7 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
         }
         const last = candidates.at(-1);
         if (selected.length > query.limit || candidates.length <= query.limit || last === undefined) break;
-        const day = z.object({ local_day: z.string() }).parse(database.prepare("SELECT local_day FROM runs WHERE id=?").get(last.envelope.runId));
+        const day = z.object({ local_day: z.string() }).parse(statements.prepare("SELECT local_day FROM runs WHERE id=?").get(last.envelope.runId));
         after = { localDay: day.local_day, runId: last.envelope.runId };
       }
       const rows = snapshot(sourceGeneration, selected, waits, query.topLevel === true ? parents : undefined);
@@ -175,12 +182,12 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
       if (day > today) throw new Error("calendar-future-day");
       const countRow = z.object({ day: z.iso.date(), count: z.number().int().positive() });
       const monthStart = `${month}-01`, monthEnd = `${month}-31`;
-      const counts = new Map(database.prepare(`SELECT local_day AS day,count(*) AS count FROM runs ${runIndex(database, "runs_day_idx")}
+      const counts = new Map(statements.prepare(`SELECT local_day AS day,count(*) AS count FROM runs ${runIndex(database, "runs_day_idx")}
         WHERE parent_id IS NULL AND local_day BETWEEN ? AND ? AND local_day<=? GROUP BY local_day ORDER BY local_day`)
         .all(monthStart, monthEnd, today)
         .map(raw => { const row = countRow.parse(raw); return [row.day, row.count] as const; }));
       const date = z.iso.date().nullable();
-      const roots = z.strictObject({ first: date, last: date, previous: date, next: date }).parse(database.prepare(`
+      const roots = z.strictObject({ first: date, last: date, previous: date, next: date }).parse(statements.prepare(`
         SELECT min(local_day) AS first,max(local_day) AS last,
           max(CASE WHEN local_day<? THEN local_day END) AS previous,
           min(CASE WHEN local_day>? THEN local_day END) AS next
@@ -204,12 +211,13 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
         childDays = `AND (${relevant.join(" OR ")})`;
       }
       const parentRow = z.object({ parentId: RunIdSchema, childRunId: RunIdSchema });
-      const selectParents = database.prepare(`SELECT parent_id AS parentId,min(id) AS childRunId FROM runs ${runIndex(database, "runs_parent_idx")}
+      const selectParents = statements.prepare(`SELECT parent_id AS parentId,min(id) AS childRunId FROM runs ${runIndex(database, "runs_parent_idx")}
         WHERE parent_id IS NOT NULL AND parent_id>? AND local_day<=? ${childDays}
         GROUP BY parent_id ORDER BY parent_id LIMIT ?`);
-      const selectEnvelope = database.prepare("SELECT envelope_json FROM runs WHERE id=?");
-      const selectLinkedCounts = database.prepare(`SELECT local_day AS day,count(*) AS count FROM runs ${runIndex(database, "runs_day_idx")}
-        WHERE id IN (SELECT value FROM json_each(?)) AND parent_id=? AND local_day<=? ${childDays} GROUP BY local_day ORDER BY local_day`);
+      const selectEnvelope = statements.prepare("SELECT envelope_json FROM runs WHERE id=?");
+      const selectLinkedCounts = statements.prepare(`SELECT local_day AS day,count(*) AS count FROM json_each(?) linked
+        CROSS JOIN runs ON runs.id=linked.value
+        WHERE parent_id=? AND local_day<=? ${childDays} GROUP BY local_day ORDER BY local_day`);
       let afterParent = "";
       for (;;) {
         const parents = selectParents.all(afterParent, today, ...dateBindings, 500).map(raw => parentRow.parse(raw));

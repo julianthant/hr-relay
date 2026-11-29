@@ -10,7 +10,7 @@ import { unexpectedWorkbookSync } from '../../support/helpers/backend/workbook-s
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 const at = '2026-11-02T00:00:00.000Z';
-const url = 'https://example.sharepoint.com/sites/hr/Roster.csv';
+const url = 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.csv';
 const signal = () => new AbortController().signal;
 const workbook = () => ({ name: 'Roster.xlsx', themes: ['original theme'], hasFormulas: false,
   sheets: [{ id: 'people', name: 'People', hidden: [1], width: 2, headerRow: 1,

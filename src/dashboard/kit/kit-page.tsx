@@ -911,7 +911,7 @@ function FormsSection() {
               <Input defaultValue="10084412X" />
             </Field>
             <Field label="Document folder" description="Files used by this workflow" orientation="horizontal" controlWidth="wide">
-              <PathControl label="Document folder" value="/Users/operator/Workflows/onboarding-documents" onChange={() => undefined} />
+              <PathControl label="Document folder" value="/Users/example/Workflows/onboarding-documents" onChange={() => undefined} />
             </Field>
             <Field label="Read timeout" description="How long to wait for a response" orientation="horizontal">
               <UnitField aria-label="Read timeout" type="number" min={1} value={timeout} onChange={(event) => setTimeout(event.target.value)} unit="seconds" />

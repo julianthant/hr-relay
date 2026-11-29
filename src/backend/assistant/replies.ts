@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AssistantAcceptedTurnSchema, AssistantDataTargetSchema, AssistantInlineSchema, AssistantReplyPartsSchema,
   AssistantReplyPartSchema, AssistantSessionPartSchema, AssistantSessionViewSchema, AssistantValueSourceSchema,
-  type AssistantAcceptedTurn, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+  type AssistantAcceptedTurn, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, type QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { parseCanonicalInputSnapshot } from "../../models/workflow/canonical-input.js";
@@ -12,9 +12,10 @@ import { deepFreeze } from "../../rules/validation/immutability.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { AssistantActionBindingSchema, CommandEnvelopeSchema } from "../../rules/commands/commands.js";
 import { deriveRunStatus } from "../../rules/runs/run-status.js";
+import { FingerprintSchema } from "../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { hasProtectedSubject, protectedSubjectDisplay } from "../runs/start/protected-input.js";
-import { AssistantToolRefusal } from "./plugins/plugin.js";
+import { AssistantToolRefusal, type AssistantToolContext } from "./plugins/plugin.js";
 import { ASSISTANT_REFERENCE_KINDS, type AssistantReferenceEntry, type AssistantReferenceTable } from "./references.js";
 
 type BindingBase = Readonly<{ reference: string; entry: AssistantReferenceEntry; value: string; source?: z.input<typeof AssistantValueSourceSchema>; run?: RunRecord; rowRevision?: number }>;
@@ -24,13 +25,29 @@ const fingerprint = (value: unknown) => sha256Hex(canonicalJsonStringify(value))
 function refuse(code: "ASSISTANT_INVALID" | "ASSISTANT_READ_STALE" | "ASSISTANT_READ_UNAVAILABLE" | "ASSISTANT_LIMIT" = "ASSISTANT_READ_UNAVAILABLE"): never { throw new AssistantToolRefusal(code); }
 const parts = (input: unknown) => deepFreeze(AssistantReplyPartsSchema.parse(input));
 
-function personIdentity(row: RunRecord, entry: AssistantReferenceEntry) {
+// The tool result sent to the model carries only status. The destination belongs to its current reply.
+const replyNavigation = new WeakMap<AssistantToolContext, AssistantDataTarget>();
+export function setAssistantNavigation(context: AssistantToolContext, input: z.input<typeof AssistantDataTargetSchema>): void {
+  const target = deepFreeze(AssistantDataTargetSchema.parse(input)), prior = replyNavigation.get(context);
+  if (prior !== undefined && canonicalJsonStringify(prior) !== canonicalJsonStringify(target)) refuse("ASSISTANT_INVALID");
+  replyNavigation.set(context, target);
+}
+export function assistantNavigation(context: AssistantToolContext): AssistantDataTarget | undefined {
+  return replyNavigation.get(context);
+}
+
+function personIdentity(row: RunRecord, entry?: AssistantReferenceEntry) {
   if (hasProtectedSubject(row.input.parsed.protectedBindings)) refuse();
   if (row.envelope.workflow !== "person-lookup" || !["single", "operation-member"].includes(row.envelope.shape)) refuse();
   let canonical: z.infer<typeof PersonLookupCanonicalInput>;
   try { canonical = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed); } catch { return refuse(); }
-  if (canonical.mode !== "search" || !("emplId" in canonical) || canonical.emplId === undefined || canonical.emplId !== entry.expand || !["P", "E"].includes(entry.kind)) refuse("ASSISTANT_READ_STALE");
-  return { runId: row.envelope.runId, inputSchemaHash: row.input.parsed.schemaHash, inputFingerprint: fingerprint(canonical) };
+  if (canonical.mode !== "search" || entry !== undefined &&
+    (!("emplId" in canonical) || canonical.emplId === undefined || canonical.emplId !== entry.expand || !["P", "E"].includes(entry.kind))) refuse("ASSISTANT_READ_STALE");
+  return { runId: row.envelope.runId, inputSchemaHash: row.input.parsed.schemaHash, inputFingerprint: FingerprintSchema.parse(fingerprint(canonical)) };
+}
+
+export function assistantPersonTarget(row: RunRecord): Extract<AssistantDataTarget, { kind: "person" }> {
+  return { kind: "person", identityRef: personIdentity(row) };
 }
 
 /** The caller supplies a current admitted canonical row, never a model-provided identity or a protected-subject flag. */
@@ -61,19 +78,7 @@ function bindingInline(binding: ServerReplyBinding, table: AssistantReferenceTab
   } else if (target.kind === "run") {
     if (row === undefined || entry.kind !== "R" || entry.target !== row.envelope.runId || target.runId !== row.envelope.runId
       || target.day !== searchPartitionDay(new Date(row.envelope.enqueuedAt))) refuse("ASSISTANT_READ_STALE");
-  } else {
-    if (protectedSubject) refuse();
-    const source = binding.source === undefined ? undefined : AssistantValueSourceSchema.parse(binding.source);
-    if (source === undefined || source.valueFingerprint !== fingerprint(binding.value)) refuse();
-    if (target.kind === "workbook") table.resolve(binding.reference, ["S"]);
-    if (target.kind === "attachment") table.resolve(binding.reference, ["A"]);
-    if (target.kind === "workbook" && (source.kind !== "workbook" || source.libraryId !== target.libraryId || source.revision !== target.revision || entry.version !== undefined && entry.version !== target.revision
-      || entry.target !== target.libraryId || target.location.kind !== "master" && source.sheetId !== target.location.sheetId
-      || target.location.kind === "cell" && (source.rowId !== target.location.rowId || source.fieldId !== target.location.fieldId))) refuse("ASSISTANT_READ_STALE");
-    if (target.kind === "attachment" && (source.kind !== "attachment" || entry.target !== target.attachmentId || source.attachmentId !== target.attachmentId
-      || source.sha256 !== target.sha256 || target.page !== undefined && source.page !== target.page)) refuse("ASSISTANT_READ_STALE");
-    if (target.kind === "queue") refuse();
-  }
+  } else refuse(); // queue links come only from assistantListParts
   return AssistantInlineSchema.parse({ kind: "link", label: protectedSubject ? "Protected test subject" : binding.value, target });
 }
 
@@ -109,8 +114,13 @@ export function assistantProposalParts(rows: readonly (readonly AssistantInline[
   return parts([{ kind: "bullets", items: z.array(z.array(AssistantInlineSchema).min(1)).min(1).max(20).parse(rows) }]);
 }
 
-export function assistantFailurePart(code: ErrorCatalogCode): AssistantReplyPart {
-  return deepFreeze(AssistantReplyPartSchema.parse({ kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${ERROR_CATALOG[code].text}` }] }));
+export function assistantFailurePart(code: ErrorCatalogCode, text = ERROR_CATALOG[code].text): AssistantReplyPart {
+  return deepFreeze(AssistantReplyPartSchema.parse({ kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${text}` }] }));
+}
+
+export function assistantSkippedRunLink(run: RunRecord, label: string): AssistantInline {
+  return AssistantInlineSchema.parse({ kind: "link", label,
+    target: { kind: "run", runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: "logs" } });
 }
 
 export function assistantAnsweredPart(turn: AssistantAcceptedTurn, command: z.input<typeof CommandEnvelopeSchema>, binding: z.input<typeof AssistantActionBindingSchema>, at: string) {

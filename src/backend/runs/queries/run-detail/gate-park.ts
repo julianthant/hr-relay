@@ -1,5 +1,7 @@
 import { publicWriteTarget } from "../../commands/write-command-target.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
+import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
+import { evaluateWriteResolutionBinding } from "../../../runtime/writes/write-resolution-binding.js";
 import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
@@ -54,9 +56,10 @@ import { canonicalJsonStringify } from "../../../../rules/validation/canonical-j
 import { timelineCheckpointReference } from "../../../../models/events/timeline.js";
 import { ActionDescriptorWireSchema, type ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
-import { IDENTITY_REVIEW_TEXT, PARKED_WRITE_RECORDS, READ_BACK_SAVED_LABEL, REFERENCE_CHECK_REVIEW_TEXT, parkedWriteRecordId, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
+import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, PARKED_WRITE_RECORDS, withdrawnFileAgainLabel, REFERENCE_CHECK_REVIEW_TEXT, parkedWriteRecordId, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
 import { projectDecision, rowActionOption, type ServedOption } from "../../decisions/project-decision.js";
 import { decisionAnswerer, type DecisionAnswerer } from "../../decisions/decision-answer.js";
+import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../../start/protected-input.js";
 
 
 function settledGateWire(
@@ -134,8 +137,17 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
   const comparison = referenceComparisonForGate(gateId);
   if (comparison !== undefined && arms !== undefined) {
     const check = hireReviewCheckpoint(deps, authority, comparison, CompareReferenceFields.output, true);
-    const lines = check?.mismatches.map(item =>
-      `${item.sheet}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${item.expected}”, workflow “${item.actual}”`) ?? [];
+    const protect = createCanaryEvidenceRedactor(authority.input);
+    const show = (value: string, withheld: string) =>
+      protect({ key: "referenceDifference", state: "allowed", classification: "sensitive-hr", transform: "allow", value }).state === "redacted"
+        ? withheld : value;
+    const lines = check?.mismatches.map(item => show(
+      `${item.sheet}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${item.expected}”, workflow “${item.actual}”`,
+      `${spreadsheetField(item.field).label}: protected values differ`)) ?? [];
+    for (const sheet of check?.missingRows ?? []) lines.push(show(`Not in ${sheet}`, "Missing from a selected spreadsheet"));
+    if (check?.missingKey !== undefined) {
+      lines.push(`${spreadsheetField(check.missingKey).label} is unavailable. The selected worksheets could not be checked.`);
+    }
     if (check?.captured === null && check.review === true && lines.length === 0) {
       const typed = authority.envelope.stepOmissions?.find(entry => entry.workflow === undefined && entry.step === REFERENCE_CHECK_ID)?.facts.referenceResult;
       if (typed === "Unconfirmed" || typed === "Not checked") lines.push(`Reference spreadsheet result: ${typed}`);
@@ -145,10 +157,10 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
   if (gateId !== ONBOARDING_WRITE_REVIEW_GATE || arms === undefined) return undefined;
   const review = hireReviewFacts(deps, authority);
   return review === undefined ? undefined
-    : hireReviewDecision(review.mode, review.match, review.plan.employee, arms, gateId, authority.version);
+    : hireReviewDecision(review.mode, review.match, review.plan.employee, arms, gateId, authority.version,
+      hasProtectedWorkbookReference(retainedRunProtectedBindings(authority)));
 }
 
-/** Only the authenticated parked gate serves both values for a difference. */
 function referenceReviewDecision(deps: RunDetailQueryDeps, authority: RunRecord, arms: readonly Readonly<{ value: string; label: string; hint?: string }>[],
   gateId: string, lines: readonly string[]): RunDecisionWire | undefined {
   if (lines.length === 0) return undefined;
@@ -218,9 +230,8 @@ type HireNames = Pick<z.infer<typeof HirePlanSchema>["employee"], "firstName" | 
   | "preferredFirstName" | "preferredMiddleName" | "preferredLastName" | "ssn">;
 const nameParts = (first: string, middle: string, last: string) => `last ${last}, first ${first}${middle === "" ? "" : `, middle ${middle}`}`;
 
-/** The split legal names, and preferred names where they differ, are served before approval because the hire writes them; an unconfirmed match lists every dropped hit with its reason. No SSN or date of birth is served. */
 export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<typeof SearchPersonMatchOutputSchema>, names: HireNames,
-  arms: readonly Readonly<{ value: string; label: string; hint?: string }>[], gateId: string, expectedVersion: number): RunDecisionWire | undefined {
+  arms: readonly Readonly<{ value: string; label: string; hint?: string }>[], gateId: string, expectedVersion: number, protectedRoster = false): RunDecisionWire | undefined {
   const choices = safeHireReviewChoices(mode, match, names);
   if (choices === undefined) return undefined;
   const unconfirmed = match.hits.length > 0 && match.confirmed.length === 0, count = match.hits.length;
@@ -235,11 +246,14 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
       hint: arm.hint,
       input: { kind: "candidate" as const, table: {
         title: unconfirmed ? "UCPath matches" : "Confirmed UCPath matches",
-        columns: [{ id: "name", label: "Name" }, { id: "eid", label: "Employee ID" }, ...unconfirmed ? [{ id: "check", label: "UCPath check" }] : []],
-        rows: choices.existing.map(person => ({ id: person.emplId, name: person.name, eid: person.emplId, cells: [
-          { columnId: "name", value: person.name }, { columnId: "eid", value: maskedEid(person.emplId) },
-          ...person.reason === undefined ? [] : [{ columnId: "check", value: person.reason, tone: "attention" as const }],
-        ] })),
+        columns: [{ id: "name", label: protectedRoster ? "Candidate" : "Name" }, { id: "eid", label: "Employee ID" }, ...unconfirmed ? [{ id: "check", label: "UCPath check" }] : []],
+        rows: choices.existing.map((person, index) => {
+          const name = protectedRoster ? `Candidate ${String(index + 1)}` : person.name;
+          return { id: person.emplId, name, eid: person.emplId, cells: [
+            { columnId: "name", value: name }, { columnId: "eid", value: maskedEid(person.emplId) },
+            ...person.reason === undefined ? [] : [{ columnId: "check", value: protectedRoster ? "Unconfirmed" : person.reason, tone: "attention" as const }],
+          ] };
+        }),
       } },
       ...unconfirmed ? { confirm: { title: "Use an unconfirmed employee", body: "Not confirmed in Person Org.",
         confirmLabel: "Use this employee", tone: "destructive" as const } } : {} }];
@@ -250,10 +264,10 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
   const legal = nameParts(names.firstName, names.middleName, names.lastName);
   const preferred = nameParts(names.preferredFirstName, names.preferredMiddleName, names.preferredLastName);
   const context = [
-    `Legal: ${legal}`,
-    ...preferred === legal ? [] : [`Preferred: ${preferred}`],
+    ...protectedRoster ? ["Protected test subject"] : [`Legal: ${legal}`, ...preferred === legal ? [] : [`Preferred: ${preferred}`]],
     ...unconfirmed ? [`UCPath: ${String(count)} ${count === 1 ? "match" : "matches"}, 0 confirmed`, `Searched: ${names.ssn === null ? "name, DOB" : "name, DOB, SSN"}`] : [],
-    ...unpickable.map(hit => `Other name: ${hit.name} (${directIdentifierDisplay(maskedEid(hit.emplId))}, ${hit.reason})`),
+    ...unpickable.map(hit => protectedRoster ? `Other match: ${maskedEid(hit.emplId)}`
+      : `Other name: ${hit.name} (${directIdentifierDisplay(maskedEid(hit.emplId))}, ${hit.reason})`),
     ...unpickable.length === 0 ? [] : ["If one is this person, cancel and file the rehire by hand in UCPath"],
   ].join(" · ");
   // With no eligible arm (a concurrent hire whose hits are all under another name) the card still explains the manual rehire.
@@ -404,32 +418,39 @@ function parkedWriteProofContract(
 }
 
 
+const READ_BACK_CHECK_KEY = "read-back-check-again";
+
 function parkedWriteActions(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
+  canFileAgain: boolean,
+  canMarkFailed: boolean,
+  needsQueuedCheck: boolean,
 ): unknown[] {
   const writeTarget = publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
     writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest });
-  return [
-    {
-      key: "recheck-write",
-      label: "Check again",
-      detail: "Files nothing.",
-      intent: "warning",
-      icon: "resolve",
-      placement: ["banner", "footer"],
-      kind: "command",
-      command: "recheck-write",
-      expectedVersion: authority.version,
-      confirm: {
-        title: "Check the target system again",
-        body: `Reads ${intent.system}; submits nothing.`,
-        confirmLabel: "Check again",
-        tone: "neutral",
-      },
-      writeTarget,
+  const recheck = {
+    key: "recheck-write",
+    label: "Check again",
+    detail: "Files nothing.",
+    intent: "warning",
+    icon: "resolve",
+    placement: ["banner", "footer"],
+    kind: "command",
+    command: "recheck-write",
+    expectedVersion: authority.version,
+    confirm: {
+      title: "Check the target system again",
+      body: `Reads ${intent.system}; submits nothing.`,
+      confirmLabel: "Check again",
+      tone: "neutral",
     },
-    {
+    writeTarget,
+  };
+  return [
+    recheck,
+    ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
+    ...(canFileAgain ? [{
       key: "resolve-write-absent",
       label: "I confirmed it is NOT there",
       detail: "Relay checks the system before filing again.",
@@ -446,7 +467,24 @@ function parkedWriteActions(
         tone: "destructive",
       },
       writeTarget,
-    },
+    }] : []),
+    ...(canMarkFailed ? [{
+      key: "fail-read-back",
+      label: MARK_READ_BACK_FAILED.label,
+      intent: "destructive",
+      icon: "resolve",
+      placement: ["review"],
+      kind: "command",
+      command: "fail-read-back",
+      expectedVersion: authority.version,
+      confirm: {
+        title: "End the run after a failed read-back",
+        body: "Files nothing. The write remains unresolved.",
+        confirmLabel: MARK_READ_BACK_FAILED.label,
+        tone: "destructive",
+      },
+      writeTarget,
+    }] : []),
   ];
 }
 
@@ -810,22 +848,32 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
       + `${lifecycle.writeIntentId}, which is at generation ${String(intent.generation)}`,
     );
   }
-  const nativeEvents = readTimelineRecords(deps.timeline, 0, runId).records.filter(record =>
-    record.payload.kind === "write-parked" && record.payload.writeIntentId === intent.writeIntentId
-    && record.payload.generation === intent.generation);
-  if (nativeEvents.length > 1) throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_DUPLICATE");
-  const nativeEvent = nativeEvents[0];
-  const native = nativeEvent?.payload.kind === "write-parked" ? nativeEvent.payload : undefined;
-  if (native !== undefined && (native.runId !== runId || native.attempt !== intent.runAttempt
-    || native.traceId !== authority.envelope.traceId || native.workflow !== authority.envelope.workflow
-    || intent.bindingProof.afterPrepareSpanPath !== `${native.traceId}/${native.nodeId}/prepare`)) throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_MISMATCH");
+  const repositories = deps.canonical?.database?.authority;
+  const attempt = repositories?.writeAttempts.get(intent.currentAttemptId);
+  const readBack = isFailedReadBack(attempt?.outcome.state === "parked" ? attempt.outcome.authorityReason.code : intent.authorityReason.code);
+  const nativeEvents = readTimelineRecords(deps.timeline, 0, runId).records.flatMap(record => {
+    const { payload } = record;
+    return payload.kind === "write-parked" && payload.writeIntentId === intent.writeIntentId
+      && payload.generation === intent.generation ? [{ record, payload }] : [];
+  });
+  const matchesOccurrence = ({ payload }: typeof nativeEvents[number]) => payload.runId === runId
+    && payload.attempt === intent.runAttempt && payload.traceId === authority.envelope.traceId
+    && payload.workflow === authority.envelope.workflow
+    && intent.bindingProof.afterPrepareSpanPath === `${payload.traceId}/${payload.nodeId}/prepare`;
+  const latestPark = nativeEvents.at(-1);
+  if (nativeEvents.length > 1 && (!readBack || latestPark?.record.occurredAt !== lifecycle.parkedAt
+    || !nativeEvents.every(event => event.record.source.kind === "native" && matchesOccurrence(event)))) {
+    throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_DUPLICATE");
+  }
+  if (latestPark !== undefined && !matchesOccurrence(latestPark)) throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_MISMATCH");
+  const nativeEvent = latestPark?.record;
+  const native = latestPark?.payload;
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
   const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
     && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction"
       && node.commit.uses.id === intent.taskId && acceptsRecheckTransactionId(node.commit.uses.writeSafety.completion));
-  const repositories = deps.canonical?.database?.authority;
   let check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" }
     = { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" };
   if (repositories !== undefined && deps.authorityIdentity !== undefined && native !== undefined
@@ -859,7 +907,11 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     && request.target.bindingProofDigest === intent.bindingProofDigest && request.target.occurrenceKeyDigest === intent.idempotencyKeyDigest
     && request.target.runVersion === authority.version && request.target.intentVersion === intent.version);
   const lastCheck = latest?.parkedWriteCheck?.result;
-  const actions = ActionDescriptorWireSchema.array().parse(parkedWriteActionsWithCheck(authority, intent, check));
+  const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
+    && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
+  const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
+    && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
+  const actions = ActionDescriptorWireSchema.array().parse(parkedWriteActionsWithCheck(authority, intent, check, canFileAgain, canMarkFailed, readBack));
   return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(lastCheck === undefined ? {} : { lastCheck: { ...lastCheck, target: publicWriteTarget(lastCheck.target) } }),
     ...(intent.taskId === "ucpath/create-termination" ? { ucpathFindings: retainedUcpathFindings(deps, authority, intent, latest) } : {}),
     ...(native === undefined || nativeEvent === undefined ? {} : { native: {
@@ -882,14 +934,13 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     subject: parkedWriteSubject(intent.bindingProof),
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
-    decision: parkedWriteDecision({ taskId: intent.taskId, parkedCode: intent.parkedCode, acceptsTransactionId,
-      ...(hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }),
-      readBack: ["post-click-verifier-exception", "post-click-verifier-unknown"].includes(intent.authorityReason.code) }, actions),
+    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
+      ...(hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
   });
 }
 
 /** D5/D6: "Did the <record> save in <system>?" — Check again (held check only), Saved (read-back), Not saved (read before retry). */
-export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean; recordId?: string }>,
+export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean; recordId?: string; system?: string }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
@@ -898,17 +949,24 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   // A task no longer registered keeps both typed resolutions in the catalog's general wording.
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
+  if (parked.readBack) {
+    const system = record?.system ?? parked.system;
+    const saved = actions.find(action => action.kind === "command" && action.command === "recheck-write" && action.key !== READ_BACK_CHECK_KEY);
+    return projectDecision("read-back-failed", [
+      ...sending("check-again", find("check-parked-write") ?? actions.find(action => action.key === READ_BACK_CHECK_KEY), {}),
+      ...sending("saved", saved, transaction === undefined ? {} : { hint: "Relay verifies this number first." }, transaction),
+      ...sending("not-saved", find("resolve-write-absent"), system === undefined ? {} : { label: withdrawnFileAgainLabel(system) }),
+      ...sending("mark-as-failed", find("fail-read-back"), {}),
+    ], record === undefined ? {} : parkedWriteText(record, true, parked.recordId));
+  }
   return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
     ...sending("check-again", find("check-parked-write"), {}),
     ...sending("saved", find("recheck-write"), {
       ...(record === undefined ? {} : { label: `Saved in ${record.system}`,
         ...(transaction === undefined ? {} : { hint: "Relay verifies this number first." }) }),
-      ...(parked.readBack ? { label: READ_BACK_SAVED_LABEL } : {}),
     }, transaction),
     ...sending("not-saved", find("resolve-write-absent"), record === undefined ? {} : { label: `Not saved, ${record.again}` }),
-  ], { ...(record === undefined ? {} : parkedWriteText(record, parked.readBack, parked.recordId)),
-    // After a failed read-back the frame preselects the read that files nothing.
-    ...(parked.readBack ? { recommend: "check-again" } : {}) });
+  ], record === undefined ? {} : parkedWriteText(record, false, parked.recordId));
 }
 
 /** The question and its context line; a park after the saved-effect read failed says the system accepted the write but its status could not be read. */
@@ -924,8 +982,12 @@ function parkedWriteActionsWithCheck(
   authority: RunRecord,
   intent: Extract<WriteIntentRecord, { status: "parked" }>,
   check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" },
+  canFileAgain: boolean,
+  canMarkFailed: boolean,
+  readBack: boolean,
 ): unknown[] {
-  return [...parkedWriteActions(authority, intent), ...(intent.taskId !== "ucpath/create-termination" || check.state !== "available" ? [] : [{
+  const serveHeldCheck = intent.taskId === "ucpath/create-termination" && check.state === "available";
+  return [...parkedWriteActions(authority, intent, canFileAgain, canMarkFailed, readBack && !serveHeldCheck), ...(!serveHeldCheck ? [] : [{
       key: "check-parked-write", label: "Check again", detail: "Files nothing.",
       intent: "warning", icon: "resolve", placement: ["review"], kind: "command", command: "check-parked-write",
       expectedVersion: authority.version, checkTarget: check.target,

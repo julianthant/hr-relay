@@ -105,7 +105,7 @@ export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.litera
     return value.type === "object" && strict(value);
   }),
 });
-export const ASSISTANT_MAX_TOOLS = 18;
+export const ASSISTANT_MAX_TOOLS = 21;
 export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal("namespace"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
@@ -193,6 +193,7 @@ export const ASSISTANT_FAILURES = Object.freeze({
   ASSISTANT_VALUE_NEEDS_SOURCE: ERROR_CATALOG.ASSISTANT_VALUE_NEEDS_SOURCE.text,
   ASSISTANT_EDIT_STALE: ERROR_CATALOG.ASSISTANT_EDIT_STALE.text,
   ASSISTANT_UNDO_STALE: ERROR_CATALOG.ASSISTANT_UNDO_STALE.text,
+  ASSISTANT_UNDO_PRIOR_UNPROVED: ERROR_CATALOG.ASSISTANT_UNDO_PRIOR_UNPROVED.text,
   ASSISTANT_EDIT_REFUSED: ERROR_CATALOG.ASSISTANT_EDIT_REFUSED.text,
   ASSISTANT_SPREADSHEET_REFUSED: ERROR_CATALOG.ASSISTANT_SPREADSHEET_REFUSED.text,
   ASSISTANT_AUTHORITY_INVALID: ERROR_CATALOG.ASSISTANT_AUTHORITY_INVALID.text,
@@ -293,11 +294,6 @@ export type AssistantHistoryView = z.infer<typeof AssistantHistoryViewSchema>;
 /** The served chat list and the open proposals waiting on the operator. */
 export const AssistantHistoryWireSchema = AssistantHistoryViewSchema.safeExtend({ needsYou: z.number().int().nonnegative() });
 export type AssistantHistoryWire = z.infer<typeof AssistantHistoryWireSchema>;
-export const AssistantActivityWireSchema = z.strictObject({
-  day: z.iso.date(),
-  rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime() })),
-});
-export type AssistantActivityWire = z.infer<typeof AssistantActivityWireSchema>;
 export const AssistantStoredMessageSchema = z.strictObject({
   id: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
   text: DisplayText, delivery: AssistantDeliverySchema, code: FailureCode.nullable(), actionId: z.uuid().nullable(),
@@ -342,20 +338,23 @@ export type AssistantReceipt = z.infer<typeof AssistantReceiptSchema>;
 const ReplyTextSchema = z.string().min(1).max(8000);
 const ReplyLabelSchema = z.string().min(1).max(160);
 const WorkbookCellLocationSchema = WorkbookCellChangeSchema.pick({ sheetId: true, rowId: true, fieldId: true });
-export const AssistantWorkbookLocationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("master") }),
-  z.strictObject({ kind: z.literal("sheet"), sheetId: WorkbookIdSchema }),
-  WorkbookCellLocationSchema.extend({ kind: z.literal("cell") }),
-]);
 const PersonRunIdentitySchema = z.strictObject({ runId: RunIdSchema, inputSchemaHash: FingerprintSchema, inputFingerprint: FingerprintSchema });
+export const AssistantDataPageSchema = z.enum(["spreadsheets", "explorer", "analytics"]);
+export const AssistantQueueFilterSchema = z.union([QueueStatusSchema, z.enum(["all", "needsYou"])]);
 export const AssistantDataTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("run"), runId: RunIdSchema, day: LocalDateSchema, section: RunDetailSectionSchema }),
   z.strictObject({ kind: z.literal("person"), identityRef: PersonRunIdentitySchema }),
-  z.strictObject({ kind: z.literal("queue"), query: CrossDateSearchQuerySchema.pick({ q: true, scope: true, facets: true }) }),
-  z.strictObject({ kind: z.literal("workbook"), libraryId: WorkbookIdSchema, revision: WorkbookRevisionSchema, location: AssistantWorkbookLocationSchema }),
-  z.strictObject({ kind: z.literal("attachment"), attachmentId: z.uuid(), sha256: FingerprintSchema, page: PositiveIntSchema.optional() }),
+  z.strictObject({ kind: z.literal("queue"), query: CrossDateSearchQuerySchema.pick({ q: true, scope: true, facets: true }), filter: AssistantQueueFilterSchema.optional() }),
+  z.strictObject({ kind: z.literal("workbook"), libraryId: WorkbookIdSchema.max(200) }),
+  z.strictObject({ kind: z.literal("day"), day: LocalDateSchema }),
+  z.strictObject({ kind: z.literal("page"), page: AssistantDataPageSchema }),
 ]).refine(target => !/\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/u.test(JSON.stringify(target)), "reply-target-must-be-stable");
 export type AssistantDataTarget = z.infer<typeof AssistantDataTargetSchema>;
+export const AssistantActivityWireSchema = z.strictObject({
+  day: z.iso.date(),
+  rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime(), target: AssistantDataTargetSchema.optional() })),
+});
+export type AssistantActivityWire = z.infer<typeof AssistantActivityWireSchema>;
 export const AssistantValueSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("operator"), profileId: z.uuid(), conversationId: z.uuid(), messageId: z.uuid(), at: IsoInstantSchema, valueFingerprint: FingerprintSchema }),
   z.strictObject({ kind: z.literal("attachment"), attachmentId: z.uuid(), sha256: FingerprintSchema, page: PositiveIntSchema, valueFingerprint: FingerprintSchema }),
@@ -378,7 +377,10 @@ export const AssistantAcceptedTurnSchema = z.strictObject({
 });
 export type AssistantAcceptedTurn = z.infer<typeof AssistantAcceptedTurnSchema>;
 export const AssistantSessionPartSchema = z.strictObject({ kind: z.literal("session"), runId: RunIdSchema, label: ReplyLabelSchema, meta: z.string().min(1).max(500) });
+export const AssistantPlanStepStateSchema = z.enum(["pending", "running", "done", "failed", "skipped", "waiting-for-yes"]);
+export type AssistantPlanStepState = z.infer<typeof AssistantPlanStepStateSchema>;
 export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
   z.strictObject({ kind: z.literal("text"), runs: z.array(AssistantInlineSchema).min(1).max(500), editId: z.uuid().optional() }),
   z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20) }),
   AssistantSessionPartSchema,
@@ -390,7 +392,7 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
   let display = 0;
   for (const part of parts) {
     if (part.kind === "session") display += part.label.length + part.meta.length;
-    if (part.kind === "text" || part.kind === "bullets") for (const run of part.kind === "text" ? part.runs : part.items.flat())
+    if (part.kind === "text" || part.kind === "bullets" || part.kind === "plan") for (const run of part.kind === "text" ? part.runs : part.kind === "plan" ? part.steps.flatMap(step => step.runs) : part.items.flat())
       display += run.kind === "link" ? run.label.length : run.kind === "value" ? run.value.length + (run.previous?.length ?? 0) : run.text.length;
   }
   return display;
@@ -398,7 +400,8 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
 export const AssistantReplyPartsSchema = z.array(AssistantReplyPartSchema).min(1).max(40).superRefine((parts, context) => {
   if (assistantReplyDisplayUnits(parts) > 8000 || new TextEncoder().encode(JSON.stringify(parts)).byteLength > 80_000) context.addIssue({ code: "custom", message: "assistant-reply-budget-exceeded" });
 });
-export const AssistantReplySchema = z.strictObject({ parts: AssistantReplyPartsSchema, acceptedTurn: AssistantAcceptedTurnSchema, usage: AssistantTurnUsageSchema }).refine(reply => new TextEncoder().encode(JSON.stringify(reply)).byteLength <= 80_000, "assistant-reply-budget-exceeded");
+export const AssistantReplySchema = z.strictObject({ parts: AssistantReplyPartsSchema, acceptedTurn: AssistantAcceptedTurnSchema, usage: AssistantTurnUsageSchema,
+  navigation: AssistantDataTargetSchema.optional() }).refine(reply => new TextEncoder().encode(JSON.stringify(reply)).byteLength <= 80_000, "assistant-reply-budget-exceeded");
 const AssistantStopDescriptorSchema = ActionDescriptorWireSchema.transform((action, context) => {
   if (action.kind === "command" && action.command === "cancel") return { ...action, command: "cancel" as const };
   context.addIssue({ code: "custom", message: "assistant-session-requires-cancel-descriptor" });
@@ -433,10 +436,15 @@ export const AssistantSessionOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("unknown") }),
 ]);
 export type AssistantSessionOutcome = z.infer<typeof AssistantSessionOutcomeSchema>;
+const AdmittedDuplicateRunIdsSchema = z.array(RunIdSchema).refine(ids => new Set(ids).size === ids.length).optional();
+const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "waiting", "queued", "running"]) }))
+  .refine(runs => new Set(runs.map(run => run.runId)).size === runs.length).optional();
+const DuplicateReviewFields = { admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema, admittedDuplicates: AdmittedDuplicatesSchema };
 /** One reviewed row's closed operation; Relay issues its command only after typed yes. */
 export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema }),
-  z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(), reviewed: FingerprintSchema }),
+  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema, ...DuplicateReviewFields }),
+  z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(),
+    reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, action: z.enum(["pause", "resume", "cancel"]) }),
 ]);
 export const AssistantProposalRowSchema = AssistantPlannedRowSchema.safeExtend({ id: z.uuid(), ordinal: PositiveIntSchema, operation: AssistantProposalOperationSchema });

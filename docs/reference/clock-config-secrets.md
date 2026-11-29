@@ -569,7 +569,7 @@ Fresh workbook storage contains one General type seed. Incomplete-profile invent
 The supported READY bound-profile upgrade sources are schemas 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 and 30. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
 
 
-`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 49` and
+`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 50` and
 `AUTHORITY_APPLICATION_ID = 1217249861`. `AuthorityDatabase` accepts only that current native layout.
 An existing database must match its application ID, `user_version`, metadata, and registered shape.
 `AuthoritySchemaVersionError` reports unsupported versions. Existing databases do not migrate during
@@ -907,10 +907,10 @@ approved account surface is wired.
 ### Private onboarding custody
 
 Show setup browser opens one draft-owned full bundled Chromium window on macOS and Windows on the Relay Fast Duo extension's
-existing setup page. Open duo.ucsd.edu opens a separate tab in that same context, acquires the
+existing setup page. The sign-in action opens a separate tab in that same context, acquires the
 original protected Details only after verifying the exact UCSD SSO document and form controls,
 then submits that pinned POST form once. A direct HTTPS `duosecurity.com` landing opens the tab without
-acquiring credentials; the starting `duo.ucsd.edu` URL is not landing evidence. Navigation and pinned
+acquiring credentials; the flow verifies the landing independently of its starting URL. Navigation and pinned
 submission timeouts have distinct closed diagnostic codes. Successful opening is reused in that context;
 a failed portal opening can be retried in the same tab. Login does not prove either enrollment method or MFA completion.
 The provider sends a closed recovery hint through the existing extension broker. Manual sign-in

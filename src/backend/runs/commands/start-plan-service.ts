@@ -2,16 +2,18 @@ import type { EvidenceSchemaReader } from "../../../models/storage/evidence-sche
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { z } from "zod";
 import { sourceBrowserMode } from "../start/rerun-values.js";
+import { hasProtectedWorkbookReference } from "../start/protected-input.js";
 import { failureCorrectionSubmission, gateCorrectionSubmission } from "../start/failure-correction.js";
-import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";
+import type { RunRecord } from "../../../models/run/record.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import { reviewedRunSettingsCurrent, selectNewRunIdentity } from "../settings/run-settings.js";
 import type { ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
 
-import { StartPlanIngressSchema, StartPlanWireSchema, type StartPlanWire } from "../../../models/dashboard/start-plan.js";
+import { StartPlanIngressSchema, StartPlanWireSchema, type StartPlanIngress, type StartPlanWire } from "../../../models/dashboard/start-plan.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
@@ -20,10 +22,9 @@ import { buildRerunPlan, previewRerunWarnings } from "../start/rerun.js";
 import { validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema, type RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import { projectRerunPlanForOperator } from "../../../models/run/rerun.js";
-import { StartPlanRecordSchema, derivePlannedInputFingerprint, type StartPlanRecord } from "../../../models/run/start-plan.js";
-import { planStart } from "../start/plan.js";
+import { StartPlanRecordSchema, derivePlannedInputFingerprint, type PlannedRun, type StartPlanRecord } from "../../../models/run/start-plan.js";
+import { dryRunRefusalMessage, planStart, supportsDryRun, type ActiveStartConflict, type StartPlannerDeps } from "../start/plan.js";
 import { StartStepOmissionRefusedError, applyStartStepSelection, resolveStartStepOmissions } from "../start/step-selection.js";
-import type { StartPlannerDeps } from "../start/plan.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
@@ -39,6 +40,10 @@ export interface StartPlanServiceDeps {
   readonly protectedSecrets?: ProtectedSecretSource;
   /** Internal test admission only; never accepted by the public ingress schema. */
   readonly protectedSubmissionBindings?: readonly ProtectedInputBinding[];
+  readonly admitTestSubject?: (ingress: StartPlanIngress, signal: AbortSignal) => Promise<Readonly<{
+    ingress: StartPlanIngress;
+    bindings: readonly ProtectedInputBinding[];
+  }>>;
   readonly authority: {
     withAuthorityTransaction<Result>(work: (repositories: AuthorityRepositories) => Result): Result;
   };
@@ -59,7 +64,35 @@ export interface StartPlanService {
   previewWarnings(input: unknown): RerunWarningWire;
   prepare?(input: unknown, signal: AbortSignal): Promise<void>;
   prepareAndPlan?(input: unknown, signal: AbortSignal): Promise<StartPlanWire>;
-  plan(input: unknown): StartPlanWire;
+  plan(input: unknown, onActiveConflict?: (conflict: ActiveStartConflict) => void): StartPlanWire;
+}
+
+interface RerunInput {
+  readonly input: RunRecord["input"]["parsed"];
+  readonly testSubject: string | undefined;
+  readonly submissions?: StartPlanIngress["submissions"];
+  readonly interruptedRun?: RunRecord;
+  readonly canaryRun?: RunRecord;
+  readonly stepOmissions?: StartPlanRecord["stepOmissions"];
+  readonly supersedeRunId?: string;
+}
+
+function assertRetainedCanaryInputs(descriptor: AnyWorkflowDescriptor, source: RunRecord, planned: PlannedRun): void {
+  const pdf = descriptor.surfaces.uploadRun?.pdfInput;
+  const batchPdf = pdf !== undefined && "documentsField" in pdf;
+  if (pdf !== undefined) {
+    const fields = batchPdf ? [pdf.documentsField] : [pdf.documentField, pdf.fileNameField, pdf.readingIdField, "reading"];
+    const input = z.record(z.string(), JsonValueSchema);
+    const prior = input.parse(source.input.parsed.value), next = input.parse(planned.input.value);
+    if (fields.some(field => canonicalJsonStringify(prior[field] ?? null) !== canonicalJsonStringify(next[field] ?? null)))
+      throw new RerunRefusedError("invalid-value", "A test subject rerun keeps the original PDF inputs.");
+  }
+  if (batchPdf || hasProtectedWorkbookReference(source.input.parsed.protectedBindings)) {
+    const required = (references: RunRecord["input"]["workbookReferences"]) => (references ?? [])
+      .filter(reference => parseRunWorkbookReference(reference).request.typeId === descriptor.workbookReference?.id);
+    if (canonicalJsonStringify(required(source.input.workbookReferences)) !== canonicalJsonStringify(required(planned.workbookReferences)))
+      throw new RerunRefusedError("invalid-value", "A test subject rerun keeps the original workbook references.");
+  }
 }
 
 export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanService {
@@ -78,8 +111,10 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     });
     return workflowPreflightScope(descriptor, { ...identity, ...(ingress.requestedInstance === undefined ? {} : { resolvedInstance: ingress.requestedInstance }) });
   };
-  const build = (input: unknown) => {
+  const build = (input: unknown, testBindings?: readonly ProtectedInputBinding[], onActiveConflict?: (conflict: ActiveStartConflict) => void) => {
     const ingress = StartPlanIngressSchema.parse(input);
+    if (ingress.testSubject !== undefined && testBindings === undefined)
+      throw new RerunRefusedError("invalid-value", "Test subjects require dry-run Start admission.");
     assertAdmission();
     if (deps.preflight !== undefined) deps.preflight.assertReady(scopeFor(input));
     const descriptor = deps.descriptors.resolve(ingress.workflowId);
@@ -101,11 +136,14 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       throw new Error("Rerun source selection must equal submitted selection");
     }
     const rerunSource = ingress.rerunSource;
-    const source = rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction(repositories => {
+    const source = rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
       if (repositories.deletedRuns.get(rerunSource.runId) !== undefined) throw new RerunRefusedError("target-deleted", "Rerun source was deleted");
       const run = repositories.runs.get(rerunSource.runId);
       if (run === undefined) throw new RerunRefusedError("target-not-found", "Rerun source does not exist");
-      validateRerunSourcePlan(repositories, run);
+      const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
+      if (testSubject !== undefined && !ingress.dryRun)
+        throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");
+      const retained = { input: run.input.parsed, testSubject, ...(testSubject === undefined ? {} : { canaryRun: run }) };
       if (isInterruptedRerunSource(repositories, run)) {
         if (run.version !== rerunSource.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
         if (run.envelope.workflow !== descriptor.id || run.envelope.descriptorVersion !== descriptor.version
@@ -115,17 +153,17 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
           throw new RerunRefusedError("invalid-value", "Interrupted rerun uses the original input and workbook references.");
         if (ingress.dryRun !== run.envelope.dryRun) throw new RerunRefusedError("invalid-value", "Interrupted rerun keeps the original dry-run setting.");
         if (ingress.stepOmissions !== undefined) throw new RerunRefusedError("invalid-value", "Interrupted rerun keeps the original manual values.");
-        return { input: run.input.parsed, stepOmissions: run.envelope.stepOmissions, interruptedRun: run };
+        return { ...retained, stepOmissions: run.envelope.stepOmissions, interruptedRun: run };
       }
       if (ingress.submissions.length === 0) throw new RerunRefusedError("invalid-value", "Provide the input for this rerun.");
       const correction = rerunSource.failureCorrection;
       if (rerunSource.gateCorrection !== undefined) {
-        return { input: run.input.parsed, submissions: [gateCorrectionSubmission(descriptor, run, ingress, sourceBrowserMode(repositories, run))],
+        return { ...retained, submissions: [gateCorrectionSubmission(descriptor, run, ingress, sourceBrowserMode(repositories, run))],
           stepOmissions: run.envelope.stepOmissions, supersedeRunId: run.envelope.runId };
       }
-      if (correction === undefined) return { input: run.input.parsed };
+      if (correction === undefined) return retained;
       const submission = failureCorrectionSubmission(descriptor, run, repositories.failures.get(correction.failureId), ingress, sourceBrowserMode(repositories, run));
-      return { input: run.input.parsed, submissions: [submission], stepOmissions: run.envelope.stepOmissions };
+      return { ...retained, submissions: [submission], stepOmissions: run.envelope.stepOmissions };
     });
     const submissions = source?.submissions ?? ingress.submissions;
     const stepOmissions = source?.interruptedRun !== undefined ? source.stepOmissions : resolveStartStepOmissions(descriptor, ingress.selectedStepKeys,
@@ -147,6 +185,8 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
         }
       }
     }
+    const protectedSubmissionBindings = testBindings ?? deps.protectedSubmissionBindings;
+    const testSubject = ingress.testSubject ?? source?.testSubject;
     let record = planStart(
       {
         authority: deps.authorityRead,
@@ -159,13 +199,14 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       {
         descriptor,
         ...(ingress.workbookReferences === undefined ? {} : { workbookReferences: ingress.workbookReferences }),
-        ...(deps.protectedSubmissionBindings === undefined ? {} : { protectedSubmissionBindings: deps.protectedSubmissionBindings }),
+        ...(protectedSubmissionBindings === undefined ? {} : { protectedSubmissionBindings }),
         ...(source === undefined ? {} : source.interruptedRun === undefined ? { retainedInputs: [source.input] } : { interruptedRun: source.interruptedRun }),
         ...(source?.supersedeRunId === undefined ? {} : { supersedeRunId: source.supersedeRunId }),
         submissions: submissions.map(submission =>
           applyStartStepSelection(descriptor, submission, ingress.selectedStepKeys, stepOmissions)),
         ...(ingress.requestedInstance === undefined ? {} : { requestedInstance: ingress.requestedInstance }),
         dryRun: ingress.dryRun,
+        ...(testSubject === undefined ? {} : { testSubject }),
         browserMode: ingress.browserMode,
         captureBrowserScreenshots: ingress.captureBrowserScreenshots,
         ...(stepOmissions === undefined ? {} : { stepOmissions }),
@@ -175,7 +216,12 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
         configSnapshotId:deps.configSnapshotId,
         plannedBy: deps.plannedBy,
       },
+      onActiveConflict,
     );
+    const canaryRun = source?.canaryRun;
+    if (canaryRun !== undefined && source?.interruptedRun === undefined) {
+      for (const planned of record.planned) assertRetainedCanaryInputs(descriptor, canaryRun, planned);
+    }
     if (deps.recovery !== undefined) record = StartPlanRecordSchema.parse({ ...record, recovery: deps.recovery });
     return { descriptor, ingress, record };
   };
@@ -188,7 +234,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     if (ingress.rerunSource !== undefined) {
       const rerun = buildRerunPlan(repositories, descriptor, ingress.rerunSource, record.planned, ingress.warningAcknowledgment, record.stepOmissions, deps.authorityRead.evidenceSchemaHash?.bind(deps.authorityRead));
       record = StartPlanRecordSchema.parse({ ...record, rerun, inputFingerprint: derivePlannedInputFingerprint(
-        record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, rerun, record.stepOmissions) });
+        record.planned, record.ingressSchemaHash, record.canonicalInputSchemaHash, rerun, record.stepOmissions, record.testSubject) });
     } else if (ingress.warningAcknowledgment !== undefined) {
       throw new Error("warning acknowledgment requires a Rerun source");
     }
@@ -233,7 +279,8 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       ...(record.rerun === undefined ? {} : { rerun: projectRerunPlanForOperator(record.rerun) }),
       planned: record.planned.map((planned) => ({
         ...(planned.supersedeTargets === undefined ? {} : { supersedeTargets: planned.supersedeTargets }),
-        ...(planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences.map(reference => {
+        ...(record.testSubject !== undefined || hasProtectedWorkbookReference(planned.input.protectedBindings)
+          || planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences.map(reference => {
           const retained = parseRunWorkbookReference(reference);
           const snapshot = retained.snapshot;
           const { libraryId, version, worksheets, type } = snapshot;
@@ -273,8 +320,19 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     },
     prepare,
     async prepareAndPlan(input: unknown, signal: AbortSignal): Promise<StartPlanWire> {
+      const ingress = StartPlanIngressSchema.parse(input);
+      let admitted: Awaited<ReturnType<NonNullable<StartPlanServiceDeps["admitTestSubject"]>>> | undefined;
+      if (ingress.testSubject !== undefined) {
+        assertAdmission();
+        if (!ingress.dryRun || ingress.rerunSource !== undefined || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
+          throw new RerunRefusedError("invalid-value", "A test subject requires one new dry-run submission.");
+        const descriptor = deps.descriptors.resolve(ingress.workflowId);
+        if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
+        if (!supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
+        admitted = await deps.admitTestSubject(ingress, signal);
+      }
       await prepare(input, signal);
-      const draft = build(input);
+      const draft = build(admitted?.ingress ?? input, admitted?.bindings);
       const checked = deps.prepareOcrProvider === undefined ? undefined : deps.authority.withAuthorityTransaction(repositories => {
         const plan = bind(repositories, draft);
         return requiresOcrForStart(repositories, draft.descriptor, plan) ? plan : undefined;
@@ -285,6 +343,6 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       signal.throwIfAborted();
       return store(draft, checked);
     },
-    plan: (input: unknown) => store(build(input)),
+    plan: (input: unknown, onActiveConflict?: (conflict: ActiveStartConflict) => void) => store(build(input, undefined, onActiveConflict)),
   });
 }

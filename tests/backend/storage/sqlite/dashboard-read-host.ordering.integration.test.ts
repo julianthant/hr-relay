@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -11,7 +11,7 @@ import { workerExecArgv } from "../../../../src/backend/storage/sqlite/backup-in
 import { prepareReadLaneStart, type ReadLaneName } from "../../../../src/backend/storage/sqlite/read-lane-admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { LANE_READS_ENTRY, laneBackground, laneBackgroundBarrier, laneSearch, laneSearchBarrier, laneSleep, laneStuck, laneTimedSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
+import { LANE_READS_ENTRY, laneBackground, laneBackgroundBarrier, laneBackgroundChunks, laneScopedBackgroundChunks, laneSearch, laneSearchBarrier, laneSleep, laneStuck, laneTimedSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -24,7 +24,7 @@ async function host(options: Partial<Pick<Parameters<typeof createDashboardReadH
   const fixture = await openBoundDatabaseFixture("read-lane-ordering");
   cleanups.push(() => fixture.close());
   const lanes = createDashboardReadHost({ admission: fixture.profile.admission, database: fixture.database, clock: systemClock,
-    lanes: ["navigation"], entry: LANE_READS_ENTRY, ...options });
+    entry: LANE_READS_ENTRY, ...options });
   cleanups.push(() => lanes.close());
   await lanes.ready;
   return { fixture, lanes };
@@ -54,6 +54,91 @@ it("dispatches a queued click before the next background message after a backgro
   const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
   release();
   assert.deepEqual(await Promise.all([run(scan), run(click), run(nextScan)]), [1, 2, 3]);
+});
+
+it("serves a Queue click and Search on the default lane between background chunks", async () => {
+  const { lanes } = await host();
+  assert.equal(lanes.status().bootMs.length, 1);
+  const { dir, release } = barrierDir();
+  const scan = lanes.read(laneBackgroundChunks, { tag: "scan", dir });
+  await until(() => existsSync(join(dir, "started")));
+  const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
+  const search = lanes.read(laneSearch, { tag: "search", ms: 0 });
+  release();
+  assert.deepEqual(await Promise.all([run(click), run(search), run(scan)]), [2, 3, 4]);
+});
+
+it("refuses a background reply when its authority changes between chunks", async () => {
+  const { fixture, lanes } = await host();
+  const { dir, release } = barrierDir();
+  const scan = lanes.read(laneBackgroundChunks, { tag: "scan", dir });
+  await until(() => existsSync(join(dir, "started")));
+  fixture.database.authority.workerPools.plan({ workflow: "person-lookup", desiredWorkers: 1, expectedVersion: 0,
+    requestedBy: "local-operator", now: systemClock.now().toISOString() });
+  release();
+  await assert.rejects(scan, { code: "STORAGE_SNAPSHOT_CHANGED" });
+});
+
+it("continues across unrelated writes and restarts only once across relevant writes", async () => {
+  const { fixture, lanes } = await host();
+  const { dir } = barrierDir();
+  const stages = [1, 2, 3].map(stage => join(dir, String(stage)));
+  for (const stage of stages) mkdirSync(stage);
+  const started = (stage: string) => until(() => existsSync(join(stage, "started")));
+  const release = (stage: string) => writeFileSync(join(stage, "release"), "");
+  const scan = lanes.read(laneScopedBackgroundChunks, { tag: "unrelated", dir });
+  await started(stages[0]);
+  const now = systemClock.now().toISOString();
+  fixture.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+    occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
+  release(stages[0]);
+  const reply = await scan;
+  assert.deepEqual(JSON.parse(reply.body), { start: 1, workers: 0 });
+  assert.equal(reply.position.authorityGeneration, fixture.database.getMeta().authorityGeneration);
+
+  const interrupted = lanes.read(laneScopedBackgroundChunks, { tag: "changed", dir });
+  const refused = assert.rejects(interrupted, { code: "STORAGE_SNAPSHOT_CHANGED" });
+  for (const [offset, stage] of stages.slice(1).entries()) {
+    await started(stage);
+    const applied = fixture.database.authority.workerPools.plan({ workflow: "person-lookup", desiredWorkers: offset + 1,
+      expectedVersion: offset, requestedBy: "local-operator", now });
+    assert.equal(applied.state, "applied");
+    release(stage);
+  }
+  await refused;
+});
+
+it("cancels a started background read at the slice boundary without caching its reply", async () => {
+  const { lanes } = await host();
+  const { dir } = barrierDir();
+  const original = join(dir, "1"), replacement = join(dir, "2");
+  mkdirSync(original);
+  mkdirSync(replacement);
+  const args = { tag: "cancelled", dir };
+  const abort = new AbortController();
+  const scan = lanes.read(laneScopedBackgroundChunks, args, { signal: abort.signal });
+  const cancelled = assert.rejects(scan, /cancel slice/u);
+  await until(() => existsSync(join(original, "started")));
+  abort.abort(new Error("cancel slice"));
+  writeFileSync(join(original, "release"), "");
+  await cancelled;
+  const next = lanes.read(laneScopedBackgroundChunks, args);
+  await until(() => existsSync(join(replacement, "started")));
+  writeFileSync(join(replacement, "release"), "");
+  assert.deepEqual(JSON.parse((await next).body), { start: 2, workers: 0 });
+});
+
+it("takes a stream's day snapshot ahead of queued interactive work and answers its queued twin", async () => {
+  const { lanes } = await host();
+  const { dir, release } = barrierDir();
+  const scan = lanes.read(laneBackgroundBarrier, { tag: "scan", dir });
+  await until(() => existsSync(join(dir, "started")));
+  const unrelated = lanes.read(laneSleep, { tag: "unrelated", ms: 0 });
+  const day = { tag: "day", ms: 0 };
+  const queueRead = lanes.read(laneSleep, day);
+  const initialSnapshot = lanes.read(laneSleep, day, { initialSnapshot: true });
+  release();
+  assert.deepEqual(await Promise.all([run(scan), run(initialSnapshot), run(queueRead), run(unrelated)]), [1, 2, 2, 3]);
 });
 
 it("starts a click queued behind a background read while the main thread is still held, with no host handoff", async () => {

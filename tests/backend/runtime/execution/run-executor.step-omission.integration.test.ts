@@ -48,7 +48,7 @@ const FixtureInput = z.strictObject({ name: z.string().min(1) });
 const FixtureCanonicalInput = defineCanonicalInput(
   FixtureInput,
   z.strictObject({ name: z.string().min(1) }),
-  [{ name: "Battistessa, Johnnie" }],
+  [{ name: "Sampleworker, Casefixture" }],
 );
 // Use a manifest-known fixture task so execution resolves a real implementation fingerprint.
 const FixtureIo = z.strictObject({ disposition: z.string().min(1), providerState: z.string().min(1) });
@@ -161,7 +161,7 @@ const projectingDescriptor = fixtureDescriptor(
 /** A typed step whose two readings each run for one input only, as Person Lookup's Search and Match nodes do. */
 function inputConditionedDescriptor(id: string, code: string, manual: StepManualDeclaration) {
   const conditionedFlow = flow(FixtureInput)
-    .step("read", fixtureContract, { dependsOn: [], replay: "checkpoint", when: { kind: "equals", of: { from: "input", path: "name" }, value: "Battistessa, Johnnie" }, bind: () => ({ disposition: "observed" }) })
+    .step("read", fixtureContract, { dependsOn: [], replay: "checkpoint", when: { kind: "equals", of: { from: "input", path: "name" }, value: "Sampleworker, Casefixture" }, bind: () => ({ disposition: "observed" }) })
     .step("other", fixtureContract, { dependsOn: [], replay: "checkpoint", when: { kind: "equals", of: { from: "input", path: "name" }, value: "Someone, Else" }, bind: () => ({ disposition: "other" }) })
     .step("fold", fixtureContract, { dependsOn: ["read"], replay: "checkpoint", bind: ({ outputs }) => {
       if (outputs.read === undefined) throw new Error("fold reads read, which did not run");
@@ -279,8 +279,8 @@ function queuedRunFor(descriptor: AnyWorkflowDescriptor, stepOmissions?: readonl
       ...(stepOmissions === undefined ? {} : { stepOmissions }),
     },
     input: {
-      raw: { name: "Battistessa, Johnnie" },
-      parsed: { protectedBindings: [], schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"), value: { name: "Battistessa, Johnnie" } },
+      raw: { name: "Sampleworker, Casefixture" },
+      parsed: { protectedBindings: [], schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"), value: { name: "Sampleworker, Casefixture" } },
       ingressSchemaHash: HASH_A,
     },
   };
@@ -301,8 +301,8 @@ function secondRunFor(descriptor: AnyWorkflowDescriptor, startAt?: string) {
       ...(startAt === undefined ? {} : { startAt }),
     },
     input: {
-      raw: { name: "Battistessa, Johnnie" },
-      parsed: { protectedBindings: [], schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"), value: { name: "Battistessa, Johnnie" } },
+      raw: { name: "Sampleworker, Casefixture" },
+      parsed: { protectedBindings: [], schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"), value: { name: "Sampleworker, Casefixture" } },
       ingressSchemaHash: HASH_A,
     },
   };

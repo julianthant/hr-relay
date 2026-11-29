@@ -54,8 +54,8 @@ export const NewKronosSearchEmployee = defineTaskContract({
   example: {
     query: "10776990",
     totalCount: 1,
-    candidates: [{ displayName: "Kou, Nathan", employeeId: "10776990" }],
-    matched: { displayName: "Kou, Nathan", employeeId: "10776990" },
+    candidates: [{ displayName: "Exampleperson, Timecard", employeeId: "10776990" }],
+    matched: { displayName: "Exampleperson, Timecard", employeeId: "10776990" },
     selectedCount: 1,
     panelContext: "portal-frame",
   },

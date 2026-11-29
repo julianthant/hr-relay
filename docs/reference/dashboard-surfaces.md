@@ -239,7 +239,7 @@ append a result note and may continue a preview timeline; those transitions are 
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
-The Logs header draws no step chips.
+The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
@@ -851,8 +851,7 @@ clipboard failures, and ordinary folder controls without file effects.
 
 ### Duo sign-up presentation
 
-Sign-up presents the Security key as the one required verified enrollment at
-`duo.ucsd.edu`. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
+Sign-up presents the Security key as the one required verified enrollment via the institutional sign-in page. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native

@@ -5,7 +5,7 @@ import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/
 import { ProfileOnboardingDuoProviderError } from "../../../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { DashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, vi } from "vitest";
@@ -16,7 +16,7 @@ import * as debugEvents from "../../../../../src/backend/logs/debug-events.js";
 
 vi.mock("../../../../../src/backend/transports/http/http-server.js", { spy: true });
 vi.mock("../../../../../src/backend/app/composition/storage-compose.js", { spy: true });
-import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { composeDashboardApplication, composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
@@ -24,11 +24,52 @@ import { FrontendBootstrapWireSchema } from "../../../../../src/models/dashboard
 import { ProfileVerifierDocumentSchema, SignUpOperationSchema } from "../../../../../src/models/profiles/profile.js";
 import type { DraftDuoCapability, ProfileOnboardingDuoProvider } from "../../../../../src/backend/profiles/onboarding-duo.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
+import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
+import { appendLocalDebug, readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
+import { systemClock } from "../../../../../src/rules/time/clock.js";
 
 async function finishPublicSignUp(base: string): Promise<Response> {
   return (await readyPublicSignUp(base)).finish();
 }
+
+it("leaves the machine boot spool untouched when the profile spool is corrupt and imports in cursor order on recovery", async () => {
+  const f = await createBoundProfileFixture();
+  const openProfile = () => {
+    const runtime = storageCompose.composeProfileRuntime({ admission: f.machine, clock: systemClock, hostFacts: { primaryDisplay: null } });
+    const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() });
+    assert.equal(active.state, "active");
+    return { runtime, token: active.token };
+  };
+  const start = (profile: ReturnType<typeof openProfile>) => composeDashboardRuntime({ admission: f.machine, lifetimeLock: f.lifetime,
+    profile, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+  const mark = (stateRoot: string) => {
+    appendLocalDebug({ stateRoot, build: "fixture", now: systemClock.now(), event: { category: "boot", phase: "settled", area: "boot-import", pinned: false } });
+    const spool = readLocalDebugLog(stateRoot);
+    assert.equal(spool.state, "present");
+    const marker = spool.records.at(-1);
+    assert.ok(marker);
+    return marker.eventId;
+  };
+  try {
+    const profile = openProfile();
+    const profileId = mark(f.stateRoot), machineId = mark(f.machine.stateRoot);
+    const profilePath = join(f.stateRoot, "logs", "boot.jsonl"), machinePath = join(f.machine.stateRoot, "logs", "boot.jsonl");
+    const profileBytes = readFileSync(profilePath), machineBytes = readFileSync(machinePath);
+    writeFileSync(profilePath, "invalid boot row\n");
+    await assert.rejects(start(profile), /boot-log-invalid/u);
+    assert.deepEqual(readFileSync(machinePath), machineBytes);
+    assert.equal(readFileSync(profilePath, "utf8"), "invalid boot row\n");
+
+    writeFileSync(profilePath, profileBytes);
+    const recovery = openProfile(), recovered = await start(recovery);
+    try {
+      const rows = recovery.runtime.selectedContext(recovery.token).database.authority.timelineEvents.debugPage({});
+      assert.deepEqual(rows.map(row => row.eventId).filter(id => id === profileId || id === machineId), [profileId, machineId]);
+      assert.equal(existsSync(profilePath), false);
+      assert.equal(existsSync(machinePath), false);
+    } finally { await recovered.stop(); }
+  } finally { await f.close(); }
+});
 
 for (const scenario of [{ action: "complete", withCause: true, unknownFirst: true }, { action: "cancel", withCause: true, unknownFirst: true },
   ...(["cancel", "complete"] as const).flatMap(action => [false, true].map(withCause => ({ action, withCause, unknownFirst: false })))])
@@ -181,7 +222,7 @@ it("serves public profile state without minting a selected profile, actor or aut
 it("records unknown profile failure name, code and source frames without message values and stops cleanly", async () => {
   const f = await fixture();
   const actual = await vi.importActual<typeof storageCompose>("../../../../../src/backend/app/composition/storage-compose.js");
-  const sensitive = "disposable-private-value fixture@example.edu";
+  const sensitive = "disposable-private-value fixture@fixture-mail.example.org";
   const error = Object.assign(new TypeError(sensitive), { code: "SYNTHETIC_PROFILE_FAILURE" });
   error.stack = `TypeError: ${sensitive}\n    at login (/repo/src/backend/profiles/profile-session.ts:454:3)\n    at ${sensitive}\n    at private (/private/${sensitive}:1:2)`;
   error.cause = error;
@@ -328,9 +369,17 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
   const f = await fixture(undefined, "shared"), drained = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const composeProfile = (await vi.importActual<typeof storageCompose>("../../../../../src/backend/app/composition/storage-compose.js")).composeProfileRuntime;
   let context: ReturnType<ReturnType<typeof composeProfile>["selectedContext"]> | undefined;
+  let committedSettlements: number | undefined;
   const profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const profile = composeProfile(input);
-    return { ...profile, selectedContext(token) { context = profile.selectedContext(token); return context; } };
+    return { ...profile, selectedContext(token) { context = profile.selectedContext(token); return context; },
+      session: { ...profile.session, logOut(token, request) {
+        assert.ok(context);
+        committedSettlements = context.database.authority.timelineEvents.debugPage({}).filter(({ payload }) =>
+          payload.kind === "debug" && payload.event.category === "sse" && payload.event.phase === "settled").length;
+        return profile.session.logOut(token, request);
+      } },
+    };
   });
   const actualStart = (await vi.importActual<typeof httpServer>("../../../../../src/backend/transports/http/http-server.js")).startDashboardHttpServer;
   const createWriter = debugEvents.createDebugEventWriter;
@@ -379,6 +428,7 @@ it("drains two subscribed tabs before revocation and refuses subscription reconn
     release.resolve();
     const result = await logout; assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), { state: "signed-out", signUpRequired: false });
+    assert.equal(committedSettlements, 2);
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch + 1);
     const after = await subscribe(); assert.equal(after.status, 401);
     assert.deepEqual(await after.json(), { state: "refused", code: "PROFILE_SESSION_STALE" });

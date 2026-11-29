@@ -92,7 +92,7 @@ export function createTimelineSetup({ at, traceOf, uuidOf, WORKFLOW_ID, absent, 
       timeline: [], dataFacts: 0,
     }),
     [FIXTURE_IDS.runningRun]: detailOf({
-      seed: 2, panelKind: "run", title: "Battistessa, Johnnie", status: "running",
+      seed: 2, panelKind: "run", title: "Sampleworker, Casefixture", status: "running",
       gate: NO_GATE, outcome: STILL_RUNNING,
       timeline: [{ seed: 2, minute: 52, nodeId: "searching", label: "searching", state: "active" }],
     }),

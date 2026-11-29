@@ -453,7 +453,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     assert.throws(() => authenticateOnboardingRosterChoice(f.database.authority, current,
       { ...tampered, checkpointFingerprint: FingerprintSchema.parse(deriveGateResultCheckpointFingerprint(tampered.result)) }));
     const changedNames = { ...gate, result: { ...gate.result, value: { ...choice, row: { ...parsed,
-      references: { ...parsed.references, legalName: "Injected Hire" } } } } };
+      references: { ...parsed.references, legalName: "Tampered Applicant" } } } } };
     assert.throws(() => authenticateOnboardingRosterChoice(f.database.authority, current,
       { ...changedNames, checkpointFingerprint: FingerprintSchema.parse(deriveGateResultCheckpointFingerprint(changedNames.result)) }));
     const repositories = f.database.authority;

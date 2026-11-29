@@ -18,7 +18,7 @@ import { NEW_KRONOS_NO_RESULTS_SENTINEL } from "../../../../../src/models/ui/new
 {
 
 const EMPLOYEE_ID = "10776990";
-const DISPLAY_NAME = "Kou, Nathan";
+const DISPLAY_NAME = "Exampleperson, Timecard";
 const SLAT_SELECTOR = "[role='menuitemradio']";
 const APPLY_BOUNDARY_MARKER =
   "TEST BOUNDARY: Apply button intentionally unscripted for the u29 range-field seam";
@@ -520,7 +520,7 @@ const CARD_RAW_BINDINGS: FakeSlat = Object.freeze({
 });
 const COMPLETE: FakeSlat = Object.freeze({
   ariaLabel: null,
-  text: "\n  Name  Kou, Nathan\n  ID  10776990\n",
+  text: "\n  Name  Exampleperson, Timecard\n  ID  10776990\n",
   card: true,
 });
 
@@ -693,8 +693,8 @@ describe("the Employee Search poll — the interpreter half of the render-comple
       state: "resolved",
       query: "10776990",
       totalCount: 1,
-      candidates: [{ displayName: "Kou, Nathan", employeeId: "10776990" }],
-      matched: { displayName: "Kou, Nathan", employeeId: "10776990" },
+      candidates: [{ displayName: "Exampleperson, Timecard", employeeId: "10776990" }],
+      matched: { displayName: "Exampleperson, Timecard", employeeId: "10776990" },
       selectedCount: 1,
       panelContext: "top-level",
       observedAt: "2026-08-27T18:00:00.000Z",
@@ -718,8 +718,8 @@ describe("the Employee Search poll — the interpreter half of the render-comple
       state: "resolved",
       query: "10776990",
       totalCount: 1,
-      candidates: [{ displayName: "Kou, Nathan", employeeId: "10776990" }],
-      matched: { displayName: "Kou, Nathan", employeeId: "10776990" },
+      candidates: [{ displayName: "Exampleperson, Timecard", employeeId: "10776990" }],
+      matched: { displayName: "Exampleperson, Timecard", employeeId: "10776990" },
       selectedCount: 1,
       panelContext: "portal-frame",
       observedAt: "2026-08-27T18:00:00.000Z",

@@ -157,10 +157,14 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       && url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === ""
       && (request.headers.get("origin") === null || request.headers.get("origin") === url.origin);
   };
-  const current = (request: Request): Selection => {
+  const authenticatedSelection = (request: Request): Selection => {
     if (!loopback(request) || transitioning || selection === undefined || !carries(request, selection.sessionId)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    profileRuntime.assertCurrent(selection.token);
     return selection;
+  };
+  const current = (request: Request): Selection => {
+    const selected = authenticatedSelection(request);
+    profileRuntime.assertCurrent(selected.token);
+    return selected;
   };
   const currentOnboarding = (request: Request, operationId: string, abort = false) => {
     const draft = onboardingSelection;
@@ -214,7 +218,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     return next();
   });
-  app.get("/api/v1/profile/state", c => {
+  app.get("/api/v1/profile/state", async c => {
     c.header("cache-control", "no-store");
     if (selection === undefined && onboardingSelection !== undefined && carries(c.req.raw, onboardingSelection.sessionId, "draft")) {
       return c.json(profileRuntime.session.readOnboarding(onboardingSelection.token, onboardingSelection.operationId));
@@ -228,12 +232,18 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         ...resumeState(registry),
         ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } }));
     }
-    if (!transitioning && !carries(c.req.raw, selection.sessionId)) {
-      profileRuntime.assertCurrent(selection.token);
-      return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) }));
-    }
-    const active = current(c.req.raw);
-    return c.json(PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch)));
+    const mounted = selection;
+    const state = await machine.withDashboardRegistryProof(() => {
+      if (transitioning || selection !== mounted) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      if (!carries(c.req.raw, mounted.sessionId)) {
+        profileRuntime.assertCurrent(mounted.token);
+        return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) });
+      }
+      const active = current(c.req.raw);
+      return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));
+    });
+    if (transitioning || selection !== mounted) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    return c.json(state);
   });
   app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
   app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
@@ -260,13 +270,18 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     });
     let selectedApp: ReturnType<typeof createDashboardApp> | undefined;
     const admitted = new WeakSet<Request>();
-    guarded.all("*", c => {
+    guarded.all("*", async c => {
       const request = c.req.raw;
       try {
-        const active = current(request);
-        if (active.token !== result.token || active.profileId !== result.profileId || active.epoch !== result.epoch) {
+        const selected = authenticatedSelection(request);
+        if (selected.token !== result.token || selected.profileId !== result.profileId || selected.epoch !== result.epoch) {
           throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         }
+        await machine.withDashboardRegistryProof(() => {
+          if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+          profileRuntime.assertCurrent(selected.token);
+        });
+        if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       } catch (error) {
         if (!(error instanceof ProfileSessionRefusedError)) throw error;
         debugEvents.emit({ code: error.code, reason: "profile-session-refused" });
@@ -463,7 +478,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       if (active !== undefined) {
         // Abandon an open re-enrolment before revocation. An unproved close throws and leaves the session in place.
         await profileRuntime.session.closeDuoReenrol(active.profileId);
-        await profileRuntime.drainForLogout(active.token);
+        await active.runtime.drainForLogout();
         const result = profileRuntime.session.logOut(active.token, { at: clock.now().toISOString() });
         if (result.state !== "cancelling" || result.operationId === undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
         pending = { sessionId: active.sessionId, operationId: result.operationId, profileId: active.profileId, epoch: active.epoch, runtime: active.runtime, deleting };

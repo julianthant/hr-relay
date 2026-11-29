@@ -7,7 +7,7 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 const databases: DatabaseSync[] = [];
 const signal = () => new AbortController().signal;
 const at = "2026-11-02T00:00:00.000Z";
-const link = { url: "https://tenant.sharepoint.com/sites/hr/Documents/Roster.csv", verifiedAt: at };
+const link = { url: "https://relay-audit-fixture-two-1.sharepoint.com/sites/hr/Documents/Roster.csv", verifiedAt: at };
 const bytes = () => new TextEncoder().encode("EID,Notes\n001,remote\n002,new\n").buffer;
 afterEach(() => { for (const database of databases.splice(0)) database.close(); });
 

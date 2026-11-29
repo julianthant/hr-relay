@@ -9,7 +9,7 @@ import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/
 
 const wiring = vi.hoisted(() => ({ adapter: {} as Record<string, ReturnType<typeof vi.fn>>, catalog: [] as unknown[], loading: false, error: undefined as string | undefined, pending: [] as string[], draft: undefined as { document: EditableWorkbook } | undefined,
   compatibility: undefined as unknown, read: (): Promise<EditableWorkbook> => new Promise<never>(() => {}) }));
-const LINK = 'https://contoso.sharepoint.com/sites/hr/roster.xlsx';
+const LINK = 'https://relay-audit-fixture-six-1.sharepoint.com/sites/hr/roster.xlsx';
 const version = (id: string, n: number) => ({ id, name: `v${n}`, snapshotId: id, version: n, savedAt: `2026-11-0${n}T00:00:00Z`, source: 'operator' });
 const make = (libraryId: string, name: string, options: { pinned?: boolean; linked?: boolean } = {}) => WorkbookLibraryEntrySchema.parse({ libraryId, version: 2, name, updatedAt: '2026-11-02T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 't', sharePoint: options.linked ? { url: LINK, verifiedAt: '2026-11-01T00:00:00Z' } : null },
@@ -145,7 +145,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   assert.doesNotMatch(document.body.textContent ?? '', /Added A/u);
 });
 
-it('adds a file picked after leaving and reopening the page as itself, not as an earlier unconfirmed add', async () => {
+it('retains an unconfirmed import when reopened and adds the next file after Discard', async () => {
   const sheet = { id: 'people', name: 'People', width: 1, hidden: [], rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] };
   wiring.read = async () => ({ name: 'file', themes: [], hasFormulas: false, sheets: [sheet] });
   wiring.adapter.create = vi.fn((document: EditableWorkbook) => document.name);
@@ -157,6 +157,8 @@ it('adds a file picked after leaving and reopening the page as itself, not as an
   await click(button('Add to library'));
   await act(async () => root?.unmount()); root = createRoot(host);
   await render();
+  assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'A');
+  await click(button('Discard'));
   await pick('B.csv');
   await click(button('Add to library'));
   assert.deepEqual(wiring.adapter.create.mock.calls.map(([document]) => (document as EditableWorkbook).name), ['A', 'B']);

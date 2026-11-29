@@ -74,9 +74,9 @@ const storedBytes = (database: DatabaseSync, tables: readonly string[]) => table
   total + z.object({ bytes: z.number() }).parse(database.prepare(`SELECT coalesce(sum(length(payload_json)),0) AS bytes FROM ${table}`).get()).bytes, 0);
 
 describe("workbook payload migration 38", () => {
-  it("is under the current schema 49 and adds only the payload table", () => {
+  it("is under the current schema 50 and adds only the payload table", () => {
     assert.equal(WORKBOOK_PAYLOAD_MIGRATION.version, 38);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 49);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 50);
     assert.deepEqual(migrationTableNames(38).filter(table => !migrationTableNames(37).includes(table)), ["workbook_payloads"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -156,7 +156,7 @@ describe("workbook payload migration 38", () => {
       const writer = new DatabaseSync(f.path);
       try {
         writer.prepare("UPDATE workbook_library_state SET sync_json=? WHERE id='roster'")
-          .run(JSON.stringify({ url: "https://example.sharepoint.com/sites/hr/Roster.csv", finishedAt: USED, result: "failed", code: "download timed out" }));
+          .run(JSON.stringify({ url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.csv", finishedAt: USED, result: "failed", code: "download timed out" }));
       } finally { writer.close(); }
       assert.throws(inspect);
     } finally { await f.dispose(); }

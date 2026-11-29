@@ -431,7 +431,7 @@ it("copy enrollment clicks the owned Duo tab after arming and records the Fast D
               const credential = await navigator.credentials.create({publicKey: {
                 challenge: new TextEncoder().encode('synthetic-copy-enrollment-key'),
                 rp: {id: 'duosecurity.com', name: 'Synthetic Duo'},
-                user: {id: new TextEncoder().encode('synthetic-copy'), name: 'synthetic-copy@example.edu', displayName: 'Synthetic Copy'},
+                user: {id: new TextEncoder().encode('synthetic-copy'), name: 'synthetic-copy@fixture-mail.example.org', displayName: 'Synthetic Copy'},
                 pubKeyCredParams: [{type: 'public-key', alg: -7}], timeout: 5000,
                 authenticatorSelection: {authenticatorAttachment: 'cross-platform', userVerification: 'discouraged'},
               }});
@@ -449,7 +449,7 @@ it("copy enrollment clicks the owned Duo tab after arming and records the Fast D
   const profile = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: systemClock, onboardingDuo: provider });
   let opening: ReturnType<typeof profile.session.openOnboardingPortal> | undefined;
   try {
-    const fields = { firstName: "Synthetic", lastName: "Copy", email: "synthetic-copy@example.edu", password: "synthetic-copy-password",
+    const fields = { firstName: "Synthetic", lastName: "Copy", email: "synthetic-copy@fixture-mail.example.org", password: "synthetic-copy-password",
       ucpathUsername: "synthetic-copy@ucsd.edu", ucpathPassword: "synthetic-copy-ucpath-password", createdAt: systemClock.now().toISOString() };
     const draft = profile.session.signUp(fields);
     if (draft.state !== "onboarding") throw new Error("fixture draft required");

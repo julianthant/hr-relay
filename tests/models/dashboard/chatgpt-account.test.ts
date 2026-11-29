@@ -29,7 +29,9 @@ it("keeps account and lifecycle responses recursively strict and token-free", ()
   assert.equal(ChatGptSignInStartResultSchema.safeParse({ state: "started", attemptId, authorizationUrl: "https://auth.openai.com/api/accounts/authorize?state=synthetic", expiresAt: account.expiresAt }).success, true);
 });
 it("admits only the authorization origin/path and fixed registered error text", () => {
-  for (const url of ["https://foreign.example/api/accounts/authorize", "https://auth.openai.com/other", "https://user@auth.openai.com/api/accounts/authorize", "https://auth.openai.com/api/accounts/authorize#token"]) assert.equal(ChatGptAuthorizationUrlSchema.safeParse(url).success, false);
+  const urlWithUserInfo = new URL("https://auth.openai.com/api/accounts/authorize");
+  urlWithUserInfo.username = "operator";
+  for (const url of ["https://foreign.example/api/accounts/authorize", "https://auth.openai.com/other", urlWithUserInfo.href, "https://auth.openai.com/api/accounts/authorize#token"]) assert.equal(ChatGptAuthorizationUrlSchema.safeParse(url).success, false);
   assert.equal(ChatGptAccountStateSchema.safeParse({ state: "unavailable", code: "CHATGPT_AUTH_INVALID", message: "raw secret" }).success, false);
   assert.equal(ChatGptSignInCompletionSchema.safeParse({ state: "refused", attemptId, code: "CHATGPT_AUTH_INVALID", message: ERROR_CATALOG.CHATGPT_AUTH_INVALID.text }).success, true);
 });

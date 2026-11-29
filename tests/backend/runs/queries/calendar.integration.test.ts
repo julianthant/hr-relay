@@ -1,11 +1,11 @@
 import { isQueueTopLevel } from "../../../../src/models/dashboard/queue-parent.js";
 import { Hono } from "hono";
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createCalendarQuery } from "../../../../src/backend/runs/queries/calendar.js";
-import * as runSummaries from "../../../../src/backend/storage/sqlite/run-summaries.js";
+import { createRunSummaries } from "../../../../src/backend/storage/sqlite/run-summaries.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import type { ShellRouteDeps } from "../../../../src/backend/transports/http/routes/shell-types.js";
 import { registerShellRoutes } from "../../../../src/backend/transports/http/routes/shell.js";
@@ -16,6 +16,7 @@ import { createSettingsAuthorityTestWorld } from "../../../support/helpers/backe
 import { foundationFixture,id } from "../../../support/helpers/database-foundation/fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 
 it("reads bounded real month counts and chronological bounds without whole-history readers or writes", async () => {
   const f = await summaryFixture();
@@ -73,12 +74,19 @@ it("reads today as the Pacific day when the machine zone is not Pacific", async 
 
 it("reuses Calendar across a preference save and stamps the current authority generation", async () => {
   const world = createSettingsAuthorityTestWorld();
-  const build = vi.spyOn(runSummaries, "createRunSummaries");
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the native receiver.
+  const nativeAll = StatementSync.prototype.all;
+  let calendarReads = 0;
+  const all = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...args) {
+    if (this.sourceSQL.includes("SELECT local_day AS day,count(*) AS count FROM runs")) calendarReads++;
+    return nativeAll.apply(this, args);
+  });
   try {
     const f = await world.fixture();
-    build.mockClear();
+    calendarReads = 0;
     const query = createCalendarQuery(f.database, f.clock), input = { month: "2026-09", day: "2026-09-05" };
     const first = query.read(input);
+    assert.equal(calendarReads, 1);
     const patch = { "preferences.notifications.sound": { set: "none" } };
     assert.equal(f.execute({ family: "settings", type: "apply-settings", commandId: id(9920),
       requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "settings-surface",
@@ -87,8 +95,8 @@ it("reuses Calendar across a preference save and stamps the current authority ge
     const authorityGeneration = f.database.getMeta().authorityGeneration;
     assert.ok(authorityGeneration > first.authorityGeneration);
     assert.deepEqual(query.read(input), { ...first, authorityGeneration });
-    assert.equal(build.mock.calls.length, 1);
-  } finally { build.mockRestore(); await world.cleanup(); }
+    assert.equal(calendarReads, 1);
+  } finally { all.mockRestore(); await world.cleanup(); }
 });
 
 it("authenticates linked days that can change the month or bounds", async () => {
@@ -116,7 +124,7 @@ it("authenticates linked days that can change the month or bounds", async () => 
     const raw = new DatabaseSync(f.path, { readOnly: true });
     try {
       const inspected: string[] = [];
-      const summary = runSummaries.createRunSummaries(raw, () => { throw new Error("calendar does not read wait state"); }, envelopes => {
+      const summary = createRunSummaries(raw, () => { throw new Error("calendar does not read wait state"); }, envelopes => {
         for (const envelope of envelopes) if (envelope.parent !== undefined) inspected.push(envelope.parent.runId);
         return f.db.authority.dependencies.parents(envelopes);
       });
@@ -129,6 +137,30 @@ it("authenticates linked days that can change the month or bounds", async () => 
       assert.equal(calendar.lastDay, "2026-09-09");
       assert.deepEqual(inspected, [5001, 5003, 5004, 5005].map(id));
     } finally { raw.close(); }
+  } finally { await f.dispose(); }
+});
+
+it("shares Calendar's proved parent classifications with Queue and invalidates them on a run write", async () => {
+  const f = await summaryFixture();
+  try {
+    const day = "2026-08-03", at = `${day}T12:00:00.000Z`;
+    const enqueue = (key: number, parent?: string) => {
+      const run = RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope, runId: id(key), itemId: id(key),
+        enqueuedAt: at, ...(parent === undefined ? {} : { parent: { runId: parent, tracePrefix: f.run.envelope.traceId, edgeId: "searching" } }) },
+      lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at });
+      f.db.authority.runs.enqueue(run);
+      return run.envelope;
+    };
+    const parent = enqueue(5100);
+    const child = enqueue(5101, parent.runId);
+    const childrenReads = (read: () => unknown) => traceSqliteStatements(read).statements
+      .filter(({ sql }) => /FROM runs WHERE parent_id = \? ORDER BY/u.test(sql)).length;
+    const calendar = createCalendarQuery(f.db, f.clock);
+    assert.ok(childrenReads(() => f.db.withDashboardQueueRead(() => calendar.read({ month: "2026-08", day }))) > 0);
+    const queueParents = () => f.db.withDashboardQueueRead(() => f.db.authority.dependencies.parents([child]));
+    assert.equal(childrenReads(() => assert.equal(queueParents().get(child.runId)?.visibility, "linked")), 0);
+    const sibling = enqueue(5102, parent.runId);
+    assert.ok(childrenReads(() => assert.equal(queueParents().get(sibling.runId)?.visibility, "linked")) > 0);
   } finally { await f.dispose(); }
 });
 

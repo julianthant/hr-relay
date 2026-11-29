@@ -1,14 +1,22 @@
 import type { ActivitySuccessfulTiming } from "../../../models/dashboard/activity-population.js";
 import type { ActivityWorkflowTotal } from "../../../models/dashboard/activity.js";
 
-/** Successful roots alone supply workflow averages; missing measurements never count as zero. */
-export function successfulActivityTiming(workflowId: string, rows: readonly {
-  workflowId: string; status: string; parentRunId: string | null; durationMs: number | null;
-}[]): ActivitySuccessfulTiming {
-  const successful = rows.filter(row => row.workflowId === workflowId && row.status === "done" && row.parentRunId === null);
-  const measured = successful.flatMap(row => row.durationMs === null ? [] : [row.durationMs]);
-  return { workflowId, measured: measured.length, unmeasured: successful.length - measured.length,
-    totalMs: measured.length === 0 ? null : measured.reduce((sum, duration) => sum + duration, 0) };
+type TimingRow = { workflowId: string; status: string; parentRunId: string | null; durationMs: number | null };
+
+export function collectSuccessfulActivityTiming() {
+  const timing = new Map<string, ActivitySuccessfulTiming>();
+  const read = (workflowId: string): ActivitySuccessfulTiming =>
+    timing.get(workflowId) ?? { workflowId, measured: 0, unmeasured: 0, totalMs: null };
+  return { read, observe(row: TimingRow) {
+    if (row.status !== "done" || row.parentRunId !== null) return;
+    const totals = read(row.workflowId);
+    if (row.durationMs === null) totals.unmeasured++;
+    else {
+      totals.measured++;
+      totals.totalMs = (totals.totalMs ?? 0) + row.durationMs;
+    }
+    timing.set(row.workflowId, totals);
+  } };
 }
 
 export function activityTypicalTime(timing: ActivitySuccessfulTiming): ActivityWorkflowTotal["typicalTime"] {

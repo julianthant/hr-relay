@@ -2,7 +2,7 @@ import { z } from "zod";
 import { SETTINGS_SCHEMA_HASH, SettingsPatchSchema, deriveRawSettingsPatchFingerprint, isRetiredSettingsPath } from "../../../../models/config/settings.js";
 import type { AssistantReplyPart } from "../../../../models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { encodeEditableWorkbook, WorkbookCellChangeSchema, WorkbookMetadataSchema } from "../../../../models/dashboard/workbooks.js";
+import { encodeEditableWorkbook, WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookMetadataSchema, WorkbookRevisionSchema } from "../../../../models/dashboard/workbooks.js";
 import { WorkbookLibraryChangeSchema, type WorkbookLibraryEntry } from "../../../../models/dashboard/workbook-library.js";
 import { NotificationCommandRequestSchema, SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -29,6 +29,7 @@ type UndoDeps = Pick<AssistantPluginDeps, "edits" | "appliedEdits" | "settingsRe
 const MAX_CHOICES = 20;
 const List = z.strictObject({}).meta({ required: [] });
 const Selection = z.strictObject({ edit: referenceSchema("U") });
+const NamedVersionRecord = z.strictObject({ id: WorkbookIdSchema, name: z.string(), sourceVersionId: WorkbookIdSchema });
 const Labels = { spreadsheets: "Spreadsheet edit", settings: "Setting edit", notifications: "Notification edit" } as const;
 const Listed = z.strictObject({ items: z.array(Selection.extend({ label: z.enum(Object.values(Labels)) })).max(MAX_CHOICES),
   notice: z.enum(["latest-unsupported", "more-matches"]).optional() });
@@ -41,7 +42,7 @@ function undoable(edit: AssistantAppliedEdit): boolean {
   const details = edit.details;
   if (details.kind === "settings") return details.path !== "preferences.assistantFullAccess" && !isRetiredSettingsPath(details.path);
   if (details.kind === "notifications") return details.prior.status !== details.next.status && same(details.prior.snooze, details.next.snooze);
-  return details.command !== "create-version" && (details.command !== "save" || details.location.kind === "cell");
+  return details.command !== "delete-version" && (details.command !== "save" || details.location.kind === "cell" || details.attachment !== undefined);
 }
 
 const normalize = (value: string) => value.trim().replace(/\s+/gu, " ").toLowerCase();
@@ -55,9 +56,12 @@ function targetNames(edit: AssistantAppliedEdit, notificationTitle: (edit: Assis
     return title === undefined ? ["notification"] : ["notification", title, `notification ${title}`];
   }
   const names = details.command === "rename" ? [z.string().parse(details.prior), z.string().parse(details.next)]
-    : [label.replace(/^Changed (?:the (?:type of|link for|version of) )?|^Renamed a version of /u, "")
+    : [label.replace(/^Changed (?:the (?:type of|link for|version of|saved revision of) )?|^(?:Renamed|Named) a version of /u, "")
       .replace(/, worksheet \d+, row \d+, column \d+$/u, "")];
-  return ["spreadsheet", "workbook", ...names, ...(names.some(name => /\btracker$/iu.test(name)) ? ["tracker"] : [])];
+  const named = details.command === "create-version" ? NamedVersionRecord.safeParse(details.next) : undefined;
+  return ["spreadsheet", "workbook", ...names, ...(names.some(name => /\btracker$/iu.test(name)) ? ["tracker"] : []),
+    ...(named?.success ? ["named version", "version creation", named.data.name.trim()] : []),
+    ...(details.attachment === undefined ? [] : ["attachment", "attachment save", "saved attachment"])];
 }
 
 const choiceNumber = (token: string) => token.slice(3, token.indexOf("."));
@@ -163,6 +167,50 @@ function sheetChange(details: SheetEdit, entry: WorkbookLibraryEntry, types: Ret
   }
 }
 
+function reverseCreatedVersion(details: SheetEdit, current: WorkbookLibraryEntry, entry: () => WorkbookLibraryEntry,
+  edits: AssistantEditOwner, owner: EditOwner): Reversal {
+  const version = (id: string) => current.state.versions.find(row => row.id === id);
+  const action = (from: WorkbookLibraryEntry, change: z.infer<typeof WorkbookLibraryChangeSchema>, operationId = owner.id) =>
+    edits.workbooks().localLibraryAction(details.libraryId, { operationId, expectedVersion: from.version,
+      expectedRevision: from.state.revision, change }, owner.at);
+  let from = current, removed, selectedId = current.state.selectedVersionId;
+  if (details.command === "create-version") {
+    const named = NamedVersionRecord.parse(details.next);
+    if (details.location.kind !== "version" || details.location.versionId !== named.id || details.prior !== null) return stale();
+    removed = version(named.id);
+    const source = version(named.sourceVersionId);
+    if (removed === undefined || source === undefined || removed.name !== named.name.trim() || removed.snapshotId !== source.snapshotId
+      || removed.version !== source.version || removed.id === selectedId) return stale();
+  } else {
+    const prior = WorkbookRevisionSchema.parse(details.prior), next = WorkbookRevisionSchema.parse(details.next);
+    if (details.attachment === undefined || details.location.kind !== "workbook" || next !== current.version || prior + 1 !== next
+      || selectedId !== `revision:${String(next)}`) return stale();
+    removed = version(selectedId);
+    if (removed === undefined || removed.version !== next) return stale();
+    // An original import starts both counters at one. Equal counters rule out catalogue-only actions.
+    const original = version("original");
+    const historicalId = original?.source === "import" && original.version === 1 && current.state.revision === next
+      ? (prior === 1 ? original.id : `revision:${String(prior)}`) : undefined;
+    const priorId = details.attachment.priorSelectedVersionId
+      ?? (historicalId !== undefined && version(historicalId)?.version === prior ? historicalId : undefined);
+    if (priorId === undefined || priorId === selectedId || version(priorId) === undefined) {
+      throw new AssistantToolRefusal("ASSISTANT_UNDO_PRIOR_UNPROVED");
+    }
+    selectedId = priorId;
+    const restoredSelection = action(current, { kind: "use-version", versionId: selectedId }, `${owner.id}:restore`);
+    from = entry();
+    restored(from.state.revision === restoredSelection.result.revision && from.version === current.version + 1
+      && from.state.selectedVersionId === selectedId);
+  }
+  const write = action(from, { kind: "delete-version", versionId: removed.id });
+  const saved = entry();
+  restored(saved.version === from.version && saved.state.revision === write.result.revision && saved.state.selectedVersionId === selectedId
+    && same(saved.state.versions, current.state.versions.filter(row => row.id !== removed.id)));
+  return { details: { ...details, command: "delete-version", location: { kind: "version", versionId: removed.id },
+    ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: details.next, next: details.prior },
+    before: removed.name, after: "Removed" };
+}
+
 function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbooks"]>, edits: AssistantEditOwner, owner: EditOwner): Reversal {
   const { libraryId, prior, next, location } = details;
   const entry = () => {
@@ -172,6 +220,9 @@ function reverseSheet(details: SheetEdit, library: ReturnType<UndoDeps["workbook
   };
   const current = entry();
   if (current.version !== details.ownerRevision.version || current.state.revision !== details.ownerRevision.revision) return stale();
+  if (details.command === "create-version" || (details.command === "save" && details.attachment !== undefined)) {
+    return reverseCreatedVersion(details, current, entry, edits, owner);
+  }
   const result = (command: SheetEdit["command"], saved: WorkbookLibraryEntry, before: string, after: string): Reversal => ({
     details: { ...details, command, ownerRevision: { version: saved.version, revision: saved.state.revision }, prior: next, next: prior }, before, after,
   });
@@ -259,7 +310,8 @@ export function undoPlugin(deps: UndoDeps): AssistantPlugin {
           const prefix: AssistantReplyPart = { ...reply, runs: [{ kind: "plain", text: first.text.slice(0, -4) + ": " }, ...reply.runs.slice(1)] };
           return prefix;
         } catch (error) {
-          if (error instanceof WorkbookLibraryError && error.code === "WORKBOOK_VERSION_CONFLICT") return stale();
+          if (error instanceof WorkbookLibraryError && (error.code === "WORKBOOK_VERSION_CONFLICT"
+            || error.code === "WORKBOOK_VERSION_IN_USE")) return stale();
           throw error;
         }
       };

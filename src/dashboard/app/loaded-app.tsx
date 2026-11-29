@@ -1,7 +1,7 @@
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { runStartRefusalToast, sampleRunRefusalToast } from "./commands/command-result.js";
 import { attemptUnresolved, commandAttemptView } from "./commands/command-outcome.js";
-import { type PersonPreferencesOwner } from "../state/person-preferences-model.js";
+import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import { useConfirmCloseDuringRun } from "./confirm-close-during-run.js";
 import { usePersonPreferences } from "../lib/person-preferences.js";
 import type { PaletteAction } from "../surfaces/shell/search/search-palette-model.js";
@@ -24,6 +24,7 @@ import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
 import { routeWithoutTakeovers } from "./navigation/url-state.js";
+import type { AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { resolveDateSelection, routeForStartedRun } from "./navigation/date-state-model.js";
 import { RunLaunchHost } from "../surfaces/run-start/run-launch.js";
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
@@ -479,6 +480,39 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       });
     });
   },[client,commandScope,day,dayWire,canSelectWorkflowId,setActiveWorkflowId,leaveSettings,setRoute,toast]);
+  const assistantNavigation = useRef(0);
+  const openAssistantTarget = useCallback((target: AssistantDataTarget): void => {
+    const request = ++assistantNavigation.current;
+    const open = (runId: string, partitionDay: string, section = "logs") => leaveSettings(() => setRoute(current => ({
+      ...routeForCrossDateSearchResult(current, { runId, partitionDay }), section, view: { ...current.view, queueMember: undefined } })));
+    if (target.kind === "run") { open(target.runId, target.day, target.section); return; }
+    if (target.kind === "person") {
+      // The search index names the Lookup run's day.
+      const { runId } = target.identityRef, origin = routeRef.current;
+      const current = () => request === assistantNavigation.current && routeRef.current === origin && currentCommandScope.current === commandScope;
+      const unavailable = () => { if (current()) toast({ tone: "danger", title: "Run unavailable", description: notificationTargetUnavailable() }); };
+      void client.searchRuns({ q: runId, scope: "run" }).then(page => {
+        if (!current()) return;
+        const hit = page.results.find(result => result.runId === runId);
+        if (hit === undefined) unavailable();
+        else open(runId, hit.partitionDay);
+      }, unavailable);
+      return;
+    }
+    if (target.kind === "day" && target.day > today) { toast({ tone: "danger", title: "Choose a day through today." }); return; }
+    leaveSettings(() => setRoute(current => {
+      const next = { ...routeWithoutTakeovers(current), start: false };
+      if (target.kind === "queue") {
+        if (target.filter === undefined) return { ...next, view: { ...next.view, search: true, searchQuery: target.query.q } };
+        return { ...next, run: undefined, section: undefined, view: { ...next.view, queueMember: undefined, queueFilter: [target.filter], search: false } };
+      }
+      if (target.kind === "day") return { ...next, day: target.day, run: undefined, section: undefined, view: { ...next.view, queueMember: undefined, search: false } };
+      if (target.kind === "workbook" || target.page === "spreadsheets") return { ...next, settings: "spreadsheets",
+        view: { ...next.view, spreadsheet: target.kind === "workbook" ? target.libraryId : null, search: false } };
+      if (target.page === "analytics") return { ...next, activity: "" };
+      return { ...next, explore: activeWorkflowId };
+    }));
+  }, [activeWorkflowId, client, commandScope, leaveSettings, setRoute, toast, today]);
   const openQueueMember = useCallback<NonNullable<QueueHandlers["onOpenMember"]>>(member => {
     const target = member.target;
     const partitionDay = dayWire?.queueSurfaces.some(row => row.runId === target.runId) ? day : target.partitionDay;
@@ -1066,7 +1100,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       </div>
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} settingsOpen={settingsOpen} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
+      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
         if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
         else void onProfileLogout();
       })} />

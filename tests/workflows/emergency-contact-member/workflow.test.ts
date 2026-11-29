@@ -1,7 +1,7 @@
 import { z } from "zod";
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { OnbaseInputSchema } from "../../../src/models/systems/onbase/import-document.js";
+import { OnbaseWorkflowInputSchema } from "../../../src/models/workflows/onbase/input.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { approvedEmergencyContact } from "../../../src/rules/ucpath/emergency-contact.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
@@ -29,11 +29,12 @@ it("files to OnBase as the member's third step, declared after the Save without 
   assert.deepEqual(node.dependsOn, []);
 });
 
-it("starts the child with exactly the mapped Employee ID, the run's document and the record's first source page", () => {
+it("starts the child with the approved Employee ID and name, the run's document and the record's first source page", () => {
   const node = nodes.find(candidate => candidate.id === "onbase-filing");
   assert.ok(node?.kind === "child-run");
   const bound = node.bind({ input: EMERGENCY_CONTACT_MEMBER_EXAMPLE, outputs: {} });
-  assert.deepEqual(z.array(OnbaseInputSchema).parse(bound), [{ ucpathId: approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record).emplId,
+  const { emplId, expectedName } = approvedEmergencyContact(EMERGENCY_CONTACT_MEMBER_EXAMPLE.record);
+  assert.deepEqual(z.array(OnbaseWorkflowInputSchema).parse(bound), [{ ucpathId: emplId, referenceName: expectedName,
     document: EMERGENCY_CONTACT_MEMBER_EXAMPLE.document,
     sourcePage: EMERGENCY_CONTACT_MEMBER_EXAMPLE.sourcePage }]);
 });

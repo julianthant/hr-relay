@@ -15,7 +15,7 @@ afterEach(async () => { await act(async () => root?.unmount()); root = undefined
 const ID = "00000000-0000-4000-8000-000000000001";
 const AT = "2026-11-26T09:31:00.000Z";
 const ATTRIBUTION = ({ kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "session", actionId: ID } });
-const TARGET = { kind: "workbook", libraryId: "tracker", revision: 1, location: { kind: "master" } } as const;
+const TARGET = { kind: "queue", query: { q: "tracker", scope: "all", facets: {} } } as const;
 const TEXT = { label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" };
 const SESSION = AssistantReplyPartsSchema.parse([{ kind: "session", runId: ID, ...TEXT }])[0];
 
@@ -86,4 +86,16 @@ it("fails the type check on an unknown kind", () => {
   // @ts-expect-error an unknown inline kind is not an inline run
   const run: AssistantInline = { kind: "button" };
   assert.deepEqual([part.kind as string, run.kind as string], ["table", "button"]);
+});
+
+it("draws each plan step with its state named and no button", async () => {
+  const states = ["pending", "running", "done", "failed", "skipped", "waiting-for-yes"] as const;
+  const parts = AssistantReplyPartsSchema.parse([{ kind: "plan", steps: states.map(state => ({ state, runs: [{ kind: "plain", text: state }] })) }]);
+  const view = await draw(parts);
+  assert.deepEqual([...view.host.querySelectorAll("li")].map(li => li.getAttribute("data-state")), [...states]);
+  assert.equal(view.host.querySelectorAll("ol > li").length, 6);
+  assert.equal(view.host.querySelectorAll(".reply-spinner").length, 1);
+  assert.match(view.host.querySelector("li:last-child")!.textContent, /^Waiting for your yes: /);
+  assert.equal(view.host.querySelectorAll("button").length, 0);
+  assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
 });

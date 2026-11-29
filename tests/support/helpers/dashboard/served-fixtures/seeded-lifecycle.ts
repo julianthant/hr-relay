@@ -470,7 +470,7 @@ export function seed(world: SeedWorld): Record<string, string> {
   reportWorker(world, claimOf(failed).workerId);
 
   // done — real atomic success terminalization with a factory-sealed result.
-  const done = startRunning(world, { seed: 3, title: "Battistessa, Johnnie" }, 2, "active-status");
+  const done = startRunning(world, { seed: 3, title: "Sampleworker, Casefixture" }, 2, "active-status");
   taskSpan(world, done, "searching", "done");
   taskSpan(world, done, "cross-verify", "done");
   taskSpan(world, done, "active-status", "done");
