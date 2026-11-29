@@ -435,9 +435,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const ask = " Relay shows the operator what it will do; it runs only after the operator replies yes. Say what you proposed and stop.";
 
   const plugin: AssistantPlugin = { domain: "proposals", tools: [
-    tool("propose_workflow_start", "leaves-machine", "Propose starting one served workflow for 1 to 20 entries. Each entry is one line of that workflow's input format (see describe_workflow), or exactly a run reference to reuse that run's input; "
-      + "for emergency-contact list every reference from the attached PDF batch. Ask which workflow if the operator hasn't named one. For Emergency Contact ask whether to file to OnBase if the operator hasn't said. "
-      + "Use references exactly as given. dryRun is true only when the operator asked for a dry run; otherwise the run saves for real." + ask,
+    tool("propose_workflow_start", "leaves-machine", "Propose one served workflow for 1 to 20 entries. Each entry is an input line (see describe_workflow), a run reference to reuse, or a PDF reference for Emergency Contact. For a PDF batch, use every exact attachment reference. Ask for the workflow and OnBase choice when missing. Set dryRun only if requested." + ask,
     startParameters, async (value, context) => {
       const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
       const title = `Start ${descriptor.label}`;

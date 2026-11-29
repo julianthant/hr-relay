@@ -29,7 +29,7 @@ function started(count: number) {
 // GitHub Actions request sizes plus 10%, rounded up.
 export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   name: "A ten-PDF Emergency Contact batch starts once and an eleventh attachment is refused at send",
-  budget: { largestRequest: 5084, total: 10023 },
+  budget: { largestRequest: 5024, total: 9904 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. Skip OnBase.", uploads: [...scans, pdf("extra.pdf", 1)], provider: [],
@@ -53,7 +53,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], repeatSend: true, check: started(10) }],
 }, {
   name: "A 121-page PDF stays outside approval while the other PDFs start",
-  budget: { largestRequest: 6487, total: 6487 },
+  budget: { largestRequest: 6428, total: 6428 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first, pdf("oversized.pdf", 121), second], provider: [start(3)],
@@ -67,7 +67,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(2) }],
 }, {
   name: "The attached batch needs the operator to name Emergency Contact and choose OnBase",
-  budget: { largestRequest: 1792, total: 6686 },
+  budget: { largestRequest: 1733, total: 6449 },
   pdfRoster: "saved",
   turns: [{
     message: "File these.", uploads: [first], provider: [start(1)],
@@ -87,7 +87,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "Emergency Contact refuses a non-PDF attachment in its batch",
-  budget: { largestRequest: 1619, total: 1619 },
+  budget: { largestRequest: 1559, total: 1559 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. Skip OnBase.", uploads: [first,
