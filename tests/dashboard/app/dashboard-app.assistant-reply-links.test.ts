@@ -174,7 +174,7 @@ it.each([
     }
     const panel = mounted.host.querySelector<HTMLElement>("#hub-shell-assistant");
     assert.ok(panel && !panel.hidden, "the assistant panel stays open");
-    assert.equal(document.activeElement, mounted.composer(), "the composer keeps keyboard focus");
+    assert.ok(document.activeElement === mounted.composer(), "the composer keeps keyboard focus");
     assert.match(panel.querySelector('[role="log"]')?.textContent ?? "", /Opened\./u);
     assert.equal(push.mock.calls.length, 1);
   });
