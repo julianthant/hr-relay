@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
+import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
-import { ASSISTANT_TOOL_NAMESPACE } from "../../../src/backend/assistant/plugins/registry.js";
+import { ASSISTANT_TOOL_NAMESPACE, createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
@@ -15,7 +16,7 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import type { JsonValue } from "../../../src/rules/validation/canonical-json.js";
-import { createBoundProfileFixture } from "./admission-fixture.js";
+import { createBoundProfileFixture, openBoundDatabaseFixture } from "./admission-fixture.js";
 import { createSettingsAuthorityTestWorld } from "./backend/settings-authority-world.js";
 import { assistantM1HistoryFixture } from "./assistant-m1-history-fixture.js";
 import { typedProposalFixture } from "./assistant-typed-proposals.js";
@@ -37,6 +38,8 @@ type Measurement = Budget & { readonly contributors: readonly Readonly<{ label: 
 interface TurnObservation {
   readonly envelope: AssistantM1RespondEnvelope;
   readonly requests: readonly ProviderBody[];
+  readonly measurement: Measurement;
+  readonly activity: ReturnType<typeof createAssistantActivityQuery>["read"] | undefined;
   readonly proposalStarts: number;
   readonly sessionStarts: number;
   readonly sessionClaim: Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }> | undefined;
@@ -45,6 +48,7 @@ interface TurnObservation {
 export interface AssistantScenario {
   readonly name: string;
   readonly budget: Budget;
+  readonly activity?: { readonly earlierRefusals: number };
   readonly plugins?: readonly AssistantPlugin[];
   readonly turns: readonly Readonly<{
     message: string;
@@ -132,8 +136,14 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
       }
     } });
     try {
-      const store = assistantM1HistoryFixture({ now: at, acceptedAt: at, profileId: admission.profileBinding.profileId });
+      const activityDb = scenario.activity === undefined ? undefined
+        : (await openBoundDatabaseFixture("assistant-activity-scenario", clock, undefined, undefined, undefined, undefined, async () => profile)).database;
+      activityDb?.bindAssistantEpoch(() => 7);
+      const memoryStore = activityDb === undefined ? assistantM1HistoryFixture({ now: at, acceptedAt: at, profileId: admission.profileBinding.profileId }) : undefined;
+      const store = activityDb === undefined ? memoryStore : { history: activityDb.authority.assistantHistory, proposals: () => activityDb.authority.assistantProposals,
+        profileId: () => activityDb.getMeta().profileId, epoch: () => 7 };
       try {
+        assert.ok(store);
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
         const proposals = typedProposalFixture(store, at), proposalStore = store.proposals();
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
@@ -164,19 +174,34 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           settingsCurrent: settings?.database.authority.settingsCurrent, commands: settings?.database.authority.commands, commandAudits: settings?.database.authority.commandAudits,
           runtimeConfig: settings?.database.authority.runtimeConfig ?? { get: () => ({ configSnapshotId: "scenario", configFingerprint: "scenario" }) },
           configSnapshots: settings?.database.authority.configSnapshots ?? { get: () => ({ fingerprint: "scenario", config: { browser: { headless: true } } }) } };
+        const retainedRuns = new Map<string, z.infer<typeof RunRecordSchema>>();
         const starts = { ...proposals.ports, submit(command: CommandRequest, attribution: unknown) {
           if (revokeAtEffect) saveFullAccess(false);
           composed.assertEffect(command.commandId, command);
           proposals.submitted.push({ command, attribution });
           const dryRun = proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
-          const runIds = command.family === "start" ? [proposals.run(dryRun).envelope.runId] : command.family === "run" ? [command.target.runId] : [];
-          return Promise.resolve(CommandResultSchema.parse({ state: "applied", commandId: command.commandId, affectedTargets: runIds.map(runId => ({ family: "run", runId })) }));
+          const run = command.family === "start" ? proposals.run(dryRun) : undefined;
+          if (activityDb !== undefined && run !== undefined) retainedRuns.set(run.envelope.runId,
+            RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, enqueuedAt: at }, createdAt: at, updatedAt: at }));
+          const runId = run?.envelope.runId ?? (command.family === "run" ? command.target.runId : undefined);
+          return Promise.resolve(CommandResultSchema.parse({ state: "applied", commandId: command.commandId, affectedTargets: [
+            ...(command.family === "start" ? [{ family: "start", ...command.target }] : []), ...(runId === undefined ? [] : [{ family: "run", runId }]),
+          ] }));
         } };
-        const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(), withAuthorityTransaction: (work: (repositories: unknown) => unknown) => work(authority) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
-          readPlugins: () => [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])],
-          service: { account, clock, actorId: "local-operator", owner,
+        const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations"));
+        const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
+          database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
+            authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
+        const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
+          withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) : activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
+          readPlugins: () => activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
+            : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
+              workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
+              appliedEdits: { clock, list: unused }, facts }, activity.readForModel),
+          service: { account, clock, actorId: "local-operator", owner, activity,
             selectedModel: () => ({ preference: { slug: MODEL, effort: "medium" }, assertCurrent() {} }),
-            facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations")),
+            facts,
             runReferenceLabel: () => "Lookup", debugEvents: { emit() {} } } });
         const service = composed.assistant;
         const conversationId = randomUUID(), signal = new AbortController().signal;
@@ -184,6 +209,23 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode">) =>
           service.respond({ ...request, conversationId }, signal);
         const privateValues = new Set<string>([SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.envelope.runId]);
+
+        const earlierRefusals = scenario.activity?.earlierRefusals ?? 0;
+        for (let index = 0, revision = 1, refusedChat = ""; index < earlierRefusals; index++) {
+          const now = new Date(Date.parse(`${DAY}T11:50:00.000Z`) + index * 1000).toISOString();
+          if (index % 70 === 0) {
+            refusedChat = randomUUID();
+            assert.equal(store.history.apply({ operation: "create", conversationId: refusedChat, title: "Earlier requests" }, now).state, "saved");
+            revision = 1;
+          }
+          const attempt = store.history.accept({ conversationId: refusedChat, messageId: randomUUID(), expectedRevision: revision,
+            text: "Earlier request", modelText: "Earlier request", subjectRef: null, attachments: [], proposalAnswer: null, now });
+          assert.ok(attempt.state === "accepted");
+          const settled = store.history.settle(attempt, { delivery: "refused", code: "ASSISTANT_LIMIT",
+            usage: { state: "measured", callCount: 1, inputTokens: 4, outputTokens: 2, totalTokens: 6 } }, now);
+          assert.ok(settled !== undefined);
+          revision = settled;
+        }
 
         for (const turn of scenario.turns) {
           const view = service.conversation(conversationId);
@@ -203,7 +245,9 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           }
           const sessionCommands = proposals.submitted.filter(({ command }) => proposalStore.sessions.byCommand(command.commandId) !== undefined);
           const lastSession = sessionCommands.at(-1);
-          turn.check({ envelope, requests: requests.slice(firstRequest).map(({ body }) => body), proposalStarts: proposals.submitted.length - sessionCommands.length,
+          const turnRequests = requests.slice(firstRequest);
+          turn.check({ envelope, requests: turnRequests.map(({ body }) => body), measurement: measure(turnRequests), activity: service.activity,
+            proposalStarts: proposals.submitted.length - sessionCommands.length,
             sessionStarts: sessionCommands.length, sessionClaim: lastSession === undefined ? undefined : proposalStore.sessions.byCommand(lastSession.command.commandId) });
         }
 
@@ -211,7 +255,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           for (const value of privateValues) assert.equal(raw.includes(value), false, `${scenario.name} request ${index + 1} exposed fixture data`);
         }
         return measure(requests);
-      } finally { store.database.close(); }
+      } finally { memoryStore?.database.close(); activityDb?.close(); }
     } finally { await account.close(); }
   } finally { await world.cleanup(); await profile.close(); }
 }
