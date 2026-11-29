@@ -92,7 +92,7 @@ describe("a settlement and the request it answers", () => {
     assert.ok(settlePlan !== undefined, "the dialog never called submitStartPlan");
 
     await dialog.press("1 Input");
-    await dialog.type("10873698; Battistessa, Johnnie");
+    await dialog.type("10873698; Sampleworker, Casefixture");
 
     await act(async () => {
       settlePlan(planResponse("5a000000-0000-4000-8000-000000000001"));

@@ -189,7 +189,7 @@ describe("canonical SharePoint workbook links", () => {
   });
 
   it.each([
-    "https://other.sharepoint.com/Book.xlsx", "http://ucsdcloud.sharepoint.com/Book.xlsx", `${ORIGIN}:443/Book.xlsx`,
+    "https://relay-audit-fixture-five-1.sharepoint.com/Book.xlsx", "http://ucsdcloud.sharepoint.com/Book.xlsx", `${ORIGIN}:443/Book.xlsx`,
     "https://user:secret@ucsdcloud.sharepoint.com/Book.xlsx", `${LINK}?web=1`, `${LINK}#sheet`,
     `${ORIGIN}/:x:/s/Team/Book.xlsx`, `${ORIGIN}/_layouts/15/Doc.aspx`, `${ORIGIN}/guestaccess/Book.xlsx`,
     `${SITE}/../Library/Book.xlsx`, `${SITE}/%2e%2e/Book.xlsx`, `${SITE}/Library%2fBook.xlsx`, `${SITE}/Bad%zz.xlsx`,
@@ -318,7 +318,7 @@ describe("authenticated SharePoint downloads", () => {
     const f = await world(), target = parseSharePointWorkbookLink(LINK, ORIGIN);
     await assert.rejects(downloadSharePointWorkbook(f.context, { ...target }, sharePointBrowserTransport), { code: "SHAREPOINT_LINK_UNSUPPORTED" });
     await assert.rejects(downloadSharePointWorkbook({ ...f.context, config: { ...CONFIG,
-      urls: { ...CONFIG.urls, sharepoint: { prod: { entry: "https://other.sharepoint.com" } } } } }, target, sharePointBrowserTransport), { code: "SHAREPOINT_LINK_UNSUPPORTED" });
+      urls: { ...CONFIG.urls, sharepoint: { prod: { entry: "https://relay-audit-fixture-five-1.sharepoint.com" } } } } }, target, sharePointBrowserTransport), { code: "SHAREPOINT_LINK_UNSUPPORTED" });
     assert.equal(f.controllers(), 0);
   });
 });

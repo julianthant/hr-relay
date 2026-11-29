@@ -9,7 +9,7 @@ import { decodeEditableWorkbook, encodeEditableWorkbook, type EditableWorkbookWi
 import { copyColumnMapping } from "../../../../src/rules/spreadsheets/column-mapping.js";
 
 const BASE_URL = "http://relay.story.test";
-const SHAREPOINT_URL = "https://tenant.sharepoint.com/sites/people/Shared%20Documents/Roster.xlsx";
+const SHAREPOINT_URL = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Shared%20Documents/Roster.xlsx";
 const at = (day: number) => IsoInstantSchema.parse(`2026-09-${String(day).padStart(2, "0")}T09:00:00.000Z`);
 
 export type SheetsCatalogRead = "answer" | "never" | "fail" | "fail-once";

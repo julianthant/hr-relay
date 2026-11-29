@@ -56,7 +56,7 @@ const ITEM_ID = "33333333-3333-4333-8333-333333333333";
 
 const candidate = UcpathCandidateSchema.parse({
   emplId: "10873698",
-  name: "Battistessa, Johnnie",
+  name: "Sampleworker, Casefixture",
   department: "Housing Dining Hospitality",
   jobTitle: "Dining Assistant",
   employeeStatus: "active",
@@ -94,14 +94,14 @@ function execution(nodeId: string, taskId: string) {
 
 const IDENTITY_PACKET = buildIdentityEvidencePacket({
   documentNumber: "4510",
-  documentName: "Battistessa, Johnnie",
+  documentName: "Sampleworker, Casefixture",
   documentEidText: "10873698",
   emplIdSource: "document-eid",
   documentEidConflicts: false,
   jobSummary: {
     pageStateId: "ucpath.workforce-job-summary.detail-ready",
     emplId: candidate.emplId,
-    displayedName: "Battistessa, Johnnie",
+    displayedName: "Sampleworker, Casefixture",
     jobRows: [{
       rowIndex: 0,
       emplRecord: "0",
@@ -369,7 +369,7 @@ describe("task provenance collector", () => {
         emplId: "10873698",
         chosenFrom: "checked",
         evidenceDigest: HASH_A,
-        ucpathName: "Battistessa, Johnnie",
+        ucpathName: "Sampleworker, Casefixture",
         nameTier: "same",
         approvalShape: "one-click",
       },
@@ -411,7 +411,7 @@ describe("task provenance collector", () => {
     const comparison = identityComparisonCheckpoint();
     const canonicalInput = {
       documentNumber: "4510",
-      employeeName: "Battistessa, Johnnie",
+      employeeName: "Sampleworker, Casefixture",
       emplId: candidate.emplId,
       emplIdSource: "document-eid",
       documentEid: { state: "present", value: candidate.emplId },
@@ -461,7 +461,7 @@ describe("task provenance collector", () => {
         source: "document-eid",
         emplId: candidate.emplId,
         evidenceDigest: deriveIdentityEvidenceDigest(IDENTITY_PACKET),
-        ucpathName: "Battistessa, Johnnie",
+        ucpathName: "Sampleworker, Casefixture",
         nameTier: "same",
       },
       jobs: IDENTITY_JOBS,

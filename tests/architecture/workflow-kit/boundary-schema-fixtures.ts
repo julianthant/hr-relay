@@ -507,7 +507,7 @@ export const BOUNDARY_SCHEMA_FIXTURES: readonly BoundarySchemaFixture[] = [
   { name: "PreviewRecord", schema: PreviewRecordSchema, fixtures: [PREVIEW_RECORD] },
   { name: "MemberPlanEntry", schema: MemberPlanEntrySchema, fixtures: [
     { recordId: STABLE_RECORD_ID, itemId: UUID_1, parentRunId: UUID_2, delegatedRunId: UUID_3, sourceArtifactId: UUID_1, subject: { kind: "eid", emplId: "10873698" } },
-    { recordId: STABLE_RECORD_ID, itemId: UUID_1, parentRunId: UUID_2, delegatedRunId: UUID_3, sourceArtifactId: UUID_1, subject: { kind: "name", name: "Battistessa, Johnnie" } },
+    { recordId: STABLE_RECORD_ID, itemId: UUID_1, parentRunId: UUID_2, delegatedRunId: UUID_3, sourceArtifactId: UUID_1, subject: { kind: "name", name: "Sampleworker, Casefixture" } },
   ] },
   { name: "CompletionProgramSample", schema: CompletionProgramSampleSchema, fixtures: [
     { mode: "staged-fanout", record: PREVIEW_RECORD, context: APPROVE_CONTEXT, document: { sourceArtifactId: UUID_1, intakeSessionId: UUID_2, context: APPROVE_CONTEXT } },
@@ -519,7 +519,7 @@ export const BOUNDARY_SCHEMA_FIXTURES: readonly BoundarySchemaFixture[] = [
     { kind: "field", field: "documentName" },
   ] }] },
   { name: "SurfaceField", schema: SurfaceFieldSchema, fixtures: [
-    { field: "name", value: { kind: "text", text: "Battistessa, Johnnie" } },
+    { field: "name", value: { kind: "text", text: "Sampleworker, Casefixture" } },
     { field: "keepNonHdh", value: { kind: "boolean", value: false } },
     { field: "pages", value: { kind: "count", value: 2 } },
   ] },

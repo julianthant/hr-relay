@@ -98,14 +98,14 @@ function packetOf(overrides: Readonly<{
 }> = {}): IdentityEvidencePacket {
   const source = overrides.source ?? "name-resolved";
   const eid = overrides.eid ?? EID;
-  const ucpathName = overrides.ucpathName ?? "Hernandez, Jose Santos";
+  const ucpathName = overrides.ucpathName ?? "Exampleperson, Identity Middle";
   const rows = [jobRowFromCells([
     "0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
     "Housing Dining Hospitality", "004920", "STDT 3", "", "0.500000", "Student",
   ], 0)];
   return buildIdentityEvidencePacket({
     documentNumber: "4510",
-    documentName: overrides.documentName ?? (overrides.differentName === true ? "Hernandez, Maria" : "Hernandez, Jose Santos"),
+    documentName: overrides.documentName ?? (overrides.differentName === true ? "Exampleperson, Maria" : "Exampleperson, Identity Middle"),
     documentEidText: source === "document-eid" ? eid : "the separation document carried no EID",
     emplIdSource: source,
     documentEidConflicts: false,
@@ -123,7 +123,7 @@ function packetOf(overrides: Readonly<{
       status: "resolved",
       selected: {
         emplId: (overrides.searchEid ?? eid) as never,
-        name: overrides.differentName === true && overrides.searchedEmployeeId === undefined ? "Hernandez, Maria" : ucpathName,
+        name: overrides.differentName === true && overrides.searchedEmployeeId === undefined ? "Exampleperson, Maria" : ucpathName,
         department: "Housing Dining Hospitality",
         jobTitle: "STDT 3",
         employeeStatus: "active",
@@ -743,14 +743,14 @@ describe("the typed Employee ID lookup served with the Separations pick-person g
     const { w, value } = await separationsWorld(packet);
     const { value: retainedValue } = await separationsWorld(retained);
     assert.deepEqual(value.comparisons.find(({ label }) => label === "Name"), {
-      label: "Name", request: "Hernandez, Maria", ucpath: "Hernandez, Jose Santos", agrees: false,
+      label: "Name", request: "Exampleperson, Maria", ucpath: "Exampleperson, Identity Middle", agrees: false,
     });
     assert.deepEqual(value.comparisons.find(({ label }) => label === "Employee ID lookup"), {
-      label: "Employee ID lookup", request: "••••3507", ucpath: "Hernandez, Jose Santos · ••••3507", agrees: true,
+      label: "Employee ID lookup", request: "••••3507", ucpath: "Exampleperson, Identity Middle · ••••3507", agrees: true,
     });
     assert.equal(value.comparisons.some(({ label }) => label === "Name search"), false);
     assert.deepEqual(retainedValue.comparisons.find(({ label }) => label === "Name search"), {
-      label: "Name search", request: "Hernandez, Maria", ucpath: "Hernandez, Maria · ••••3507", agrees: true,
+      label: "Name search", request: "Exampleperson, Maria", ucpath: "Exampleperson, Maria · ••••3507", agrees: true,
     });
     assert.equal(value.approvalShape, retainedValue.approvalShape);
     assert.deepEqual(value.decision, retainedValue.decision);

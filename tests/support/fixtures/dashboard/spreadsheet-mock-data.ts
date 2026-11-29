@@ -289,7 +289,7 @@ export const MOCK_ROSTER_ROWS: readonly Readonly<Record<string, string>>[] = [
     "Background cleared": "Yes", "Entered in UCPath": "Yes", "Transaction number": "DEMO-TXN-002", "Ready for payroll approval": "Yes",
   },
   {
-    "Legal name": "Taylor Chen", "Preferred name": "Taylor", Email: "taylor.chen@example.com",
+    "Legal name": "Gridrow Exampleperson", "Preferred name": "Taylor", Email: "taylor.chen@example.com",
     Phone: "(202) 555-0103", PID: "DEMO-PID-003", TSN: "DEMO-TSN-003", "Employee ID": "",
     "College of residence": "Sample college", "Supervisor email": "manager@example.com", "Supervisor name": "Casey Reed",
     "Work location": "Sample café", "Position number": "DEMO-POS-003", "Start date": "10/19/2026",

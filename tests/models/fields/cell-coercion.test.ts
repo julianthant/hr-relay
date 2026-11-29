@@ -106,9 +106,9 @@ describe("ref data-intake-and-edit-data §2.4 per-cell coercion", () => {
   it("title-cases names and keeps the Last, First comma form", () => {
     assert.equal(titleCasePersonName("  QUILLAN,  PETRA A. "), "Quillan, Petra A.");
     assert.equal(titleCasePersonName("MARY-JANE O'BRIEN"), "Mary-Jane O'Brien");
-    assert.equal(displayPersonName("  battistessa,  johnnie r. "), "Battistessa, Johnnie R");
+    assert.equal(displayPersonName("  sampleworker,  casefixture r. "), "Sampleworker, Casefixture R");
     assert.equal(displayPersonName("MARY-JANE o'brien"), "Mary-Jane O'Brien");
-    assert.equal(coerceAndParse("fullName", "johnnie battistessa"), "Johnnie Battistessa");
+    assert.equal(coerceAndParse("fullName", "casefixture sampleworker"), "Casefixture Sampleworker");
     assert.equal(coercionFailure("fullName", "   ").reason, "is not a person name");
   });
 

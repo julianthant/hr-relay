@@ -156,7 +156,7 @@ describe("workbook payload migration 38", () => {
       const writer = new DatabaseSync(f.path);
       try {
         writer.prepare("UPDATE workbook_library_state SET sync_json=? WHERE id='roster'")
-          .run(JSON.stringify({ url: "https://example.sharepoint.com/sites/hr/Roster.csv", finishedAt: USED, result: "failed", code: "download timed out" }));
+          .run(JSON.stringify({ url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.csv", finishedAt: USED, result: "failed", code: "download timed out" }));
       } finally { writer.close(); }
       assert.throws(inspect);
     } finally { await f.dispose(); }

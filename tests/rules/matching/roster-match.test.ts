@@ -21,7 +21,7 @@ function row(sourceRow: number, eid: string | null, name: string | null): Roster
 
 describe("matchRosterSubjects — the redesigned composition, every arm", () => {
   const roster = [
-    row(2, "10456712", "Battistessa, Johnnie"),
+    row(2, "10456712", "Sampleworker, Casefixture"),
     row(3, "10998801", "Morrow, Bea"),
     row(4, "10777771", "Doe, John"),
     row(5, "10777772", "Doe, John"),
@@ -46,7 +46,7 @@ describe("matchRosterSubjects — the redesigned composition, every arm", () => 
 
   it("matches an EID with a same-person spelling drift at 0.9", () => {
     const [match] = matchRosterSubjects(
-      [{ subjectId: SUBJECT_ID, eid: EidSchema.parse("10456712"), name: "Jonnie Battistessa" }],
+      [{ subjectId: SUBJECT_ID, eid: EidSchema.parse("10456712"), name: "Casefixtur Sampleworker" }],
       roster,
     );
     assert.ok(match !== undefined);

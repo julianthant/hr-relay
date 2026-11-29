@@ -39,7 +39,7 @@ export const SeparationsReadSeparationPlan = defineTaskContract({
   scenarios: ["separations/plan-refusals"],
   example: {
     documentNumber: "4510",
-    employeeName: "Kou, Nathan",
+    employeeName: "Exampleperson, Timecard",
     kualiLastDayWorked: "06/12/2026",
     kualiSeparationDate: "06/12/2026",
     asOfDate: "08/14/2026",

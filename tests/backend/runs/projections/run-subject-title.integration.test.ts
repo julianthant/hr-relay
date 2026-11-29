@@ -14,7 +14,7 @@ describe("the subject-derived queue-row title (ref dashboard-surfaces)", () => {
     const projection = { nodeId: "searching", fieldPath: "selection.selected.name", eidFieldPath: "selection.selected.emplId" };
     assert.equal(resolveSubjectTitle(projection, { workflowId: "person-lookup", itemId: uuidOf(5000) }, {
       latestCheckpoint: () => RunCheckpointRecordSchema.parse(searchingCheckpoint(1, RESOLVED)),
-    }), "Battistessa, Johnnie · EID 10873698");
+    }), "Sampleworker, Casefixture · EID 10873698");
     assert.equal(resolveSubjectTitle(projection, { workflowId: "person-lookup", itemId: uuidOf(5000) }, {
       latestCheckpoint: () => undefined,
     }), undefined);

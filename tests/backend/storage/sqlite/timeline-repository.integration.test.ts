@@ -307,7 +307,7 @@ describe("loopback debug reporting", () => {
       const report = { reportId: randomUUID_m0(), clientId: "browser-1", release: "test", route: "/", surface: "app",
         code: "INTERNAL_FAILURE", reason: "cause-unavailable", message: "UnknownError", stack: "UnknownError\n    at assets/index-abc.js:1:2" };
       assert.equal((await send({ ...report, message: "token=CANARY" })).status, 400);
-      assert.equal((await send({ ...report, stack: "UnknownError\n    at /Users/CANARY/record.js:1:2" })).status, 400);
+      assert.equal((await send({ ...report, stack: "UnknownError\n    at /Users/example/record.js:1:2" })).status, 400);
       assert.equal(JSON.stringify(f.db.authority.timelineEvents.debugPage({})).includes("CANARY"), false);
     } finally { await f.dispose(); }
   });

@@ -150,7 +150,7 @@ it('names a SharePoint version atomically and keeps the prior version in use whe
   } });
   f.repository.putType({ id: 'roster', name: 'Roster', keyFieldId: 'eid', fields: ['eid', 'fullName'], defaultWorkbookId: null });
   f.service.operatorOperation(f.record.libraryId, 'link', { kind: 'metadata', expectedVersion: 1,
-    metadata: { typeId: 'roster', sharePoint: { url: 'https://example.sharepoint.com/sites/hr/Roster.xlsx', verifiedAt: '2026-11-02T00:00:00Z' } } });
+    metadata: { typeId: 'roster', sharePoint: { url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.xlsx', verifiedAt: '2026-11-02T00:00:00Z' } } });
   const before = f.service.read(f.record.libraryId);
   const request = f.action({ kind: 'create-version', name: 'Fresh roster', from: { kind: 'sharepoint' }, useNow: false });
   const result = await f.service.libraryAction(f.record.libraryId, request, new AbortController().signal);
@@ -195,8 +195,8 @@ it('rejects retired merge commands before lookup or mutation, including complete
 
 it('links and unlinks without treating link time as a successful sync', async () => {
   const f = fixture();
-  await f.apply({ kind: 'link', url: 'https://example.sharepoint.com/roster.xlsx' });
-  expect(f.service.catalog()[0].metadata.sharePoint?.url).toBe('https://example.sharepoint.com/roster.xlsx');
+  await f.apply({ kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx' });
+  expect(f.service.catalog()[0].metadata.sharePoint?.url).toBe('https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx');
   expect(f.service.catalog()[0].state.versions.map(version => version.source)).toEqual(['import']);
   await f.apply({ kind: 'unlink' });
   expect(f.service.catalog()[0].metadata.sharePoint).toBeNull();
@@ -314,7 +314,7 @@ it('serves selected content time across saves, metadata, retained versions and v
   const latest = f.service.catalog()[0].updatedAt;
   expect(latest).not.toBe(first);
   f.clock.advanceWall(60_000);
-  await f.apply({ kind: 'link', url: 'https://example.sharepoint.com/roster.xlsx' });
+  await f.apply({ kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/roster.xlsx' });
   expect(f.service.catalog()[0].updatedAt).toBe(latest);
   await f.apply({ kind: 'create-version', name: 'Original copy', from: { kind: 'version', versionId: 'original' }, useNow: false });
   expect(f.service.catalog()[0].updatedAt).toBe(latest);

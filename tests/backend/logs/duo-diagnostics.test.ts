@@ -13,7 +13,7 @@ it("records closed portal causes and refuses arbitrary messages and stacks", () 
       stage: "refused", code, operation: "portal-open", exceptionType: "Error",
     });
     for (const field of ["message", "stack", "code"]) assert.throws(() => appendDuoDiagnostic(root, new Date(), {
-      stage: "refused", [field]: "person@example.edu synthetic-password",
+      stage: "refused", [field]: "staff@example.org synthetic-password",
     }), DuoDiagnosticLogError);
     const content = readFileSync(join(root, "logs", "duo.jsonl"), "utf8");
     assert.equal(content.trim().split("\n").length, DuoPortalDiagnosticCodeSchema.options.length);
@@ -30,7 +30,7 @@ it("writes only closed diagnostic fields and omits correlation identifiers", () 
     for (const key of ["password", "privateKey", "email", "profileId", "message", "cause", "url"]) {
       assert.throws(() => appendDuoDiagnostic(root, now, { stage: "refused", [key]: "sensitive-value" }), DuoDiagnosticLogError);
     }
-    assert.throws(() => appendDuoDiagnostic(root, now, { stage: "refused", exceptionType: "person@example.edu" }), DuoDiagnosticLogError);
+    assert.throws(() => appendDuoDiagnostic(root, now, { stage: "refused", exceptionType: "staff@example.org" }), DuoDiagnosticLogError);
     const content = readFileSync(join(root, "logs", "duo.jsonl"), "utf8");
     if (process.platform !== "win32") {
       assert.equal(statSync(join(root, "logs")).mode & 0o777, 0o700);
@@ -50,7 +50,7 @@ it("serializes the closed browser cleanup phases", () => {
     });
     const records = readFileSync(join(root, "logs", "duo.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as { operation: string });
     assert.deepEqual(records.map(record => record.operation), operations);
-    assert.equal(DuoDiagnosticOperationSchema.safeParse("close-person@example.edu").success, false);
+    assert.equal(DuoDiagnosticOperationSchema.safeParse("close-staff@example.org").success, false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

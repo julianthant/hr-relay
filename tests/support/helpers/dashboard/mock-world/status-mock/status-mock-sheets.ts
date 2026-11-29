@@ -39,15 +39,15 @@ const base = (id: string, name: string, extra: Partial<Sheet> & { data?: Dataset
 };
 
 const PINNED: readonly Sheet[] = [
-  base('roster', 'Contact roster', { tags: ['HR', 'Fall'], pinned: true, sharePoint: 'https://example.sharepoint.com/sites/hr/contact-roster.xlsx', createdAt: '2026-10-01T09:12', updatedAt: '2026-11-08T14:32', worksheets: [{ name: 'Roster', data: 'roster' }, { name: 'Terminated', data: 'terminated' }, { name: 'Notes', data: 'notes' }],
+  base('roster', 'Contact roster', { tags: ['HR', 'Fall'], pinned: true, sharePoint: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/contact-roster.xlsx', createdAt: '2026-10-01T09:12', updatedAt: '2026-11-08T14:32', worksheets: [{ name: 'Roster', data: 'roster' }, { name: 'Terminated', data: 'terminated' }, { name: 'Notes', data: 'notes' }],
     versions: [sync(6, '2026-11-08T14:32'), v(5, '2026-11-06T08:05', 'Rolled back to v3'), sync(4, '2026-11-03T09:12'), sync(3, '2026-10-20T09:12'), sync(2, '2026-10-12T09:12'), sync(1, '2026-10-01T09:12')] }),
   base('i9', 'I-9 tracker', { tags: ['I-9'], pinned: true, createdAt: '2026-10-05T11:00', updatedAt: '2026-11-07T09:10', data: 'i9',
     versions: [v(3, '2026-11-07T09:10', 'Edited'), v(2, '2026-10-21T13:40', 'Merged from I-9 intake'), v(1, '2026-10-05T11:00', 'Imported')] }),
 ];
 const SHAREPOINT: readonly Sheet[] = [
-  base('hires', 'Onboarding hires', { tags: ['HR', 'Fall'], sharePoint: 'https://example.sharepoint.com/sites/hr/hires.xlsx', createdAt: '2026-10-10T10:00', updatedAt: '2026-11-06T18:05', worksheets: [{ name: 'Aug 3 hires', data: 'hires3' }, { name: 'Aug 10 hires', data: 'hires10' }, { name: 'Aug 17 hires', data: 'hires17' }],
+  base('hires', 'Onboarding hires', { tags: ['HR', 'Fall'], sharePoint: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/hires.xlsx', createdAt: '2026-10-10T10:00', updatedAt: '2026-11-06T18:05', worksheets: [{ name: 'Aug 3 hires', data: 'hires3' }, { name: 'Aug 10 hires', data: 'hires10' }, { name: 'Aug 17 hires', data: 'hires17' }],
     versions: [sync(4, '2026-11-06T18:05'), sync(3, '2026-10-30T18:05'), sync(2, '2026-10-17T18:05'), sync(1, '2026-10-10T10:00')] }),
-  base('parking', 'Parking permits', { tags: ['Facilities'], sharePoint: 'https://example.sharepoint.com/sites/ops/parking.xlsx', createdAt: '2026-09-22T10:00', updatedAt: '2026-10-22T17:00',
+  base('parking', 'Parking permits', { tags: ['Facilities'], sharePoint: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/ops/parking.xlsx', createdAt: '2026-09-22T10:00', updatedAt: '2026-10-22T17:00',
     versions: [sync(2, '2026-10-22T17:00'), sync(1, '2026-09-22T10:00')] }),
 ];
 // A run's spreadsheet is named by its queue code, exactly as the queue card shows it.

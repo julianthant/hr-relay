@@ -29,7 +29,7 @@ import { observationLeafPaths, resolveObservationOrigin } from "../../../../src/
 const NOW = "2026-08-02T18:00:00.000Z";
 const RUN_ID = "aaaaaaaa-0001-4000-8000-000100000000";
 const input = PersonLookupInput.parse({ emplId: "10873698", includeCrmDates: true });
-const candidate = UcpathCandidateSchema.parse({ emplId: "10873698", name: "Battistessa, Johnnie", department: "Housing Dining Hospitality", jobTitle: "Dining Assistant", employeeStatus: "active", hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "", hdh: true });
+const candidate = UcpathCandidateSchema.parse({ emplId: "10873698", name: "Sampleworker, Casefixture", department: "Housing Dining Hospitality", jobTitle: "Dining Assistant", employeeStatus: "active", hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "", hdh: true });
 const person = SearchPersonOrgOutputSchema.parse({ results: [candidate], selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] } });
 const crmRecord = ReadOnboardingRecordOutputSchema.parse({ state: "found", record: { recordId: "ONB-40213", emplId: candidate.emplId, fullName: candidate.name, rawStage: "Completed" } });
 const crmDates = ReadOnboardingDatesOutputSchema.parse({ emplId: candidate.emplId, state: "read", employmentDate: "2026-07-15", oathDate: "2026-06-25", reason: "" });

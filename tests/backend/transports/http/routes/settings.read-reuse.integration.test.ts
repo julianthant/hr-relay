@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { rmSync, writeFileSync } from "node:fs";
+import fs, { rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { it, vi } from "vitest";
@@ -115,15 +116,27 @@ it("checks the browser root's custody at every lane-built editor read, so a root
     const { admission } = fixture.profile;
     const runtimeStoragePair = { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot };
     seedInitialSettingsRuntimeConfig(database, clock, runtimeStoragePair);
+    let checkingRoot = false;
     const { routes } = composeSettings({ database, clock, environment: {}, hostFacts: { primaryDisplay: null }, readLanes: lanes, runtimeStoragePair,
       active: activeSettingsRuntimeIdentity, credentials: createCredentialStore({ stateRoot: fixture.stateRoot }),
-      assertBrowserRoot: path => { assertRetainedProfileBrowserRoot(admission, path); } });
+      withReadProof: read => admission.withDashboardReadProof(read),
+      assertBrowserRoot: path => {
+        checkingRoot = true;
+        try { assertRetainedProfileBrowserRoot(admission, path); } finally { checkingRoot = false; }
+      } });
     const app: DashboardApp = new Hono();
     app.onError((error, c) => c.json({ message: error.message }, 500));
     registerSettingsRoutes(app, routes);
     const read = () => app.request("/api/v1/settings/editable");
     assert.equal((await read()).status, 200);
-    assert.equal((await read()).status, 200, "the reused document passes while the root qualifies");
+    const registry = join(fixture.profile.machine.stateRoot, "machine", "profiles.json"), lstat = fs.lstatSync;
+    const witness = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
+      if (checkingRoot) assert.notEqual(args[0], registry, "the warmed browser-root check must use the asynchronous registry proof");
+      return Reflect.apply(lstat, fs, args);
+    });
+    syncBuiltinESMExports();
+    try { assert.equal((await read()).status, 200, "the reused document passes while the root qualifies"); }
+    finally { witness.mockRestore(); syncBuiltinESMExports(); }
 
     const root = join(admission.stateRoot, "browsers");
     rmSync(root, { recursive: true, force: true });

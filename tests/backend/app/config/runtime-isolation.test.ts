@@ -53,7 +53,7 @@ it("selects the Windows LOCALAPPDATA container instead of the OS home", () => {
   const platform = Object.getOwnPropertyDescriptor(process, "platform"); assert.ok(platform);
   const identity = userInfo();
   vi.spyOn(os, "userInfo").mockReturnValue({ ...identity, homedir: "/synthetic-home" });
-  vi.stubEnv("LOCALAPPDATA", "C:\\Users\\Synthetic Operator\\AppData\\Local");
+  vi.stubEnv("LOCALAPPDATA", "C:\\Users\\example Operator\\AppData\\Local");
   syncBuiltinESMExports();
   let workspace: string;
   let homeReads: number;
@@ -63,7 +63,7 @@ it("selects the Windows LOCALAPPDATA container instead of the OS home", () => {
     homeReads = vi.mocked(os.userInfo).mock.calls.length;
   } finally { Object.defineProperty(process, "platform", platform); vi.restoreAllMocks(); vi.unstubAllEnvs(); syncBuiltinESMExports(); }
   assert.equal(homeReads, 0);
-  assert.equal(workspace, "C:\\Users\\Synthetic Operator\\AppData\\Local\\Relay");
+  assert.equal(workspace, "C:\\Users\\example Operator\\AppData\\Local\\Relay");
 });
 
 function assertWorkspaceRefused(localAppData: string | undefined): void {
@@ -79,8 +79,8 @@ function assertWorkspaceRefused(localAppData: string | undefined): void {
 
 it("keeps macOS and other POSIX home-derived containers unchanged", () => {
   for (const platform of ["darwin", "linux"] as const) {
-    assert.equal(applicationDataWorkspace({ platform, homeDirectory: "/Users/Synthetic Operator" }), "/Users/Synthetic Operator/Library/Application Support/Relay");
-    for (const homeDirectory of ["relative", "", "/Users/synthetic/../other", "/Users/synthetic/", "/Users//synthetic"]) {
+    assert.equal(applicationDataWorkspace({ platform, homeDirectory: "/Users/example Operator" }), "/Users/example Operator/Library/Application Support/Relay");
+    for (const homeDirectory of ["relative", "", "/Users/example/../other", "/Users/example/", "/Users//synthetic"]) {
       assert.throws(() => applicationDataWorkspace({ platform, homeDirectory }), error => {
         assert.ok(error instanceof Error); assert.equal(error.message, "application-data-home-invalid"); return true;
       });
@@ -102,7 +102,7 @@ it("reads only the POSIX home authority on a POSIX host", () => {
 });
 
 it("keeps the inner authority layout inside a canonical local Windows container", () => {
-  for (const localAppData of [String.raw`C:\Users\Synthetic Operator\AppData\Local`, String.raw`D:\Owned Simulation\app-data`, String.raw`c:\Users\José\AppData\Local`]) {
+  for (const localAppData of [String.raw`C:\Users\example Operator\AppData\Local`, String.raw`D:\Owned Simulation\app-data`, String.raw`c:\Users\exampleé\AppData\Local`]) {
     const workspace = applicationDataWorkspace({ platform: "win32", localAppData });
     assert.equal(workspace, `${localAppData}\\Relay`);
     assert.equal(win32.join(workspace, ".tracker", "control"), `${workspace}\\.tracker\\control`);
@@ -112,14 +112,15 @@ it("keeps the inner authority layout inside a canonical local Windows container"
 
 it("refuses missing LOCALAPPDATA without a home or cwd fallback", () => { assertWorkspaceRefused(undefined); });
 
-for (const localAppData of ["", " ", "relative", "C:relative", "C:", "\\relative", "C:\\", "C:/Users/operator/AppData/Local",
+const windowsFixtureUsers = String.raw`C:\Users`;
+for (const localAppData of ["", " ", "relative", "C:relative", "C:", "\\relative", "C:\\", "C:/Users/example/AppData/Local",
   String.raw`\\server\share\Local`, String.raw`\\?\C:\Local`, String.raw`\\.\C:\Local`, String.raw`\??\C:\Local`,
-  String.raw`C:\Users\operator\..\Local`, String.raw`C:\Users\operator\.\Local`, String.raw`C:\Users\\operator\Local`,
-  "C:\\Users\\operator\\Local\\", String.raw`C:\Users\operator\Local.`, String.raw`C:\Users\operator\Local `,
-  String.raw`C:\Users\ operator\Local`, String.raw`C:\Users\operator:stream\Local`, String.raw`C:\Users\oper?ator\Local`,
-  "C:\\Users\\oper\u0000ator\\Local", "C:\\Users\\oper\u001fator\\Local",
-  String.raw`C:\Users\NUL\Local`, String.raw`C:\Users\NUL.txt\Local`, String.raw`C:\Users\CON .txt\Local`,
-  String.raw`C:\Users\COM1\Local`, String.raw`C:\Users\LPT¹.txt\Local`]) {
+  String.raw`C:\Users\example\..\Local`, String.raw`C:\Users\example\.\Local`, String.raw`C:\Users\\example\Local`,
+  "C:\\Users\\example\\Local\\", String.raw`C:\Users\example\Local.`, String.raw`C:\Users\example\Local `,
+  String.raw`C:\Users\ operator\Local`, String.raw`C:\Users\example:stream\Local`, String.raw`C:\Users\example?ator\Local`,
+  "C:\\Users\\example\u0000ator\\Local", "C:\\Users\\example\u001fator\\Local",
+  String.raw`${windowsFixtureUsers}\NUL\Local`, String.raw`${windowsFixtureUsers}\NUL.txt\Local`, String.raw`${windowsFixtureUsers}\CON .txt\Local`,
+  String.raw`${windowsFixtureUsers}\COM1\Local`, String.raw`${windowsFixtureUsers}\LPT¹.txt\Local`]) {
   it(`refuses noncanonical Windows authority ${JSON.stringify(localAppData)}`, () => { assertWorkspaceRefused(localAppData); });
 }
 
@@ -164,7 +165,7 @@ it("does not resolve host workspace authority for an admitted Windows worker pai
 it("observes the host authority once when deriving unadmitted default paths", () => {
   const identity = userInfo();
   const home = vi.spyOn(os, "userInfo").mockReturnValue(identity);
-  const local = vi.spyOn(secrets, "windowsLocalApplicationData").mockReturnValue(String.raw`C:\Users\Synthetic Operator\AppData\Local`);
+  const local = vi.spyOn(secrets, "windowsLocalApplicationData").mockReturnValue(String.raw`C:\Users\example Operator\AppData\Local`);
   syncBuiltinESMExports();
   try {
     defaultRuntimePaths();

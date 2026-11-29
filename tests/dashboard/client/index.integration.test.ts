@@ -242,7 +242,7 @@ describe_m2("diagnostic gallery fixture origin", () => {
 
   it_m2.each([
     "http://foreign.test/api/v1/bootstrap", "https://dca2-gallery.localhost/", "http://dca2-gallery.localhost:49123/",
-    "http://user@dca2-gallery.localhost/", "http://dca2-gallery.localhost/#fragment",
+    Object.assign(new URL("http://dca2-gallery.localhost/"), { username: "fixture-operator" }).href, "http://dca2-gallery.localhost/#fragment",
   ])("refuses a request outside its exact browser origin %s", (request) => {
     const binding = diagnosticGalleryOrigin_m2("http://127.0.0.1:49123");
     assert_m2.throws(() => binding.forwardUrl(request), /only its own credential-free, fragment-free request URLs/u);
