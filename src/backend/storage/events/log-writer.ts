@@ -18,6 +18,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
   const exited = Promise.withResolvers<void>();
   const pending = new Map<number, Pending>();
   const waiters = new Set<{ through: number; committed(): void; failed(error: Error): void }>();
+  const timelineListeners = new Set<() => void>();
   const samples = new Map<number, (version: string | undefined) => void>();
   let sent = 0, through = 0, generation = 0, sampleId = 0, retried = false;
   let failure: Error | undefined, closure: Promise<void> | undefined;
@@ -107,6 +108,14 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
         retried = false;
         for (const [sequence] of committed) pending.delete(sequence);
         for (const [sequence, entry] of committed) entry.settle?.(results.get(sequence)?.result);
+        if (timelineListeners.size > 0 && committed.some(([, { request }]) => {
+          if (request.kind !== "append") return request.kind === "reconcile";
+          const { mutation } = request;
+          return mutation.kind === "purge-runs" || (mutation.kind === "remove" && mutation.table === "timeline_events")
+            || (mutation.kind === "append" && mutation.row.payload.kind !== "debug");
+        })) {
+          for (const listener of timelineListeners) queueMicrotask(listener);
+        }
         for (const waiter of waiters) {
           if (waiter.through > through) continue;
           waiters.delete(waiter);
@@ -135,6 +144,10 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
     committedRevision: () => {
       if (failure !== undefined) throw failure;
       return through;
+    },
+    onTimelineCommitted(listener: () => void): () => void {
+      timelineListeners.add(listener);
+      return () => { timelineListeners.delete(listener); };
     },
     waitForPending: async () => {
       await ready.promise;

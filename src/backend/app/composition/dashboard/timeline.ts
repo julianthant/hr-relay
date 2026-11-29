@@ -22,7 +22,7 @@ const RETENTION_SWEEP_MS = 24 * 60 * 60 * 1000;
 
 export const GATE_PARK_WATCH_MS = 1_000;
 
-export function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
+export function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
   const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes, lifecycle, debugEvents } = input;
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
 
@@ -176,11 +176,13 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
     }
   }
   void startRead(lastWall, startupWorkers);
+  const unsubscribe = input.logs?.onTimelineCommitted(check);
   const timelineTimer = setInterval(check, TIMELINE_POLL_MS);
   timelineTimer.unref();
   const settled = async () => { while (pending !== undefined) await pending; };
   const stopTimeline = async () => {
     stopped = true;
+    unsubscribe?.();
     clearInterval(timelineTimer);
     stopping.abort(new Error("dashboard-background-read-cancelled"));
     await settled();
