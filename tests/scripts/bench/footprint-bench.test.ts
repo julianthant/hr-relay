@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyProcesses, parseFootprints, spreadPercent } from "../../../scripts/bench/footprint-bench.js";
+import { classifyProcesses, parseFootprints, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
   it("attributes dashboard and workflow Chromium trees, including reparented crash handlers", () => {
@@ -33,6 +33,16 @@ describe("footprint benchmark", () => {
       .toThrow("unclassified-process");
     expect(() => classifyProcesses(`${roots}\n11 10 1 S /Chromium --type=renderer`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
       .toThrow("unclassified-process");
+  });
+
+  it("rejects a Chromium snapshot taken before a child declares its process type", () => {
+    const rows = `10 9 1 S backend
+12 9 1 S /Google Chrome for Testing --user-data-dir=/tmp/copy/dashboard
+13 12 1 S /Google Chrome for Testing Helper`;
+    expect(() => classifyProcesses(rows, 10, "/tmp/copy/dashboard", "/tmp/copy"))
+      .toThrow(UnstableProcessSampleError);
+    expect(classifyProcesses(`${rows} --type=renderer`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
+      .toContainEqual(expect.objectContaining({ pid: 13, role: "dashboard Chromium (renderer)" }));
   });
 
   it("reads the kernel charge for each process and refuses missing data", () => {

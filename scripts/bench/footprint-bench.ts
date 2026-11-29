@@ -37,6 +37,8 @@ type Measured = Classified & { privateBytes: number };
 type Sample = { checkpoint: typeof checkpoints[number]; processes: Measured[]; load: number[] };
 type Trial = { readyMs: number; backendReadyMs: number; startLoad: number[]; samples: Sample[] };
 
+export class UnstableProcessSampleError extends Error {}
+
 function within(root: string, path: string): boolean {
   const from = relative(root, path);
   return isAbsolute(path) && !isAbsolute(from) && from !== ".." && !from.startsWith("../");
@@ -73,7 +75,7 @@ export function classifyProcesses(ps: string, backendPid: number, dashboardDirec
     if (browser !== undefined) {
       const leaf = pid === browser.row.pid ? "browser" : crashHandler ? "crash handler"
         : / --utility-sub-type=([\w.]+)/u.exec(row.command)?.[1] ?? / --type=([\w-]+)/u.exec(row.command)?.[1];
-      if (leaf === undefined) throw new Error(`footprint-unclassified-Chromium-process ${String(pid)}`);
+      if (leaf === undefined) throw new UnstableProcessSampleError(`footprint-unclassified-Chromium-process ${String(pid)}`);
       return [{ pid, rssBytes, browserPid: browser.row.pid, role: `${browser.name} (${leaf})`,
         ...(/ --headless(?:=|\s|$)/u.test(browser.row.command) ? { headless: true as const } : {}) }];
     }
@@ -397,7 +399,7 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
       const after = await processes(pid, dashboardDirectory, workspace);
       if (inventory.length !== after.length || inventory.some(row => !after.some(current =>
         current.pid === row.pid && current.role === row.role && current.browserPid === row.browserPid))) {
-        throw new Error("footprint-process-inventory-changed");
+        throw new UnstableProcessSampleError("footprint-process-inventory-changed");
       }
       return { checkpoint, processes: measured, load };
     };
@@ -413,6 +415,7 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
     };
     const runDeadline = AbortSignal.any([active, AbortSignal.timeout(5 * 60_000)]);
     let running: Sample | undefined;
+    let unstableSample: UnstableProcessSampleError | undefined;
     let endedAt: number;
     for (;;) {
       runDeadline.throwIfAborted();
@@ -426,16 +429,21 @@ async function trial(workspace: string, profileId: string, submission: Awaited<R
       }
       if (detail.gate.state === "open" || !["queued", "running"].includes(detail.header.status)) throw new Error("footprint-lookup-paused");
       if (running === undefined && detail.header.status === "running") {
-        const rows = await processes(pid, dashboardDirectory, workspace);
-        if (rows.some(row => row.headless === true && row.role === "workflow Chromium (browser)")) {
-          const snapshot = await sample(checkpoints[1], rows);
-          if ((await readRun()).header.status !== "running") throw new Error("footprint-lookup-ended-during-sample");
-          running = snapshot;
+        try {
+          const rows = await processes(pid, dashboardDirectory, workspace);
+          if (rows.some(row => row.headless === true && row.role === "workflow Chromium (browser)")) {
+            const snapshot = await sample(checkpoints[1], rows);
+            if ((await readRun()).header.status !== "running") throw new Error("footprint-lookup-ended-during-sample");
+            running = snapshot;
+          }
+        } catch (error) {
+          if (!(error instanceof UnstableProcessSampleError)) throw error;
+          unstableSample = error;
         }
       }
       await delay(running === undefined ? 200 : 1000, undefined, { signal: runDeadline });
     }
-    if (running === undefined) throw new Error("footprint-lookup-sample-missed");
+    if (running === undefined) throw unstableSample ?? new Error("footprint-lookup-sample-missed");
     process.stderr.write("Person Lookup completed; starting the six-minute idle window\n");
     await delay(Math.max(0, endedAt + 360_000 - systemClock.nowMs()), undefined, { signal: active });
     return { readyMs, backendReadyMs, startLoad, samples: [idle, running, await sample(checkpoints[2])] };
