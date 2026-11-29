@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SeparationsProtectedInputBindingsSchema } from "../../../../models/write-safety/protected-input.js";
 import { UcpathReadJobSummary } from "../../../../models/systems/ucpath/read-job-summary.js";
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
 import {
@@ -520,7 +521,7 @@ export function buildIdentity({ task, gate, group }: Author, extraction: Extract
       const timekeeperBinding = protectedInputBindings?.find(({ name }) => name === "timekeeperName");
       if (timekeeperBinding === undefined) throw new Error("protected input timekeeperName binding is absent");
       return {
-        ...(protectedInputBindings === undefined ? {} : { protectedBindings: [...protectedInputBindings] }),
+        protectedBindings: SeparationsProtectedInputBindingsSchema.parse(protectedInputBindings),
         documentNumber: input.documentNumber,
         documentName: outputs["plan"].employeeName,
         documentEid: outputs["document"].employee.eid,

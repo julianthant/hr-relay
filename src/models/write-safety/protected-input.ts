@@ -27,13 +27,25 @@ export const EvidenceProtectedInputBindingsSchema = z.array(EvidenceProtectedInp
   if (new Set(bindings.map(({ inputPath }) => inputPath)).size !== bindings.length)
     ctx.addIssue({ code: "custom", message: "duplicate protected input binding" });
 });
-export const ProtectedInputBindingSchema = z.discriminatedUnion("kind", [
+const SeparationsProtectedInputBindingSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("profile"), inputPath: z.literal("timekeeperName"), name: z.literal("timekeeperName"), profileId: z.uuid(), sessionEpoch: z.number().int().safe().positive() }),
   ...EvidenceProtectedInputBindingSchema.options,
 ]).superRefine((binding, ctx) => {
   if (binding.kind !== "profile" && !EvidenceProtectedInputBindingSchema.safeParse(binding).success)
     ctx.addIssue({ code: "custom", message: "protected input path/name mismatch" });
 });
+export const SeparationsProtectedInputBindingsSchema = z.array(SeparationsProtectedInputBindingSchema).max(3).superRefine((bindings, ctx) => {
+  if (new Set(bindings.map(({ inputPath }) => inputPath)).size !== bindings.length)
+    ctx.addIssue({ code: "custom", message: "duplicate protected input binding" });
+});
+const StartCanaryProtectedInputBindingSchema = z.strictObject({
+  kind: z.literal("test-data-local"), inputPath: z.enum(["emplId", "email"]),
+  name: z.enum(["workStudyCanaryEid", "onboardingCanaryRosterRow"]), sourceId: z.uuid(),
+}).superRefine((binding, ctx) => {
+  const expected = { emplId: "workStudyCanaryEid", email: "onboardingCanaryRosterRow" };
+  if (expected[binding.inputPath] !== binding.name) ctx.addIssue({ code: "custom", message: "protected input path/name mismatch" });
+});
+export const ProtectedInputBindingSchema = z.union([SeparationsProtectedInputBindingSchema, StartCanaryProtectedInputBindingSchema]);
 export const ProtectedInputBindingsSchema = z.array(ProtectedInputBindingSchema).max(3).superRefine((bindings, ctx) => {
   if (new Set(bindings.map(({ inputPath }) => inputPath)).size !== bindings.length)
     ctx.addIssue({ code: "custom", message: "duplicate protected input binding" });
@@ -78,7 +90,7 @@ export function valueFreeProtectedInput(value: unknown, bindings?: readonly Prot
   return JsonValueSchema.parse(Object.fromEntries(copy));
 }
 
-const PublicProtectedInputMarkerSchema = z.strictObject({ kind: z.literal("legacy-protected-input"),
+export const PublicProtectedInputMarkerSchema = z.strictObject({ kind: z.literal("legacy-protected-input"),
   inputPath: ProtectedInputPathSchema, name: ProtectedInputNameSchema });
 
 /** Closed protected fields that can occur in the admitted Separations input/output graph. */

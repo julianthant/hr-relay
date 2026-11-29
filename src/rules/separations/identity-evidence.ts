@@ -1,4 +1,4 @@
-import { ProtectedInputBindingsSchema, type ProtectedInputBinding } from "../../models/write-safety/protected-input.js";
+import { SeparationsProtectedInputBindingsSchema, type ProtectedInputBinding } from "../../models/write-safety/protected-input.js";
 /** The identity-approval **decision packet** — everything needed to decide without leaving the dashboard, as a pure fold over facts the run already read. */
 import { z } from "zod";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
@@ -84,7 +84,7 @@ export const IdentityApprovalShapeSchema = z.enum([
 export type IdentityApprovalShape = z.infer<typeof IdentityApprovalShapeSchema>;
 
 export const IdentityEvidencePacketSchema = z.strictObject({
-  protectedBindings: ProtectedInputBindingsSchema.optional(),
+  protectedBindings: SeparationsProtectedInputBindingsSchema.optional(),
   documentNumber: z.string().min(1),
   /** The EID this run checked, and where it came from. */
   emplId: EidSchema,
