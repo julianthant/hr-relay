@@ -13,8 +13,10 @@ import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-l
 import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
 import { AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
+import { projectWorkbookCompatibility } from "../../../src/models/dashboard/workbook-library.js";
 import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
+import { i9CheckStartWorkflow } from "../../../src/workflows/i9-check-start/workflow.js";
 import { chatGptStatusFixture } from "../../support/helpers/chatgpt-status-fixture.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -41,6 +43,9 @@ const OTHER_BOOK = "hiring-tracker", OTHER_BOOK_NAME = "Hiring Tracker";
 const BOOKS = [[BOOK, BOOK_NAME], [OTHER_BOOK, OTHER_BOOK_NAME]] as const;
 const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
 const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
+const compatibility = projectWorkbookCompatibility([i9CheckStartWorkflow], BOOKS.map(([libraryId]) => ({
+  libraryId, versionId: "current", origin: { kind: "local" }, removed: false, sheets: [],
+})));
 const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
 
 const link = (label: string, target: object): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "link", label, target } as never] });
@@ -95,8 +100,7 @@ async function mount(navigation?: Navigation | ((message: string) => Navigation)
       rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
       state: { libraryId, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
         versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: WORKBOOK_DATE, source: "operator" }] } })));
-    if (get && path === "/api/v1/workbooks/compatibility") return json({ workflows: [{ workflowId: "person-lookup", requiredWorkbookFields: ["eid"],
-      lastUsed: null, selectionState: "none", staleSources: [], sources: [] }], libraries: BOOKS.map(([libraryId]) => ({ libraryId, versionId: "current", sheets: [] })) });
+    if (get && path === "/api/v1/workbooks/compatibility") return json(compatibility);
     if (get && path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
     if (get && path === "/api/v1/workbooks/list") return json([]);
     for (const [libraryId, name] of BOOKS) {
@@ -243,7 +247,7 @@ it("keeps the edited import draft when the assistant opens Analytics and the ope
   const { sheets, draftName } = await editImportDraft(mounted.host);
   await mounted.send("Open Analytics.");
   assert.ok(mounted.params().has("activity"));
-  assert.equal(sheets(), null);
+  assert.ok(sheets() === null);
   await act(async () => window.history.back());
   await settle();
   assert.equal(mounted.params().get("settings"), "spreadsheets");
