@@ -619,8 +619,8 @@ describe("step-omission invariants", () => {
       assert.deepEqual(sorted(whole.manual.keys()), expectedWhole.manual ?? [], `${id}: whole-descriptor nodes done by hand changed`);
     }
     assertSweptEveryDeclaration(audited, "planner sweep");
-    const expectedGated = [SEPARATIONS_ID, PERSON_LOOKUP_ID, ONBOARDING_ID, WORK_STUDY_ID, I9_CHECK_START_ID, EC_MEMBER_ID, FIXTURE_ID, "crm-doc-download"];
-    assert.deepEqual(sorted(wholeDescriptorsAudited), sorted([...expectedGated, EC_ID]), "the whole-descriptor sweep visited the wrong descriptors");
+    const expectedGated = [SEPARATIONS_ID, PERSON_LOOKUP_ID, ONBOARDING_ID, WORK_STUDY_ID, I9_CHECK_START_ID, EC_ID, EC_MEMBER_ID, FIXTURE_ID, "crm-doc-download"];
+    assert.deepEqual(sorted(wholeDescriptorsAudited), sorted(expectedGated), "the whole-descriptor sweep visited the wrong descriptors");
     assert.deepEqual(sorted(gatedDescriptors), sorted(expectedGated), "the gated descriptors the ALWAYS-GATE sweep covers changed");
   });
 });
