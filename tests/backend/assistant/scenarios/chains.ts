@@ -3,8 +3,8 @@ import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helper
 
 type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
 const lookup = (query: string) => ({ kind: "lookup", query });
-const dryRun = (entry: string) => ({ kind: "start", workflow: "separations", entries: [entry], dryRun: true });
-const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof dryRun> |
+const separation = (entry: string, dryRun = true) => ({ kind: "start", workflow: "separations", entries: [entry], dryRun });
+const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof separation> |
   { kind: "start"; workflow: "person-lookup"; entries: { peopleFrom: number }; dryRun: false })[]) => ({
   tool: "propose_chain", args: { steps },
 });
@@ -25,7 +25,7 @@ export const chainScenarios: readonly AssistantScenario[] = [{
   budget: { largestRequest: 2600, total: 2600 },
   turns: [{
     message: "Look up two people in order and then start a dry run for 4502.",
-    provider: [plan(lookup(first), lookup(second), dryRun("4502"))],
+    provider: [plan(lookup(first), lookup(second), separation("4502"))],
     check(observation) {
       assert.deepEqual(states(observation), ["done", "done", "waiting-for-yes"]);
       assert.deepEqual(observation.chainLookups, [first, second]);
@@ -46,7 +46,7 @@ export const chainScenarios: readonly AssistantScenario[] = [{
   budget: { largestRequest: 2600, total: 2600 },
   turns: [{
     message: "Start a dry run for 4502, look up a person, then start a dry run for 4503.",
-    provider: [plan(dryRun("4502"), lookup(first), dryRun("4503"))],
+    provider: [plan(separation("4502"), lookup(first), separation("4503"))],
     check(observation) {
       assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]);
       assert.equal(JSON.stringify(reply(observation)).match(/Reply yes/gu)?.length, 1);
@@ -75,7 +75,7 @@ export const chainScenarios: readonly AssistantScenario[] = [{
   budget: { largestRequest: 2600, total: 2600 },
   turns: [{
     message: "Start a dry run for 4502, then look up a person and start Person Lookup for the result.",
-    provider: [plan(dryRun("4502"), lookup(first),
+    provider: [plan(separation("4502"), lookup(first),
       { kind: "start", workflow: "person-lookup", entries: { peopleFrom: 2 }, dryRun: false })],
     check(observation) {
       assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "pending"]);
@@ -98,12 +98,90 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     },
   }],
 }, {
+  name: "A reached dependent save takes its own yes before a later all-skipped save",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  guard: { previous: [["4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }]] },
+  turns: [{
+    message: "Look up a person, start Person Lookup for the result, then start Separations for 4502.",
+    provider: [plan(lookup(first), { kind: "start", workflow: "person-lookup", entries: { peopleFrom: 1 }, dryRun: false }, separation("4502", false))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes", "pending"]);
+      assert.match(JSON.stringify(reply(observation)), new RegExp(SCENARIO_PERSON.name, "u"));
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "done"]);
+      assert.match(JSON.stringify(reply(observation)), /Every row was skipped/u);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
+  name: "Retry after an epoch changes asks again before an unstarted saving step",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start a dry run for 4502, look up a person, then start a dry run for 4503.",
+    provider: [plan(separation("4502"), lookup(first), separation("4503"))],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]); },
+  }, {
+    message: "yes", provider: [], failLookup: first,
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "failed", "skipped"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "retry", provider: [], advanceEpoch: true,
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "waiting-for-yes"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "done"]);
+      assert.equal(observation.proposalStarts, 2);
+    },
+  }],
+}, {
+  name: "The first Retry re-proposes a cancelled dry run and keeps later steps stopped until yes",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start a dry run for 4502 and then look someone up.",
+    provider: [plan(separation("4502"), lookup(first))],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending"]); },
+  }, {
+    message: "yes", provider: [], stopDryRun: true,
+    check(observation) {
+      assert.deepEqual(states(observation), ["failed", "skipped"]);
+      assert.match(JSON.stringify(reply(observation)), /Stopped\./u);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "retry", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes", "pending"]);
+      assert.equal(observation.proposalStarts, 1);
+      assert.deepEqual(observation.chainLookups, []);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done"]);
+      assert.equal(observation.proposalStarts, 2);
+      assert.deepEqual(observation.chainLookups, [first]);
+    },
+  }],
+}, {
   name: "A step with an unknown result is never retried or bypassed",
   chain: true,
   budget: { largestRequest: 2600, total: 2600 },
   turns: [{
     message: "Start a dry run for 4502 and then look someone up.",
-    provider: [plan(dryRun("4502"), lookup(first))],
+    provider: [plan(separation("4502"), lookup(first))],
     check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending"]); },
   }, {
     message: "yes",

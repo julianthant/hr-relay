@@ -533,6 +533,14 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const descriptor = guardedWorkflow(operation, dryRun);
     return descriptor === undefined ? undefined : ports.guard.preflight(descriptor, signal);
   };
+  const answerIsCurrent = (turn: AssistantAcceptedTurn) => {
+    const owner = ports.current();
+    return owner.profileId === turn.profileId && owner.epoch === turn.epoch;
+  };
+  const currentChainAnswer = (proposalId: string) => {
+    const turn = ports.chainAnswerTurn?.(proposalId);
+    return turn !== undefined && answerIsCurrent(turn) ? turn : undefined;
+  };
 
   return Object.freeze({
     plugin,
@@ -558,11 +566,13 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const record = ports.store.read(id);
       return record?.snapshot.chainSteps === undefined ? undefined : record;
     },
+    hasCurrentChainAnswer: (proposalId: string) => currentChainAnswer(proposalId) !== undefined,
     async answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void) {
       const bound = attempt.acceptedTurn.proposalAnswer, record = bound === null ? undefined : ports.store.read(bound.proposalId);
       const groups = record?.snapshot.chainSteps;
       if (bound === null || record === undefined || groups === undefined) refuse();
       check();
+      if (!answerIsCurrent(attempt.acceptedTurn)) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
       if (!ports.store.claimAnswer({ ...bound, attempt, now: now() })) refuse();
       for (const group of groups) {
         check();
@@ -592,13 +602,14 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     },
     async runChainStep(proposalId: string, stepId: string, signal: AbortSignal, assertCurrent: () => void,
       waitForRun: (runId: string) => Promise<void>) {
-      const record = ports.store.read(proposalId), turn = ports.chainAnswerTurn?.(proposalId);
+      const record = ports.store.read(proposalId), turn = currentChainAnswer(proposalId);
       if (record === undefined || turn === undefined || record.lifecycle.state !== "answered") refuse();
       const { step, rows } = stepRows(record.snapshot, stepId);
       const check = () => {
         assertCurrent();
-        if (ports.current().profileId !== turn.profileId) refuse();
+        if (!answerIsCurrent(turn)) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
       };
+      check();
       const failure = await preflight(rows[0]?.operation, step.dryRun, signal);
       check();
       if (failure !== undefined) return { failure, runIds: [] };
@@ -628,8 +639,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       if (bound === null || shown === undefined || shown.snapshot.chainSteps !== undefined) refuse();
       const check = () => {
         assertCurrent();
-        const owner = ports.current();
-        if (owner.profileId !== turn.profileId || owner.epoch !== turn.epoch) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
+        if (!answerIsCurrent(turn)) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
       };
       check();
       if (!ports.store.claimAnswer({ ...bound, attempt, now: now() })) refuse();

@@ -8,7 +8,7 @@ import { ASSISTANT_TOOL_NAMESPACE, createAssistantPlugins } from "../../../src/b
 import type { failurePatternsPlugin } from "../../../src/backend/assistant/plugins/failure-patterns/index.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
-import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
+import { AssistantCommandAttributionSchema, CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createChatGptCredentialRepository } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
@@ -68,6 +68,8 @@ export interface AssistantScenario {
     revokeAtEffect?: boolean;
     failLookup?: string;
     unknownStart?: boolean;
+    advanceEpoch?: boolean;
+    stopDryRun?: boolean;
     check(observation: TurnObservation): void;
   }>[];
 }
@@ -149,10 +151,11 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
     try {
       const activityDb = scenario.activity === undefined && scenario.chain !== true ? undefined
         : (await openBoundDatabaseFixture("assistant-activity-scenario", clock, undefined, undefined, undefined, undefined, async () => profile)).database;
-      activityDb?.bindAssistantEpoch(() => 7);
+      let epoch = 7;
+      activityDb?.bindAssistantEpoch(() => epoch);
       const memoryStore = activityDb === undefined ? assistantM1HistoryFixture({ now: at, acceptedAt: at, profileId: admission.profileBinding.profileId }) : undefined;
       const store = activityDb === undefined ? memoryStore : { history: activityDb.authority.assistantHistory, proposals: () => activityDb.authority.assistantProposals,
-        profileId: () => activityDb.getMeta().profileId, epoch: () => 7 };
+        profileId: () => activityDb.getMeta().profileId, epoch: () => epoch };
       try {
         assert.ok(store);
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
@@ -167,7 +170,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             source: "settings-surface", target: { expectedRevision: settings.database.authority.settingsCurrent.get()?.revision ?? 1 },
             payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
         };
-        let revokeAtEffect = false, unknownStart = false;
+        let revokeAtEffect = false, unknownStart = false, stopDryRun = false;
         let failLookup: string | undefined;
         const chainLookups: string[] = [];
         const personRun = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
@@ -209,11 +212,16 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           proposals.submitted.push({ command, attribution });
           if (unknownStart && command.family === "start")
             return Promise.resolve(CommandResultSchema.parse({ state: "pending", commandId: command.commandId }));
-          const dryRun = proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
+          const ownerAttribution = AssistantCommandAttributionSchema.parse(attribution);
+          assert.equal(ownerAttribution.kind, "assistant");
+          const { binding } = ownerAttribution;
+          const proposal = binding.kind === "proposal" ? proposalStore.read(binding.proposalId)?.snapshot : undefined;
+          const dryRun = binding.kind === "proposal" ? proposal?.chainSteps?.find(step => step.rowIds.includes(binding.rowId))?.dryRun ?? proposal?.dryRun
+            : proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
           const run = command.family === "start" ? proposals.run(dryRun) : undefined;
           if (activityDb !== undefined && run !== undefined) retainedRuns.set(run.envelope.runId,
             RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, enqueuedAt: at }, createdAt: at, updatedAt: at,
-              ...(scenario.chain !== true ? {} : { lifecycle: { state: "terminal", outcome: "done", endedAt: at },
+              ...(scenario.chain !== true || stopDryRun ? {} : { lifecycle: { state: "terminal", outcome: "done", endedAt: at },
                 version: 2, claimGeneration: 1, completion: { schemaVersion: 1, kind: "done", expectedVersion: 1,
                   authorizedAt: at, claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) } }) }));
           const runId = run?.envelope.runId ?? (command.family === "run" ? command.target.runId : undefined);
@@ -227,9 +235,17 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
-        const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
+        const composed: ReturnType<typeof composeAssistant> = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
           withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) : activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
           ...(scenario.chain && activityDb !== undefined ? { chainStore: activityDb.authority.assistantChains } : {}),
+          onRunChange(runId) {
+            assert.ok(stopDryRun);
+            const stopped = retainedRuns.get(runId);
+            assert.ok(stopped?.envelope.dryRun && stopped.lifecycle.state === "queued");
+            retainedRuns.set(runId, RunRecordSchema.parse({ ...stopped, version: 2, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: at } }));
+            composed.chains?.stopRun(runId);
+            return () => undefined;
+          },
           readPlugins: () => scenario.chain === true ? [{ domain: "people", tools: [findPeople] }]
             : activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
             : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
@@ -264,6 +280,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         }
 
         for (const turn of scenario.turns) {
+          if (turn.advanceEpoch === true) epoch++;
           const view = service.conversation(conversationId);
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
@@ -272,6 +289,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           revokeAtEffect = turn.revokeAtEffect ?? false;
           failLookup = turn.failLookup;
           unknownStart = turn.unknownStart === true;
+          stopDryRun = turn.stopDryRun === true;
           pending = [...turn.provider];
           const firstRequest = requests.length;
           const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond({
