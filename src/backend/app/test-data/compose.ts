@@ -152,16 +152,17 @@ function readPdfHead(path: string): "readable" | "missing" | "invalid" {
   }
 }
 
-function fileReport(shared: TestDataShared, local: TestDataLocalReadOutcome, name: string): FileReport {
-  if (shared.files.some((file) => file.name === name)) {
-    try {
-      readTestDataFileBytes(shared, name);
-      return { name, source: "shared", state: "readable" };
-    } catch (error) {
-      if (!(error instanceof TestDataConfigError)) throw error;
-      return { name, source: "shared", state: error.message.includes("missing") ? "missing" : "invalid", reason: error.message };
-    }
+function sharedFileReport(shared: TestDataShared, name: string): FileReport {
+  try {
+    readTestDataFileBytes(shared, name);
+    return { name, source: "shared", state: "readable" };
+  } catch (error) {
+    if (!(error instanceof TestDataConfigError)) throw error;
+    return { name, source: "shared", state: error.message.includes("is missing at its declared path") ? "missing" : "invalid", reason: error.message };
   }
+}
+
+function localFileReport(local: TestDataLocalReadOutcome, name: string): FileReport {
   const privatePath = testDataLocalFilePath(local, name);
   if (privatePath === undefined) {
     return { name, source: "local", state: "not-declared", reason: `no file named ${name} in ${TEST_DATA_CONFIG_PATH} or ${TEST_DATA_LOCAL_CONFIG_PATH}` };
@@ -192,6 +193,8 @@ export async function composeTestDataCommand(
     if (!(error instanceof TestDataConfigError) && !(error instanceof TestTargetRegistryDefectError)) throw error;
     return { output: `${JSON.stringify({ command: "test-data check", status: "defect", shared: { path: TEST_DATA_CONFIG_PATH, state: "invalid", reason: error.message } }, null, 2)}\n`, exitCode: 2 };
   }
+  const sharedFiles = shared.files.map(({ name, kind }) => ({ kind, report: sharedFileReport(shared, name) }));
+  const requestedSharedFile = sharedFiles.find(({ report }) => report.name === parsed.file)?.report;
   const sharedReport = {
     path: TEST_DATA_CONFIG_PATH,
     state: "valid",
@@ -200,19 +203,18 @@ export async function composeTestDataCommand(
       availability: { state: target.availability.state, lastObserved: target.availability.lastObserved },
       workflows: Object.keys(target.workflows).sort(),
     })),
-    files: shared.files.map((file) => ({ name: file.name, kind: file.kind, state: readPdfHead(file.path) })),
+    files: sharedFiles.map(({ kind, report: { name, state } }) => ({ name, kind, state })),
     samples: Object.fromEntries(Object.entries(shared.samples).map(([key, values]) => [key, values.length])),
   };
   const target = shared.subjects.targets.find(candidate => candidate.label === parsed.subject);
   if (parsed.subject !== undefined && (target?.availability.state !== "available"
     || (parsed.workflow !== undefined && !Object.hasOwn(target.workflows, parsed.workflow)))) {
     const subjects = subjectReports(shared, parsed.subject, parsed.workflow, absentTestDataInputSource());
-    const file = parsed.file === undefined ? undefined : sharedReport.files.find(entry => entry.name === parsed.file);
+    const file = parsed.file === undefined ? undefined : requestedSharedFile ?? { name: parsed.file, source: "local", state: "not-read" };
     const defect = subjects.some(subject => subject.state === "defect") || sharedReport.files.some(entry => entry.state !== "readable");
     return { output: `${JSON.stringify({ command: "test-data check", status: defect ? "defect" : "blocked", shared: sharedReport,
       local: { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" }, subjects,
-      ...(parsed.file === undefined ? {} : { file: file === undefined ? { name: parsed.file, source: "local", state: "not-read" }
-        : { name: file.name, source: "shared", state: file.state } }),
+      ...(file === undefined ? {} : { file }),
     }, null, 2)}\n`, exitCode: defect ? 2 : 1 };
   }
   let local: TestDataLocalReadOutcome;
@@ -234,7 +236,7 @@ export async function composeTestDataCommand(
         read: () => { throw new TestDataLocalConfigError(localDefect ?? "private test-data file is invalid"); },
       })
       : subjectReports(shared, parsed.subject, parsed.workflow, sourceFor(local));
-  const file = parsed.file === undefined ? undefined : fileReport(shared, local, parsed.file);
+  const file = parsed.file === undefined ? undefined : requestedSharedFile ?? localFileReport(local, parsed.file);
 
   const defect = localDefect !== undefined
     || (subjects?.some((subject) => subject.state === "defect") ?? false)

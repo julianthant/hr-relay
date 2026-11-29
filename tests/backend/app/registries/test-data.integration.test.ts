@@ -115,7 +115,7 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(readTestDataFileBytes(shared, "synthetic-sample-pdf").bytes, expected);
   });
 
-  it("refuses a missing, empty, non-PDF, or symlinked-out file by name", () => {
+  it("refuses a missing, empty, non-PDF, non-file, or symlinked-out file by name", () => {
     const root = scratch("hrauto-test-data-files-");
     mkdirSync(join_m0(root, "config"));
     mkdirSync(join_m0(root, "docs"));
@@ -123,6 +123,7 @@ afterEach(_afterEachFixture0);
     writeFileSync(join_m0(outside, "real.pdf"), "%PDF-1.4 outside");
     writeFileSync(join_m0(root, "docs", "empty.pdf"), "");
     writeFileSync(join_m0(root, "docs", "text.pdf"), "not a pdf");
+    mkdirSync(join_m0(root, "docs", "directory.pdf"));
     symlinkSync(join_m0(outside, "real.pdf"), join_m0(root, "docs", "escape.pdf"));
     const config = (path: string) => ({
       schemaVersion: 1,
@@ -134,6 +135,7 @@ afterEach(_afterEachFixture0);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/missing.pdf"), "probe"), /probe is missing at its declared path/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/empty.pdf"), "probe"), /probe is empty/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/text.pdf"), "probe"), /probe is not a PDF document/u);
+    assert.throws(() => readTestDataFileBytes(sharedFor("../docs/directory.pdf"), "probe"), /probe is not a regular file/u);
     assert.throws(() => readTestDataFileBytes(sharedFor("../docs/escape.pdf"), "probe"), /probe resolves outside the repository/u);
     // A declared path that leaves the repository is a config defect before any read.
     assert.throws(() => sharedFor("../../../../../../elsewhere.pdf"), TestDataConfigError);
@@ -546,6 +548,22 @@ afterEach(_afterEachFixture0);
     const local = await run(root, [...args, "private-scan"]);
     assert.equal(local.exitCode, 1);
     assert.deepEqual(local.report.file, { name: "private-scan", source: "local", state: "not-read" });
+
+    const sample = relative(REPO_ROOT, testDataFile(TEST_DATA, "synthetic-sample-pdf").path);
+    const outside = mkdtempSync(join_m0(tmpdir(), "hr-test-data-outside-"));
+    roots.push(outside);
+    const target = join_m0(outside, "escape.pdf");
+    writeFileSync(target, "%PDF-1.4 outside");
+    rmSync(join_m0(root, sample));
+    symlinkSync(target, join_m0(root, sample));
+    const escaped = await run(root, [...args, "synthetic-sample-pdf"]);
+    assert.equal(escaped.exitCode, 2);
+    assert.equal(escaped.report.status, "defect");
+    assert.deepEqual(escaped.report.local, { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" });
+    assert.deepEqual(escaped.report.file, { name: "synthetic-sample-pdf", source: "shared", state: "invalid",
+      reason: "test-data file synthetic-sample-pdf resolves outside the repository" });
+    assert.deepEqual((escaped.report.shared as { files: unknown }).files, [{ name: "synthetic-sample-pdf", kind: "pdf", state: "invalid" }]);
+    assert.equal(JSON.stringify(escaped.report).includes(target), false);
   });
 
   it("reports gone and unknown subjects without reading private configuration", async () => {
