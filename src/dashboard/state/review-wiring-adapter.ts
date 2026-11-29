@@ -107,6 +107,11 @@ interface ReviewMemory {
   rowWait?: ReturnType<typeof createRowWait>;
   version: number;
   listeners: Set<() => void>;
+  subscribe(notify: () => void): () => void;
+  prune(): void;
+}
+function hasReviewDraft(draft: ReviewDraft | undefined): draft is ReviewDraft {
+  return draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
 }
 const reviewMemories = new WeakMap<DashboardClient, WeakMap<object, Map<string, ReviewMemory>>>();
 function reviewMemory(client: DashboardClient, runId: string, epoch: object | undefined, actor: string | undefined, day: string | undefined): ReviewMemory {
@@ -116,13 +121,33 @@ function reviewMemory(client: DashboardClient, runId: string, epoch: object | un
   let memories = clients.get(owner);
   if (memories === undefined) { memories = new Map(); clients.set(owner, memories); }
   const key = JSON.stringify([actor, day, runId]);
-  let memory = memories.get(key);
-  if (memory === undefined) { memory = { version: 0, listeners: new Set() }; memories.set(key, memory); }
+  const held = memories.get(key);
+  if (held !== undefined) return held;
+  const memory: ReviewMemory = {
+    version: 0,
+    listeners: new Set(),
+    subscribe(notify) {
+      memories.set(key, memory);
+      memory.listeners.add(notify);
+      return () => {
+        memory.listeners.delete(notify);
+        // StrictMode can unsubscribe and resubscribe within the same commit.
+        queueMicrotask(memory.prune);
+      };
+    },
+    prune() {
+      if (memory.listeners.size > 0) return;
+      memory.binding = undefined;
+      if (!hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
+        && memories.get(key) === memory) memories.delete(key);
+    },
+  };
   return memory;
 }
 function publishReview(memory: ReviewMemory): void {
   memory.version++;
   for (const notify of memory.listeners) notify();
+  memory.prune();
 }
 
 export function reviewAttemptState(outcome: CommandOutcome): "uncertain" | "conflict" | "refused" {
@@ -138,9 +163,8 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const resource = useRunReview(client, selection, binding);
   const memory = useMemo(() => reviewMemory(client, selection.row.runId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day),
     [client, selection.row.runId, binding?.authority.epoch, binding?.scope.actorId, binding?.authority.day]);
-  const subscribe = useCallback((notify: () => void) => { memory.listeners.add(notify); return () => { memory.listeners.delete(notify); }; }, [memory]);
   const snapshot = useCallback(() => memory.version, [memory]);
-  useSyncExternalStore(subscribe, snapshot, snapshot);
+  useSyncExternalStore(memory.subscribe, snapshot, snapshot);
   useEffect(() => { memory.binding = binding; }, [memory, binding]);
   const heldRevision = useRef(selection.row.rowRevision);
   heldRevision.current = selection.row.rowRevision;
@@ -151,7 +175,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
   const fresh = resource.state === "loaded" && binding?.scope.client === client && binding.authority.dayState.day.state === "loaded"
     && review?.editing?.state === "available" && review.editing.runVersion === selection.row.rowRevision
     && (memory.confirmed === undefined || !memory.confirmed.approved && review.revision.revision >= memory.confirmed.revision);
-  const dirty = draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
+  const dirty = hasReviewDraft(draft);
   const blocked = attempt !== undefined && attempt.state !== "refused";
   const conflict = dirty && review !== undefined && draft.revision < review.revision.revision
     && attempt?.state !== "pending" && attempt?.state !== "uncertain";
