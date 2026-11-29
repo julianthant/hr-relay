@@ -23,10 +23,11 @@ import { personLookupDescriptor, separationsDescriptor } from "../../support/hel
 const owners: { close(): Promise<void> }[] = [];
 const USAGE = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
 const words = (text: string) => [{ kind: "text" as const, runs: [{ kind: "plain" as const, text }] }];
-function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null) {
+function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null,
+  references = createAssistantReferenceTable(1)) {
   const [tool] = activityPlugin(query.readForModel).tools;
   assert.ok(tool?.kind === "read");
-  return tool.invoke({ offset }, { signal: new AbortController().signal, references: createAssistantReferenceTable(1), conversationId,
+  return tool.invoke({ offset }, { signal: new AbortController().signal, references, conversationId,
     actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} });
 }
 function accept(history: AssistantM1HistoryRepository, input: Readonly<{ conversationId: string; messageId: string; text: string; modelText: string; now: string }>, expectedRevision = 1) {
@@ -236,18 +237,21 @@ it("searches the name line case-insensitively, ignores private chat content, and
   assert.deepEqual(w.query.read(), { day: "2026-11-07", rows: [] });
 });
 
-it("keeps the stored edit name local and gives the model only its repository-authored label", async () => {
-  const w = await world(), conversationId = randomUUID(), messageId = randomUUID(), id = randomUUID();
+it("links a spreadsheet edit to its workbook and gives the model only a generic label and opaque sheet reference", async () => {
+  const w = await world(), conversationId = randomUUID(), messageId = randomUUID(), id = randomUUID(), libraryId = randomUUID();
   const at = "2026-11-06T10:00:00.000Z";
   const label = "Renamed the private person workbook";
   w.history.apply({ operation: "create", conversationId, title: "Private title" }, at);
   const { acceptedTurn } = accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private text", now: at });
   w.database.authority.assistantAppliedEdits.insert({ id, turn: acceptedTurn, actorId: "local-operator", committedAt: at, label,
-    details: { kind: "spreadsheets", libraryId: randomUUID(), command: "rename", location: { kind: "workbook" },
+    details: { kind: "spreadsheets", libraryId, command: "rename", location: { kind: "workbook" },
       ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: "Private next name" } });
-  assert.deepEqual(w.query.read().rows, [{ id, label, at }]);
-  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, counts: [{ action: "edit-spreadsheets", status: "applied", count: 1 }], nextOffset: null,
-    rows: [{ label: "Changed a spreadsheet", at, run: null }] });
+  assert.deepEqual(w.query.read().rows, [{ id, label, at, target: { kind: "workbook", libraryId } }]);
+  const references = createAssistantReferenceTable(1), sheet = "[[S1.g1]]";
+  assert.deepEqual(await readActivityTool(w.query, conversationId, null, references), { day: "2026-11-06", total: 1,
+    counts: [{ action: "edit-spreadsheets", status: "applied", count: 1 }], nextOffset: null,
+    rows: [{ label: "Changed a spreadsheet", at, run: null, sheet }] });
+  assert.equal(references.resolve(sheet, ["S"]).target, libraryId);
 });
 
 it("serves an old proposal's metadata without guessing a spreadsheet action from its caption", async () => {

@@ -82,8 +82,11 @@ it("filters the served rows by the search text and states when nothing matches",
   } finally { await view.cleanup(); }
 });
 
-it("opens a targeted Activity row through the reply-link opener and leaves other rows as text", async () => {
-  const target = AssistantDataTargetSchema.parse({ kind: "run", runId: "00000000-0000-4000-8000-000000000003", day: "2026-11-16", section: "logs" });
+it.each([
+  { kind: "run", runId: "00000000-0000-4000-8000-000000000003", day: "2026-11-16", section: "logs" },
+  { kind: "workbook", libraryId: "activity-fixture-workbook" },
+])("opens an Activity $kind target through the reply-link opener and leaves other rows as text", async input => {
+  const target = AssistantDataTargetSchema.parse(input);
   const view = await mount(async () => ({ day: "2026-11-16", rows: ROWS.map((row, index) => index === 0 ? { ...row, target } : row) }));
   try {
     await view.openActivity();

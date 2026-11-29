@@ -123,9 +123,11 @@ export function createAssistantActivityQuery(options: Readonly<{
       }
       for (const edit of assistantAppliedEdits.list(since)) {
         if (dayOf(edit.committedAt) !== day) continue;
+        const { details } = edit;
         const label = audience === "dashboard" ? edit.label.slice(0, 160)
-          : { settings: "Changed a setting", notifications: "Changed a notification", spreadsheets: "Changed a spreadsheet" }[edit.details.kind];
-        rows.push({ id: edit.id, label, at: edit.committedAt, action: `edit-${edit.details.kind}`, status: "applied" });
+          : { settings: "Changed a setting", notifications: "Changed a notification", spreadsheets: "Changed a spreadsheet" }[details.kind];
+        rows.push({ id: edit.id, label, at: edit.committedAt, action: `edit-${details.kind}`, status: "applied",
+          ...(details.kind === "spreadsheets" ? { target: { kind: "workbook" as const, libraryId: details.libraryId } } : {}) });
       }
       const filtered = rows.filter(row => row.label.toLowerCase().includes(needle))
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));

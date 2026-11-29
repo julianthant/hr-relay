@@ -10,13 +10,14 @@ export const AssistantActivityToolOutputSchema = z.strictObject({
   total: z.number().int().nonnegative(),
   counts: AssistantActivityCountsSchema.nullable(),
   nextOffset: z.number().int().nonnegative().nullable(),
-  rows: z.array(z.strictObject({ label: z.string().min(1).max(160), at: z.iso.datetime(), run: referenceSchema("R").nullable() })).max(MAX_ROWS),
+  rows: z.array(z.strictObject({ label: z.string().min(1).max(160), at: z.iso.datetime(),
+    run: referenceSchema("R").nullable(), sheet: referenceSchema("S").optional() })).max(MAX_ROWS),
 });
 
 export function activityPlugin(read: ReturnType<typeof createAssistantActivityQuery>["readForModel"]): AssistantPlugin {
   return { domain: "activity", tools: [{
     kind: "read", tier: "read", name: "list_today_activity",
-    description: "Summarize today's Pacific-time Activity. Send null for full-day counts and newest rows. For more detail, follow nextOffset at most twice, then answer from counts and available rows. Use run references.",
+    description: "Summarize today's Pacific-time Activity. Send null for full-day counts and newest rows. For more detail, follow nextOffset at most twice, then answer from counts and available rows. Use run or sheet references.",
     parameters, output: AssistantActivityToolOutputSchema, privacy: [{ path: "rows[].label", origin: "repository-authored" }],
     async invoke(input, context) {
       const offset = parameters.parse(input).offset ?? 0;
@@ -33,6 +34,7 @@ export function activityPlugin(read: ReturnType<typeof createAssistantActivityQu
       return AssistantActivityToolOutputSchema.parse({ day, total: rows.length, counts: offset === 0 ? [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value) : null,
         nextOffset: end < rows.length && offset < LAST_OFFSET ? end : null, rows: rows.slice(offset, end).map(({ label, at, target }) => ({
         label, at, run: target?.kind === "run" ? context.references.issue("R", target.runId, `Run on ${target.day}`, target.runId) : null,
+        ...(target?.kind === "workbook" ? { sheet: context.references.issue("S", target.libraryId, "Spreadsheet") } : {}),
       })) });
     },
   }] };
