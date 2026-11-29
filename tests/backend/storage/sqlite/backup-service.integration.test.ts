@@ -108,12 +108,14 @@ describe("DB-only authority backups", () => {
     const { manifest, manifestPath } = await takeBackup(world);
     const backupPath = join(world.backupDirectory, manifest.backupFileName);
     const registry = join(world.machine.stateRoot, "machine", "profiles.json"), lstat = fs.lstatSync;
-    const admit = RuntimeAdmission.prototype.assertReadOnlyAuthorityDatabase;
+    const method: TypedPropertyDescriptor<RuntimeAdmission["assertReadOnlyAuthorityDatabase"]> | undefined =
+      Object.getOwnPropertyDescriptor(RuntimeAdmission.prototype, "assertReadOnlyAuthorityDatabase");
+    const admit = method?.value;
+    assert.ok(admit);
     let checkingBackup = false, checked = false;
     const custody = vi.spyOn(RuntimeAdmission.prototype, "assertReadOnlyAuthorityDatabase").mockImplementation(function (this: RuntimeAdmission, path) {
-      if (path !== backupPath) { admit.call(this, path); return; }
-      checkingBackup = true;
-      try { admit.call(this, path); checked = true; } finally { checkingBackup = false; }
+      checkingBackup = path === backupPath;
+      try { admit.call(this, path); checked ||= checkingBackup; } finally { checkingBackup = false; }
     });
     const witness = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
       if (checkingBackup) assert.notEqual(args[0], registry, "backup inspection admission must use the asynchronous registry proof");
