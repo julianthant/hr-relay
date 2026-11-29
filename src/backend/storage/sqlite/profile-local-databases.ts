@@ -600,7 +600,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       database: state, read: work => work(), mutate: work => work().result,
       assertOwner(record) {
         if (record.scope.kind !== "run") return;
-        const row = state.prepare("SELECT * FROM runs WHERE id=?").get(record.scope.runId);
+        const row = state.prepare("SELECT * FROM main.runs WHERE id=?").get(record.scope.runId);
         requireTimelineRunOwner(record.workflow, row === undefined ? undefined : runRecordFromRow(row), Error);
       },
     }) : undefined;
