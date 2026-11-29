@@ -26,6 +26,8 @@ export interface SignInScene {
   /** Setup window opened over a signed-in profile that is setting Duo up again. */
   readonly reenrol?: boolean;
   readonly resumable?: boolean;
+  /** Sign up past step 1: the details are typed and Continue is pressed; `fill` also types the UCPath login. */
+  readonly ucpath?: boolean;
   /** The session's own answer, as the sign-in page receives it. */
   readonly session?: PublicProfileState;
   readonly authorityUnavailable?: boolean;
