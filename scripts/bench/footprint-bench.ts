@@ -138,10 +138,6 @@ export function hasSettled(window: readonly ChargeReading[]): boolean {
     reading.processes.filter(current => current.pid === row.pid).map(current => current.privateBytes))) < 2);
 }
 
-export function isGatedFootprintMetric(key: string): boolean {
-  return key.endsWith(" / privateBytes");
-}
-
 async function processes(backendPid: number, dashboardDirectory: string, workspace: string, signal: AbortSignal) {
   const { stdout } = await exec("/bin/ps", ["-axww", "-o", "pid=,ppid=,rss=,stat=,command="],
     { timeout: 5000, maxBuffer: 8 * 1024 * 1024, signal });
@@ -516,7 +512,7 @@ function totals(rows: readonly Measured[]) {
     privateBytes: rows.reduce((sum, row) => sum + row.privateBytes, 0) };
 }
 
-function metrics(run: Trial): Map<string, number> {
+function metrics(run: Pick<Trial, "readyMs" | "samples">): Map<string, number> {
   const values = new Map([["start to ready (ms)", run.readyMs]]);
   for (const { checkpoint, processes: rows } of run.samples) {
     const groups = new Map<string, Measured[]>([["total", rows]]);
@@ -528,6 +524,17 @@ function metrics(run: Trial): Map<string, number> {
     }
   }
   return values;
+}
+
+export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "samples">[]) {
+  const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
+  const measures = [...keys].map(key => {
+    const ordered = tables.map(table => table.get(key) ?? 0).sort((a, b) => a - b);
+    const spread = spreadPercent(ordered);
+    const gate = key.endsWith(" / privateBytes") ? (spread > 10 ? "FAIL" : "PASS") : "reported";
+    return { key, ordered, spread, gate };
+  });
+  return { measures, passed: measures.every(measure => measure.gate !== "FAIL") };
 }
 
 function printTrial(index: number, run: Trial) {
@@ -593,18 +600,13 @@ async function runBenchmark() {
     return;
   }
 
-  const tables = runs.map(metrics), keys = new Set(tables.flatMap(table => [...table.keys()]));
-  let repeatable = true;
+  const { measures, passed } = footprintRepeatability(runs);
   process.stdout.write("\nRepeatability (max minus min, divided by min)\nMetric\tMin\tMedian\tMax\tSpread\tGate\n");
-  for (const key of keys) {
-    const ordered = tables.map(table => table.get(key) ?? 0).sort((a, b) => a - b);
-    const spread = spreadPercent(ordered);
-    const gate = isGatedFootprintMetric(key) ? (spread > 10 ? "FAIL" : "PASS") : "reported";
-    if (gate === "FAIL") repeatable = false;
+  for (const { key, ordered, spread, gate } of measures) {
     process.stdout.write(`${key}\t${ordered.map(value => value.toFixed(1)).join("\t")}\t${spread.toFixed(2)}%\t${gate}\n`);
   }
-  process.stdout.write(`Three-trial 10% gate: ${repeatable ? "PASS" : "FAIL"}\n`);
-  if (!repeatable) process.exitCode = 1;
+  process.stdout.write(`Three-trial 10% gate: ${passed ? "PASS" : "FAIL"}\n`);
+  if (!passed) process.exitCode = 1;
 }
 
 const entry = process.argv[1];

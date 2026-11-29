@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyProcesses, hasSettled, isGatedFootprintMetric, parseFootprints, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
+import { classifyProcesses, footprintRepeatability, hasSettled, parseFootprints, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
   it("attributes dashboard and workflow Chromium trees, including reparented crash handlers", () => {
@@ -75,10 +75,29 @@ Auxiliary data:
     expect(hasSettled([reading(0, 100), reading(15_000, 100, 11), reading(30_000, 100)])).toBe(false);
   });
 
-  it("gates private-charge totals and roles while reporting RSS and startup", () => {
-    expect(isGatedFootprintMetric("idle after ready / total / privateBytes")).toBe(true);
-    expect(isGatedFootprintMetric("idle after ready / dashboard Chromium (renderer) / privateBytes")).toBe(true);
-    expect(isGatedFootprintMetric("idle after ready / total / rssBytes")).toBe(false);
-    expect(isGatedFootprintMetric("start to ready (ms)")).toBe(false);
+  const browserTrial = (readyMs: number, rssBytes: number, rendererBytes: number) => ({
+    readyMs,
+    samples: [{
+      checkpoint: "idle after ready" as const,
+      load: [0, 0, 0],
+      processes: [
+        { pid: 10, browserPid: 10, role: "dashboard Chromium (browser)", rssBytes, privateBytes: 200 - rendererBytes },
+        { pid: 11, browserPid: 10, role: "dashboard Chromium (renderer)", rssBytes, privateBytes: rendererBytes },
+      ],
+    }],
+  });
+
+  it("passes repeatability when only RSS and startup drift", () => {
+    const result = footprintRepeatability([browserTrial(100, 200, 100), browserTrial(120, 400, 100), browserTrial(140, 600, 100)]);
+    expect(result.passed).toBe(true);
+    expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / total / rssBytes", spread: 200, gate: "reported" }));
+    expect(result.measures).toContainEqual(expect.objectContaining({ key: "start to ready (ms)", spread: 40, gate: "reported" }));
+  });
+
+  it("fails on a Chromium role's private charge even when the tree total stays stable", () => {
+    const result = footprintRepeatability([browserTrial(100, 200, 100), browserTrial(100, 200, 120), browserTrial(100, 200, 100)]);
+    expect(result.passed).toBe(false);
+    expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / total / privateBytes", spread: 0, gate: "PASS" }));
+    expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / dashboard Chromium (renderer) / privateBytes", spread: 20, gate: "FAIL" }));
   });
 });
