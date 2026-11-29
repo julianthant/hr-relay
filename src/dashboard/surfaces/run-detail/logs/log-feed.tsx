@@ -218,7 +218,10 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
   const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_SLACK); };
   useEffect(measureEnd, [steps]);
   const goLatest = () => { if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current); jumpFrame.current = undefined; if (embedded) end.current?.scrollIntoView({ block: "end", behavior: "instant" }); else { list.current?.scrollToIndex({ index: "LAST", align: "end" }); scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "instant" }); } };
-  const tools: LogTools = { query, setQuery: next => { setQuery(next); setServedSearch(undefined); setActive(0); setCopyState("idle"); }, position, total: found.ranges.length,
+  const tools: LogTools = { query, setQuery: next => {
+    setQuery(next);
+    if (next.trim() !== needle) { setServedSearch(undefined); setActive(0); setCopyState("idle"); }
+  }, position, total: found.ranges.length,
     searchFailed: served !== undefined && served.result === undefined,
     step: delta => {
       const total = found.ranges.length;

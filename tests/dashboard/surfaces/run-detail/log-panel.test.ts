@@ -23,6 +23,10 @@ const _beforeEachFixture0 = () => {
   vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
 };
 const _afterEachFixture1 = () => vi.unstubAllGlobals();
+const typeInto = (input: HTMLInputElement, text: string) => act_m0(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
 
 describe_m0('compact run headers', () => {
 beforeEach_m0(_beforeEachFixture0);
@@ -36,10 +40,6 @@ afterEach_m0(_afterEachFixture1);
     try {
       const hiddenHeadingSteps = [{ ...steps[0], header: false, entries: [{ kind: 'note' as const, id: 'before-match', time: '09:09:00', message: 'Identity read finished.' }, ...steps[0].entries] }];
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps: hiddenHeadingSteps, timeline: [], onDecision: decision }))));
-      const typeInto = async (input: HTMLInputElement, text: string) => act_m0(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      });
       const press = async (input: HTMLInputElement, key: string, shiftKey = false) => act_m0(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true })); await new Promise(resolve => setTimeout(resolve, 10)); });
       assert_m0(host.querySelector('footer') === null, 'the log has no footer row');
       const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]'); assert_m0(openSearch);
@@ -70,6 +70,38 @@ afterEach_m0(_afterEachFixture1);
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, { title: 'Jordan', steps, timeline: [], content: createElement_m0('div', null, 'Editable records') }))));
       assert_m0.equal([...host.querySelectorAll('button')].filter(button => button.textContent === 'Review').length, 0);
     } finally { await act_m0(async () => root.unmount()); host.remove(); if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
+  });
+
+  it_m0.each([
+    { fails: false, status: /1 of 1/ },
+    { fails: true, status: /Search unavailable/ },
+  ])('retains the settled search after adding trailing whitespace (fails: $fails)', async ({ fails, status }) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot_m0(host);
+    const noteId = '33a627de-084a-4b79-a019-766fbc0051bf';
+    const searchSteps: readonly LogStep_m0[] = [{ ...steps[0], entries: [{
+      id: noteId, kind: 'note', time: '09:09:00', message: 'Identity read finished.',
+    }, ...steps[0].entries] }];
+    const searchNotes = vi.fn(() => fails ? Promise.reject(new Error('search failed')) : Promise.resolve({
+      runId: 'be50ab72-e0ca-4e76-8a58-43b30049a360', indexedNoteIds: [noteId], matchedNoteIds: [],
+    }));
+    try {
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
+        title: 'Jordan', steps: searchSteps, timeline: [], searchNotes,
+      }))));
+      const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
+      assert_m0(openSearch);
+      await act_m0(async () => openSearch.click());
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
+      assert_m0(input);
+      await typeInto(input, 'identity');
+      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', status);
+      await typeInto(input, 'identity ');
+      assert_m0.equal(input.value, 'identity ');
+      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', status);
+      assert_m0.equal(searchNotes.mock.calls.length, 1);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 });
 }
