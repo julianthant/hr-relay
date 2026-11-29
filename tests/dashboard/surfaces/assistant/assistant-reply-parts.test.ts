@@ -87,3 +87,15 @@ it("fails the type check on an unknown kind", () => {
   const run: AssistantInline = { kind: "button" };
   assert.deepEqual([part.kind as string, run.kind as string], ["table", "button"]);
 });
+
+it("draws each plan step with its state named and no button", async () => {
+  const states = ["pending", "running", "done", "failed", "skipped", "waiting-for-yes"] as const;
+  const parts = AssistantReplyPartsSchema.parse([{ kind: "plan", steps: states.map(state => ({ state, runs: [{ kind: "plain", text: state }] })) }]);
+  const view = await draw(parts);
+  assert.deepEqual([...view.host.querySelectorAll("li")].map(li => li.getAttribute("data-state")), [...states]);
+  assert.equal(view.host.querySelectorAll("ol > li").length, 6);
+  assert.equal(view.host.querySelectorAll(".reply-spinner").length, 1);
+  assert.match(view.host.querySelector("li:last-child")!.textContent, /^Waiting for your yes: /);
+  assert.equal(view.host.querySelectorAll("button").length, 0);
+  assert.equal(AssistantReplyPartsSchema.safeParse([{ kind: "plan", steps: [{ state: "later", runs: [{ kind: "plain", text: "x" }] }] }]).success, false);
+});
