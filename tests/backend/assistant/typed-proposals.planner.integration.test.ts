@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, expect, it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposalPorts, type AssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
 import type { AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
 import { resolveDashboardRunReceipt } from "../../../src/backend/app/composition/dashboard/trust.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -18,6 +19,9 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/s
 import { deterministicPayPathOperations } from "../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { AssistantAcceptedTurnSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
+import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
+import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../../src/models/workflows/ocr/roster.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
@@ -44,7 +48,7 @@ afterEach(async () => {
 });
 
 /** The typed-proposal owner over the real start planner, with `plannedInputs` read from the stored `StartPlanRecord` as composition supplies it. */
-async function fixture({ useKernel = false } = {}) {
+async function fixture({ useKernel = false, withRoster = false } = {}) {
   const served = DESCRIPTORS.filter(descriptor => ["person-lookup", "emergency-contact", "separations", "work-study"].includes(descriptor.id));
   const resolve = (id: string) => served.find(descriptor => descriptor.id === id);
   const knobs: { beforePreflight?: () => Promise<void>; duringKernelPreflight?: () => Promise<void> } = {};
@@ -57,6 +61,18 @@ async function fixture({ useKernel = false } = {}) {
     },
   } : {}) });
   const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: h.clock, sync: unexpectedWorkbookSync });
+  const book = withRoster ? library.create({ name: "Synthetic roster", themes: [], hasFormulas: false,
+    sheets: [{ id: "people", name: "People", width: 2, hidden: [], headerRow: 1,
+      columnBindings: OCR_ROSTER_FIELDS.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
+      rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }] }] }) : undefined;
+  if (book !== undefined) {
+    h.database.authority.workbooks.putType({ id: OCR_ROSTER_TYPE_ID, name: "OCR roster", keyFieldId: "eid", fields: OCR_ROSTER_FIELDS, defaultWorkbookId: null });
+    library.operatorOperation(book.libraryId, "fixture-roster-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null } });
+  }
+  const roster: NonNullable<ReturnType<NonNullable<AssistantTypedProposalPorts["pdfRoster"]>>> | undefined = book === undefined ? undefined : {
+    references: [{ entry: 1, libraryId: book.libraryId, sheetId: "people", expectedVersion: library.read(book.libraryId).version,
+      versionId: h.database.authority.workbooks.libraryState(book.libraryId).selectedVersionId }], names: ["Synthetic roster · People"],
+  };
   const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
   const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,
     descriptors: { resolve }, workbooks: library, planTtlMs: 600_000,
@@ -67,11 +83,19 @@ async function fixture({ useKernel = false } = {}) {
   const submitted: CommandRequest[] = [], planIds: string[] = [];
   const filed = new Map<string, { run: RunRecord; receipt: RunEvidenceReceipt }>();
   const receipts = createReceiptService({ database: h.database, descriptors: served, runReader: createTrustRunReader(h.database, h.clock) });
-  let uploads = 0;
+  const attachments = new Map<string, NonNullable<ReturnType<AssistantTypedProposalPorts["attachment"]>>>();
+  const uploaded = new Map<string, ReturnType<typeof OcrSourceUploadSchema.parse>>();
+  let rosterAvailable = withRoster;
   const owner: AssistantTypedProposals = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
     guard: {
-      runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
-        .map(run => filed.get(run.envelope.runId)?.run ?? run)),
+      runs: (workflowId, applying) => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
+        .filter(run => {
+          if (applying === undefined || run.sessionId === undefined) return true;
+          const plan = h.database.authority.startPlans.get(applying.startPlanId);
+          const session = h.database.authority.runSessions.get(run.sessionId);
+          return plan?.consumedBy?.commandId !== applying.commandId || session?.origin.kind !== "start-plan"
+            || session.origin.startPlanId !== applying.startPlanId;
+        }).map(run => filed.get(run.envelope.runId)?.run ?? run)),
       receipt: runId => filed.get(runId)?.receipt ?? resolveDashboardRunReceipt(h.database, h.database, receipts, runId),
       async preflight() { await knobs.beforePreflight?.(); },
     },
@@ -80,8 +104,17 @@ async function fixture({ useKernel = false } = {}) {
       return r && { capturedAt: r.plannedAt, runs: r.planned.map(p => ({ input: p.input, rawInput: p.rawInput, workbookReferences: p.workbookReferences })) }; },
     runs: { read: runId => ({ state: "present" as const, run: h.database.authority.runs.get(runId)
       ?? RunRecordSchema.parse(personLookupQueuedRun({ runId, itemId: randomUUID() })), disposition: "live" as const }) }, rerunValues: () => { throw new Error("unused"); },
-    attachment: () => ({ name: "scan.pdf", mediaType: "application/pdf", bytes: new Uint8Array([1]) }) as never,
-    ocrSources: () => ({ upload: () => { uploads++; return Promise.reject(new Error("unused")); } }),
+    attachment: (_, id) => attachments.get(id),
+    pdfBatch: () => attachments.size === 0 ? undefined : ({ attachments: [...attachments.keys()], operatorText: ["File these as Emergency Contact. Skip OnBase."], isCurrentTurn: false }),
+    pdfRoster: () => rosterAvailable ? roster : undefined,
+    ocrSources: () => ({ upload: async ({ fileName, mediaType, bytes }) => {
+      const retained = uploaded.get(fileName);
+      if (retained !== undefined) return retained;
+      const source = OcrSourceUploadSchema.parse({ artifact: { id: randomUUID(), sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.length, mediaType }, fileName, uploadedAt: T, uploadedBy: "local-operator" });
+      uploaded.set(fileName, source);
+      return source;
+    } }),
     submit(command) {
       if (useKernel) {
         submitted.push(command);
@@ -111,10 +144,24 @@ async function fixture({ useKernel = false } = {}) {
     return reply;
   };
   const results = (id: string) => storage.proposals().read(id)?.rows.map(row => row.result);
-  const proposePdf = () => tool.prepare({ workflow: "emergency-contact", entries: [table.issue("A", randomUUID(), "scan.pdf")], dryRun: false }, context);
+  const proposePdf = async (count = 1) => {
+    const messageId = randomUUID();
+    attachments.clear();
+    const entries: string[] = [];
+    for (let index = 0; index < count; index++) {
+      const id = randomUUID(), name = `scan-${String(index + 1)}.pdf`, pdf = await PDFDocument.create({ updateMetadata: false });
+      pdf.addPage([100 + index, 200]);
+      const bytes = await pdf.save();
+      attachments.set(id, { id, name, mediaType: "application/pdf", bytes, sha256: createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length,
+        conversationId: chat, messageId, ordinal: index + 1, createdAt: T, expiresAt: T });
+      entries.push(table.issue("A", id, name));
+    }
+    return tool.prepare({ workflow: "emergency-contact", entries, dryRun: false }, context);
+  };
   const prepareSeparations = (...entries: string[]) => tool.prepare({ workflow: "separations", entries, dryRun: false }, context);
   async function queue(workflowId: string, submission: object, dryRun = false) {
-    const wire = planner.plan({ workflowId, submissions: [submission], dryRun, browserMode: "headless", captureBrowserScreenshots: true });
+    const wire = planner.plan({ workflowId, submissions: [submission], dryRun, browserMode: "headless", captureBrowserScreenshots: true,
+      ...(workflowId === "emergency-contact" ? { workbookReferences: roster?.references } : {}) });
     const plan = h.database.authority.startPlans.get(wire.startPlanId);
     assert.ok(plan && plan.refused.length === 0, JSON.stringify(wire.refused));
     const result = await h.kernel.executeStart(world.startCommand(plan));
@@ -138,7 +185,7 @@ async function fixture({ useKernel = false } = {}) {
   };
   return { h, propose, proposePdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markFiled, answer, results,
     review: (include: NonNullable<Awaited<ReturnType<typeof prepareWorkStudy>>["include"]>) => propose(() => include(context.signal, () => context.assertCurrent())),
-    submitted, planIds, knobs, uploads: () => uploads };
+    submitted, planIds, knobs, uploads: () => uploaded.size, loseRoster: () => { rosterAvailable = false; } };
 }
 
 it("runs a proposal answered hours later against a fresh real plan whose stored inputs still match the review", async () => {
@@ -282,9 +329,49 @@ it("shows the missing reference spreadsheet before any upload or plan", async ()
   const f = await fixture();
   const draft = await f.proposePdf();
   expect(draft.rows).toHaveLength(0);
-  expect(assistantProposalParts(draft).at(-1)).toMatchObject({ kind: "text", runs: [{ kind: "failure" }, { text: ": Choose the reference spreadsheet in Run." }] });
+  expect(assistantProposalParts(draft)).toEqual([{ kind: "text", runs: [{ kind: "plain", text: "Choose a current reference spreadsheet in Start run." }] }]);
   expect(f.uploads()).toBe(0);
   expect(f.planIds).toHaveLength(0);
+});
+
+it("starts the whole reviewed PDF batch against the real planner and kernel with one roster and filing choice", async () => {
+  const f = await fixture({ useKernel: true, withRoster: true });
+  const proposal = await f.propose(() => f.proposePdf(10));
+  const { snapshot } = proposal;
+  assert.equal(snapshot.rows.length, 10);
+  assert.equal(f.submitted.length, 0);
+  const reply = await f.answer(proposal);
+  const runs = f.h.database.authority.runs.listByWorkflow("emergency-contact");
+  assert.equal(runs.length, 10);
+  assert.equal(reply.parts.filter(part => part.kind === "session").length, 10);
+  assert.equal(f.submitted.length, 10);
+  assert.deepEqual(f.results(snapshot.id)?.map(row => row.state), Array.from({ length: 10 }, () => "applied"));
+  const inputs = runs.map(run => EmergencyContactInputSchema.parse(run.input.parsed.value));
+  assert.ok(inputs.every(input => input.onbaseFiling === "skip"));
+  assert.equal(new Set(inputs.map(input => input.document.sha256)).size, 10);
+  assert.ok(runs.every(run => run.input.workbookReferences?.length === 1));
+});
+
+it("refuses a reviewed PDF whose roster disappears before yes", async () => {
+  const f = await fixture({ useKernel: true, withRoster: true });
+  const proposal = await f.propose(() => f.proposePdf(1));
+  f.loseRoster();
+  await f.answer(proposal);
+  assert.deepEqual(f.results(proposal.snapshot.id)?.map(row => row.state), ["refused"]);
+  assert.equal(f.submitted.length, 0);
+});
+
+it("rechecks the document digest at yes even if the competing run has a different reading ID", async () => {
+  const f = await fixture({ useKernel: true, withRoster: true });
+  const proposal = await f.propose(() => f.proposePdf(2));
+  const operation = proposal.snapshot.rows[0]?.operation;
+  assert.ok(operation?.kind === "workflow-start");
+  const input = EmergencyContactInputSchema.parse(operation.submission);
+  const duplicate = await f.queue("emergency-contact", { ...input, readingId: randomUUID() });
+  const reply = await f.answer(proposal);
+  assert.equal(f.submitted.length, 1);
+  assert.deepEqual(f.results(proposal.snapshot.id)?.map(row => row.state), ["refused", "applied"]);
+  assert.ok(reply.parts.some(part => part.kind === "text" && part.runs.some(run => run.kind === "link" && run.target.kind === "run" && run.target.runId === duplicate)));
 });
 
 it.each(["became active during preflight", "was explicitly included"])("skips only the native conflict when a row %s", async mode => {

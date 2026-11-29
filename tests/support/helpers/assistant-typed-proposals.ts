@@ -53,11 +53,12 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
   };
   const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
     plans: { plan(input) {
-      const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean; rerunSource?: unknown };
+      const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean;
+        rerunSource?: unknown; workbookReferences?: unknown };
       const startPlanId = randomUUID(), capturedAt = clock.now().toISOString();
       inputs.set(startPlanId, { capturedAt, runs: request.submissions.map(rawInput => ({ rawInput, input: { schemaHash: hex("d"),
-        value: request.workflowId === "separations" ? rawInput : { rawInput, readAt: capturedAt } },
-        workbookReferences: [{ schemaHash: hex("c"), value: { version: knobs.workbookVersion } }] })) });
+        value: request.workflowId === "separations" || request.workflowId === "emergency-contact" ? rawInput : { rawInput, readAt: capturedAt } },
+        workbookReferences: [{ schemaHash: hex("c"), value: { version: knobs.workbookVersion, selections: request.workbookReferences ?? null } }] })) });
       return { wireVersion: 1, startPlanId, workflowId: request.workflowId, expectedVersion: 1, expiresAt: at, dryRun: request.dryRun, browserMode: request.browserMode,
         captureBrowserScreenshots: request.captureBrowserScreenshots, priority: "interactive", plannedBy: "local-operator", configSnapshotId: randomUUID(), refused: [],
         fingerprints: { descriptorFingerprint: hex("a"), configFingerprint: knobs.configFingerprint, ingressSchemaHash: hex("c"), canonicalInputSchemaHash: hex("d"),

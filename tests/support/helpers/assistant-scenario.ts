@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
@@ -12,6 +12,9 @@ import { CommandResultSchema, type CommandRequest } from "../../../src/rules/com
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createChatGptCredentialRepository } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
+import { projectWorkbookCompatibility, WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
+import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
+import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../../src/models/workflows/ocr/roster.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
@@ -56,9 +59,12 @@ export interface AssistantScenario {
     previous?: readonly Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>[];
     failure?: ReturnType<typeof typedProposalFixture>["knobs"]["failure"];
   }>;
+  readonly pdfRoster?: "saved" | "missing";
   readonly turns: readonly Readonly<{
     message: string;
     provider: readonly ProviderStep[];
+    uploads?: readonly Readonly<{ name: string; mediaType: string; bytes(): Promise<Uint8Array> }>[];
+    repeatSend?: boolean;
     changePlan?: boolean;
     separationBeforeTurn?: Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>;
     approvalMode?: AssistantM1Request["approvalMode"];
@@ -66,6 +72,19 @@ export interface AssistantScenario {
     revokeAtEffect?: boolean;
     check(observation: TurnObservation): void;
   }>[];
+}
+
+function scenarioRoster(at: string, saved: boolean): NonNullable<Parameters<typeof composeAssistant>[0]["workbooks"]> {
+  const name = "Synthetic roster", libraryId = "scenario-roster", versionId = "scenario-version", sheet = { id: "people", name: "People" };
+  const entry = WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: at, rowCount: 1, worksheets: [sheet],
+    metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null },
+    type: { id: OCR_ROSTER_TYPE_ID, name: "OCR roster", keyFieldId: "eid", fields: OCR_ROSTER_FIELDS, defaultWorkbookId: null },
+    state: { libraryId, revision: 1, selectedVersionId: versionId, removed: false, pinned: false, tags: [], origin: { kind: "local" },
+      versions: [{ id: versionId, name: "Reviewed", snapshotId: "synthetic-roster-snapshot", version: 1, savedAt: at, source: "operator" }] } });
+  const acceptedCommandId = randomUUID();
+  return { catalog: () => [entry], compatibility: workflows => projectWorkbookCompatibility(workflows, [{ libraryId, versionId,
+    origin: entry.state.origin, removed: false, sheets: [{ ...sheet, mappings: OCR_ROSTER_FIELDS.map((fieldId, column) => ({ fieldId, column, basis: "manual" })) }] }],
+  saved ? [{ workflowId: "emergency-contact", revision: 1, acceptedCommandId, usedAt: at, sources: [{ libraryId, sheetId: sheet.id }] }] : []) };
 }
 
 function providerStream(step: ProviderStep, requestNumber: number): string {
@@ -184,7 +203,14 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           runtimeConfig: settings?.database.authority.runtimeConfig ?? { get: () => ({ configSnapshotId: "scenario", configFingerprint: "scenario" }) },
           configSnapshots: settings?.database.authority.configSnapshots ?? { get: () => ({ fingerprint: "scenario", config: { browser: { headless: true } } }) } };
         const retainedRuns = new Map<string, z.infer<typeof RunRecordSchema>>();
-        const starts = { ...proposals.ports, submit(command: CommandRequest, attribution: unknown) {
+        const starts = { ...proposals.ports,
+          attachment: (conversationId: string, id: string) => store.history.attachment(conversationId, id, at),
+          ocrSources: () => ({ async upload({ fileName, mediaType, bytes }: { fileName: string; mediaType: string; bytes: Uint8Array }) {
+            assert.equal(mediaType, "application/pdf");
+            return OcrSourceUploadSchema.parse({ fileName, uploadedBy: "local-operator", uploadedAt: at,
+              artifact: { id: randomUUID(), bytes: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), mediaType } });
+          } }),
+          submit(command: CommandRequest, attribution: unknown) {
           if (revokeAtEffect) saveFullAccess(false);
           composed.assertEffect(command.commandId, command);
           proposals.submitted.push({ command, attribution });
@@ -199,12 +225,14 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
         const includesSeparations = settings !== undefined || scenario.guard !== undefined || scenario.failurePatterns !== undefined;
-        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"));
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"
+          || scenario.pdfRoster !== undefined && descriptor.id === "emergency-contact"));
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
         const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
           withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) : activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
+          ...(scenario.pdfRoster === undefined ? {} : { workbooks: scenarioRoster(at, scenario.pdfRoster === "saved") }),
           readPlugins: () => activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
             : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
@@ -216,7 +244,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const service = composed.assistant;
         const conversationId = randomUUID(), signal = new AbortController().signal;
         assert.equal(service.history({ operation: "create", conversationId, title: scenario.name }).state, "saved");
-        const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode">) =>
+        const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode" | "attachments">) =>
           service.respond({ ...request, conversationId }, signal);
         const privateValues = new Set<string>([SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.envelope.runId]);
 
@@ -246,9 +274,22 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           revokeAtEffect = turn.revokeAtEffect ?? false;
           pending = [...turn.provider];
           const firstRequest = requests.length;
-          const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond({
+          const attachments = [];
+          for (const { mediaType, name, bytes } of turn.uploads ?? []) {
+            const staged = await service.stage({ conversationId, contentType: mediaType, name, read: bytes }, signal);
+            assert.equal(staged.state, "staged", JSON.stringify(staged));
+            if (staged.state === "staged") attachments.push(staged.attachment.id);
+          }
+          const request = {
             expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,
-          }));
+            ...(attachments.length === 0 ? {} : { attachments }),
+          };
+          const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond(request));
+          if (turn.repeatSend) {
+            const effects = proposals.submitted.length;
+            assert.equal((await respond(request)).kind, "delivery");
+            assert.equal(proposals.submitted.length, effects);
+          }
           if (transportError !== undefined) throw new Error("Synthetic provider transport failed", { cause: transportError });
           assert.equal(pending.length, 0, `${scenario.name} has unused provider answers for a turn`);
           if (envelope.kind === "result" && envelope.result.state === "answered") {

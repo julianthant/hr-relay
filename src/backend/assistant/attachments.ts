@@ -1,3 +1,4 @@
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { ASSISTANT_ATTACHMENT_TYPES, AssistantAttachmentMediaTypeSchema, AssistantAttachmentNameSchema, type AssistantAttachmentMediaType } from "../../models/dashboard/assistant.js";
 
 export type AssistantAttachmentRefusalCode = "ASSISTANT_ATTACHMENT_UNSUPPORTED" | "ASSISTANT_ATTACHMENT_INVALID" | "ASSISTANT_ATTACHMENT_TOO_LARGE";
@@ -41,4 +42,11 @@ export function admitAttachment(mediaType: AssistantAttachmentMediaType, name: s
   try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes); }
   catch { return refuse("ASSISTANT_ATTACHMENT_INVALID"); }
   if (textControl(text)) refuse("ASSISTANT_ATTACHMENT_INVALID");
+}
+
+export async function attachmentPdfPageCount(bytes: Uint8Array): Promise<number> {
+  let pageCount: number;
+  try { pageCount = (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount(); }
+  catch { return refuse("ASSISTANT_ATTACHMENT_INVALID"); }
+  return pageCount > 0 ? pageCount : refuse("ASSISTANT_ATTACHMENT_INVALID");
 }
