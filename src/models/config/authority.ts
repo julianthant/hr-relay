@@ -17,6 +17,7 @@ import {
 } from "../../rules/identity/ids.js";
 
 export const ASSISTANT_PHASE_ONE_TABLES = Object.freeze(["assistant_proposals", "assistant_proposal_rows", "assistant_session_claims"] as const);
+export const ASSISTANT_CHAIN_TABLES = Object.freeze(["assistant_chains", "assistant_chain_steps"] as const);
 
 export const AuthorityTableNameSchema = z.enum([
   "assistant_model_preference",
@@ -72,6 +73,7 @@ export const AuthorityTableNameSchema = z.enum([
   "debug_events",
   ...ASSISTANT_PHASE_ONE_TABLES,
   "assistant_applied_edits",
+  ...ASSISTANT_CHAIN_TABLES,
 ]);
 
 /** The change log every connection reads after another connection commits; derived, never evidence: outside the registry, fingerprints and inspection lists, and rebaselined at open. */

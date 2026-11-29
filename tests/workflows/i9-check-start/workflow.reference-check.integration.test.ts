@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
 import { REFERENCE_CHECK_ID, ReferenceReviewSchema } from "../../../src/models/processing/workbooks/reference-fields.js";
-import { afterEach, describe, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { z } from "zod";
 import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -29,16 +29,21 @@ const ROSTER = { name: "Fall roster", sheet: "Hires", fields: ["eid", "fullName"
 /** Holds Avery only and has no name column. */
 const BADGES = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [["10000001"]] };
 
-async function fixture(options: Parameters<typeof world.fixture>[0] = {}) {
-  const f = await world.fixture(options);
-  /** Runs the Start through both PDF reviews to its end. */
-  const runToEnd = async () => {
+async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner = world) {
+  const f = await owner.fixture(options);
+  const approvePdfs = async () => {
     await f.canonical.execute(f.run, new AbortController().signal);
     f.approveNext();
     await f.canonical.execute(f.run, new AbortController().signal);
     f.approveNext();
+  };
+  const checkPeople = async () => {
     const result = await f.canonical.execute(f.run, new AbortController().signal);
     return result.run;
+  };
+  const runToEnd = async () => {
+    await approvePdfs();
+    return checkPeople();
   };
   const people = () => f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
   const events = (run: RunRecord) => f.database.authority.timelineEvents.page({ runId: run.envelope.runId, limit: 1_000 });
@@ -65,59 +70,79 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}) {
     assert.ok(gate.state === "open" && gate.decision !== undefined);
     return gate.decision.context;
   };
-  return { ...f, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
+  return { ...f, approvePdfs, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
 }
 
 describe("I-9 Check reference spreadsheet check", () => {
-  it("skips the check in every person child with only the required roster picked", async () => {
-    const f = await fixture();
-    await f.runToEnd();
-    assert.equal(f.people().length, 2);
-    for (const child of f.people()) {
-      assert.equal(child.input.workbookReferences, undefined);
-      assert.deepEqual(f.nodeSpans(child, "reference-fields-start"), [["skipped", "condition-false"]]);
-      assert.deepEqual(f.checkLines(child), []);
-    }
-    assert.equal(I9CheckStartResultSchema.parse(f.database.authority.runResults.get(f.run.envelope.runId)?.result.value).personCount, 2);
+  describe("with only the required roster picked", () => {
+    const owner = createI9CheckStartWorld();
+    let f: Awaited<ReturnType<typeof fixture>>;
+    beforeAll(async () => {
+      f = await fixture({}, owner);
+      await f.approvePdfs();
+      assert.deepEqual(f.people(), []);
+    });
+    afterAll(owner.cleanup);
+
+    it("skips the reference check in every person child", async () => {
+      await f.checkPeople();
+      assert.equal(f.people().length, 2);
+      for (const child of f.people()) {
+        assert.equal(child.input.workbookReferences, undefined);
+        assert.deepEqual(f.nodeSpans(child, "reference-fields-start"), [["skipped", "condition-false"]]);
+        assert.deepEqual(f.checkLines(child), []);
+      }
+      assert.equal(I9CheckStartResultSchema.parse(f.database.authority.runResults.get(f.run.envelope.runId)?.result.value).personCount, 2);
+    });
   });
 
-  it("i9-check/reference-check — reads once after the delegated lookup, compares earlier fields and waits for the differing name", async () => {
-    const f = await fixture({ checks: [ROSTER, BADGES] });
-    await f.runToEnd();
-    const parked = f.people().find(child => child.lifecycle.state === "parked-gate");
-    assert.ok(parked?.lifecycle.state === "parked-gate");
-    assert.equal(parked.lifecycle.gateId, "reference-field-review-reference-person-lookup");
-    assert.equal(await f.cardContext(parked), `Hires, row 3 · Legal name: spreadsheet “${ROW_ONLY_NAME}”, workflow “Example, Blair”`);
-    const lookups = f.database.authority.runs.listChildren(parked.envelope.runId);
-    assert.equal(lookups.length, 1);
-    assert.equal(lookups[0]?.envelope.workflow, "person-lookup");
-    assert.equal(lookups[0]?.input.workbookReferences, undefined);
-    assert.deepEqual(f.fieldReads.filter(read => read.runId === parked.envelope.runId), [{ runId: parked.envelope.runId, key: "10000002" }]);
-    assert.equal(f.savedResults(), 0);
-    assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
-      requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
-      target: { runId: parked.envelope.runId, gateId: parked.lifecycle.gateId, expectedVersion: parked.version },
-      payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } },
-    }).state, "applied");
-    const settled = (await f.canonical.execute(f.run, new AbortController().signal)).run;
-    assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
-    assert.equal(f.fieldReads.length, 2);
-    for (const child of f.people()) {
-      const typeIds = (child.input.workbookReferences ?? []).map(bound => parseRunWorkbookReference(bound).request.typeId);
-      assert.deepEqual(typeIds, [REFERENCE_CHECK_ID, REFERENCE_CHECK_ID], "a person child gets the extra picks, never the required roster");
-      assert.equal(child.lifecycle.state === "terminal" && child.lifecycle.outcome, "done");
-    }
-    for (const document of f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "ocr")) {
-      assert.equal(document.input.workbookReferences, undefined, "OCR declares no second check");
-    }
-    assert.deepEqual(f.linesByPerson(), {
-      "10000001": ["Hires, row 2: Legal name matches", "Hires, row 2: Date of Birth matches", "Hires, row 2: Employee ID matches", "Issued, row 2: Employee ID matches"],
-      "10000002": ["Not in Issued", "Hires, row 3: Date of Birth matches", "Hires, row 3: Employee ID matches", "Hires, row 3: Legal name differs"],
+  describe("with additional reference spreadsheets", () => {
+    const owner = createI9CheckStartWorld();
+    let f: Awaited<ReturnType<typeof fixture>>;
+    beforeAll(async () => {
+      f = await fixture({ checks: [ROSTER, BADGES] }, owner);
+      await f.approvePdfs();
+      assert.deepEqual(f.people(), []);
     });
-    const output = I9CheckStartResultSchema.parse(f.database.authority.runResults.get(f.run.envelope.runId)?.result.value);
-    assert.deepEqual(output.tracker.rows.map(row => [row.ucpathEmplId, row.action]), [["10000001", "Keep"], ["10000002", "Keep"]]);
-    assert.equal(f.savedResults(), 1);
-    assert.equal(JSON.stringify(f.people().map(child => f.events(child))).includes(ROW_ONLY_NAME), false);
+    afterAll(owner.cleanup);
+
+    it("i9-check/reference-check — reads once after the delegated lookup, compares earlier fields and waits for the differing name", async () => {
+      await f.checkPeople();
+      const parked = f.people().find(child => child.lifecycle.state === "parked-gate");
+      assert.ok(parked?.lifecycle.state === "parked-gate");
+      assert.equal(parked.lifecycle.gateId, "reference-field-review-reference-person-lookup");
+      assert.equal(await f.cardContext(parked), `Hires, row 3 · Legal name: spreadsheet “${ROW_ONLY_NAME}”, workflow “Example, Blair”`);
+      const lookups = f.database.authority.runs.listChildren(parked.envelope.runId);
+      assert.equal(lookups.length, 1);
+      assert.equal(lookups[0]?.envelope.workflow, "person-lookup");
+      assert.equal(lookups[0]?.input.workbookReferences, undefined);
+      assert.deepEqual(f.fieldReads.filter(read => read.runId === parked.envelope.runId), [{ runId: parked.envelope.runId, key: "10000002" }]);
+      assert.equal(f.savedResults(), 0);
+      assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
+        requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
+        target: { runId: parked.envelope.runId, gateId: parked.lifecycle.gateId, expectedVersion: parked.version },
+        payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } },
+      }).state, "applied");
+      const settled = (await f.canonical.execute(f.run, new AbortController().signal)).run;
+      assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
+      assert.equal(f.fieldReads.length, 2);
+      for (const child of f.people()) {
+        const typeIds = (child.input.workbookReferences ?? []).map(bound => parseRunWorkbookReference(bound).request.typeId);
+        assert.deepEqual(typeIds, [REFERENCE_CHECK_ID, REFERENCE_CHECK_ID], "a person child gets the extra picks, never the required roster");
+        assert.equal(child.lifecycle.state === "terminal" && child.lifecycle.outcome, "done");
+      }
+      for (const document of f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "ocr")) {
+        assert.equal(document.input.workbookReferences, undefined, "OCR declares no second check");
+      }
+      assert.deepEqual(f.linesByPerson(), {
+        "10000001": ["Hires, row 2: Legal name matches", "Hires, row 2: Date of Birth matches", "Hires, row 2: Employee ID matches", "Issued, row 2: Employee ID matches"],
+        "10000002": ["Not in Issued", "Hires, row 3: Date of Birth matches", "Hires, row 3: Employee ID matches", "Hires, row 3: Legal name differs"],
+      });
+      const output = I9CheckStartResultSchema.parse(f.database.authority.runResults.get(f.run.envelope.runId)?.result.value);
+      assert.deepEqual(output.tracker.rows.map(row => [row.ucpathEmplId, row.action]), [["10000001", "Keep"], ["10000002", "Keep"]]);
+      assert.equal(f.savedResults(), 1);
+      assert.equal(JSON.stringify(f.people().map(child => f.events(child))).includes(ROW_ONLY_NAME), false);
+    });
   });
 
   it("compares the earlier DOB at lookup and stops a dry run at the later Action History separation date", async () => {
