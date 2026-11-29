@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName } from './sheets-v2-writes.js';
@@ -9,7 +9,7 @@ import type { WorkbookLibraryAction, WorkbookLibraryEntry } from '../../../../mo
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { saveSpreadsheetDownload, spreadsheetDownload } from '../spreadsheet-chat-registration-model.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
-import { fieldsOf, newestFirst, operatorTags, sheetOf, tableOf, tagsOf, workflowTags, type ImportDraft } from './sheets-v2-model.js';
+import { fieldsOf, newestFirst, operatorTags, sheetOf, tableOf, tagsOf, useImportDraft, workflowTags } from './sheets-v2-model.js';
 import { SheetDialog, type DialogKind } from './sheets-v2-dialogs.js';
 import { SheetDetail, SheetDetailGrid, SheetDetailGridSkeleton } from './sheets-v2-detail.js';
 import { DraftDetail, ImportMenu, SharePointImport } from './sheets-v2-import.js';
@@ -27,16 +27,14 @@ function unusableRowsNote(count: number) {
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
-  const { toast } = useToasts();
+  const { toast, dismiss } = useToasts();
   const [openId, setOpenId] = useViewState("spreadsheet", null);
   const wiring = useSpreadsheetWiringAdapter(true, openId, true);
   const { adapter, catalog, compatibility, catalogLoading, catalogRefreshing, catalogError, openError, draft, pendingLibraries } = wiring;
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
-  const [importDraft, setImportDraft] = useState<ImportDraft>();
+  const { draft: importDraft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [copying, setCopying] = useState(false);
-  const reading = useRef(0);
   const [filter, setFilter] = useState<readonly string[]>([]);
   const [query, setQuery] = useState('');
 
@@ -75,19 +73,27 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const bank = operatorTags(sheets);
   const rows: RowActions = { open: setOpenId, version: id => { void adapter.refreshCatalog(); setDialog({ kind: 'versions', id }); }, menu, logs: sheet => { if (sheet.run) onOpenRun?.(sheet.run.id, sheet.run.day); },
     tags: (id, tags) => void change(id, { kind: 'set-tags', tags: [...tags] }), bank };
-  const warned = useRef(false);
+  const backAttempt = useRef<{ id: string; warning?: string }>(undefined);
+  const resetBack = useCallback(() => {
+    if (backAttempt.current?.warning) dismiss(backAttempt.current.warning);
+    backAttempt.current = undefined;
+  }, [dismiss]);
+  useLayoutEffect(() => resetBack, [adapter, openId, resetBack]);
   const back = () => {
     const id = openId;
     if (!id) return;
-    void closeDraft(adapter, id, warned.current).then(closed => {
-      if (closed) { warned.current = false; setOpenId(current => current === id ? null : current); return; }
-      warned.current = true;
-      toast({ tone: 'danger', title: "Column changes aren't saved", description: 'Edit a column to retry, or choose Back again to discard.' });
+    const attempt = { id, warning: backAttempt.current?.id === id ? backAttempt.current.warning : undefined };
+    backAttempt.current = attempt;
+    const current = () => backAttempt.current === attempt;
+    void closeDraft(adapter, id, attempt.warning !== undefined, current).then(closed => {
+      if (!current()) return;
+      if (closed) { resetBack(); setOpenId(selected => selected === id ? null : selected); return; }
+      attempt.warning = toast({ tone: 'danger', title: "Column changes aren't saved", description: 'Edit a column to retry, or choose Back again to discard.' });
     });
   };
   const saveMapping = (worksheet: string, patch: Record<string, string | null>) => {
     if (!openId) return;
-    warned.current = false;
+    resetBack();
     void editMapping(adapter, openId, worksheet, patch).then(({ result, latest }) => {
       if (result && result.state !== 'confirmed' && latest) toast({ tone: 'danger', title: "Couldn't save the columns", description: result.reason });
     });
@@ -109,22 +115,28 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     return false;
   };
   const pickFile = async (file: File) => {
-    const token = ++reading.current;
-    setImportDraft({ id: crypto.randomUUID(), name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
+    const id = crypto.randomUUID();
+    setImportDraft({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
     try {
       const document = prepareSpreadsheetColumns(await importSpreadsheetInWorker(file.name, await file.arrayBuffer()));
-      if (token === reading.current) setImportDraft(current => current && { ...current, document });
+      setImportDraft(current => current?.id === id ? { ...current, document } : current);
     } catch {
-      if (token !== reading.current) return;
+      if (readImportDraft()?.id !== id) return;
       setImportDraft(undefined);
       toast({ tone: 'danger', title: "Couldn't read that file", description: 'Choose an .xlsx or .csv file.' });
     }
   };
-  const discardDraft = () => { reading.current++; setImportDraft(undefined); dropImport(adapter); };
-  const addDraft = (draft: ImportDraft) => {
-    if (!draft.document) return;
-    setAdding(true);
-    void add(draft.id, { ...draft.document, name: draft.name.trim() }, draft.tags).then(added => { setAdding(false); if (added) setImportDraft(current => current?.id === draft.id ? undefined : current); });
+  const discardDraft = () => { setImportDraft(undefined); dropImport(adapter); };
+  const addDraft = () => {
+    const draft = readImportDraft();
+    if (!draft?.document || draft.adding) return;
+    setImportDraft({ ...draft, adding: true });
+    void add(draft.id, { ...draft.document, name: draft.name.trim() }, draft.tags).then(added => {
+      setImportDraft(current => {
+        if (current?.id !== draft.id) return current;
+        return added ? undefined : { ...current, adding: false };
+      });
+    });
   };
   const copyAll = (worksheet: string) => {
     if (!openId) return;
@@ -168,7 +180,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
         : openError ? <Grey className="ds-text-ui">This spreadsheet couldn't be opened. <V2Button look="plain" onClick={back}>Back</V2Button></Grey>
         : <SheetDetailGridSkeleton name={open.name} />}
     </SheetDetail>) : importDraft
-    ? <DraftDetail draft={importDraft} bank={bank} fields={fields} adding={adding} onChange={setImportDraft} onDiscard={discardDraft} onAdd={() => addDraft(importDraft)} />
+    ? <DraftDetail draft={importDraft} bank={bank} fields={fields} adding={importDraft.adding === true} onChange={setImportDraft} onDiscard={discardDraft} onAdd={addDraft} />
     : <>
       <PageHeading title="Spreadsheets" description={pending.length ? pendingNote(pending as WorkbookLibraryEntry[]) : undefined} actions={importMenu} />
       <div>{catalogError ? <FailureNotice sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: () => void adapter.refreshCatalog() }} />

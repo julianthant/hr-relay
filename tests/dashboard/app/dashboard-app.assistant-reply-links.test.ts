@@ -30,13 +30,15 @@ beforeEach(() => { vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; closeServer?.(); closeServer = undefined; document.body.replaceChildren(); localStorage.clear(); assistantOpen.set(false); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
-const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const usage = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
 const [RUN, PERSON] = FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId);
 const DAY = FIXTURE_DAY_WIRE.day, HASH = "a".repeat(64);
 const PREVIOUS_DAY = "2026-08-02";
 const BOOK = "separations-tracker", BOOK_NAME = "Separations Tracker";
+const OTHER_BOOK = "hiring-tracker", OTHER_BOOK_NAME = "Hiring Tracker";
+const BOOKS = [[BOOK, BOOK_NAME], [OTHER_BOOK, OTHER_BOOK_NAME]] as const;
 const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
 const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
 const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
@@ -48,7 +50,8 @@ const PARTS: AssistantReplyPart[] = [
   link("Show in Queue", { kind: "queue", query: { q: "Ortega", scope: "all", facets: {} } }),
 ];
 
-async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>, initialSearch = `?day=${DAY}`) {
+type Navigation = z.input<typeof AssistantDataTargetSchema>;
+async function mount(navigation?: Navigation | ((message: string) => Navigation), initialSearch = `?day=${DAY}`, beforeSave?: (libraryId: string) => Promise<void> | undefined) {
   const server = assistantHistoryServer();
   closeServer = () => server.close();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Filed forms" });
@@ -83,19 +86,27 @@ async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>, ini
       const parts: AssistantReplyPart[] = [{ kind: "text", runs: [{ kind: "plain", text: "Opened." }] }];
       const revision = server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "Opened." } }, server.now());
       assert.ok(revision);
-      return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage, navigation } },
+      return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage,
+        navigation: typeof navigation === "function" ? navigation(input.message) : navigation } },
         receipt: { conversationId: CHAT, messageId: input.messageId, ordinal: accepted.ordinal, revision, delivery: "answered" } });
     }
     if (get && path === "/api/v1/search") return json(search);
-    if (get && path === "/api/v1/workbooks/catalog") return json([{ libraryId: BOOK, version: 1, name: BOOK_NAME, updatedAt: WORKBOOK_DATE,
+    if (get && path === "/api/v1/workbooks/catalog") return json(BOOKS.map(([libraryId, name]) => ({ libraryId, version: 1, name, updatedAt: WORKBOOK_DATE,
       rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
-      state: { libraryId: BOOK, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
-        versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: WORKBOOK_DATE, source: "operator" }] } }]);
-    if (get && path === "/api/v1/workbooks/compatibility") return json({ workflows: [], libraries: [{ libraryId: BOOK, versionId: "current", sheets: [] }] });
+      state: { libraryId, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
+        versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: WORKBOOK_DATE, source: "operator" }] } })));
+    if (get && path === "/api/v1/workbooks/compatibility") return json({ workflows: [{ workflowId: "person-lookup", requiredWorkbookFields: ["eid"],
+      lastUsed: null, selectionState: "none", staleSources: [], sources: [] }], libraries: BOOKS.map(([libraryId]) => ({ libraryId, versionId: "current", sheets: [] })) });
     if (get && path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
     if (get && path === "/api/v1/workbooks/list") return json([]);
-    if (get && path === `/api/v1/workbooks/${BOOK}`) return json(encodeSavedWorkbook({ libraryId: BOOK, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
-      workbook: { ...newEditableWorkbook(), libraryId: BOOK, name: BOOK_NAME } }));
+    for (const [libraryId, name] of BOOKS) {
+      if (get && path === `/api/v1/workbooks/${libraryId}`) return json(encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
+        workbook: { ...newEditableWorkbook(), libraryId, name } }));
+      if (!get && path === `/api/v1/workbooks/${libraryId}/save`) {
+        await beforeSave?.(libraryId);
+        return json({ state: "error", code: "WORKBOOK_VERSION_CONFLICT", message: "Read the current version before saving.", retryable: false }, 409);
+      }
+    }
     return app.request(url, init);
   } });
   window.history.replaceState(null, "", `/${initialSearch}`);
@@ -180,7 +191,7 @@ it.each([
     assert.equal(push.mock.calls.length, 1);
   });
 
-it("opens the requested workbook and returns to the active import draft", async () => {
+async function editImportDraft(host: HTMLElement) {
   vi.stubGlobal("Worker", class {
     onmessage?: (event: MessageEvent) => void;
     terminate() {}
@@ -188,8 +199,7 @@ it("opens the requested workbook and returns to the active import draft", async 
       void importWorkbook(name, data).then(value => this.onmessage?.(new MessageEvent("message", { data: { state: "ready", value } })));
     }
   });
-  const mounted = await mount({ kind: "workbook", libraryId: BOOK }, `?day=${DAY}&settings=spreadsheets`);
-  const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
+  const sheets = () => host.querySelector('section[aria-label="Spreadsheets"]');
   const draftName = () => sheets()?.querySelector<HTMLInputElement>('input[aria-label="Name"]');
   const bytes = new TextEncoder().encode("Name,Employee ID\nJordan Lee,10800000\n");
   const file = new File([bytes], "April.csv", { type: "text/csv" });
@@ -207,16 +217,81 @@ it("opens the requested workbook and returns to the active import draft", async 
     editor.dispatchEvent(new Event("input", { bubbles: true }));
   });
   assert.equal(draftName()?.value, "April edits");
+  return { sheets, draftName };
+}
 
+const SPREADSHEETS = `?day=${DAY}&settings=spreadsheets`;
+const clickElement = async (element: HTMLElement | null | undefined) => {
+  assert.ok(element);
+  await act(async () => element.click());
+  await settle();
+};
+
+it("opens the requested workbook and returns to the active import draft", async () => {
+  const mounted = await mount({ kind: "workbook", libraryId: BOOK }, SPREADSHEETS);
+  const { sheets, draftName } = await editImportDraft(mounted.host);
   await mounted.send("Open Separations Tracker.");
   assert.equal(sheets()?.querySelector("h1")?.textContent, BOOK_NAME);
   assert.ok(!draftName());
-  const back = sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button');
-  assert.ok(back);
-  await act(async () => { back.click(); });
-  await settle();
+  await clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
   assert.equal(draftName()?.value, "April edits");
   assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
+});
+
+it("keeps the edited import draft when the assistant opens Analytics and the operator returns", async () => {
+  const mounted = await mount({ kind: "page", page: "analytics" }, SPREADSHEETS);
+  const { sheets, draftName } = await editImportDraft(mounted.host);
+  await mounted.send("Open Analytics.");
+  assert.ok(mounted.params().has("activity"));
+  assert.equal(sheets(), null);
+  await act(async () => window.history.back());
+  await settle();
+  assert.equal(mounted.params().get("settings"), "spreadsheets");
+  assert.equal(draftName()?.value, "April edits");
+  assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
+});
+
+it.each([false, true])("keeps each workbook's dirty columns until its own Back warning (late save: %s)", async late => {
+  const saving = Promise.withResolvers<void>();
+  const beforeSave = vi.fn((id: string) => late && id === BOOK ? saving.promise : undefined);
+  const navigation = (message: string): Navigation => ({ kind: "workbook", libraryId: message.includes(BOOK_NAME) ? BOOK : OTHER_BOOK });
+  const mounted = await mount(navigation, SPREADSHEETS, beforeSave);
+  const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
+  const heading = () => sheets()?.querySelector("h1")?.textContent;
+  const warning = /Column changes aren't saved/u;
+  const back = () => clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
+  const changeColumns = async () => {
+    const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`button[aria-label="Employee ID column, ${name}"]`);
+    await clickElement(column("Employee ID"));
+    await clickElement([...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.startsWith("Notes")));
+    assert.ok(column("Notes"));
+  };
+
+  await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
+  assert.equal(heading(), OTHER_BOOK_NAME);
+  await changeColumns();
+  await mounted.send(`Open ${BOOK_NAME}.`);
+  assert.equal(heading(), BOOK_NAME);
+  await changeColumns();
+  assert.deepEqual(beforeSave.mock.calls, [[OTHER_BOOK], [BOOK]]);
+  await back();
+  assert.equal(heading(), BOOK_NAME);
+  if (!late) assert.match(mounted.host.textContent ?? "", warning);
+
+  await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
+  assert.equal(heading(), OTHER_BOOK_NAME);
+  await act(async () => saving.resolve());
+  await settle();
+  if (late) assert.doesNotMatch(mounted.host.textContent ?? "", warning);
+  await back();
+  assert.equal(heading(), OTHER_BOOK_NAME);
+  assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
+  await back();
+  assert.equal(heading(), "Spreadsheets");
+
+  await mounted.send(`Open ${BOOK_NAME}.`);
+  assert.equal(heading(), BOOK_NAME);
+  assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
 });
 
 it("reads the chat again without reopening its last destination", async () => {
