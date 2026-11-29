@@ -11,10 +11,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll,describe,it } from "vitest";
+import { afterAll,describe,it,vi } from "vitest";
 import { z } from "zod";
 import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../src/backend/runs/commands/command-arms.js";
 import { queueRowActions } from "../../../src/backend/runs/projections/queue-row-actions.js";
+import * as servedRunProjection from "../../../src/backend/runs/projections/served-run-projection.js";
 import { availableSections,readRunDetail,readRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { ActionCommandKeySchema } from "../../../src/models/dashboard/actions.js";
 import { QueuePrioritySchema,QueueStatusSchema } from "../../../src/models/dashboard/projection.js";
@@ -215,7 +216,16 @@ async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<st
       bundleId: uuidOf(932), createdAt: capturedAt, contentDigest: deriveDiagnosticContentDigest(content),
       retention: { kind: "ordinary", purgeAfter: "2026-09-02T17:00:00.000Z" },
     }));
-    assert.equal((await readRunSection(deps, uuidOf(1), "captures")).section, "captures");
+    const serve = vi.spyOn(servedRunProjection, "serveRunProjection");
+    try {
+      const captures = await readRunSection(deps, uuidOf(1), "captures");
+      assert.equal(captures.section, "captures");
+      assert.equal(serve.mock.calls.length, 1);
+      assert.equal(serve.mock.calls[0]?.[0], RunDetailSectionResponseSchema);
+      assert.equal(serve.mock.results[0]?.value, captures);
+    } finally {
+      serve.mockRestore();
+    }
     const detail = await readRunDetail(deps, uuidOf(1));
     assert.deepEqual(detail.captures, { state: "available", artifactCount: 1 }, "the async census did not verify its canonical capture");
     for (const section of detail.availableSections) reachable.add(section);
