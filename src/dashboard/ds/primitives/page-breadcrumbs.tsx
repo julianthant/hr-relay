@@ -11,7 +11,7 @@ export function PageBreadcrumbs({ items, label = 'Breadcrumb' }: {
         {index > 0 && <BreadcrumbSeparator />}
         <BreadcrumbItem className="max-w-full">
           {index === items.length - 1 ? <BreadcrumbPage className="break-words [overflow-wrap:anywhere]">{item.label}</BreadcrumbPage>
-            : item.onClick ? <BreadcrumbLink className="bg-transparent p-0 text-left [overflow-wrap:anywhere]" onClick={item.onClick}>{item.label}</BreadcrumbLink>
+            : item.onClick ? <BreadcrumbLink asChild><button type="button" className="bg-transparent p-0 text-left [overflow-wrap:anywhere]" onClick={item.onClick}>{item.label}</button></BreadcrumbLink>
               : <span className="break-words [overflow-wrap:anywhere]">{item.label}</span>}
         </BreadcrumbItem>
       </Fragment>)}

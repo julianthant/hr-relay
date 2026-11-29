@@ -20,6 +20,7 @@
   "src/dashboard/ds/primitives/run-list.tsx",
   "src/dashboard/ds/primitives/shadcn-badge.tsx",
   "src/dashboard/ds/primitives/shadcn-button.tsx",
+  "src/dashboard/ds/primitives/shadcn-card.tsx",
   "src/dashboard/ds/primitives/shadcn-collapsible.tsx",
   "src/dashboard/ds/primitives/shadcn-table.tsx",
   "src/dashboard/ds/primitives/shadcn-tabs.tsx",

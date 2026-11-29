@@ -16,7 +16,7 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { Check, Eye, EyeOff, Lock, Minus, Pencil, Trash2, TriangleAlert, Upload, X } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 import { Select as BaseSelect, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "./base-select.js";
@@ -386,23 +386,21 @@ export function Checkbox({
   description,
   className,
   ...props
-}: Omit<CheckboxPrimitive.Root.Props, "render" | "nativeButton"> & { label: ReactNode; description?: ReactNode }) {
+}: CheckboxPrimitive.CheckboxProps & { label: ReactNode; description?: ReactNode }) {
   const id = useId();
-  // Name the checkbox button with the visible label; label-for does not name its subtree.
+  // Name Radix’s checkbox button with the visible label; label-for does not name its subtree.
   const labelId = `${id}-label`;
   return (
     <div data-disabled={props.disabled || undefined} className={cn("ds-checkbox-row flex items-start gap-[var(--ds-space-base)]", className)}>
       <CheckboxPrimitive.Root
         id={id}
-        render={<button type="button" />}
-        nativeButton
         {...props}
         aria-labelledby={labelId}
         className={cn(
           "ds-checkbox-control mt-px inline-flex size-4 shrink-0 cursor-pointer items-center justify-center border",
           "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)]",
-          "data-[checked]:border-transparent data-[checked]:bg-[var(--ds-accent)]",
-          "data-[indeterminate]:border-transparent data-[indeterminate]:bg-[var(--ds-accent)]",
+          "data-[state=checked]:border-transparent data-[state=checked]:bg-[var(--ds-accent)]",
+          "data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-[var(--ds-accent)]",
           "disabled:cursor-not-allowed disabled:opacity-50",
           dsRadius.xs,
           dsFocus,
@@ -410,7 +408,7 @@ export function Checkbox({
         )}
       >
         <CheckboxPrimitive.Indicator className="flex items-center justify-center text-[color:var(--ds-accent-fg)]">
-          {props.indeterminate ? (
+          {props.checked === "indeterminate" ? (
             <Minus aria-hidden className="size-3" strokeWidth={3} />
           ) : (
             <Check aria-hidden className="size-3" strokeWidth={3} />
