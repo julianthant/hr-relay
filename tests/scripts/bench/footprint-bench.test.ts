@@ -30,7 +30,7 @@ describe("footprint benchmark", () => {
   it("refuses unknown descendants and ambiguous browser ownership", () => {
     const roots = "10 9 1 S backend\n12 9 1 S /Google Chrome for Testing --user-data-dir=/tmp/copy/dashboard";
     expect(() => classifyProcesses(`${roots}\n11 10 1 S mystery`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
-      .toThrow("unclassified-process");
+      .toThrow(UnstableProcessSampleError);
     expect(() => classifyProcesses(`${roots}\n11 10 1 S /Chromium --type=renderer`, 10, "/tmp/copy/dashboard", "/tmp/copy"))
       .toThrow("unclassified-process");
   });

@@ -98,7 +98,7 @@ export function classifyProcesses(ps: string, backendPid: number, dashboardDirec
       : /\/backup-inspection-worker\.ts(?:\s|$)/u.test(row.command) ? "backup inspection"
         : /\/caffeinate(?:\s|$)/u.test(row.command) ? "keep-awake"
         : /\/esbuild(?:\s|$)/u.test(row.command) ? "TypeScript loader service" : undefined;
-    if (role === undefined) throw new Error(`footprint-unclassified-process ${String(pid)}`);
+    if (role === undefined) throw new UnstableProcessSampleError(`footprint-unclassified-process ${String(pid)}`);
     return [{ pid, rssBytes, role }];
   });
 }
