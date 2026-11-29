@@ -42,10 +42,10 @@ type Classified = Omit<ProcessRow, "parent" | "command"> & { role: string; brows
 type Measured = Classified & { privateBytes: number };
 type Sample = { checkpoint: typeof checkpoints[number]; processes: Measured[]; load: number[] };
 type ChargeReading = { atMs: number; processes: readonly Omit<Measured, "rssBytes">[] };
-type Trial = { readyMs: number; backendReadyMs: number; startLoad: number[]; samples: Sample[] };
+type Trial = { readyMs: number; backendReadyMs: number; startLoad: number[]; samples: Sample[]; failure?: string };
 
 export class UnstableProcessSampleError extends Error {}
-class CheckpointSettleTimeoutError extends Error {}
+class IncompleteTrialError extends Error {}
 
 function within(root: string, path: string): boolean {
   const from = relative(root, path);
@@ -430,9 +430,9 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       if (location.origin === owner && localStorage.getItem(key) === null) localStorage.setItem(key, value);
     }, { owner: origin, key: resumeKey, value: proof });
     const page = context.pages()[0] ?? await context.newPage();
-    let browserFailed = false;
-    page.on("crash", () => { browserFailed = true; });
-    page.on("pageerror", () => { browserFailed = true; });
+    let browserFailure: string | undefined;
+    page.on("crash", () => { browserFailure = "footprint-dashboard-page-crashed"; });
+    page.on("pageerror", () => { browserFailure ??= "footprint-dashboard-page-error"; });
     const [bootstrap] = await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/bootstrap" && response.ok()),
       page.waitForResponse(response => new URL(response.url()).pathname === "/events/v1" && response.ok()),
@@ -442,11 +442,15 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
     await page.getByRole("complementary", { name: "Workspace" }).waitFor();
     const readyMs = systemClock.monotonicMs() - start;
     process.stderr.write("Dashboard ready; starting the 60-second idle window\n");
+    const assertWindow = () => {
+      if (browserFailure !== undefined) throw new IncompleteTrialError(browserFailure);
+      if (context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
+        throw new IncompleteTrialError("footprint-dashboard-window-lost");
+      }
+    };
     const sample = async (checkpoint: Sample["checkpoint"], signal: AbortSignal): Promise<Sample> => {
       signal.throwIfAborted();
-      if (browserFailed || context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
-        throw new Error("footprint-dashboard-window-lost");
-      }
+      assertWindow();
       const inventory = await processes(pid, dashboardDirectory, workspace, signal);
       if (inventory.some(row => row.role.startsWith("workflow Chromium"))) throw new Error("footprint-unexpected-workflow-browser");
       const load = loadavg();
@@ -454,6 +458,7 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       const after = await processes(pid, dashboardDirectory, workspace, signal);
       if (!sameInventory(inventory, after)) throw new UnstableProcessSampleError("footprint-process-inventory-changed");
       if (measured.status === "rejected") throw measured.reason;
+      assertWindow();
       return { checkpoint, processes: measured.value, load };
     };
     const settledSample = async (checkpoint: Sample["checkpoint"]): Promise<Sample> => {
@@ -481,9 +486,12 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
         }
       } catch (error) {
         active.throwIfAborted();
-        if (!deadline.aborted) throw error;
+        if (!deadline.aborted) {
+          if (error instanceof IncompleteTrialError) process.stderr.write(`Checkpoint failed: ${checkpoint} (${error.message})\n`);
+          throw error;
+        }
         process.stderr.write(`Checkpoint did not settle: ${checkpoint} within ${String(settleTimeoutMs)} ms\n`);
-        throw new CheckpointSettleTimeoutError("footprint-checkpoint-settle-timeout");
+        throw new IncompleteTrialError("footprint-checkpoint-settle-timeout");
       }
     };
 
@@ -499,7 +507,8 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       await delay(Math.max(0, idleUntil - systemClock.monotonicMs()), undefined, { signal: active });
       samples.push(await settledSample(checkpoints[2]));
     } catch (error) {
-      if (!(error instanceof CheckpointSettleTimeoutError)) throw error;
+      if (!(error instanceof IncompleteTrialError)) throw error;
+      return { readyMs, backendReadyMs, startLoad, samples, failure: error.message };
     }
     return { readyMs, backendReadyMs, startLoad, samples };
   } finally {
@@ -580,8 +589,8 @@ async function runBenchmark() {
         const admitted = await admitCopy(workspace, retainClone);
         const run = await trial(workspace, admitted, stop.signal, retainClone);
         printTrial(i, run);
-        if (run.samples.length === checkpoints.length) runs.push(run);
-        else process.stderr.write(`Trial ${String(i)} incomplete: footprint-checkpoint-settle-timeout\n`);
+        if (run.failure === undefined) runs.push(run);
+        else process.stderr.write(`Trial ${String(i)} incomplete: ${run.failure}\n`);
       } finally {
         if (retain) process.stderr.write(`Footprint clone retained for closure verification at ${workspace}\n`);
         else rmSync(workspace, { recursive: true, force: true });
@@ -595,7 +604,7 @@ async function runBenchmark() {
     throw new Error("footprint-checkout-changed");
   }
   if (runs.length !== 3) {
-    process.stdout.write(`Three-trial 10% gate: INCONCLUSIVE (${String(runs.length)} of 3 trials settled)\n`);
+    process.stdout.write(`Three-trial 10% gate: INCONCLUSIVE (${String(runs.length)} of 3 trials completed)\n`);
     process.exitCode = 1;
     return;
   }
