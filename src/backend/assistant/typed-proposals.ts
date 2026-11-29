@@ -6,7 +6,7 @@ import type { RerunValuesResponse } from "../../models/dashboard/rerun-values.js
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
 import { AssistantCommandAttributionSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandRejectionCodeSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
-import { FingerprintSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
+import { FingerprintSchema, IsoInstantSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
@@ -166,7 +166,7 @@ const duplicateReview = (run: RunRecord) => ({ runId: run.envelope.runId, status
 type DuplicateReview = ReturnType<typeof duplicateReview>;
 const unreviewedDuplicate = (matches: readonly RunRecord[], admitted: readonly DuplicateReview[]) => matches.find(run =>
   !admitted.some(review => review.runId === run.envelope.runId && review.status === duplicateStatus(run)));
-const startBinding = (reviewed: string, duplicates: readonly DuplicateReview[]) => duplicates.length === 0 ? reviewed : FingerprintSchema.parse(createHash("sha256")
+const startBinding = (reviewed: Fingerprint, duplicates: readonly DuplicateReview[]) => duplicates.length === 0 ? reviewed : FingerprintSchema.parse(createHash("sha256")
   .update(canonicalJsonStringify(["include-duplicates", reviewed, duplicates.toSorted((a, b) => a.runId.localeCompare(b.runId))])).digest("hex"));
 class ActiveStartRefusal extends AssistantToolRefusal {
   constructor() { super("ASSISTANT_PROPOSAL_REFUSED"); }

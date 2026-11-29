@@ -81,7 +81,7 @@ async function fixture() {
   };
   const answer = async (record: Awaited<ReturnType<typeof propose>>) => {
     const attempt = accept({ proposalId: record.snapshot.id, proposalRevision: record.snapshot.revision, renderedMessageId: record.snapshot.renderedMessageId, renderedDigest: record.snapshot.renderedDigest });
-    const reply = await owner.answer(attempt, context.signal, context.assertCurrent), id = randomUUID();
+    const reply = await owner.answer(attempt, context.signal, () => context.assertCurrent()), id = randomUUID();
     assert.ok(storage.history.settle(attempt, { delivery: "answered", usage, reply: { id, kind: "answer", parts: reply.parts, modelText: reply.modelText } }, T));
     return reply;
   };
@@ -112,7 +112,7 @@ async function fixture() {
       failure: { state: "absent" }, retryOf: { state: "absent" }, input: [], observations: [], decisions: [], actions: [], verification: [], output: [], reuse: [], warnings: [] }) });
   };
   return { h, propose, proposePdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markFiled, answer, results,
-    review: (include: NonNullable<Awaited<ReturnType<typeof prepareWorkStudy>>["include"]>) => propose(() => include(context.signal, context.assertCurrent)),
+    review: (include: NonNullable<Awaited<ReturnType<typeof prepareWorkStudy>>["include"]>) => propose(() => include(context.signal, () => context.assertCurrent())),
     submitted, planIds, knobs, uploads: () => uploads };
 }
 
@@ -148,7 +148,7 @@ it("requires a fresh Work Study confirmation when an included run becomes verifi
   assert.deepEqual(f.results(approved.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
   assert.equal(f.submitted.length, 0);
 
-  assert.ok(reply.include);
+  assert.ok("include" in reply && reply.include);
   const fresh = await f.review(reply.include);
   assert.equal(f.submitted.length, 0);
   await f.answer(fresh);
