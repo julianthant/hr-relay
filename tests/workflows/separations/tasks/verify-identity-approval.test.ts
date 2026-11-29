@@ -31,13 +31,13 @@ const APPROVAL_PACKET = IdentityEvidencePacketSchema.parse({
   emplId: APPROVAL_EID,
   emplIdSource: "document-eid",
   documentEidText: "10873698",
-  documentName: "Battistessa, Johnnie",
-  ucpathName: "Battistessa, Johnnie",
+  documentName: "Sampleworker, Casefixture",
+  ucpathName: "Sampleworker, Casefixture",
   nameTier: "same",
   comparisons: [{
     field: "name",
-    documentValue: "Battistessa, Johnnie",
-    ucpathValue: "Battistessa, Johnnie",
+    documentValue: "Sampleworker, Casefixture",
+    ucpathValue: "Sampleworker, Casefixture",
     agrees: true,
     note: "the fixture names agree",
   }],
@@ -45,7 +45,7 @@ const APPROVAL_PACKET = IdentityEvidencePacketSchema.parse({
     status: "resolved",
     candidate: {
       eid: APPROVAL_EID,
-      name: "Battistessa, Johnnie",
+      name: "Sampleworker, Casefixture",
       department: "Housing Dining Hospitality",
       jobTitle: "Dining Assistant",
       employeeStatus: "active",
@@ -60,7 +60,7 @@ const APPROVAL_PACKET = IdentityEvidencePacketSchema.parse({
 });
 // Fixed from this packet fixture's canonical JSON and SHA-256, not derived from a task output.
 const APPROVAL_PACKET_DIGEST = FingerprintSchema.parse(
-  "0377fa1d08d77585e03e2f6d9b5f2e8e312d849db69e5ffa18925a7beb8c5797",
+  "3865ce78b7c63b5c13c5f5ada8bd1ac834f3f1f6c4b8b21cb7e50dfa9a6096fa",
 );
 
 describe("separations workflow task wrappers", () => {
@@ -78,7 +78,7 @@ describe("separations workflow task wrappers", () => {
         source: "document-eid",
         emplId: APPROVAL_EID,
         evidenceDigest: APPROVAL_PACKET_DIGEST,
-        ucpathName: "Battistessa, Johnnie",
+        ucpathName: "Sampleworker, Casefixture",
         nameTier: "same",
       },
       jobs: APPROVAL_PACKET_JOBS,

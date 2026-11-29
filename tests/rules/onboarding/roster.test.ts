@@ -9,7 +9,7 @@ import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 
 const key = "hire@example.test", capturedAt = "2026-10-31T01:02:03.000Z";
-const values = { email: key, fullName: "Legal Hire", livedName: null, eid: "10800000", transactionNumber: "T009000001" };
+const values = { email: key, fullName: "Rosterone Exampleperson", livedName: null, eid: "10800000", transactionNumber: "T009000001" };
 const OLD_FIELDS = ["email", "firstName", "lastName", "middleName", "roster.livedFirstName", "roster.livedLastName", "roster.livedMiddleName",
   "eid", "i9ProfileId", "transactionNumber", "transactionApprovalStatus"];
 const oldValues = { email: key, firstName: "Legal", lastName: "Hire", middleName: "", "roster.livedFirstName": null, "roster.livedLastName": null,
@@ -40,10 +40,10 @@ describe("Onboarding roster reference mapping", () => {
     assert.equal(output.row.binding.workbookId, "roster"); assert.equal(output.row.binding.workbookVersion, 1);
     assert.equal(output.row.binding.sheetId, "people"); assert.equal(output.row.binding.rowId, "person");
     assert.equal(output.row.binding.capturedAt, capturedAt); assert.equal(output.row.binding.referenceDigest.length, 64);
-    assert.deepEqual(output.row.references, { legalName: "Legal Hire", livedName: null });
-    assert.deepEqual(resolvedReferences({ ...values, fullName: "  Legal \t Middle   Hire ", livedName: " Lived   Name " }),
-      { legalName: "Legal Middle Hire", livedName: "Lived Name" });
-    assert.deepEqual(resolvedReferences({ ...values, livedName: "   " }), { legalName: "Legal Hire", livedName: null });
+    assert.deepEqual(output.row.references, { legalName: "Rosterone Exampleperson", livedName: null });
+    assert.deepEqual(resolvedReferences({ ...values, fullName: "  Rosterthree \t Middle   Exampleperson ", livedName: " Lived   Name " }),
+      { legalName: "Rosterthree Middle Exampleperson", livedName: "Lived Name" });
+    assert.deepEqual(resolvedReferences({ ...values, livedName: "   " }), { legalName: "Rosterone Exampleperson", livedName: null });
     for (const changed of [{ ...values, fullName: null }, { ...values, fullName: "  " }, { ...values, fullName: 7 },
       { ...values, email: key.toUpperCase() }]) {
       assert.throws(() => bind(withValues(changed)));
@@ -71,7 +71,7 @@ describe("Onboarding roster reference mapping", () => {
     const matched = bind(reference, selection);
     assert.equal(matched.state, "resolved");
     const second = { ...reference.snapshot.rows[0].matches[0], sheetId: "other-people", values: { ...values,
-      fullName: "Second Hire", livedName: "Lived Name" } };
+      fullName: "Rostertwo Exampleperson", livedName: "Lived Name" } };
     const ambiguous = { ...reference, snapshot: { ...reference.snapshot,
       worksheets: [...reference.snapshot.worksheets, { sheetId: "other-people", name: "Other people" }],
       rows: [{ key, state: "ambiguous", matches: [...reference.snapshot.rows[0].matches, second] }] } };
@@ -81,7 +81,7 @@ describe("Onboarding roster reference mapping", () => {
     assert.deepEqual(selected.row.binding, { ...matched.row.binding, sheetId: "other-people", referenceDigest: selected.row.binding.referenceDigest });
     assert.notEqual(selected.row.binding.referenceDigest, matched.row.binding.referenceDigest);
     assert.equal(selected.row.binding.referenceDigest, sha256Hex(canonicalJsonStringify(boundReference(ambiguous, { sheetId: "other-people", rowId: "person" }))));
-    assert.deepEqual(selected.row.references, { legalName: "Second Hire", livedName: "Lived Name" });
+    assert.deepEqual(selected.row.references, { legalName: "Rostertwo Exampleperson", livedName: "Lived Name" });
     assert.equal(bind(ambiguous).state, "resolve-required");
   });
 

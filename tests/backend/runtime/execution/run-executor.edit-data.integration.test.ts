@@ -51,7 +51,7 @@ const FixtureInput = z.strictObject({ name: z.string().min(1) });
 const FixtureCanonicalInput = defineCanonicalInput(
   FixtureInput,
   z.strictObject({ name: z.string().min(1) }),
-  [{ name: "Battistessa, Johnnie" }],
+  [{ name: "Sampleworker, Casefixture" }],
 );
 const EditOutput = z.strictObject({
   subject: z.string().min(1),
@@ -148,10 +148,10 @@ function queuedRunFor(descriptor: AnyWorkflowDescriptor, runId?: string, attempt
       ...(injected === undefined ? {} : { injected }),
     },
     input: {
-      raw: { name: "Battistessa, Johnnie" },
+      raw: { name: "Sampleworker, Casefixture" },
       parsed: { protectedBindings: [],
         schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
-        value: { name: "Battistessa, Johnnie" },
+        value: { name: "Sampleworker, Casefixture" },
       },
       ingressSchemaHash: HASH_A,
     },

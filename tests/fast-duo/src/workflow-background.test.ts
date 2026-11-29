@@ -74,7 +74,7 @@ describe("credential-free workflow broker", () => {
 
   it("rejects final document, URL, lifecycle, account and account-revision drift", async () => {
     for (const mutate of [(w: ReturnType<typeof world>) => { w.observation.accountNames = ["other"]; },
-      (w: ReturnType<typeof world>) => { w.observation.accountNames = ["alex", "alex@ucsd.edu"]; },
+      (w: ReturnType<typeof world>) => { w.observation.accountNames = ["alex", "alex@other.example.org"]; },
       (w: ReturnType<typeof world>) => { w.observation.accountRevision++; },
       (w: ReturnType<typeof world>) => { w.nativeFrame.documentId = "b".repeat(32); },
       (w: ReturnType<typeof world>) => { w.nativeFrame.documentLifecycle = "cached"; },
@@ -114,7 +114,7 @@ describe("credential-free workflow broker", () => {
 });
 
 it("accepts empty and short/email alias snapshots for exact IDs and settings without preselecting credentials", async () => {
-  for (const names of [[], ["alex", "alex@ucsd.edu"]]) {
+  for (const names of [[], ["alex", "alex@other.example.org"]]) {
     const w = world(); w.worker.install(); w.observation.accountNames = names;
     assert.deepEqual(await w.worker.receive({ type: "DUO_SETTINGS" }, sender), { enabled: true, trustClick: true, toast: true });
     const result = w.worker.receive(sign(), sender);

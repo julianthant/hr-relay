@@ -7,7 +7,7 @@ import { SearchPersonMatchOutputSchema } from "../../../../../src/models/systems
 const ARMS = gateDecisionFor("onboarding", "hire-review").arms;
 const PERSON = { emplId: "10001234", name: "Fixture Person" };
 const SSN = "123456789";
-const NAMES = { firstName: "Jonathan", middleName: "Michael", lastName: "Smith", preferredFirstName: "Jon", preferredMiddleName: "", preferredLastName: "Smith", ssn: SSN };
+const NAMES = { firstName: "Leona", middleName: "Morgan", lastName: "Ravenshaw", preferredFirstName: "Lee", preferredMiddleName: "", preferredLastName: "Ravenshaw", ssn: SSN };
 const send = (arm: string) => ({ via: "gate-arm", gateNodeId: "hire-review", expectedVersion: 7, arm });
 const DROPPED = ["10000001", "10000002", "10000003"].map(emplId => ({ emplId, name: "Other, Person" }));
 const allDropped = SearchPersonMatchOutputSchema.parse({ hits: DROPPED, confirmed: [], dropped: DROPPED.map(hit => ({ ...hit, reason: "Last name does not match" })) });
@@ -18,7 +18,7 @@ describe("hireReviewDecision", () => {
     assert.equal(decision?.type, "review-before-write");
     assert.deepEqual(decision?.options.map(({ id, send: sent, recommended, input }) => [id, sent, recommended, input]),
       [["new-hire", send("new-hire"), true, undefined]]);
-    assert.equal(decision?.context, "Legal: last Smith, first Jonathan, middle Michael · Preferred: last Smith, first Jon");
+    assert.equal(decision?.context, "Legal: last Ravenshaw, first Leona, middle Morgan · Preferred: last Ravenshaw, first Lee");
   });
 
   it("serves Use existing employee with only the Person Org confirmed matches, and no new hire", () => {
@@ -34,7 +34,7 @@ describe("hireReviewDecision", () => {
   });
 
   it("serves both arms over an all-dropped match: the same-name dropped hit first, then a new hire that rules every hit out", () => {
-    const sameName = { emplId: "10000002", name: "Smith, Jonathan" };
+    const sameName = { emplId: "10000002", name: "Ravenshaw, Leona" };
     const hits = [DROPPED[0], sameName, DROPPED[2]];
     const match = SearchPersonMatchOutputSchema.parse({ hits, confirmed: [],
       dropped: [{ ...DROPPED[0], reason: "Last name does not match" }, { ...sameName, reason: "No Person Org record" }, { ...DROPPED[2], reason: "Last name does not match" }] });
@@ -51,7 +51,7 @@ describe("hireReviewDecision", () => {
     assert.equal(newHire?.label, "File as a new hire");
     assert.equal(newHire?.confirm?.tone, "destructive");
     assert.match(newHire?.confirm?.body ?? "", /all 3 UCPath matches/u);
-    assert.equal(decision?.context, "Legal: last Smith, first Jonathan, middle Michael · Preferred: last Smith, first Jon · UCPath: 3 matches, 0 confirmed · Searched: name, DOB, SSN · "
+    assert.equal(decision?.context, "Legal: last Ravenshaw, first Leona, middle Morgan · Preferred: last Ravenshaw, first Lee · UCPath: 3 matches, 0 confirmed · Searched: name, DOB, SSN · "
       + "Other name: Other, Person (••••0001, Last name does not match) · Other name: Other, Person (••••0003, Last name does not match) · If one is this person, cancel and file the rehire by hand in UCPath");
   });
 
@@ -69,12 +69,12 @@ describe("hireReviewDecision", () => {
     const deadEnd = hireReviewDecision("rehire", allDropped, NAMES, ARMS, "hire-review", 7);
     assert.deepEqual(deadEnd?.options, [], "no arm is answerable, but the card is served instead of a bare Waiting");
     assert.match(deadEnd?.context ?? "", /Other name: Other, Person \(••••0001, Last name does not match\) · .*cancel and file the rehire by hand in UCPath$/u);
-    const spaced = { emplId: "10000004", name: "Smith Jones, Jonathan" };
+    const spaced = { emplId: "10000004", name: "Ravenshaw Jones, Leona" };
     const punctuation = hireReviewDecision("rehire", SearchPersonMatchOutputSchema.parse({ hits: [spaced], confirmed: [], dropped: [{ ...spaced, reason: "No Person Org record" }] }),
-      { ...NAMES, lastName: "Smith-Jones" }, ARMS, "hire-review", 7);
+      { ...NAMES, lastName: "Ravenshaw-Jones" }, ARMS, "hire-review", 7);
     assert.deepEqual(punctuation?.options, [], "a name equal only after punctuation is never offered: the UCPath hire accepts case and spacing alone");
-    assert.match(punctuation?.context ?? "", /Other name: Smith Jones, Jonathan \(••••0004, No Person Org record\)/u);
-    const sameName = { emplId: "10000002", name: "Smith, Jonathan" };
+    assert.match(punctuation?.context ?? "", /Other name: Ravenshaw Jones, Leona \(••••0004, No Person Org record\)/u);
+    const sameName = { emplId: "10000002", name: "Ravenshaw, Leona" };
     const decision = hireReviewDecision("rehire", SearchPersonMatchOutputSchema.parse({ hits: [sameName], confirmed: [], dropped: [{ ...sameName, reason: "No Person Org record" }] }), NAMES, ARMS, "hire-review", 7);
     assert.deepEqual(decision?.options.map(({ id }) => id), ["existing-person"]);
     assert.equal(JSON.stringify(decision).includes(SSN), false);

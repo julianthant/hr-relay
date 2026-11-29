@@ -219,7 +219,7 @@ const SeparationsKronosTimecardCanonicalInput = defineCanonicalInput(
   [
     {
       emplId: "10776990",
-      expectedName: "Kou, Nathan",
+      expectedName: "Exampleperson, Timecard",
       rangeStart: "06/01/2026",
       rangeEnd: "08/12/2026",
     },

@@ -45,14 +45,14 @@ function packetFor(observedAt: string, source: "name-resolved" | "operator-enter
   const rows = [jobRowFromCells(["0", "07/01/2025", "Active", "SDCMP", "40012345", "000414",
     "Housing Dining Hospitality", "004920", "STDT 3", "", "0.500000", "Student"], 0)];
   return buildIdentityEvidencePacket({
-    documentNumber: "4510", documentName: "Hernandez, Jose Santos", documentEidText: "the separation document carried no EID",
+    documentNumber: "4510", documentName: "Exampleperson, Identity Middle", documentEidText: "the separation document carried no EID",
     emplIdSource: source, documentEidConflicts: false,
     jobSummary: { pageStateId: "ucpath.workforce-job-summary.detail-ready", emplId: eid as never,
-      displayedName: source === "operator-entered" ? "Okafor, Adaeze" : "Hernandez, Jose Santos",
+      displayedName: source === "operator-entered" ? "Okafor, Adaeze" : "Exampleperson, Identity Middle",
       jobRows: rows, rowCount: rows.length, renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
       observedAt: observedAt as never },
     nameSelection: { status: "resolved",
-      selected: { emplId: NAME_SEARCH as never, name: "Hernandez, Jose", department: "Housing Dining Hospitality", jobTitle: "STDT 3",
+      selected: { emplId: NAME_SEARCH as never, name: "Exampleperson, Identity", department: "Housing Dining Hospitality", jobTitle: "STDT 3",
         employeeStatus: "active", hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "", hdh: true },
       candidateEids: [NAME_SEARCH as never] },
     plan: noSeparationWritePlan("this test composes no separation write plan"),

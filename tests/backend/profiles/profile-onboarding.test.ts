@@ -22,11 +22,11 @@ function withAttempts(operation: SignUpOperation, attempts: readonly SignUpDuoAt
 
 it("binds Duo account names only to the verified UCSD email or its exact username", () => {
   for (const observed of ["fixture@ucsd.edu", "fixture", " Fixture@UCSD.EDU "]) assert.equal(duoAccountMatches("fixture@ucsd.edu", observed), true);
-  for (const observed of ["other", "fixture-other", "fixture@other.edu", "fixture@ucsd.edu.other", "Fixture Operator", ""]) {
+  for (const observed of ["other", "fixture-other", "fixture@foreign-campus.example.org", "fixture@foreign-mail.example.org", "Fixture Operator", ""]) {
     assert.equal(duoAccountMatches("fixture@ucsd.edu", observed), false);
   }
-  assert.equal(duoAccountMatches("fixture@other.edu", "fixture"), false);
-  assert.equal(duoAccountMatches("fixture@other.edu", "fixture@other.edu"), false);
+  assert.equal(duoAccountMatches("fixture@foreign-campus.example.org", "fixture"), false);
+  assert.equal(duoAccountMatches("fixture@foreign-campus.example.org", "fixture@foreign-campus.example.org"), false);
 });
 
 it("requires served completion facts for the security key before Ready", () => {

@@ -1,6 +1,6 @@
 # Sign-up
 
-Creating a Relay profile: Duo enrollment of Touch ID and Security key at `duo.ucsd.edu`, then Finish. Not the Onboarding workflow.
+Creating a Relay profile: Duo enrollment of Touch ID and Security key at the institutional sign-in page, then Finish. Not the Onboarding workflow.
 
 ## Sub-features
 

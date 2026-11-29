@@ -58,7 +58,7 @@ it("requires unique names for manual SharePoint versions of the same revision", 
   using database = new DatabaseSync(":memory:");
   const { id, repository, service } = workbookFixture(database);
   service.operatorOperation(id, "link", { kind: "metadata", expectedVersion: 2,
-    metadata: { typeId: "roster", sharePoint: { url: "https://example.sharepoint.com/sites/hr/Roster.xlsx", verifiedAt: savedAt } } });
+    metadata: { typeId: "roster", sharePoint: { url: "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.xlsx", verifiedAt: savedAt } } });
   const saved = service.read(id), downloaded = encodeSavedWorkbook(saved).workbook;
   const pull = (operationId: string, name: string) => {
     const action = { operationId, expectedRevision: repository.libraryState(id).revision, expectedVersion: saved.version,
@@ -269,8 +269,8 @@ it.each(["oldValue", "newValue"] as const)("rejects a retained patch receipt wit
   workbook.sheets[0].rows.push({ id: "blank", cells: [{ value: key }, { value: null }] });
   const before = service.save(id, 2, workbook);
   const patch = repository.operation(id, { operationId: "fill", at: savedAt, source: { kind: "run", runId: "fixture-run" },
-    change: { kind: "patch", expectedVersion: before.version, key, values: { fullName: "Stored Name" } } });
-  expect(patch).toMatchObject({ state: "applied", changes: [{ oldValue: null, newValue: "Stored Name" }] });
+    change: { kind: "patch", expectedVersion: before.version, key, values: { fullName: "Workbook Example" } } });
+  expect(patch).toMatchObject({ state: "applied", changes: [{ oldValue: null, newValue: "Workbook Example" }] });
   const after = service.read(id);
   service.save(id, after.version, { ...after.workbook, name: "Latest.xlsx" });
   expect(service.revision(id, patch.version)).toEqual(after);

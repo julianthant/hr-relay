@@ -132,15 +132,15 @@ describe("operator-entered identity", () => {
       documentName: "Quillan, Petra",
       documentEid: { state: "absent", reason: "no employee ID supplied" },
       emplIdSource: "name-resolved",
-      jobSummary: { ...jobSummary(), displayedName: "Quillanmore, Petral" },
+      jobSummary: { ...jobSummary(), displayedName: "Directoryfixture, Mismatchcase" },
     }, ctx: context.ctx });
     assert.equal(output.approvalRequired, true);
     const comparison = output.packet.comparisons.find(row => row.field === "name");
     assert.equal(comparison?.documentValue, "Quillan, Petra");
-    assert.equal(comparison?.ucpathValue, "Quillanmore, Petral");
+    assert.equal(comparison?.ucpathValue, "Directoryfixture, Mismatchcase");
     assert.equal(comparison?.agrees, false);
     assert.equal(output.packet.documentName, "Quillan, Petra");
-    assert.equal(output.packet.ucpathName, "Quillanmore, Petral");
+    assert.equal(output.packet.ucpathName, "Directoryfixture, Mismatchcase");
     const unapproved = verifyIdentityApproval(IdentityEvidencePacketSchema.parse(output.packet), undefined, FingerprintSchema.parse(output.evidenceDigest));
     assert.equal(unapproved.state, "refused");
     if (unapproved.state === "refused") assert.equal(unapproved.code, "identity-approval-required");

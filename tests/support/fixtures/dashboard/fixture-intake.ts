@@ -34,11 +34,11 @@ const SHEET_ROWS: readonly (readonly string[])[] = [
   ["Onboarding roster — Cohort 7", "", "", ""],
   ["", "", "", ""],
   ["UCPath ID", "Employee Name", "Department", "Start Date"],
-  ["10873698", "Battistessa, Johnnie", "Housing Dining Hospitality", "07/14/2026"],
+  ["10873698", "Sampleworker, Casefixture", "Housing Dining Hospitality", "07/14/2026"],
   ["10101010", "Morrow, Bea", "Housing Dining Hospitality", "07/14/2026"],
   ["10-4567", "Okafor, Chidi", "Campus Recreation", "07/21/2026"],
   ["10554120", "Ramirez, Sofia", "Student Health", "07/21/2026"],
-  ["10873698", "Battistessa, Johnnie", "Housing Dining Hospitality", "08/04/2026"],
+  ["10873698", "Sampleworker, Casefixture", "Housing Dining Hospitality", "08/04/2026"],
   ["", "", "Facilities Management", "08/04/2026"],
   ["10221844", "Okonkwo, Amara", "Facilities Management", "08/11/2026"],
 ];

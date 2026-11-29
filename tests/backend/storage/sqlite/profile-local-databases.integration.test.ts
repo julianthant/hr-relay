@@ -16,9 +16,9 @@ it("counts UCSD login rows through a read-only database and preserves missing or
     try {
       database.exec("CREATE TABLE logins (origin_url TEXT, username_value TEXT)");
       const insert = database.prepare("INSERT INTO logins VALUES (?, ?)");
-      insert.run("https://login.ucsd.edu/", "alex@example.edu");
-      insert.run("https://example.edu/", "alex@ucsd.edu");
-      insert.run("https://example.edu/", "alex@example.edu");
+      insert.run("https://fixture-sqlite.ucsd.edu/", "alex@fixture-mail.example.org");
+      insert.run("https://fixture-mail.example.org/", "alex@ucsd.edu");
+      insert.run("https://fixture-mail.example.org/", "alex@fixture-mail.example.org");
     } finally { database.close(); }
     const before = readFileSync(path);
     assert.equal(countUcsdLoginRows(path), 2);

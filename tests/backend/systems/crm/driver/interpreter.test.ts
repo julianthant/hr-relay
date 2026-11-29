@@ -320,10 +320,10 @@ describe("CRM onboarding selector-backed driver", () => {
     const requestedName = "Quillan, Petra";
     const input = PersonLookupInput.parse({ mode: "search", name: requestedName, crmCheck: true });
     for (const exact of [false, true]) {
-      const fullName = exact ? "Quillan, Petra" : "Quillanmore, Petral";
+      const fullName = exact ? "Quillan, Petra" : "Directoryfixture, Mismatchcase";
       const rows = [{ fullName, rawStage: "Completed", recordId: "fictional-record" }];
       const page = fixturePage({ searches: { Quillan: rows, Petra: rows }, records: {
-        "fictional-record": { eid: "10101010", firstName: exact ? "Petra" : "Petral", lastName: exact ? "Quillan" : "Quillanmore", firstDayOfService: "7/1/2026" },
+        "fictional-record": { eid: "10101010", firstName: exact ? "Petra" : "Mismatchcase", lastName: exact ? "Quillan" : "Directoryfixture", firstDayOfService: "7/1/2026" },
       } });
       let recordReads = 0;
       const goto = page.goto.bind(page);
@@ -338,13 +338,13 @@ describe("CRM onboarding selector-backed driver", () => {
   });
 
   it("keeps supplied-EID discovery authoritative even when its optional name is a prefix", async () => {
-    const rows = [{ fullName: "Quillanmore, Petral", rawStage: "Completed", recordId: "fictional-record" }];
+    const rows = [{ fullName: "Directoryfixture, Mismatchcase", rawStage: "Completed", recordId: "fictional-record" }];
     const page = fixturePage({ searches: { "10101010": rows }, records: {
-      "fictional-record": { eid: "10101010", firstName: "Petral", lastName: "Quillanmore", firstDayOfService: "7/1/2026" },
+      "fictional-record": { eid: "10101010", firstName: "Mismatchcase", lastName: "Directoryfixture", firstDayOfService: "7/1/2026" },
     } });
     const records = await createCrmOnboardingDriver(() => undefined, page).searchOnboardingRecords({ eid: "10101010", name: "Quillan, Petra" });
     assert.equal(records[0]?.emplId, "10101010");
-    assert.equal(records[0]?.name, "Quillanmore, Petral");
+    assert.equal(records[0]?.name, "Directoryfixture, Mismatchcase");
   });
 
   it("reads Department beside Department HR Rep Name using the complete label", async () => {
