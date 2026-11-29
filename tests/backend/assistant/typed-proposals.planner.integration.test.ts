@@ -91,7 +91,7 @@ async function fixture() {
   async function queue(workflowId: string, submission: object, dryRun = false) {
     const wire = planner.plan({ workflowId, submissions: [submission], dryRun, browserMode: "headless", captureBrowserScreenshots: true });
     const plan = h.database.authority.startPlans.get(wire.startPlanId);
-    assert.ok(plan && plan.refused.length === 0);
+    assert.ok(plan && plan.refused.length === 0, JSON.stringify(wire.refused));
     const result = await h.kernel.executeStart(world.startCommand(plan));
     assert.ok(result.state === "applied", JSON.stringify(result));
     const run = result.affectedTargets.find(target => target.family === "run");
@@ -129,8 +129,8 @@ it("runs a proposal answered hours later against a fresh real plan whose stored 
 
 it("requires a fresh Work Study confirmation when an included run becomes verified filed", async () => {
   const f = await fixture(), emplId = "10000001";
-  const earlier = await f.queue("work-study", { emplId, effectiveDate: "2026-08-03" });
-  const source = await f.queue("work-study", { emplId, effectiveDate: "2026-08-10" }, true);
+  const earlier = await f.queue("work-study", { emplId, effectiveDate: "08/03/2026" });
+  const source = await f.queue("work-study", { emplId, effectiveDate: "08/10/2026" }, true);
   const sourceRun = f.h.database.authority.runs.get(source); assert.ok(sourceRun);
   assert.equal(f.h.kernel.execute(world.runCommand("cancel", source, sourceRun.version)).state, "applied");
   const initial = await f.prepareWorkStudy(source);
