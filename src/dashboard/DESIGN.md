@@ -295,7 +295,7 @@ Dialogs use three widths: sm 520px, md 560px and lg 880px; Review records and th
 
 ## Sign-in
 
-Log in, sign-up, Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session actions are "Log in" and "Log out" everywhere.
+Log in, sign-up (Your details, UCPath login), Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session actions are "Log in" and "Log out" everywhere.
 
 ## Data screens and notifications
 

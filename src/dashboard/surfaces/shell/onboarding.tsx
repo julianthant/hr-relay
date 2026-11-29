@@ -60,6 +60,8 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const signup = step === "signup";
+  const [ucpath, setUcpath] = useState(false);
+  const ucpathStep = signup && ucpath;
   const keyAdded = methods.key;
   const inaccessible = step === "duo" && !detailsDone || step === "ready" && (!detailsDone || !keyAdded);
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [step]);
@@ -71,7 +73,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
     const previous = previousStep.current;
     if (previous === step) return;
     previousStep.current = step;
-    submitted.current++; setBusy(false);
+    submitted.current++; setBusy(false); setUcpath(false);
     if (previous === "login" || previous === "signup") setForms(current => ({ ...current, [previous]: { ...current[previous], password: "", ...(previous === "signup" ? { ucpathPassword: "" } : {}) } }));
     setErrors({}); setLoginError(""); setDismissed(signInProblem);
   }, [step, signInProblem]);
@@ -109,6 +111,13 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
     } catch { if (request === submitted.current) { setCompletionUnknown(true); setLoginError(signInSentence("COMMAND_OUTCOME_UNCERTAIN")); } }
     finally { if (request === submitted.current) setBusy(false); }
   };
+  const advance = () => {
+    const nextErrors = port.validate("signup", details);
+    for (const key of ["ucpathUsername", "ucpathPassword"] as const) delete nextErrors[key];
+    setErrors(nextErrors); clearError();
+    if (Object.values(nextErrors).some(Boolean)) { form.current?.querySelector<HTMLInputElement>(`[name="${Object.keys(nextErrors)[0]}"]`)?.focus(); return; }
+    setUcpath(true);
+  };
   const field = (name: keyof OnboardingDetails, label: string, type: string, autoComplete: string) => {
     const shared = {
       name, autoComplete, maxLength: 160, required: true, disabled: submitting, value: details[name] ?? "", size: "lg" as const,
@@ -123,7 +132,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
         : <Input {...shared} type={type} spellCheck={type === "email" ? false : undefined} inputMode={type === "email" ? "email" : undefined} />}
     </Field>;
   };
-  const title = step === "login" ? "Log in to Relay" : signup ? "Create your profile" : step === "ready" ? "You’re all set" : keyAdded ? "Duo setup is complete" : "Set up Duo";
+  const title = step === "login" ? "Log in to Relay" : ucpathStep ? "UCPath login" : signup ? "Create your profile" : step === "ready" ? "You’re all set" : keyAdded ? "Duo setup is complete" : "Set up Duo";
   const setupWindow = port.unavailable && draft?.browser.state !== "failed" ? { state: "checking" as const, generation: draft?.browser.generation ?? 0 } : draft?.browser;
   const opening = (launching || setupWindow?.state === "opening" || setupWindow?.state === "reopening");
   const waitingAttempt = keyState === "pending" ? draft?.methods.key.attemptId : undefined;
@@ -145,25 +154,28 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
       : setupWindow?.state === "open" ? undefined
         : setupWindow?.state === "closed" ? keyAdded ? "Your security key is confirmed. Reopen or finish." : "Reopen to continue."
           : "Relay cannot read the window. Reopen to check.";
-  const description = step === "login" ? resuming ? "Opening your workspace…" : "Open your workspace" : signup ? "Add your details, then set up Duo" : step === "ready" ? "Your profile is ready" : keyAdded ? "Your security key is confirmed"
+  const description = step === "login" ? resuming ? "Opening your workspace…" : "Open your workspace" : ucpathStep ? "Add your UCPath credentials" : signup ? "Add your details" : step === "ready" ? "Your profile is ready" : keyAdded ? "Your security key is confirmed"
     : keyState === "unknown" ? "Relay could not confirm your security key. In Duo, remove any device you do not recognize, then start over."
     : keyState === "pending" ? "Finish adding your security key in the setup browser."
     : keyState === "unavailable" ? "Relay cannot verify your security key. Open the setup browser."
     : failed ? "Could not show the setup browser. Reopen it." : "Add your security key";
+  const submitButton = <Button variant="primary" size="lg" className={ucpathStep ? undefined : "self-start"} type="submit" aria-busy={submitting || undefined} disabled={submitting || port.unavailable}>{submitting && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{submitting ? signup ? "Creating profile…" : "Logging in…" : signup ? ucpath ? "Create profile" : "Continue" : "Log in"}</Button>;
   if (inaccessible) return <div className="hub-onboarding"><div className="brand"><AppLockup /></div><main><div className="stack"><h1>Start with your details</h1><p>Complete the previous setup steps to continue.</p><Button variant="primary" size="lg" className="self-start" onClick={() => onStep("signup")}>Start with your details</Button></div></main></div>;
   const refusal = port.refusal;
   if (refusal !== undefined) return <div className="hub-onboarding"><a tabIndex={0} href="#onboarding-main" className="skip">Skip to content</a><div className="brand"><AppLockup /></div><main id="onboarding-main" tabIndex={-1}><div className="stack"><p className="form-error" role="alert">{operatorFailureSentence(refusal)}</p></div></main></div>;
   return <div className="hub-onboarding">
     <a tabIndex={0} href="#onboarding-main" className="skip">Skip to content</a><div className="brand"><AppLockup /></div>
     <main id="onboarding-main" tabIndex={-1}><div className="auth-layout">
-      {step !== "login" && <ol className="progress" aria-label="Profile setup progress">{(["signup", "duo", "ready"] as const).map((item, index) => {
-        const current = step === "signup" ? 0 : step === "duo" ? 1 : 2;
-        return <li key={item} aria-current={item === step ? "step" : undefined} data-complete={index < current}><button tabIndex={0} className="step-link" type="button" disabled={item === "duo" && !detailsDone || item === "ready" && !keyAdded} onClick={() => navigate(item)}><span className="progress-marker" aria-hidden="true">{index < current ? <Check className="icon" /> : index + 1}</span>{["Your details", "Duo setup", "Ready"][index]}</button></li>;
+      {step !== "login" && <ol className="progress" aria-label="Profile setup progress">{(["signup", "ucpath", "duo", "ready"] as const).map((item, index) => {
+        const current = step === "signup" ? (ucpath ? 1 : 0) : step === "duo" ? 2 : 3;
+        return <li key={item} aria-current={item === step ? "step" : undefined} data-complete={index < current}><button tabIndex={0} className="step-link" type="button" disabled={item === "ucpath" && !signup || item === "duo" && !detailsDone || item === "ready" && !keyAdded} onClick={() => item === "ucpath" ? advance() : item === "signup" && signup ? setUcpath(false) : navigate(item)}><span className="progress-marker" aria-hidden="true">{index < current ? <Check className="icon" /> : index + 1}</span>{["Your details", "UCPath login", "Duo setup", "Ready"][index]}</button></li>;
       })}</ol>}
       <div className="stack"><header className="heading"><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{description}</p></header>
         {(step === "login" || signup) ? <><form ref={form} className="auth-form" noValidate onSubmit={async event => {
           event.preventDefault();
-          if (busy.current || port.unavailable) return; clearError(); const nextErrors = port.validate(signup ? "signup" : "login", details); setErrors(nextErrors);
+          if (busy.current || port.unavailable) return;
+          if (signup && !ucpath) { advance(); return; }
+          clearError(); const nextErrors = port.validate(signup ? "signup" : "login", details); setErrors(nextErrors);
           if (Object.values(nextErrors).some(Boolean)) { form.current?.querySelector<HTMLInputElement>(`[name="${Object.keys(nextErrors)[0]}"]`)?.focus(); return; }
           const request = ++submitted.current;
           setBusy(true);
@@ -190,10 +202,10 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
             if (request === submitted.current) setLoginError(operatorFailureSentence(error instanceof DashboardClientError && error.kind === "network" ? "PROFILE_CONNECTION_FAILED" : "PROFILE_AUTHORITY_UNAVAILABLE"));
           } finally { if (request === submitted.current) { setBusy(false); setDismissed(undefined); } }
         }}>
-          {signup && <div className="name-row">{field("firstName", "First name", "text", "given-name")}{field("lastName", "Last name", "text", "family-name")}</div>}
-          {field("email", "Work email", "email", "username")}{field("password", "Password", "password", signup ? "new-password" : "current-password")}
-          {signup && <fieldset className="ucpath-fields"><legend>UCPath login</legend>{field("ucpathUsername", "UCPath username", "text", "off")}{field("ucpathPassword", "UCPath password", "password", "off")}</fieldset>}
-          <p className="form-error" role="alert">{error}</p><Button variant="primary" size="lg" className="self-start" type="submit" aria-busy={submitting || undefined} disabled={submitting || port.unavailable}>{submitting && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{submitting ? signup ? "Creating profile…" : "Logging in…" : signup ? "Create profile" : "Log in"}</Button>
+          {signup && !ucpath && <div className="name-row">{field("firstName", "First name", "text", "given-name")}{field("lastName", "Last name", "text", "family-name")}</div>}
+          {!ucpathStep && <>{field("email", "Work email", "email", "username")}{field("password", "Password", "password", signup ? "new-password" : "current-password")}</>}
+          {ucpathStep && <>{field("ucpathUsername", "UCPath username", "text", "off")}{field("ucpathPassword", "UCPath password", "password", "off")}</>}
+          <p className="form-error" role="alert">{error}</p>{ucpathStep ? <footer className="actions"><Button variant="ghost" size="lg" type="button" disabled={submitting} onClick={() => { clearError(); setUcpath(false); }}>Back</Button>{submitButton}</footer> : submitButton}
         </form><div className="switch-row"><span>{signup ? "Already have a profile?" : "New to Relay?"}</span><a tabIndex={0} className="text-link" aria-disabled={submitting || undefined} href={`?onboarding=${signup ? "login" : "signup"}`} onClick={async event => { event.preventDefault(); await navigate(signup ? "login" : "signup"); }}>{signup ? "Log in" : "Sign up"}</a></div></> : step === "duo" ? <>
           <ul className="method-list" aria-label="Duo methods"><li><span className="method-name"><KeyRound className="icon" aria-hidden />Security key</span><DuoMethodPill state={keyState ?? (methods.key ? "complete" : "idle")} /></li></ul>
           <p className="sr-only" role="status">{duoSummary(methods, draft)}</p>{error && setupWindow?.state !== "failed" && !port.unavailable && <p className="form-error" role="alert">{error}</p>}{setupWindow && <div className="window-state" role={setupWindow.state === "failed" ? "alert" : "status"}><WindowIcon className="icon" aria-hidden /><div><strong>{windowTitle}</strong>{windowDescription && <p>{windowDescription}</p>}</div></div>}<footer className="actions"><Button variant="ghost" size="lg" disabled={submitting || completionUnknown || (draft === undefined || port.unavailable)} aria-busy={cancelInFlight.current || undefined} onClick={event => requestCancellation("login", event.currentTarget)}>{cancelInFlight.current && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{cancelInFlight.current ? "Cancelling…" : "Cancel sign-up"}</Button>{keyAdded && reopen && <Button variant="secondary" size="lg" disabled={opening || submitting || recoveryBlocked} onClick={() => browser.open(true)}>Reopen</Button>}<Button variant="primary" size="lg" type="button" aria-busy={opening || keyAdded && finishing || undefined} disabled={submitting || (keyAdded ? completionUnknown : recoveryBlocked) || opening || keyAdded && port.unavailable} onClick={() => keyAdded ? finish() : browser.open(reopen)}>{(opening || keyAdded && finishing) && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{keyAdded ? finishing ? "Finishing…" : "Finish setup" : opening ? setupWindow?.state === "reopening" ? "Reopening…" : "Opening…" : reopen ? "Reopen" : "Show window"}</Button></footer>
