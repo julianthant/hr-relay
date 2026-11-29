@@ -5,8 +5,6 @@ import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
-import { testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
-import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
@@ -138,16 +136,12 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.equal(held.snapshot.libraryId, roster.libraryId);
         assert.equal("versionId" in held.snapshot ? held.snapshot.versionId : undefined, roster.versionId);
         await vi.waitFor(() => assert.equal(f.startupFaults().length, 1));
-        const module = workflowModuleOf(workflow);
-        assert.ok(module);
-        const poolIndex = 2;
-        const worker = testWorkerPorts(db, f.clock, { path: f.profile.path, descriptor: module.descriptor, poolIndex });
-        const slot = db.authority.workerSlots.active(workflow).find(candidate => candidate.poolIndex === poolIndex);
+        const [slot] = db.authority.workerSlots.active(workflow);
         assert.ok(slot);
-        const claimed = worker.claimNext({ commandId: randomUUID(), workflow, workerId: slot.workerId });
-        assert.ok(claimed.state === "applied");
-        assert.equal(claimed.run.envelope.runId, run.envelope.runId);
         const endedAt = f.clock.now().toISOString();
+        const claimed = db.authority.runs.claimNext({ workflow, workerId: slot.workerId, now: endedAt });
+        assert.ok(claimed.state === "claimed");
+        assert.equal(claimed.run.envelope.runId, run.envelope.runId);
         const interrupted = db.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: claimed.run.version,
           now: endedAt, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration },
           lifecycle: { state: "terminal", outcome: "interrupted", endedAt },
