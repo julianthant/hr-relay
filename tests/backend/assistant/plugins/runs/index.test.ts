@@ -87,7 +87,8 @@ it("reads only the strict UCPath check result for the selected run revision", as
     const value = await tool.invoke({ run }, context);
     assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
     assert.equal(JSON.stringify(value).includes("Synthetic private run title"), false);
-    return Reflect.get(value, "ucpathCheck");
+    const check: unknown = Reflect.get(value, "ucpathCheck");
+    return check;
   };
   assert.deepEqual(await read(), allowed);
   for (const state of ["not-found", "multiple-matches"] as const) {
