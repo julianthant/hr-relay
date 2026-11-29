@@ -1,4 +1,4 @@
-import { ProtectedInputBindingsSchema } from "../../write-safety/protected-input.js";
+import { SeparationsProtectedInputBindingsSchema } from "../../write-safety/protected-input.js";
 /** The identity authority packet, built as a real node so a fold that can REFUSE has a durable code, and carrying the packet AND its digest so every later reader agrees on it. */
 import { z } from "zod";
 import { EidSchema, FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
@@ -25,7 +25,7 @@ export const SeparationsMatchIdentity = defineTaskContract({
   title: "Identity Comparison",
   effect: "read",
   input: z.strictObject({
-    protectedBindings: ProtectedInputBindingsSchema.optional(),
+    protectedBindings: SeparationsProtectedInputBindingsSchema.optional(),
     documentNumber: z.string().min(1),
     /** The employee name the separation document carries, verbatim. */
     documentName: z.string().min(1),
