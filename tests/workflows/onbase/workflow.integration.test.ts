@@ -107,7 +107,7 @@ it("onbase/unknown — parks a lost Import acknowledgement without another click
 
 it("records an import done outside Relay without preparing it or creating a write intent", async () => {
   const fixture = await runOnbase("committed", {
-    selectedStepKeys: ["source-page"], stepOmissions: [{ step: "import-document", facts: {} }],
+    selectedStepKeys: ["reference-check", "source-page"], stepOmissions: [{ step: "import-document", facts: {} }],
   });
   const { run, runId, intents, stored, sourceOpens, actions, database, clock, stateRoot, resolve, reader } = fixture;
   assert.equal(sourceOpens, 1);
@@ -161,6 +161,7 @@ it("requires a typed PDF page and an explicit import omission when source prepar
   const rows = projectStartRows(descriptor);
   const steps = projectStartSteps(descriptor);
   assert.deepEqual(rows.map(({ key, kind, off, lockReason, manual }) => [key, kind, off, lockReason, manual?.form.fields, manual?.forces]), [
+    ["reference-check", "locked", undefined, "approval", undefined, undefined],
     ["source-page", "switch", "values", undefined, [{ key: "sourcePage", label: "PDF page", kind: "integer", min: 1 }], ["import-document"]],
     ["import-document", "switch", "manual", undefined, [], []],
   ]);

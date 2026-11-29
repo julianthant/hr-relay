@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, it } from "vitest";
+import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunDetailQueryDeps } from "../../../src/backend/runs/queries/run-detail.js";
 import { buildRunGate } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
-import { ReferenceReviewSchema } from "../../../src/models/processing/workbooks/reference-fields.js";
+import { REFERENCE_CHECK_ID, ReferenceReviewSchema } from "../../../src/models/processing/workbooks/reference-fields.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
@@ -17,6 +18,7 @@ import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.j
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 import { CANCEL_ROW_ACTION } from "../../support/helpers/backend/reference-check-write-world.js";
+import { i9LookupModule } from "../../support/helpers/registered-workflows.js";
 
 const world = createOnboardingRunWorld();
 afterAll(world.close);
@@ -40,7 +42,15 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
   const start = (picks: readonly ReturnType<typeof holding>[]) => h.start(picks.length === 0 ? h.request : h.withChecks(picks));
   /** Runs to the hire review, answers it as the operator does, then runs on to the next stop. */
   const reviewThenRun = async (root: RunRecord) => {
-    const review = await h.rawExecution.execute(root, signal());
+    let review = await h.rawExecution.execute(root, signal());
+    if (mode === "new-hire" && root.input.workbookReferences?.some(bound => parseRunWorkbookReference(bound).request.typeId === REFERENCE_CHECK_ID)) {
+      const child = h.database.authority.runs.listChildren(root.envelope.runId).find(run => run.envelope.workflow === "i9-lookup");
+      assert.ok(child?.lifecycle.state === "parked-gate" && child.lifecycle.gateId === "reference-field-review-start");
+      assert.match(card(child).context ?? "", /Employee ID is unavailable/u);
+      assert.deepEqual(checkLines(child), ["Reference not checked: no Employee ID"]);
+      assert.equal(continueReference(child).state, "applied");
+      review = await h.rawExecution.execute(current(root), signal());
+    }
     assert.ok(review.run?.lifecycle.state === "parked-gate" && review.run.lifecycle.gateId === ONBOARDING_WRITE_REVIEW_GATE,
       JSON.stringify(h.database.authority.failures.listByRun(root.envelope.runId)));
     const decision = mode === "rehire" ? { decision: "existing-person" as const, emplId: PERSON.emplId, confirmedBy: "person-org" as const }
@@ -58,7 +68,8 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
   const reader = testRunService(h.database, h.clock);
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => h.database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
-    canonical: { reader, database: h.database, descriptors: { resolve: (id: string) => id === descriptor.id ? descriptor : undefined } } } as unknown as RunDetailQueryDeps;
+    canonical: { reader, database: h.database, descriptors: { resolve: (id: string) => id === descriptor.id ? descriptor
+      : id === i9LookupModule.descriptor.id ? i9LookupModule.descriptor : undefined } } } as unknown as RunDetailQueryDeps;
   const card = (run: RunRecord) => {
     const parked = current(run);
     const gate = GateDecisionWireSchema.parse(buildRunGate(gateDeps, parked.envelope.runId, undefined, parked));

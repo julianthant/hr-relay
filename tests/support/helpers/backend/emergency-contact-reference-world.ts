@@ -14,6 +14,7 @@ import { CommandRequestSchema, GateArmAnswerRequestSchema } from "../../../../sr
 import fixture from "../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
 import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
 import { healthyCrmDriver, sessionFactoryHarness } from "../phase1f-executor-harness.js";
+import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 import { createOcrReviewWorld } from "./ocr-review-world.js";
 import { CANCEL_ROW_ACTION } from "./reference-check-write-world.js";
 
@@ -21,14 +22,16 @@ import { CANCEL_ROW_ACTION } from "./reference-check-write-world.js";
 export const EMERGENCY_CONTACT_PEOPLE = ["Example, Avery", "Example, Blake"].map((employeeName, index) => ({ employeeName, emplId: String(10800000 + index),
   contactName: `Original Contact ${String(index)}`, correctedContactName: `Released Contact ${String(index)}` }));
 
-/** Runs an Emergency Contact PDF with two approved people through OCR release to its members, without OnBase filing, against real library spreadsheets. */
+/** Runs an Emergency Contact PDF with two approved people through OCR release to its members against real library spreadsheets. */
 export function createEmergencyContactReferenceWorld() {
   const world = createOcrReviewWorld();
-  return { cleanup: world.cleanup, async fixture(options: Readonly<{ dryRun?: boolean; checks?: NonNullable<Parameters<typeof world.fixture>[0]>["checks"] }> = {}) {
+  return { cleanup: world.cleanup, async fixture(options: Readonly<{ dryRun?: boolean; fileInOnbase?: boolean; checks?: NonNullable<Parameters<typeof world.fixture>[0]>["checks"] }> = {}) {
     let ticks = Date.parse(fixture.page.observedAt);
     const now = () => new Date(++ticks).toISOString();
     const persistence = new Map<string, ReturnType<typeof createDeterministicContactPersistence>>();
-    const sessions = sessionFactoryHarness({ ucpath: (): ReturnType<typeof createDeterministicUcpathPersonOrgDriver> => {
+    const filing = options.fileInOnbase ? await onbaseFilingFixture() : undefined;
+    const sessions = sessionFactoryHarness({ ...(filing === undefined ? {} : { onbase: filing.session(() => f.clock) }),
+      ucpath: (): ReturnType<typeof createDeterministicUcpathPersonOrgDriver> => {
       const base = createDeterministicUcpathPersonOrgDriver();
       let activeEid: string | undefined, active: ReturnType<typeof createDeterministicUcpathPersonOrgDriver> | undefined;
       const forSubject = (input: { emplId: string; expectedName: string }) => {
@@ -58,7 +61,8 @@ export function createEmergencyContactReferenceWorld() {
       };
     }, crm: () => ({ ...healthyCrmDriver(), async searchOnboardingRecords() { return []; } }) });
     const f = await world.fixture({ coordinator: true, member: childWorkflowModuleOf("emergency-contact", "emergency-contact-member"), record: true, release: true, pageCount: 2, reviewedPages: EMERGENCY_CONTACT_PEOPLE, operatorEvidence: true,
-      onbaseFiling: "skip", sessions, ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }), ...(options.checks === undefined ? {} : { checks: options.checks }),
+      ...(filing === undefined ? { onbaseFiling: "skip" } : { onbaseFiling: "file", documentBytes: filing.bytes }),
+      sessions, ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }), ...(options.checks === undefined ? {} : { checks: options.checks }),
       screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
     for (const [index, person] of EMERGENCY_CONTACT_PEOPLE.entries()) {
       const command = f.command("correct-ocr-record", index + 1, index);
