@@ -46,7 +46,7 @@ import { searchPartitionDay } from "../../../../../src/models/dashboard/search-c
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
-import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
 import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
@@ -543,8 +543,8 @@ it("shows the Start run readiness failure and opens no assistant proposal", asyn
   const reason = "Chromium executable is unavailable.";
   await withServedAssistant(async ({ context, transport, origin }) => {
     transport.setResponse(init => {
-      assert.equal(typeof init.body, "string");
-      const request = AssistantTransportRequestSchema.parse(JSON.parse(String(init.body)));
+      assert.ok(typeof init.body === "string");
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       const output = [{ type: "function_call", namespace: "relay", name: "propose_workflow_start", call_id: "propose", status: "completed",
         arguments: JSON.stringify({ workflow: "separations", entries: ["4502"], dryRun: false }) }];
       return new Response(completedResponseStream(output, request.model, "resp_preflight"), { headers: { "Content-Type": "text/event-stream" } });
@@ -559,7 +559,7 @@ it("shows the Start run readiness failure and opens no assistant proposal", asyn
     assert.ok(text.includes(reason));
     assert.doesNotMatch(text, /Reply yes/u);
     assert.equal(context.database.authority.assistantProposals.open(conversationId), undefined);
-    const readiness = await client.readPreflight({ workflowId: "separations" });
+    const readiness = await client.readPreflight({ workflowId: WorkflowIdSchema.parse("separations") });
     assert.ok(readiness.state === "present");
     assert.equal(readiness.report.results.find(row => row.status === "fail")?.summary, reason);
   }, undefined, input => healthyRuntimePreflightRunners(input).map(runner => runner.check !== "browser.assets" ? runner : {

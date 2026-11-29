@@ -253,24 +253,31 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     check();
     const guarded = guardsStart(descriptor, dryRun), duplicates = guarded ? proposalDuplicates(ports.guard, descriptor) : new Map<string, RunRecord[]>();
     const skipped: AssistantInline[][] = [], skippedMatches = new Map<string, readonly RunRecord[]>();
-    const pending = sources.flatMap(entry => {
-      if (!guarded) return [{ entry, allowed: [], subject: undefined }];
+    const pending: { entry: StartEntry; allowed: readonly RunRecord[] }[] = [], preview: AssistantInline[][] = [];
+    for (const entry of sources) {
+      if (!guarded) {
+        pending.push({ entry, allowed: [] });
+        continue;
+      }
       const subject = proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission);
       const matches = duplicates.get(subject) ?? [];
       const fresh = matches.find(run => !admitted.get(subject)?.some(previous => previous.envelope.runId === run.envelope.runId));
-      if (fresh === undefined) return [{ entry, allowed: matches, subject }];
-      skipped.push(skippedRuns(entryDisplay(descriptor, entry, subject), fresh));
-      skippedMatches.set(subject, matches);
-      return [];
-    });
+      const display = entryDisplay(descriptor, entry, subject);
+      if (fresh === undefined) {
+        pending.push({ entry, allowed: matches });
+        preview.push(rowRuns(display));
+      } else {
+        skipped.push(skippedRuns(display, fresh));
+        skippedMatches.set(subject, matches);
+      }
+    }
     const draft = { label: title, dryRun, effect: startEffect(descriptor, dryRun),
       ...(skipped.length === 0 ? {} : { skipped, include: (nextSignal: AbortSignal, nextCheck: () => void) =>
         prepareStart(descriptor, dryRun, title, sources, nextSignal, nextCheck, new Map([...admitted, ...skippedMatches])) }) };
     if (pending.length === 0) return { ...draft, options: null, rows: [] };
     const failure = guarded ? await ports.guard.preflight(descriptor, signal) : undefined;
     check();
-    if (failure !== undefined) return { ...draft, options: null, rows: [], failure: assistantFailurePart(failure.code, failure.text),
-      preview: pending.flatMap(({ entry, subject }) => subject === undefined ? [] : [rowRuns(entryDisplay(descriptor, entry, subject))]) };
+    if (failure !== undefined) return { ...draft, options: null, rows: [], preview, failure: assistantFailurePart(failure.code, failure.text) };
     const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true }, priorities = new Set<AssistantProposalOptions["priority"]>();
     const rows: AssistantProposalDraft["rows"][number][] = [];
     for (const { entry, allowed } of pending) {
