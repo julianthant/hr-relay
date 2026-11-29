@@ -7,7 +7,7 @@ const unused = () => { throw new Error("page navigation does not read data"); };
 
 export const navigation: AssistantScenario = {
   name: "Assistant opens an explicitly requested dashboard page",
-  budget: { largestRequest: 2500, total: 12500 },
+  budget: { largestRequest: 2106, total: 9998 },
   plugins: [navigationPlugin({ search: unused, workbooks: unused })],
   turns: [{
     message: "What is the Analytics page for?",

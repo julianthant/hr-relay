@@ -10,11 +10,11 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
-import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
-import { AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
 import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
+import { chatGptStatusFixture } from "../../support/helpers/chatgpt-status-fixture.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
@@ -37,6 +37,7 @@ const DAY = FIXTURE_DAY_WIRE.day, HASH = "a".repeat(64);
 const BOOK = "separations-tracker", BOOK_NAME = "Separations Tracker";
 const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
 const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
+const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
 
 const link = (label: string, target: object): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "link", label, target } as never] });
 const PARTS: AssistantReplyPart[] = [
@@ -47,7 +48,7 @@ const PARTS: AssistantReplyPart[] = [
 
 async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
   const server = assistantHistoryServer();
-  closeServer = server.close;
+  closeServer = () => server.close();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Filed forms" });
   const created = await server.client.assistantConversation(CHAT), now = server.now();
   const accepted = server.repository.accept({ conversationId: CHAT, expectedRevision: created.revision, messageId: randomUUID(), text: "Who?", modelText: "Who?", subjectRef: null, attachments: [], proposalAnswer: null, now });
@@ -60,10 +61,16 @@ async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
       metadata: { subject: { state: "unavailable", reason: "not-recorded" }, actor: { state: "unavailable", reason: "not-recorded" }, version: 1, failureCode: null, evidence: { receipt: false, failure: false, diagnostic: false } } }] });
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname, get = (init?.method ?? "GET") === "GET";
-    if (path === "/api/v1/assistant/history") return json(get ? await server.client.assistantHistory() : await server.client.assistantHistoryWrite(JSON.parse(String(init?.body))));
+    if (path === "/api/v1/settings/chatgpt-account" || path === "/api/v1/settings/chatgpt-account/check") return json(connected);
+    if (path === "/api/v1/assistant/history") {
+      if (get) return json(await server.client.assistantHistory());
+      assert.ok(typeof init?.body === "string");
+      return json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
+    }
     if (get && path.startsWith("/api/v1/assistant/conversations/")) return json(await server.client.assistantConversation(CHAT));
     if (path === "/api/v1/assistant/respond" && navigation !== undefined) {
-      const input = AssistantM1RequestSchema.parse(JSON.parse(String(init?.body)));
+      assert.ok(typeof init?.body === "string");
+      const input = AssistantM1RequestSchema.parse(JSON.parse(init.body));
       const accepted = server.repository.accept({ ...input, text: input.message, modelText: input.message, subjectRef: input.subjectRef ?? null, attachments: input.attachments ?? [],
         proposalAnswer: null, now: server.now() });
       assert.ok(accepted.state === "accepted");
@@ -87,9 +94,8 @@ async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
   } });
   window.history.replaceState(null, "", `/?day=${DAY}`);
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const account = createPreviewChatGptAccountPort(); await account.signIn({ usePlan: true });
-  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: { ...account, mode: "live" },
-    children: createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }) }) })));
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client,
+    children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }) })));
   await settle();
   await act(async () => assistantOpen.set(true)); await settle(); await settle();
   const click = async (label: string) => {
@@ -153,7 +159,7 @@ it.each([
     await mounted.send(`Open ${test.name}.`);
     for (const [key, value] of Object.entries(test.params ?? {})) assert.equal(mounted.params().get(key), value);
     if (test.view !== undefined) {
-      const view = JSON.parse(mounted.params().get("view") ?? "{}");
+      const view = z.record(z.string(), z.unknown()).parse(JSON.parse(mounted.params().get("view") ?? "{}"));
       for (const [key, value] of Object.entries(test.view)) assert.deepEqual(view[key], value);
     }
     if (test.page !== undefined) assert.ok(mounted.params().has(test.page));

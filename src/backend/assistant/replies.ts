@@ -12,6 +12,7 @@ import { deepFreeze } from "../../rules/validation/immutability.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { AssistantActionBindingSchema, CommandEnvelopeSchema } from "../../rules/commands/commands.js";
 import { deriveRunStatus } from "../../rules/runs/run-status.js";
+import { FingerprintSchema } from "../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { hasProtectedSubject, protectedSubjectDisplay } from "../runs/start/protected-input.js";
 import { AssistantToolRefusal, type AssistantToolContext } from "./plugins/plugin.js";
@@ -42,7 +43,7 @@ function personIdentity(row: RunRecord, entry?: AssistantReferenceEntry) {
   try { canonical = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed); } catch { return refuse(); }
   if (canonical.mode !== "search" || entry !== undefined &&
     (!("emplId" in canonical) || canonical.emplId === undefined || canonical.emplId !== entry.expand || !["P", "E"].includes(entry.kind))) refuse("ASSISTANT_READ_STALE");
-  return { runId: row.envelope.runId, inputSchemaHash: row.input.parsed.schemaHash, inputFingerprint: fingerprint(canonical) };
+  return { runId: row.envelope.runId, inputSchemaHash: row.input.parsed.schemaHash, inputFingerprint: FingerprintSchema.parse(fingerprint(canonical)) };
 }
 
 export function assistantPersonTarget(row: RunRecord): Extract<AssistantDataTarget, { kind: "person" }> {
