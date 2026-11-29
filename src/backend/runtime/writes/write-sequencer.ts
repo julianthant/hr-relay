@@ -899,7 +899,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     } as const;
     const points: readonly RecordedDataPoint[] = Object.freeze(batch.points.map((point) =>
       RecordedDataPointSchema.parse({ ...point, execution, recordedAt: batch.recordedAt })));
-    const redacted = redactObservedDataPoints(taskId, points);
+    const redacted = redactObservedDataPoints(taskId, points, context.run.input);
     const event = ExecutorSpanEventSchema.parse({
       t: "data.observed",
       ts: batch.recordedAt,

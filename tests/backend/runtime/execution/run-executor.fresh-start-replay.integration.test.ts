@@ -23,12 +23,51 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backen
 import { deterministicPayPathOperations } from "../../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { UcpathPayPathReadSchema } from "../../../../src/models/ui/ucpath-paypath.js";
 import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
 const referenceWorld = createReferenceCheckWriteWorld();
 afterEach(referenceWorld.cleanup);
+
+it("withholds the bound Work-Study employee ID in executed observations and served Logs", async () => {
+  const input = { emplId: "10000002", effectiveDate: "08/03/2026" };
+  const paypath = deterministicPayPathOperations({ read: UcpathPayPathReadSchema.parse({
+    pageStateId: "ucpath.paypath.position-data-ready", observedAt: "2026-08-01T12:00:00.000Z",
+    emplId: input.emplId, displayedName: "Synthetic Employee",
+    position: { effectiveDate: "07/01/2026", positionChangeReason: "", positionPool: "", positionNumber: "40012345" },
+  }) });
+  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...paypath }) });
+  const { descriptor } = compileWorkflow(workStudyWorkflow);
+  const f = await referenceWorld.fixture(descriptor, sessions);
+  const run = await f.execute(f.start(input, [], true, { protectedSubmissionBindings: [{
+    kind: "test-data-local", inputPath: "emplId", name: "workStudyCanaryEid", sourceId: randomUUID(),
+  }] }));
+  assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const checkpoint = f.database.authority.runCheckpoints.latest(run.envelope.workflow, run.envelope.itemId, "paypath-position");
+  assert.equal(UcpathPayPathReadSchema.parse(checkpoint?.output.value).emplId, input.emplId);
+  const events = f.events(run);
+  const observations = events.flatMap(({ payload }) => payload.kind === "span" && payload.event.t === "data.observed" && payload.event.nodeId === "paypath-position"
+    ? payload.event.points : []);
+  assert.ok(observations.some(point => point.field === "emplId" && point.values.some(value => value.state === "redacted")));
+  assert.ok(observations.some(point => point.field === "position"));
+  assert.equal(JSON.stringify(events).includes(input.emplId), false);
+  const { database, clock, stateRoot } = f;
+  const reader = testRunService(database, clock);
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0", ledger: createTransactionHistory(database.authority),
+    descriptorSetHash: descriptorSetHash([descriptor.contractFingerprint]), descriptors: { resolve: () => descriptor } });
+  projection.ingestFromTimeline();
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader });
+  const logs = buildRunLogsSection(deps, run.envelope.runId, projection.runFold(run.envelope.runId), run);
+  assert.ok(logs.section === "logs" && logs.payload.rows?.some(row => row.kind === "observed" && row.producer.nodeId === "paypath-position"));
+  assert.equal(JSON.stringify(logs.payload).includes(input.emplId), false);
+});
 
 it.each(["changed", "equal"] as const)("checks a plain Work-Study Start against its %s reference selection", async selection => {
   const input = { emplId: "10000001", effectiveDate: "08/03/2026" };
