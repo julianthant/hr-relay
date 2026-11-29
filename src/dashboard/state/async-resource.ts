@@ -93,6 +93,11 @@ export function createKeptResults<Value>(limit: number) {
         entries.delete(oldest);
       }
     },
+    forEach(owner: object, visit: (kept: KeptResult<Value>) => void): void {
+      const held = owners.get(owner);
+      if (held === undefined) return;
+      for (const kept of held.entries.values()) visit(kept);
+    },
     drop(owner: object): void { owners.delete(owner); },
   });
   keptStores.add(store);
