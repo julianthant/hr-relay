@@ -22,6 +22,7 @@ import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js";
 import type { AssistantProposalRepository } from "../storage/sqlite/assistant-proposals.js";
+import type { AssistantChainRepository } from "../storage/sqlite/assistant-chains.js";
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
@@ -112,6 +113,7 @@ export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => dra
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
   readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
+  readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
   readonly plans: Pick<StartPlanService, "prepare" | "plan">;
@@ -541,9 +543,13 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const owner = ports.current();
     return owner.profileId === turn.profileId && owner.epoch === turn.epoch;
   };
-  const currentChainAnswer = (proposalId: string) => {
+  const currentChainAnswer = (proposalId: string, stepId: string) => {
     const turn = ports.chainAnswerTurn?.(proposalId);
-    return turn !== undefined && answerIsCurrent(turn) ? turn : undefined;
+    if (turn === undefined || !answerIsCurrent(turn)) return undefined;
+    const chain = ports.chainStore?.byStep(stepId);
+    const step = chain?.steps.find(step => step.id === stepId);
+    const approval = step?.events.findLast(event => event.phase === "approved" || event.phase === "proposal");
+    return chain?.conversationId === turn.conversationId && approval?.phase === "approved" && approval.proposalId === proposalId ? turn : undefined;
   };
 
   return Object.freeze({
@@ -570,8 +576,8 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const record = ports.store.read(id);
       return record?.snapshot.chainSteps === undefined ? undefined : record;
     },
-    hasCurrentChainAnswer: (proposalId: string) => currentChainAnswer(proposalId) !== undefined,
-    async answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void) {
+    hasCurrentChainAnswer: (proposalId: string, stepId: string) => currentChainAnswer(proposalId, stepId) !== undefined,
+    async answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void, approveStep: (stepId: string) => void) {
       const bound = attempt.acceptedTurn.proposalAnswer, record = bound === null ? undefined : ports.store.read(bound.proposalId);
       const groups = record?.snapshot.chainSteps;
       if (bound === null || record === undefined || groups === undefined) refuse();
@@ -601,12 +607,14 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
           return { stepId: group.stepId, failure: { code: "ASSISTANT_PROPOSAL_REFUSED" as const, text: "The step has a newly skipped duplicate." },
             duplicateParts: [{ kind: "text" as const, runs: skippedRuns(row, duplicate) }] };
         }
+        check();
+        approveStep(group.stepId);
       }
       return undefined;
     },
     async runChainStep(proposalId: string, stepId: string, signal: AbortSignal, assertCurrent: () => void,
       waitForRun: (runId: string) => Promise<void>) {
-      const record = ports.store.read(proposalId), turn = currentChainAnswer(proposalId);
+      const record = ports.store.read(proposalId), turn = currentChainAnswer(proposalId, stepId);
       if (record === undefined || turn === undefined || record.lifecycle.state !== "answered") refuse();
       const { step, rows } = stepRows(record.snapshot, stepId);
       const check = () => {

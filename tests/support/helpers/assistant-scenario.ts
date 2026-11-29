@@ -4,8 +4,10 @@ import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
+import { peoplePlugin } from "../../../src/backend/assistant/plugins/people/index.js";
 import { ASSISTANT_TOOL_NAMESPACE, createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
 import type { failurePatternsPlugin } from "../../../src/backend/assistant/plugins/failure-patterns/index.js";
+import type { ProposalCheckFailure } from "../../../src/backend/assistant/proposal-guard.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
 import { AssistantCommandAttributionSchema, CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
@@ -56,6 +58,7 @@ export interface AssistantScenario {
   readonly budget: Budget;
   readonly activity?: { readonly earlierRefusals: number };
   readonly chain?: boolean;
+  readonly exactLookupRuns?: number;
   readonly failurePatterns?: Parameters<typeof failurePatternsPlugin>[0];
   readonly plugins?: readonly AssistantPlugin[];
   readonly guard?: Readonly<{
@@ -76,6 +79,7 @@ export interface AssistantScenario {
     stopDryRun?: boolean;
     pdfs?: readonly string[];
     refusePdf?: string;
+    preflightFailure?: ProposalCheckFailure;
     check(observation: TurnObservation): void;
   }>[];
 }
@@ -167,7 +171,6 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
         const proposals = typedProposalFixture(store, at), proposalStore = store.proposals();
         for (const earlier of scenario.guard?.previous ?? []) proposals.separation(...earlier);
-        if (scenario.guard?.failure !== undefined) proposals.knobs.failure = scenario.guard.failure;
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
         const saveFullAccess = (enabled: boolean) => {
           assert.ok(settings);
@@ -198,13 +201,13 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           },
         };
         const findPeople: AssistantReadTool = { ...readPerson, name: "find_people", privacy: [],
-          output: z.strictObject({ people: z.array(z.strictObject({ person: referenceSchema("P") })), more: z.boolean() }),
+          output: z.strictObject({ people: z.array(z.strictObject({ person: referenceSchema("P") })), more: z.boolean(), morePeople: z.boolean() }),
           async invoke(input, context) {
             const { query } = personQuery.parse(input);
             chainLookups.push(query);
             if (query === failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
             const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.version);
-            return { people: [{ person }], more: false };
+            return { people: [{ person }], more: false, morePeople: false };
           },
         };
         // The Full access scenarios join the assistant fixture to a real Settings command store.
@@ -254,6 +257,11 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           ] }));
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
+        const chainPeople = scenario.exactLookupRuns === undefined ? { domain: "people", tools: [findPeople] } : peoplePlugin({ search: unused,
+          findLookupRuns(eid) {
+            assert.equal(eid, SCENARIO_PERSON.eid);
+            return Array.from({ length: scenario.exactLookupRuns ?? 0 }, () => ({ runId: randomUUID(), version: 1, day: DAY, status: "queued", label: "Synthetic lookup" }));
+          } }, id => id);
         const includesSeparations = settings !== undefined || scenario.guard !== undefined || scenario.failurePatterns !== undefined || scenario.chain === true;
         const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup"
           || includesSeparations && descriptor.id === "separations" || hasPdfs && descriptor.id === "emergency-contact"));
@@ -271,7 +279,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             composed.chains?.stopRun(runId);
             return () => undefined;
           },
-          readPlugins: () => scenario.chain === true ? [{ domain: "people", tools: [findPeople] }]
+          readPlugins: () => scenario.chain === true ? [chainPeople]
             : activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
             : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
@@ -309,6 +317,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const view = service.conversation(conversationId);
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
+          proposals.knobs.failure = turn.preflightFailure ?? scenario.guard?.failure;
           if (turn.separationBeforeTurn !== undefined) proposals.separation(...turn.separationBeforeTurn);
           if (turn.fullAccess !== undefined) saveFullAccess(turn.fullAccess);
           revokeAtEffect = turn.revokeAtEffect ?? false;

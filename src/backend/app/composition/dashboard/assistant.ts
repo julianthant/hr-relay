@@ -156,7 +156,7 @@ export function composeAssistant(options: Readonly<{
     return options.starts.submit(command, attribution);
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
-  const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, plannedInputs: startPlanId => {
+  const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore, plannedInputs: startPlanId => {
     const record = database.authority.startPlans.get(startPlanId);
     return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };
   } });

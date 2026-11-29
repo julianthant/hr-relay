@@ -53,6 +53,7 @@ const EventSchema = z.discriminatedUnion("phase", [
   z.strictObject({ phase: z.literal("failed"), at: IsoInstantSchema.optional() }),
   z.strictObject({ phase: z.literal("unknown"), at: IsoInstantSchema.optional() }),
   z.strictObject({ phase: z.literal("proposal"), at: IsoInstantSchema.optional(), proposalId: z.uuid() }),
+  z.strictObject({ phase: z.literal("approved"), at: IsoInstantSchema.optional(), proposalId: z.uuid() }),
   z.strictObject({ phase: z.literal("session"), at: IsoInstantSchema.optional(), sessionClaimId: z.uuid() }),
   z.strictObject({ phase: z.literal("runs"), at: IsoInstantSchema.optional(), runIds: z.array(RunIdSchema).min(1).max(20) }),
   z.strictObject({ phase: z.literal("done"), at: IsoInstantSchema.optional(), people: z.array(ChainReferenceSchema.safeExtend({ kind: z.literal("P") })).max(20).optional() }),
@@ -137,8 +138,16 @@ export function assertAssistantChainConfirmationOwner(database: DatabaseSync, co
 
 export function assertAssistantChainStepOwners(database: DatabaseSync, conversationId: string, step: z.infer<typeof AssistantChainStepRowSchema>): void {
   assertAssistantChainConfirmationOwner(database, conversationId, step.proposal_id, step.session_claim_id);
+  let pendingApproval: string | undefined;
   for (const event of step.events_json ?? []) {
-    if (event.phase === "proposal") assertAssistantChainConfirmationOwner(database, conversationId, event.proposalId, null);
+    if (event.phase === "proposal") {
+      assertAssistantChainConfirmationOwner(database, conversationId, event.proposalId, null);
+      pendingApproval = event.proposalId;
+    }
+    if (event.phase === "approved") {
+      if (event.proposalId !== pendingApproval) throw new Error("assistant-chain-approval-proposal-mismatch");
+      pendingApproval = undefined;
+    }
     if (event.phase === "session") assertAssistantChainConfirmationOwner(database, conversationId, null, event.sessionClaimId);
   }
 }

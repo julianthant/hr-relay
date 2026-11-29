@@ -34,7 +34,7 @@ export function assistantChainPlugin(): AssistantPlugin {
     description: "Propose one ordered plan of at most five steps. Use lookup to find people; session for a read-only workflow with one entry; start, rerun or action for steps that require yes. For a start using the people found by an earlier lookup, set entries to {peopleFrom: the 1-based step number}. Use references verbatim. Relay owns execution, confirmation and retry.",
     output, privacy: [], prepare: () => { throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED"); } }] };
 }
-const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSchema("P") })).max(20), more: z.boolean() });
+const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSchema("P") })).max(20), morePeople: z.boolean() });
 const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 const refused = () => new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
 const unknown = "ASSISTANT_UNKNOWN_NOT_REPLAYABLE";
@@ -162,7 +162,7 @@ export function createAssistantChains(ports: Readonly<{
     });
     const hasCurrentAnswer = (step: Step) => {
       const id = proposalId(step);
-      return id !== undefined && ports.proposals.hasCurrentChainAnswer(id);
+      return id !== undefined && ports.proposals.hasCurrentChainAnswer(id, step.id);
     };
     const mayRetryRun = (record: ReturnType<typeof run>) => record.envelope.dryRun
       && record.lifecycle.state === "terminal" && record.lifecycle.outcome !== "done";
@@ -273,7 +273,10 @@ export function createAssistantChains(ports: Readonly<{
           || record.snapshot.chainSteps?.every(group => proposalId(stepById(group.stepId)) === record.snapshot.id) !== true) throw refused();
         current = chain.steps.find(step => step.state !== "done");
         chain = progress(get(id), "running");
-        const failure = await ports.proposals.answerChain(attempt, signal, check);
+        const failure = await ports.proposals.answerChain(attempt, signal, check, stepId => {
+          const step = stepById(stepId);
+          chain = progress(get(id), "running", step, step.state, { phase: "approved", proposalId: bound.proposalId });
+        });
         if (failure !== undefined) {
           current = stepById(failure.stepId);
           draftParts.push(...(failure.duplicateParts ?? []), assistantFailurePart(failure.failure.code, failure.failure.text));
@@ -293,7 +296,7 @@ export function createAssistantChains(ports: Readonly<{
         if (last?.phase === "done") { change("running", step, "done"); continue; }
         if (step.kind === "saving") {
           const approved = proposalId(step);
-          if (approved !== undefined && ports.proposals.hasCurrentChainAnswer(approved) && !needsReview(step)) {
+          if (approved !== undefined && ports.proposals.hasCurrentChainAnswer(approved, step.id) && !needsReview(step)) {
             change("running", step, "running", { phase: "started" });
             const result = await ports.proposals.runChainStep(approved, step.id, signal, check, wait);
             if (result.unknown === true) throw new StepFailure(unknown, "The step outcome is unknown.");
@@ -317,7 +320,7 @@ export function createAssistantChains(ports: Readonly<{
           if (tool?.kind !== "read") throw refused();
           const result = LookupOutput.parse(tool.output.parse(await tool.invoke({ query: expand(operation.query, local.references) }, local)));
           check();
-          if (result.more) throw new StepFailure("ASSISTANT_LIMIT", "The lookup found too many people.");
+          if (result.morePeople) throw new StepFailure("ASSISTANT_LIMIT", "The lookup found too many people.");
           const people = result.people.map(({ person }) => {
             const entry = local.references.resolve(person, ["P"]);
             return { ...entry, kind: "P" as const };

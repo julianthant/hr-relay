@@ -44,6 +44,58 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     },
   }],
 }, {
+  name: "A refusal in the first guarded group requires fresh yes for both groups on Retry",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start Separations for 4502 and then for 4503.",
+    provider: [plan(separation("4502", false), separation("4503", false))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes", "waiting-for-yes"]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: [], preflightFailure: { code: "ASSISTANT_PROPOSAL_REFUSED", text: "Fixture preflight refused." },
+    check(observation) {
+      assert.deepEqual(states(observation), ["failed", "skipped"]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "retry", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes", "waiting-for-yes"]);
+      assert.deepEqual(reply(observation).filter(part => part.kind === "bullets").flatMap(part => part.items),
+        [[{ kind: "value", value: "4502" }], [{ kind: "value", value: "4503" }]]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done"]);
+      assert.equal(observation.proposalStarts, 2);
+    },
+  }],
+}, {
+  name: "An exact EID yields one complete chain person when its six Lookup runs are truncated",
+  chain: true,
+  exactLookupRuns: 6,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: `Look up ${SCENARIO_PERSON.eid} and start Person Lookup for the result.`,
+    provider: [plan(lookup("[[E1.g1]]"), { kind: "start", workflow: "person-lookup", entries: { peopleFrom: 1 }, dryRun: false })],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes"], JSON.stringify(reply(observation)));
+      assert.match(JSON.stringify(reply(observation)), /1 found\./u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
   name: "Retry re-proposes only the refused PDF when both attachments have the same name",
   chain: true,
   budget: { largestRequest: 2600, total: 2600 },
