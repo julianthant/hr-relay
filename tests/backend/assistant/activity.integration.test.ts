@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { Hono } from "hono";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
@@ -235,10 +236,11 @@ it("names an old card's canonical proposal from its action metadata, whatever th
     const rows = w.query.read().rows;
     assert.deepEqual(rows.find(row => row.id === proposalId), { id: proposalId, label: "Proposed: Start Person Lookup", at });
     if (outcome === "applied") {
-      const id = randomUUID(), revision = w.history.conversation(conversationId, at)?.revision;
-      assert.ok(revision !== undefined);
-      w.history.settle(accept(w.history, { conversationId, messageId: randomUUID(), text: "Private answer", modelText: "Private replay", now: at }, revision),
-        { delivery: "answered", usage: USAGE, reply: { id, kind: "decision", actionId, parts: words("Private decision"), modelText: "Private reply" } }, at);
+      const id = randomUUID();
+      // Seed the retained decision shape from before the typed-yes writer used ordinary answers.
+      using raw = new DatabaseSync(w.path);
+      raw.prepare("INSERT INTO assistant_messages VALUES(?,?,3,'assistant','decision','Private replay',NULL,?,'settled',NULL,?,?,?)")
+        .run(id, conversationId, actionId, JSON.stringify({ parts: words("Private decision"), recording: { kind: "unrecorded", usage: { state: "unrecorded" } } }), at, at);
       assert.deepEqual(w.query.read().rows.find(row => row.id === id), { id, label: "Approved: Start Person Lookup", at,
         target: { kind: "run", runId: run.envelope.runId, day: "2026-11-06", section: "logs" } });
     }

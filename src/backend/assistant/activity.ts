@@ -132,7 +132,7 @@ export function createAssistantActivityQuery(options: Readonly<{
     return result;
   };
   return {
-    read(search = ""): AssistantActivityWire {
+    read: (search = ""): AssistantActivityWire => {
       const { day, rows } = readFor(search, "dashboard");
       return AssistantActivityWireSchema.parse({ day, rows: rows.map(({ action: _action, status: _status, ...row }) => row) });
     },

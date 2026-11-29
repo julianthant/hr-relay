@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AssistantActivityToolOutputSchema } from "../../../../src/backend/assistant/plugins/activity/index.js";
 import { SCENARIO_PERSON, assertScenarioBudget, type AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
 
 const day = "2026-10-12", at = `${day}T12:00:00.000Z`;
@@ -34,12 +35,12 @@ const counts = [{ action: "start-run", status: "approved", count: 1 }, { action:
 function outputAt(requests: Parameters<AssistantScenario["turns"][number]["check"]>[0]["requests"], index: number) {
   const result = requests[index]?.input.at(-1);
   assert.ok(result && "type" in result && result.type === "function_call_output");
-  return JSON.parse(result.output);
+  return AssistantActivityToolOutputSchema.parse(JSON.parse(result.output));
 }
 
 export const activity: AssistantScenario = {
   name: "What did you do today?",
-  budget: { largestRequest: 4792, total: 19000 },
+  budget: { largestRequest: 4792, total: 19092 },
   activity: { earlierRefusals: 0 },
   turns: [prepare, confirm, {
     message: "What did you do today?",
@@ -51,7 +52,7 @@ export const activity: AssistantScenario = {
         { kind: "plain", text: `${proposed}. ${approved} (` }, { kind: "value", value: `Run on ${day}` }, { kind: "plain", text: ")." },
       ] }]);
       const output = outputAt(requests, 1);
-      assert.deepEqual({ ...output, rows: output.rows.sort((a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label)) },
+      assert.deepEqual({ ...output, rows: output.rows.sort((a, b) => a.label.localeCompare(b.label)) },
         { day, total: 2, nextOffset: null, counts, rows: activityRows });
       assert.equal(proposalStarts, 1);
       assert.equal(sessionStarts, 0);
@@ -62,7 +63,7 @@ export const activity: AssistantScenario = {
 
 export const busyActivity: AssistantScenario = {
   name: "Activity summarizes a 141-row Pacific day and leaves room to answer",
-  budget: { largestRequest: 6800, total: 34000 },
+  budget: { largestRequest: 6461, total: 31907 },
   activity: { earlierRefusals: 139 },
   turns: [prepare, confirm, {
     message: "What did you do today? Show me more of the latest actions too.",

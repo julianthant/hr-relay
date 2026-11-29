@@ -5,7 +5,7 @@ import { referenceSchema, type AssistantPlugin } from "../plugin.js";
 const MAX_ROWS = 20;
 const LAST_OFFSET = MAX_ROWS * 2;
 const parameters = z.strictObject({ offset: z.literal([MAX_ROWS, LAST_OFFSET]).nullable() });
-const output = z.strictObject({
+export const AssistantActivityToolOutputSchema = z.strictObject({
   day: z.iso.date(),
   total: z.number().int().nonnegative(),
   counts: AssistantActivityCountsSchema.nullable(),
@@ -17,7 +17,7 @@ export function activityPlugin(read: ReturnType<typeof createAssistantActivityQu
   return { domain: "activity", tools: [{
     kind: "read", tier: "read", name: "list_today_activity",
     description: "Summarize today's Pacific-time Activity. Send null for full-day counts and newest rows. For more detail, follow nextOffset at most twice, then answer from counts and available rows. Use run references.",
-    parameters, output, privacy: [{ path: "rows[].label", origin: "repository-authored" }],
+    parameters, output: AssistantActivityToolOutputSchema, privacy: [{ path: "rows[].label", origin: "repository-authored" }],
     async invoke(input, context) {
       const offset = parameters.parse(input).offset ?? 0;
       const { day, rows } = read();
@@ -30,7 +30,7 @@ export function activityPlugin(read: ReturnType<typeof createAssistantActivityQu
         if (entry === undefined) counts.set(key, { action, status, count: 1 });
         else entry.count++;
       }
-      return output.parse({ day, total: rows.length, counts: offset === 0 ? [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value) : null,
+      return AssistantActivityToolOutputSchema.parse({ day, total: rows.length, counts: offset === 0 ? [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value) : null,
         nextOffset: end < rows.length && offset < LAST_OFFSET ? end : null, rows: rows.slice(offset, end).map(({ label, at, target }) => ({
         label, at, run: target?.kind === "run" ? context.references.issue("R", target.runId, `Run on ${target.day}`, target.runId) : null,
       })) });
