@@ -383,6 +383,50 @@ it("replies with the proposal parts and leaves the chat's proposal open, returni
   } finally { await w.close(); }
 });
 
+it("refuses a mixed-duplicate proposal after an unrecovered read refusal", async () => {
+  const w = await world(); try {
+    const chat = w.create();
+    w.typed().separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" });
+    w.refuseTool();
+    w.script.push(call(), body => {
+      const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
+      assert.equal(JSON.parse(output.output).error, "ASSISTANT_READ_UNAVAILABLE");
+      return call("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
+    });
+    const refusal = result(await w.send(w.request(chat, "Start both Separations runs")));
+    assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
+    assert.equal(refusal.reason, "ASSISTANT_READ_UNAVAILABLE");
+    assert.equal(w.typed().owner.open(chat), undefined);
+    assert.equal(w.counts().posts, 2);
+    assert.equal(w.typed().submitted.length, 0);
+  } finally { await w.close(); }
+});
+
+it("links the newly filed run when yes finds a duplicate beyond the included run", async () => {
+  const w = await world(); try {
+    const chat = w.create();
+    w.typed().separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" });
+    w.script.push(call("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: false }));
+    const initial = answered(await w.send(w.request(chat, "Start the Separations run")));
+    assert.match(JSON.stringify(initial.parts), /Every row was skipped/u);
+    const include = () => w.send(w.request(chat, "Include them anyway"));
+    assert.match(JSON.stringify(answered(await include()).parts), /Reply yes to file it/u);
+
+    const newlyFiled = w.typed().separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-13T12:00:00.000Z" });
+    w.restart();
+    const reply = answered(await w.send(yesIn(w, chat)));
+    const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(inline => inline.kind === "link" && inline.target.kind === "run"
+      ? [{ runId: inline.target.runId, label: inline.label }] : []) : []);
+    assert.deepEqual(links, [{ runId: newlyFiled.envelope.runId, label: "already filed 10/13" }]);
+    assert.equal(w.typed().submitted.length, 0);
+
+    assert.match(JSON.stringify(answered(await include()).parts), /Reply yes to file it/u);
+    assert.equal(w.typed().submitted.length, 0);
+    await w.send(yesIn(w, chat));
+    assert.equal(w.typed().submitted.length, 1);
+  } finally { await w.close(); }
+});
+
 it("stores no invitation to say yes when its proposal fails to record, so a later yes is never taken as an answer", async () => {
   const w = await world(); try {
     w.failIssue();

@@ -383,8 +383,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             proposal = await tool.prepare(parameters, context);
             return { status: proposal.failure !== undefined ? "blocked" : proposal.rows.length === 0 ? "all-skipped" : "awaiting-yes", count: proposal.rows.length };
           };
-          const guardedReply = (draft: AssistantProposalDraft | undefined) => draft !== undefined && (draft.failure !== undefined || draft.skipped !== undefined)
-            ? proposalTurn(draft, assertAuthority, sessionParts) : undefined;
           const workflowLabel = (id: string) => facts.facts.find(entry => entry.id === id)?.label ?? id;
           const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, assertCurrent: assertAuthority,
             acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(),
@@ -442,8 +440,10 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             }
             if (outcome.code === undefined) unrecovered.delete(tool.name);
             else if (!unrecovered.has(tool.name)) unrecovered.set(tool.name, outcome.code);
-            const reply = outcome.code === undefined ? guardedReply(proposal) : undefined;
-            if (reply !== undefined) return reply;
+            if (outcome.code === undefined && proposal !== undefined && (proposal.failure !== undefined || proposal.skipped !== undefined)) {
+              const reason = unrecovered.values().next().value;
+              return reason === undefined ? proposalTurn(proposal, assertAuthority, sessionParts) : { reason };
+            }
             input.push({ type: "function_call_output", call_id: call.call_id, namespace: call.namespace, name: call.name,
               ...(call.caller === undefined ? {} : { caller: call.caller }), output: outcome.output });
           }

@@ -313,11 +313,12 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         }
       }
       const binding = matches.length === 0 ? reviewed : overrideBinding(reviewed, matches);
+      const duplicateReview = subject === undefined ? {} : { admittedDuplicateRunIds: matches.map(run => run.envelope.runId).sort() };
       priorities.add(planned.priority);
       rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
         display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
-        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding }
-          : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding } });
+        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding, ...duplicateReview }
+          : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding, ...duplicateReview } });
     }
     if (rows.length === 0) return { ...draft(), options: null, rows };
     const [priority] = priorities;
@@ -401,10 +402,14 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const validate = (applying?: true) => {
         const current = subject === undefined ? [] : proposalDuplicates(ports.guard, descriptor, new Set([subject]),
           applying ? { commandId: identity.commandId, startPlanId: planned.startPlanId } : undefined).get(subject) ?? [];
-        const duplicate = current[0];
-        if (subject !== undefined && duplicate !== undefined && overrideBinding(fresh.reviewed, current) !== operation.reviewed)
+        const binding = current.length === 0 ? fresh.reviewed : overrideBinding(fresh.reviewed, current);
+        if (binding === operation.reviewed) return;
+        // An older snapshot can prove it had no override when its reviewed plan matches the fresh plan.
+        const admittedIds = operation.admittedDuplicateRunIds ?? (fresh.reviewed === operation.reviewed ? [] : undefined);
+        const duplicate = admittedIds === undefined ? undefined : current.find(run => !admittedIds.includes(run.envelope.runId));
+        if (subject !== undefined && duplicate !== undefined)
           throw new DuplicateRow({ run: duplicate, entry, subject, matches: current });
-        if (duplicate === undefined && fresh.reviewed !== operation.reviewed) refuse("ASSISTANT_PROPOSAL_CHANGED");
+        refuse("ASSISTANT_PROPOSAL_CHANGED");
       };
       return { check: validate, command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
         target: { workflowId: planned.workflowId, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints }) };
