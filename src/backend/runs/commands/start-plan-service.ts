@@ -23,9 +23,8 @@ import { validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-sourc
 import { RerunWarningRequestSchema, RerunWarningWireSchema, type RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import { projectRerunPlanForOperator } from "../../../models/run/rerun.js";
 import { StartPlanRecordSchema, derivePlannedInputFingerprint, type PlannedRun, type StartPlanRecord } from "../../../models/run/start-plan.js";
-import { dryRunRefusalMessage, planStart, supportsDryRun } from "../start/plan.js";
+import { dryRunRefusalMessage, planStart, supportsDryRun, type ActiveStartConflict, type StartPlannerDeps } from "../start/plan.js";
 import { StartStepOmissionRefusedError, applyStartStepSelection, resolveStartStepOmissions } from "../start/step-selection.js";
-import type { StartPlannerDeps } from "../start/plan.js";
 import { TargetNotFoundError } from "./refusals.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import { assertOcrStartReady, requiresOcrForStart } from "../start/ocr-readiness.js";
@@ -65,7 +64,7 @@ export interface StartPlanService {
   previewWarnings(input: unknown): RerunWarningWire;
   prepare?(input: unknown, signal: AbortSignal): Promise<void>;
   prepareAndPlan?(input: unknown, signal: AbortSignal): Promise<StartPlanWire>;
-  plan(input: unknown): StartPlanWire;
+  plan(input: unknown, onActiveConflict?: (conflict: ActiveStartConflict) => void): StartPlanWire;
 }
 
 interface RerunInput {
@@ -112,7 +111,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
     });
     return workflowPreflightScope(descriptor, { ...identity, ...(ingress.requestedInstance === undefined ? {} : { resolvedInstance: ingress.requestedInstance }) });
   };
-  const build = (input: unknown, testBindings?: readonly ProtectedInputBinding[]) => {
+  const build = (input: unknown, testBindings?: readonly ProtectedInputBinding[], onActiveConflict?: (conflict: ActiveStartConflict) => void) => {
     const ingress = StartPlanIngressSchema.parse(input);
     if (ingress.testSubject !== undefined && testBindings === undefined)
       throw new RerunRefusedError("invalid-value", "Test subjects require dry-run Start admission.");
@@ -217,6 +216,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
         configSnapshotId:deps.configSnapshotId,
         plannedBy: deps.plannedBy,
       },
+      onActiveConflict,
     );
     const canaryRun = source?.canaryRun;
     if (canaryRun !== undefined && source?.interruptedRun === undefined) {
@@ -343,6 +343,6 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       signal.throwIfAborted();
       return store(draft, checked);
     },
-    plan: (input: unknown) => store(build(input)),
+    plan: (input: unknown, onActiveConflict?: (conflict: ActiveStartConflict) => void) => store(build(input, undefined, onActiveConflict)),
   });
 }

@@ -115,7 +115,7 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
     /** Refuses a command on a sample run before any resolver, write resolution or intake reads it. */
     refuseRun: runCommand,
     /** A rerun from a sample run is refused before its Start plan runs preflight or reads credentials. */
-    guardStartPlans: (service: StartPlanService): StartPlanService => Object.freeze({
+    guardStartPlans: (service: StartPlanService): StartPlanService => Object.freeze<StartPlanService>({
       prepare: async (input: unknown, signal: AbortSignal) => { refuseSource(planSource(input)); await service.prepare?.(input, signal); },
       prepareAndPlan: async (input: unknown, signal: AbortSignal) => {
         refuseSource(planSource(input));
@@ -123,7 +123,7 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
         await service.prepare?.(input, signal);
         return service.plan(input);
       },
-      plan: (input: unknown) => { refuseSource(planSource(input)); return service.plan(input); },
+      plan: (input, onActiveConflict) => { refuseSource(planSource(input)); return service.plan(input, onActiveConflict); },
       previewWarnings: (input: unknown) => { refuseSource(WarningSourceSchema.safeParse(input).data?.source.runId); return service.previewWarnings(input); },
     }),
     rerunValues: (request: unknown): RerunValuesResponse | undefined => {

@@ -6,16 +6,18 @@ import type { RerunValuesResponse } from "../../models/dashboard/rerun-values.js
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
 import { AssistantCommandAttributionSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandRejectionCodeSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
-import { FingerprintSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
+import { FingerprintSchema, IsoInstantSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../rules/validation/canonical-json.js";
 import { descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
 import { SchemaBoundCanonicalValueSchema } from "../../models/validation/schema-bound-value.js";
+import { rejectCommandRequest } from "../runs/commands/command-refusal.js";
 import type { OcrSourceService } from "../runs/commands/ocr-source-service.js";
 import type { StartPlanService } from "../runs/commands/start-plan-service.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
+import type { ActiveStartConflict } from "../runs/start/plan.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js";
@@ -23,13 +25,17 @@ import type { AssistantProposalRepository } from "../storage/sqlite/assistant-pr
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
-import { assistantSessionPart } from "./replies.js";
+import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
+import { activeProposalConflict, duplicateReason, duplicateStatus, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
+import type { RunRecord } from "../../models/run/record.js";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
-/** Relay's typed yes: case, spacing and `. , !` are ignored; any other wording, `yes, but…` included, is a change request for the model. */
+const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
+/** Relay's typed yes: case, spacing and `. , !` are ignored; any other wording, `yes, but…` included, is a change request. */
 export function isTypedYes(text: string): boolean {
-  return TYPED_YES.has(text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim());
+  return TYPED_YES.has(normalizedAnswer(text));
 }
+export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 
 /** What one planned row shows: the typed identity of its canonical input, never model text; an emergency-contact row names its attached file. */
 export function plannedRowDisplay(workflowId: string, input: unknown, fileName: () => string | undefined = () => undefined): AssistantProposalRow["display"] {
@@ -47,7 +53,9 @@ export function plannedRowDisplay(workflowId: string, input: unknown, fileName: 
     return { kind: "person", ...(name === undefined ? {} : { name }), ...("emplId" in value && value.emplId !== undefined ? { employeeId: value.emplId } : {}) };
   }
   const document = z.object({ documentNumber: z.string().min(1).max(40) }).safeParse(bound.data.value);
-  return document.success ? { kind: "document", documentNumber: document.data.documentNumber } : { kind: "request" };
+  if (document.success) return { kind: "document", documentNumber: document.data.documentNumber };
+  const person = z.object({ emplId: z.string().min(1) }).safeParse(bound.data.value);
+  return person.success ? { kind: "person", employeeId: person.data.emplId } : { kind: "request" };
 }
 /** The step a dry run stops before: the descriptor's first transaction, publication or delegation node. */
 export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | undefined {
@@ -60,7 +68,7 @@ export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | unde
 }
 /** A start's effect line: a dry run names the step it stops before; a real run saves. */
 const startEffect = (descriptor: AnyWorkflowDescriptor, dryRun: boolean) => {
-  if (!dryRun) return "Runs for real and saves.";
+  if (!dryRun) return guardsStart(descriptor, false) ? "Runs for real and saves." : "Reads data and saves nothing.";
   const step = dryRunStopStep(descriptor);
   return step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.`;
 };
@@ -77,21 +85,29 @@ function rowRuns(row: Pick<AssistantProposalRow, "title" | "subtitle" | "display
   return [value(row.title), ...(row.subtitle === undefined ? [] : [{ kind: "plain" as const, text: ` · ${row.subtitle}` }])];
 }
 
+function skippedRuns(row: Parameters<typeof rowRuns>[0], run: RunRecord, lead = "Skipped"): AssistantInline[] {
+  return [...rowRuns(row), { kind: "plain", text: ` · ${lead}: ` }, assistantSkippedRunLink(run, duplicateReason(run))];
+}
+
 /** How a proposal reads in its reply: what will happen, one bullet per row, the reviewed run options, its effect, and the yes it waits for. */
 export function assistantProposalParts(draft: AssistantProposalDraft): AssistantReplyPart[] {
   const plain = (text: string) => ({ kind: "text" as const, runs: [{ kind: "plain" as const, text }] });
   const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
   const count = draft.rows.length;
+  const bullets = [...(draft.preview ?? draft.rows.map(rowRuns)), ...(draft.skipped ?? [])];
   return [
     { kind: "text", runs: [...(draft.dryRun ? [{ kind: "plain" as const, text: "Dry run, saves nothing. " }] : []), { kind: "bold", text: draft.label }] },
-    { kind: "bullets", items: draft.rows.map(rowRuns) },
-    ...options,
-    plain(draft.effect),
-    plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`),
+    ...(bullets.length === 0 ? [] : [{ kind: "bullets" as const, items: bullets.map(item => [...item]) }]),
+    ...(draft.failure !== undefined ? [draft.failure] : count === 0 ? [plain("Every row was skipped.")] : [
+      ...options,
+      plain(draft.effect),
+      plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`),
+    ]),
   ];
 }
 
-export const AssistantProposalToolOutputSchema = z.strictObject({ status: z.literal("awaiting-yes"), count: z.number().int().min(1).max(ASSISTANT_START_ROWS_MAX) });
+export const AssistantProposalToolOutputSchema = z.strictObject({ status: z.enum(["awaiting-yes", "blocked", "all-skipped"]), count: z.number().int().min(0).max(ASSISTANT_START_ROWS_MAX) });
+export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => draft.failure === undefined && draft.rows.length > 0;
 
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
@@ -101,6 +117,7 @@ export interface AssistantTypedProposalPorts {
   /** The stored plan's capture instant and its planned canonical inputs, raw inputs and bound workbook references, in order. */
   plannedInputs(startPlanId: string): PlannedInputs | undefined;
   readonly runs: Pick<RunRecordService, "read">;
+  readonly guard: AssistantProposalGuard;
   readonly rerunValues: (request: unknown) => RerunValuesResponse;
   readonly attachment: AssistantPluginDeps["attachment"];
   /** Registers an attached PDF as an OCR source; a local write, like preparing a plan. */
@@ -146,6 +163,16 @@ const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>,
 const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
 type Rerun = Readonly<{ source: JsonValue; steps: readonly string[] }>;
+type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
+const duplicateReview = (run: RunRecord) => ({ runId: run.envelope.runId, status: duplicateStatus(run) });
+type DuplicateReview = ReturnType<typeof duplicateReview>;
+const unreviewedDuplicate = (matches: readonly RunRecord[], admitted: readonly DuplicateReview[]) => matches.find(run =>
+  !admitted.some(review => review.runId === run.envelope.runId && review.status === duplicateStatus(run)));
+const startBinding = (reviewed: Fingerprint, duplicates: readonly DuplicateReview[]) => duplicates.length === 0 ? reviewed : FingerprintSchema.parse(createHash("sha256")
+  .update(canonicalJsonStringify(["include-duplicates", reviewed, duplicates.toSorted((a, b) => a.runId.localeCompare(b.runId))])).digest("hex"));
+class ActiveStartRefusal extends AssistantToolRefusal {
+  constructor(readonly conflict: ActiveStartConflict) { super("ASSISTANT_PROPOSAL_REFUSED"); }
+}
 
 /** Typed-yes proposals: tools that record what the operator will review, and the one owner that runs a reviewed proposal's rows after its typed yes. */
 export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts) {
@@ -154,17 +181,18 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
 
   function startable(workflowId: string, dryRun: boolean) {
     const descriptor = ports.descriptors.resolve(workflowId);
-    // A reference spreadsheet is the operator's own pick in Run; a proposal carries none, so it refuses before any upload or plan.
-    if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined
-      || (dryRun && workflowDryRunSupport(descriptor).state !== "supported")) refuse();
+    if (descriptor === undefined || !ports.served(descriptor.id) || (dryRun && workflowDryRunSupport(descriptor).state !== "supported")) refuse();
     return descriptor;
   }
   /** One row's own plan with the reviewed options; refuses anything beyond exactly that row. */
   async function planOne(descriptor: AnyWorkflowDescriptor, submission: JsonValue, dryRun: boolean, options: StartOptions, signal: AbortSignal, rerun?: Rerun) {
     const request = { workflowId: descriptor.id, submissions: [submission], dryRun, browserMode: options.browserMode, captureBrowserScreenshots: options.captureBrowserScreenshots,
       ...(rerun === undefined ? {} : { rerunSource: rerun.source, selectedStepKeys: [...rerun.steps] }) };
-    await ports.plans.prepare?.(request, signal);
-    const planned = ports.plans.plan(request), [row] = planned.planned, inputs = ports.plannedInputs(planned.startPlanId), [stored] = inputs?.runs ?? [];
+    if (!guardsStart(descriptor, dryRun)) await ports.plans.prepare?.(request, signal);
+    let conflict: ActiveStartConflict | undefined;
+    const planned = ports.plans.plan(request, blocker => { conflict = blocker; });
+    if (conflict !== undefined && planned.refused.some(item => item.code === "active-run-exists")) throw new ActiveStartRefusal(conflict);
+    const [row] = planned.planned, inputs = ports.plannedInputs(planned.startPlanId), [stored] = inputs?.runs ?? [];
     if (inputs === undefined || row === undefined || stored === undefined || planned.workflowId !== descriptor.id || planned.dryRun !== dryRun || planned.planned.length !== 1 || inputs.runs.length !== 1
       || planned.refused.length > 0 || planned.omittedSteps !== undefined || (rerun === undefined) !== (planned.rerun === undefined)
       || planned.browserMode !== options.browserMode || planned.captureBrowserScreenshots !== options.captureBrowserScreenshots
@@ -220,6 +248,97 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   }
   const label = (workflowId: string) => ports.descriptors.resolve(workflowId)?.label ?? workflowId;
 
+  function entryDisplay(descriptor: AnyWorkflowDescriptor, entry: StartEntry, subject: string): Pick<AssistantProposalRow, "title" | "display"> {
+    const canonical = entry.sourceRun?.input.parsed;
+    if (canonical !== undefined) return { title: entry.sourceRun?.displayName ?? subject, display: plannedRowDisplay(descriptor.id, canonical) };
+    if (entry.fileName !== undefined) return { title: entry.fileName, display: { kind: "file", fileName: entry.fileName, formType: "emergency-contact" } };
+    return { title: subject, display: descriptor.inputSubject === "eid" ? { kind: "person", employeeId: subject }
+      : descriptor.inputSubject === "document" ? { kind: "document", documentNumber: subject } : { kind: "request" } };
+  }
+
+  async function prepareStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, title: string, sources: readonly StartEntry[], signal: AbortSignal,
+    check: () => void, admitted = new Map<string, readonly RunRecord[]>()): Promise<AssistantProposalDraft> {
+    check();
+    const guarded = guardsStart(descriptor, dryRun);
+    const entries = sources.map(entry => ({ entry, subject: guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined }));
+    const subjects = new Set(entries.flatMap(({ subject }) => subject === undefined ? [] : [subject]));
+    const readDuplicates = () => guarded ? proposalDuplicates(ports.guard, descriptor, subjects) : new Map<string, RunRecord[]>();
+    const duplicates = readDuplicates();
+    const skipped: AssistantInline[][] = [], skippedMatches = new Map<string, readonly RunRecord[]>();
+    const pending: typeof entries = [], preview: AssistantInline[][] = [];
+    const unadmittedMatch = (subject: string, matches: readonly RunRecord[]) =>
+      unreviewedDuplicate(matches, admitted.get(subject)?.map(duplicateReview) ?? []);
+    const skip = (entry: StartEntry, subject: string, earlier: RunRecord, matches: readonly RunRecord[]) => {
+      skipped.push(skippedRuns(entryDisplay(descriptor, entry, subject), earlier));
+      skippedMatches.set(subject, matches);
+    };
+    for (const { entry, subject } of entries) {
+      if (subject === undefined) {
+        pending.push({ entry, subject });
+        continue;
+      }
+      const matches = duplicates.get(subject) ?? [];
+      const fresh = unadmittedMatch(subject, matches);
+      if (fresh === undefined) {
+        pending.push({ entry, subject });
+        preview.push(rowRuns(entryDisplay(descriptor, entry, subject)));
+      } else skip(entry, subject, fresh, matches);
+    }
+    const draft = () => ({ label: title, dryRun, effect: startEffect(descriptor, dryRun),
+      ...(skipped.length === 0 ? {} : { skipped, include: (nextSignal: AbortSignal, nextCheck: () => void) =>
+        prepareStart(descriptor, dryRun, title, sources, nextSignal, nextCheck, new Map([...admitted, ...skippedMatches])) }) });
+    if (pending.length === 0) return { ...draft(), options: null, rows: [] };
+    const failure = guarded ? await ports.guard.preflight(descriptor, signal) : undefined;
+    check();
+    if (failure !== undefined) return { ...draft(), options: null, rows: [], preview, failure: assistantFailurePart(failure.code, failure.text) };
+    const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true };
+    const plannedEntries: { entry: StartEntry; subject: string | undefined; plan: Awaited<ReturnType<typeof planOne>> }[] = [];
+    for (const { entry, subject } of pending) {
+      check();
+      try {
+        const plan = await planOne(descriptor, entry.submission, dryRun, options, signal, entry.rerun);
+        plannedEntries.push({ entry, subject, plan });
+      } catch (error) {
+        if (!(error instanceof ActiveStartRefusal) || subject === undefined) throw error;
+        check();
+        const earlier = activeProposalConflict(ports.guard, descriptor, subject, error.conflict);
+        if (earlier === undefined) throw error;
+        skip(entry, subject, earlier, [...(duplicates.get(subject) ?? []), earlier]);
+      }
+    }
+    check();
+    if (plannedEntries.length === 0) return { ...draft(), options: null, rows: [] };
+    // Verified receipts can arrive while preflight or planning is in progress.
+    const currentDuplicates = readDuplicates();
+    const rows: AssistantProposalDraft["rows"][number][] = [], priorities = new Set<AssistantProposalOptions["priority"]>();
+    for (const { entry, subject, plan: { planned, row, input, reviewed } } of plannedEntries) {
+      const matches = subject === undefined ? [] : currentDuplicates.get(subject) ?? [];
+      if (subject !== undefined) {
+        const earlier = unadmittedMatch(subject, matches);
+        if (earlier !== undefined) {
+          skip(entry, subject, earlier, matches);
+          continue;
+        }
+      }
+      const admittedDuplicates = matches.map(duplicateReview);
+      const binding = startBinding(reviewed, admittedDuplicates);
+      const reviewFields = subject === undefined ? {} : { admittedDuplicates };
+      priorities.add(planned.priority);
+      rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
+        display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
+        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding, ...reviewFields }
+          : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding, ...reviewFields } });
+    }
+    if (rows.length === 0) return { ...draft(), options: null, rows };
+    const [priority] = priorities;
+    if (priority === undefined || priorities.size !== 1) refuse();
+    return { ...draft(), options: { ...options, priority }, rows };
+  }
+
+  const workbookBlocked = (descriptor: AnyWorkflowDescriptor, dryRun: boolean, title: string): AssistantProposalDraft | undefined =>
+    descriptor.workbookReference === undefined ? undefined : { label: title, dryRun, options: null, rows: [], effect: startEffect(descriptor, dryRun),
+      failure: assistantFailurePart("ASSISTANT_PROPOSAL_REFUSED", "Choose the reference spreadsheet in Run.") };
+
   const startParameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX), dryRun: z.boolean() });
   const rerunParameters = z.strictObject({ run: referenceSchema("R"), dryRun: z.boolean() });
   const runActionParameters = z.strictObject({ run: referenceSchema("R"), action: z.enum(["pause", "resume", "cancel"]) });
@@ -232,32 +351,17 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       + "for emergency-contact each entry is exactly an attached PDF reference. Use references exactly as given and list every entry asked for. dryRun is true only when the operator asked for a dry run; otherwise the run saves for real." + ask,
     startParameters, async (value, context) => {
       const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
+      const title = `Start ${descriptor.label}`, blocked = workbookBlocked(descriptor, dryRun, title);
+      if (blocked !== undefined) return blocked;
       const sources = await entrySubmissions(descriptor, entries, context);
       if (new Set(sources.map(entry => canonicalJsonStringify(entry.submission))).size !== sources.length) refuse();
-      const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true }, priorities = new Set<AssistantProposalOptions["priority"]>();
-      const rows: AssistantProposalDraft["rows"][number][] = [];
-      for (const entry of sources) {
-        context.assertCurrent();
-        const { planned, row, input, reviewed } = await planOne(descriptor, entry.submission, dryRun, options, context.signal);
-        priorities.add(planned.priority);
-        rows.push({ title: row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
-          display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
-          operation: { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed } });
-      }
-      const [priority] = priorities;
-      if (priority === undefined || priorities.size !== 1) refuse();
-      context.assertCurrent();
-      return { label: `Start ${descriptor.label}`, dryRun, options: { ...options, priority }, rows, effect: startEffect(descriptor, dryRun) };
+      return prepareStart(descriptor, dryRun, title, sources, context.signal, () => context.assertCurrent());
     }),
     tool("propose_rerun", "leaves-machine", "Propose rerunning one run with its own input and all of its steps. Value changes stay in the Rerun dialog. dryRun is true only when the operator asked for a dry run." + ask,
       rerunParameters, async (value, context) => {
         const { run: reference, dryRun } = rerunParameters.parse(value), run = referencedRun(reference, context), source = rerunSource(run), descriptor = startable(source.workflowId, dryRun);
-        const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true };
-        const { planned, reviewed } = await planOne(descriptor, source.submission, dryRun, options, context.signal, source.rerun);
-        context.assertCurrent();
-        return { label: `Rerun ${descriptor.label}`, dryRun, options: { ...options, priority: planned.priority }, effect: startEffect(descriptor, dryRun), rows: [{ title: run.displayName ?? descriptor.label,
-          display: plannedRowDisplay(run.envelope.workflow, run.input.parsed),
-          operation: { kind: "rerun", runId: run.envelope.runId, expectedVersion: run.version, selectedStepKeys: source.rerun.steps, reviewed } }] };
+        const title = `Rerun ${descriptor.label}`;
+        return workbookBlocked(descriptor, dryRun, title) ?? prepareStart(descriptor, dryRun, title, [{ ...source, sourceRun: run }], context.signal, () => context.assertCurrent());
       }),
     tool("propose_run_action", "write-local", "Propose pausing, resuming or cancelling one run in the queue. The existing run command decides whether the action is allowed." + ask,
       runActionParameters, (value, context) => {
@@ -269,30 +373,62 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       }),
   ] };
 
-  /** The command a reviewed row issues now: fresh plans and runs must still match what the operator reviewed. */
-  async function rowCommand(snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, signal: AbortSignal): Promise<CommandRequest> {
+  type SkippedStart = Readonly<{ run: RunRecord; entry: StartEntry; subject: string; matches: readonly RunRecord[] }>;
+  class DuplicateRow extends Error {
+    constructor(readonly skipped: SkippedStart) { super("assistant-proposal-duplicate"); }
+  }
+
+  /** The command a reviewed row issues now: the fresh plan and any explicit duplicate override must still match. */
+  async function rowCommand(snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, signal: AbortSignal) {
     const identity = { commandId: randomUUID(), requestedAt: now(), requestedBy: ports.actorId, source: "assistant" as const };
     const { operation } = row;
     if (operation.kind === "run-action") {
       const run = requireTrustRun(ports.runs, operation.runId);
       if (hasProtectedSubject(run.input.parsed.protectedBindings)) refuse();
       if (run.version !== operation.expectedVersion) refuse("ASSISTANT_READ_STALE");
-      return CommandRequestSchema.parse({ ...identity, family: "run", type: operation.action, target: { runId: operation.runId, expectedVersion: operation.expectedVersion } });
+      return { command: CommandRequestSchema.parse({ ...identity, family: "run", type: operation.action, target: { runId: operation.runId, expectedVersion: operation.expectedVersion } }) };
     }
     if (snapshot.options === null) refuse();
-    let fresh: Awaited<ReturnType<typeof planOne>>;
-    if (operation.kind === "workflow-start") fresh = await planOne(startable(operation.workflowId, snapshot.dryRun), operation.submission, snapshot.dryRun, snapshot.options, signal);
+    let descriptor: AnyWorkflowDescriptor, entry: StartEntry;
+    if (operation.kind === "workflow-start") {
+      descriptor = startable(operation.workflowId, snapshot.dryRun);
+      entry = { submission: operation.submission, ...(row.display.kind === "file" ? { fileName: row.display.fileName } : {}) };
+    }
     else {
       const run = requireTrustRun(ports.runs, operation.runId);
       if (run.version !== operation.expectedVersion) refuse("ASSISTANT_READ_STALE");
       const source = rerunSource(run);
       if (!same(source.rerun.steps, operation.selectedStepKeys)) refuse("ASSISTANT_PROPOSAL_CHANGED");
-      fresh = await planOne(startable(source.workflowId, snapshot.dryRun), source.submission, snapshot.dryRun, snapshot.options, signal, source.rerun);
+      descriptor = startable(source.workflowId, snapshot.dryRun);
+      entry = { ...source, sourceRun: run };
     }
-    if (fresh.reviewed !== operation.reviewed) refuse("ASSISTANT_PROPOSAL_CHANGED");
-    const { planned } = fresh;
-    return StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
-      target: { workflowId: planned.workflowId, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints });
+    if (descriptor.workbookReference !== undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
+    const guarded = guardsStart(descriptor, snapshot.dryRun);
+    const subject = guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined;
+    try {
+      const fresh = await planOne(descriptor, entry.submission, snapshot.dryRun, snapshot.options, signal, entry.rerun);
+      const { planned } = fresh;
+      const validate = (applying?: true) => {
+        const current = subject === undefined ? [] : proposalDuplicates(ports.guard, descriptor, new Set([subject]),
+          applying ? { commandId: identity.commandId, startPlanId: planned.startPlanId } : undefined).get(subject) ?? [];
+        const binding = startBinding(fresh.reviewed, current.map(duplicateReview));
+        if (binding === operation.reviewed) return;
+        // An older snapshot can prove it had no override when its reviewed plan matches the fresh plan.
+        const admitted = operation.admittedDuplicates ?? (fresh.reviewed === operation.reviewed ? [] : undefined);
+        const duplicate = admitted === undefined ? undefined : unreviewedDuplicate(current, admitted);
+        if (subject !== undefined && duplicate !== undefined)
+          throw new DuplicateRow({ run: duplicate, entry, subject, matches: current });
+        refuse("ASSISTANT_PROPOSAL_CHANGED");
+      };
+      return { check: validate, command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
+        target: { workflowId: planned.workflowId, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints }) };
+    } catch (error) {
+      if (error instanceof ActiveStartRefusal && subject !== undefined) {
+        const duplicate = activeProposalConflict(ports.guard, descriptor, subject, error.conflict);
+        if (duplicate !== undefined) throw new DuplicateRow({ run: duplicate, entry, subject, matches: [duplicate] });
+      }
+      throw error;
+    }
   }
   const attribution = (turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow) => AssistantCommandAttributionSchema.parse({ kind: "assistant",
     requestedBy: ports.actorId, profileId: turn.profileId, conversationId: turn.conversationId, acceptedMessageId: turn.messageId,
@@ -300,24 +436,43 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const refusalCode = (error: unknown) => ErrorCatalogCodeSchema.safeParse(error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined).data
     ?? "ASSISTANT_PROPOSAL_REFUSED";
 
-  /** One row: a refusal before its claim leaves nothing behind; after its claim every failure is UNKNOWN and never retried. */
+  /** After a row is claimed, only a typed command result can prove its outcome. */
   async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal) {
     let command: CommandRequest;
+    let checkDuplicates: ((applying?: true) => void) | undefined;
     try {
       check();
-      command = await rowCommand(snapshot, row, signal);
+      const current = await rowCommand(snapshot, row, signal);
+      ({ command, check: checkDuplicates } = current);
       check();
+      checkDuplicates?.();
     } catch (error) {
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: refusalCode(error), commandId: null });
-      return;
+      return error instanceof DuplicateRow ? error.skipped : undefined;
     }
     const { commandId } = command;
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
-    active.set(commandId, { command, check });
+    let duplicate: SkippedStart | undefined;
+    active.set(commandId, { command, check() {
+      check();
+      try { checkDuplicates?.(true); }
+      catch (error) {
+        if (!(error instanceof DuplicateRow)) throw error;
+        duplicate = error.skipped;
+        rejectCommandRequest(command, "policy-refused", ERROR_CATALOG.ASSISTANT_PROPOSAL_REFUSED.text);
+      }
+    } });
     let result: CommandResult;
     try { result = await ports.submit(command, attribution(turn, snapshot, row)); }
-    catch { ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId }); return; }
+    catch {
+      ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
+      return;
+    }
     finally { active.delete(commandId); }
+    if (duplicate !== undefined && result.state === "rejected" && result.code === "policy-refused" && result.commandId === commandId) {
+      ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId });
+      return duplicate;
+    }
     const runIds = result.state !== "applied" ? [] : row.operation.kind === "run-action" ? [row.operation.runId]
       : result.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
     if (result.state === "applied" && runIds.length === 1) ports.store.settleRow(snapshot.id, row.id, { state: "applied", commandId, runIds });
@@ -326,10 +481,11 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const code = result.state === "conflict" ? "ASSISTANT_READ_STALE" : result.state === "rejected" ? ROW_REJECTION[result.code] : "ASSISTANT_PROPOSAL_REFUSED";
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code, commandId });
     } else ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
+    return undefined;
   }
 
   /** The answered reply, read back from each row's stored result: Done, Not done, or Couldn't finish this. */
-  function answerReply(turn: AssistantAcceptedTurn, record: AssistantProposalRecord) {
+  function answerReply(turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, SkippedStart>) {
     const { snapshot } = record, [first] = snapshot.rows;
     if (first === undefined) refuse();
     const parts: AssistantReplyPart[] = [{ kind: "answered", attribution: attribution(turn, snapshot, first), at: IsoInstantSchema.parse(now()) }], lines: string[] = [];
@@ -337,7 +493,11 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     // The model's replay names rows by number only; the reviewed names, EIDs and files stay in the operator's parts.
     snapshot.rows.forEach((row, index) => {
       const result = record.rows[index]?.result, n = `Row ${String(row.ordinal)}`;
-      if (result?.state === "applied" && row.operation.kind !== "run-action") {
+      const duplicate = skipped.get(row.id);
+      if (duplicate !== undefined) {
+        lines.push(`${n}: skipped as a duplicate.`);
+        parts.push({ kind: "text", runs: skippedRuns(row, duplicate.run) });
+      } else if (result?.state === "applied" && row.operation.kind !== "run-action") {
         lines.push(`${n}: done.`);
         const workflowId = row.operation.kind === "workflow-start" ? row.operation.workflowId : requireTrustRun(ports.runs, row.operation.runId).envelope.workflow;
         for (const runId of result.runIds) parts.push(assistantSessionPart(requireTrustRun(ports.runs, runId), label(workflowId)));
@@ -357,6 +517,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     supersede: (conversationId: string) => { ports.store.supersede(conversationId); },
     /** Records the draft rendered in `renderedMessageId`, the reply to `sourceMessageId`. */
     issue(draft: AssistantProposalDraft, at: Readonly<{ conversationId: string; renderedMessageId: string; sourceMessageId: string; revision: number }>) {
+      if (!canAnswerProposal(draft)) refuse();
       const base = { id: randomUUID(), profileId: ports.current().profileId, ...at, label: draft.label, dryRun: draft.dryRun, options: draft.options, createdAt: now(),
         rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) };
       return ports.store.issue(AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) }));
@@ -372,8 +533,29 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       };
       check();
       if (!ports.store.claimAnswer({ ...bound, attempt, now: now() })) refuse();
-      for (const row of shown.snapshot.rows) await runRow(turn, shown.snapshot, row, check, signal);
-      return answerReply(turn, ports.store.read(shown.snapshot.id) ?? refuse());
+      const { snapshot } = shown, operation = snapshot.rows[0]?.operation;
+      const source = operation?.kind === "rerun" ? ports.runs.read(operation.runId) : undefined;
+      const workflowId = operation?.kind === "workflow-start" ? operation.workflowId : source?.state === "present" ? source.run.envelope.workflow : undefined;
+      const descriptor = workflowId === undefined ? undefined : ports.descriptors.resolve(workflowId);
+      if (descriptor !== undefined && guardsStart(descriptor, snapshot.dryRun)) {
+        const failure = await ports.guard.preflight(descriptor, signal);
+        check();
+        if (failure !== undefined) {
+          for (const row of snapshot.rows) ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: failure.code, commandId: null });
+          return { parts: [assistantFailurePart(failure.code, failure.text)], modelText: "The proposal failed preflight. Nothing was started." };
+        }
+      }
+      const skipped = new Map<string, SkippedStart>();
+      for (const row of snapshot.rows) {
+        const duplicate = await runRow(turn, snapshot, row, check, signal);
+        if (duplicate !== undefined) skipped.set(row.id, duplicate);
+      }
+      const reply = answerReply(turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
+      if (skipped.size === 0) return reply;
+      if (workflowId === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
+      const candidates = [...skipped.values()], admitted = new Map(candidates.map(({ subject, matches }) => [subject, matches]));
+      return { ...reply, include: (nextSignal: AbortSignal, nextCheck: () => void) => prepareStart(
+        startable(workflowId, snapshot.dryRun), snapshot.dryRun, snapshot.label, candidates.map(({ entry }) => entry), nextSignal, nextCheck, admitted) };
     },
     /** The command effect hook: a proposal row's command runs only inside its own claim, unchanged, for a still-current turn. */
     /** Open proposals waiting on the operator: the launcher's needs-you count. */
