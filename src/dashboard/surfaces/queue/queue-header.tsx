@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
 import { ArrowDownUp, CalendarDays, ListFilter, Plus, Settings2 } from "lucide-react";
 import { BareButton, Calendar, IconButton, Tooltip, dsFocus } from "../../ds/ui.js";

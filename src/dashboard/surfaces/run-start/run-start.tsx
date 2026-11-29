@@ -23,7 +23,7 @@ import { cn } from "../../lib/utils.js";
 import { useToasts, BareButton, Banner, Button, Switch, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, KeyValueList, MetaLine, dsFocus, dsIcon } from "../../ds/ui.js";
 
 import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
-import { type InputRunSurface, type UploadRunSurface } from "../../../models/workflow/ingress.js";
+import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
 import type { EnqueuePolicy } from "../../../models/workflow/presentation.js";
 
