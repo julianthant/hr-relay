@@ -3,18 +3,24 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { Hono } from "hono";
+import { z } from "zod";
+import { assistantValueBindings } from "../../../src/backend/app/composition/dashboard/assistant.js";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { AssistantActivityToolOutputSchema, activityPlugin } from "../../../src/backend/assistant/plugins/activity/index.js";
+import { createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
+import { resolveAssistantReply } from "../../../src/backend/assistant/replies.js";
 import type { AssistantM1HistoryRepository } from "../../../src/backend/storage/sqlite/assistant-history.js";
 import { registerAssistantRoutes } from "../../../src/backend/transports/http/routes/assistant.js";
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
+import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantProposalRow } from "../../../src/models/dashboard/assistant.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { CommandRequestSchema, NotificationCommandRequestSchema, StartCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../support/helpers/backend/dashboard-harness.js";
+import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedSyntheticRuntimeConfig } from "../../support/fixtures/operator-command-fixtures.js";
 import { testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -23,12 +29,14 @@ import { personLookupDescriptor, separationsDescriptor } from "../../support/hel
 const owners: { close(): Promise<void> }[] = [];
 const USAGE = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
 const words = (text: string) => [{ kind: "text" as const, runs: [{ kind: "plain" as const, text }] }];
-function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null,
-  references = createAssistantReferenceTable(1)) {
-  const [tool] = activityPlugin(query.readForModel).tools;
+function activityContext(conversationId: string) {
+  return { signal: new AbortController().signal, references: createAssistantReferenceTable(1), conversationId,
+    actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} };
+}
+function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null) {
+  const [tool] = activityPlugin(query.readForModel, { workbooks: () => ({ catalog: () => [] }) }).tools;
   assert.ok(tool?.kind === "read");
-  return tool.invoke({ offset }, { signal: new AbortController().signal, references, conversationId,
-    actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} });
+  return tool.invoke({ offset }, activityContext(conversationId));
 }
 function accept(history: AssistantM1HistoryRepository, input: Readonly<{ conversationId: string; messageId: string; text: string; modelText: string; now: string }>, expectedRevision = 1) {
   const accepted = history.accept({ ...input, expectedRevision, subjectRef: null, attachments: [], proposalAnswer: null });
@@ -237,21 +245,45 @@ it("searches the name line case-insensitively, ignores private chat content, and
   assert.deepEqual(w.query.read(), { day: "2026-11-07", rows: [] });
 });
 
-it("links a spreadsheet edit to its workbook and gives the model only a generic label and opaque sheet reference", async () => {
-  const w = await world(), conversationId = randomUUID(), messageId = randomUUID(), id = randomUUID(), libraryId = randomUUID();
-  const at = "2026-11-06T10:00:00.000Z";
-  const label = "Renamed the private person workbook";
-  w.history.apply({ operation: "create", conversationId, title: "Private title" }, at);
-  const { acceptedTurn } = accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private text", now: at });
-  w.database.authority.assistantAppliedEdits.insert({ id, turn: acceptedTurn, actorId: "local-operator", committedAt: at, label,
-    details: { kind: "spreadsheets", libraryId, command: "rename", location: { kind: "workbook" },
-      ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: "Private next name" } });
-  assert.deepEqual(w.query.read().rows, [{ id, label, at, target: { kind: "workbook", libraryId } }]);
-  const references = createAssistantReferenceTable(1), sheet = "[[S1.g1]]";
-  assert.deepEqual(await readActivityTool(w.query, conversationId, null, references), { day: "2026-11-06", total: 1,
-    counts: [{ action: "edit-spreadsheets", status: "applied", count: 1 }], nextOffset: null,
-    rows: [{ label: "Changed a spreadsheet", at, run: null, sheet }] });
-  assert.equal(references.resolve(sheet, ["S"]).target, libraryId);
+it("links spreadsheet edits and preserves both catalog names for a later spreadsheet list in the same conversation", async () => {
+  const w = await world(), conversationId = randomUUID();
+  const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: w.database.authority.workbooks, clock: w.clock });
+  const books = [
+    { name: "Private Alpha Workbook", at: "2026-11-06T11:00:00.000Z" },
+    { name: "Private Beta Workbook", at: "2026-11-06T10:00:00.000Z" },
+  ].map(({ name, at }) => {
+    const { libraryId } = library.create({ name, themes: [], hasFormulas: false,
+      sheets: [{ id: randomUUID(), name: "Sheet", width: 1, hidden: [], headerRow: 1, rows: [{ id: randomUUID(), cells: [{ value: "Header" }] }] }] });
+    const id = randomUUID(), editChat = randomUUID();
+    const label = `Renamed ${name}`;
+    w.history.apply({ operation: "create", conversationId: editChat, title: "Private title" }, at);
+    const { acceptedTurn } = accept(w.history, { conversationId: editChat, messageId: randomUUID(), text: "Private question", modelText: "Private text", now: at });
+    w.database.authority.assistantAppliedEdits.insert({ id, turn: acceptedTurn, actorId: "local-operator", committedAt: at, label,
+      details: { kind: "spreadsheets", libraryId, command: "rename", location: { kind: "workbook" },
+        ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: name } });
+    return { id, label, at, libraryId, name };
+  });
+  assert.deepEqual(w.query.read().rows, books.map(({ id, label, at, libraryId }) => ({ id, label, at, target: { kind: "workbook", libraryId } })));
+
+  const unused = () => { throw new Error("unused Activity dependency"); };
+  const tools = createAssistantPlugins({ workbooks: () => library, search: unused, runDetail: unused, runReferenceLabel: unused,
+    findLookupRuns: unused, notifications: unused, attachment: unused, settings: unused, facts: unused }, w.query.readForModel).flatMap(plugin => plugin.tools);
+  const activity = tools.find(tool => tool.name === "list_today_activity"), spreadsheets = tools.find(tool => tool.name === "read_spreadsheets");
+  assert.ok(activity?.kind === "read" && spreadsheets?.kind === "read");
+  const context = activityContext(conversationId), sheets = ["[[S1.g1]]", "[[S2.g1]]"];
+  assert.deepEqual(await activity.invoke({ offset: null }, context), { day: "2026-11-06", total: 2,
+    counts: [{ action: "edit-spreadsheets", status: "applied", count: 2 }], nextOffset: null,
+    rows: books.map(({ at }, index) => ({ label: "Changed a spreadsheet", at, run: null, sheet: sheets[index] })) });
+  const listed = await spreadsheets.invoke({ view: "list", sheet: null, limit: 10 }, context);
+  const listing = z.object({ sheets: z.array(z.object({ sheet: z.string() })) }).parse(listed);
+  assert.deepEqual(listing.sheets.map(item => item.sheet).sort(), sheets);
+  for (const [index, sheet] of sheets.entries()) {
+    assert.equal(context.references.resolve(sheet, ["S"]).target, books[index]?.libraryId);
+    assert.deepEqual(resolveAssistantReply(sheet, context.references, assistantValueBindings(context.references)),
+      [{ kind: "text", runs: [{ kind: "value", value: books[index]?.name }] }]);
+  }
+  const serialized = JSON.stringify(listed);
+  for (const { libraryId, name } of books) assert.ok(!serialized.includes(libraryId) && !serialized.includes(name));
 });
 
 it("serves an old proposal's metadata without guessing a spreadsheet action from its caption", async () => {
