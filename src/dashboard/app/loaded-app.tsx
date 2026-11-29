@@ -1,7 +1,7 @@
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { runStartRefusalToast, sampleRunRefusalToast } from "./commands/command-result.js";
 import { attemptUnresolved, commandAttemptView } from "./commands/command-outcome.js";
-import { type PersonPreferencesOwner } from "../state/person-preferences-model.js";
+import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import { useConfirmCloseDuringRun } from "./confirm-close-during-run.js";
 import { usePersonPreferences } from "../lib/person-preferences.js";
 import type { PaletteAction } from "../surfaces/shell/search/search-palette-model.js";
