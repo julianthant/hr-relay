@@ -22,6 +22,12 @@ describe("Explorer registered graph and service acceptance", () => {
       let conditional = 0;
       let transactions = 0;
       let delegated = 0;
+      const referenceFields = wire.workflows.find(workflow => workflow.id === "person-lookup")
+        ?.nodes.flatMap(node => node.tasks).find(task => task.taskId === "workbooks/read-reference-fields");
+      assert.deepEqual(referenceFields?.contractSource,
+        { state: "resolved", path: "src/models/processing/workbooks/reference-fields.ts" });
+      assert.deepEqual(referenceFields?.implSource,
+        { state: "resolved", path: "src/backend/processing/workbooks/tasks/compare-reference-fields.ts" });
       for (const module of query.modules) {
         const served = wire.workflows.find(w => w.id === module.descriptor.id);
         assert.ok(served);

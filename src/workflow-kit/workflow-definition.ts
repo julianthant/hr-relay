@@ -823,7 +823,7 @@ function referenceStages<Input extends z.ZodType>(
         { id: "reference-result", label: "Reference comparison", reads: { nodeId: finalCheck, fieldPath: "review" },
           nodeIds: stageIds.map(checkId), initial: "null", outcomes: [
             { value: "null", label: "No differences to review", then: "Continues with the next workflow action." },
-            { value: "true", label: "Field differs", then: "Waits for your decision in Logs in both live and dry runs." },
+            { value: "true", label: definition.reviewMissing ? "Reference check needs review" : "Field differs", then: "Waits for your decision in Logs in both live and dry runs." },
           ] },
         { id: "reference-check-review", label: "Review reference spreadsheet differences", reads: { nodeId: finalGate, fieldPath: "decision" },
           nodeIds: stageIds.map(referenceReviewId), initial: "continue", when: [{ "reference-result": ["true"] }],
@@ -885,8 +885,9 @@ function referenceStages<Input extends z.ZodType>(
       const key = (lookupName === undefined || suffix === "start" || suffix === lookupId ? fields : [])
         .find(field => field.field === definition.key && keySchema.safeParse(field.value).success)?.value;
       return {
-        read: sheets !== null || key === undefined ? null : { typeId: definition.selection.id, key, columns },
+        read: sheets !== null || key === undefined ? null : { typeId: definition.selection.id, key, keyField: definition.key, columns },
         keyField: definition.key, sheets, fields,
+        ...(definition.reviewMissing === undefined ? {} : { reviewMissing: definition.reviewMissing }),
         approved: prior.filter(stage => stage.continued).flatMap(stage => stage.output.mismatches.map(({ source, field }) => ({ source, field }))),
         last: !stageIds.slice(index + 1).some(later => compatible(later, suffix)),
       };

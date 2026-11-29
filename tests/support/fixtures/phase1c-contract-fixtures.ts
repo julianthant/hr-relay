@@ -93,6 +93,7 @@ export const COMMAND_FIXTURES: readonly unknown[] = [
     target: { runId: UUID_2, expectedRevision: 1 }, payload: { recordId: `${HASH_A}#emergency-contact#1` } })),
   { ...BASE_COMMAND, family: "ocr-review", type: "add-ocr-record", target: { runId: UUID_2, expectedRevision: 1 },
     payload: { pages: [{ pageKind: "emergency-contact", sourcePage: 1 }] } },
+  { ...BASE_COMMAND, family: "run", type: "fail-read-back", target: { ...RUN_TARGET, writeIntentId: UUID_4, intentGeneration: 1, writeAttemptId: UUID_5, bindingProofDigest: HASH_A }, payload: { occurrenceKeyDigest: IDEMPOTENCY_KEY_DIGEST } },
 ];
 
 export const SUBJECT_EVIDENCE = {

@@ -1,4 +1,4 @@
-import { OnbaseInputSchema } from "../../../../models/systems/onbase/import-document.js";
+import { OnbaseWorkflowInputSchema } from "../../../../models/workflows/onbase/input.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
 import { EmergencyContactMemberInputSchema } from "../../../../models/workflows/emergency-contact-member/input.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
@@ -10,7 +10,7 @@ import { CONTACT_PLAN_INCLUDED, buildContactPlan } from "../contact-plan/step.js
 import { buildContactPreview } from "../contact-preview/step.js";
 
 export const ONBASE_FILING_MANUAL: StepManualDeclaration = {
-  off: "manual", ownStartOnly: true, form: { fields: [] }, produces: {}, skips: ["onbase-filing"],
+  off: "manual", form: { fields: [] }, produces: {}, skips: ["onbase-filing"],
 };
 
 export const ONBASE_FILING_STEP = Object.freeze({ ...defineWorkflowStep({ key: "onbase-filing", label: "Import to OnBase" }), system: "onbase" as const,
@@ -29,10 +29,14 @@ export const ONBASE_FILING_STEP = Object.freeze({ ...defineWorkflowStep({ key: "
 // It maps the Employee ID from input with map-contact's rule: the approved-record and mapped-contact reads allow 0 ms of age at admission.
 export function buildOnbaseFiling(author: WorkflowAuthor<typeof EmergencyContactMemberInputSchema>, { contactPlanSwitch = false } = {}) {
   const filing = author.delegate({ id: "onbase-filing", label: "Import this person's page to OnBase",
-    target: { id: WorkflowIdSchema.parse("onbase"), input: OnbaseInputSchema, result: OnbaseResultSchema },
+    target: { id: WorkflowIdSchema.parse("onbase"), input: OnbaseWorkflowInputSchema, result: OnbaseResultSchema },
     edgeId: "onbase-filing", cardinality: "many", await: "terminal", join: "all",
     policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "hidden-unless-failed" },
-  }, [], { bind: ({ input }) => input.onbaseFiling !== "file" || input.sourcePage === null ? [] : [{ ucpathId: approvedEmergencyContact(input.record).emplId, document: input.document, sourcePage: input.sourcePage }],
+  }, [], { bind: ({ input }) => {
+    if (input.onbaseFiling !== "file" || input.sourcePage === null) return [];
+    const { emplId, expectedName } = approvedEmergencyContact(input.record);
+    return [{ ucpathId: emplId, referenceName: expectedName, document: input.document, sourcePage: input.sourcePage }];
+  },
     deriveChildItemId: (_input, context) => context.canonicalItemId });
   const group = contactPlanSwitch ? author.group(ONBASE_FILING_STEP, {
     review: { ...ONBASE_FILING_STEP.review, when: [{ ...CONTACT_PLAN_INCLUDED, onbaseFiling: ["file"] }] },

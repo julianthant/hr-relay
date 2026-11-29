@@ -30,6 +30,7 @@ interface RoundTrip {
   readonly clock: TestClock;
   readonly world: WriteFixtureWorld;
   readonly kernel: CommandKernel;
+  readonly enqueue: (runId?: string, attempt?: number) => void;
   readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
   readonly resume: () => Promise<WorkerLoopReport>;
   readonly spans: RecordingEmitter["events"];
@@ -43,7 +44,7 @@ export function createParkedWriteRoundTripTestWorld() {
 
   const openDatabases: AuthorityDatabase[] = [];
 
-  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks): Promise<RoundTrip> {
+  async function roundTrip(resolutionDescriptor: AnyWorkflowDescriptor = writeFixtureDescriptor, resolutionHooks?: WriteSequencerHooks, executionDescriptor = writeFixtureDescriptor): Promise<RoundTrip> {
     const profile = await createBoundProfileFixture();
     roots.push(profile.workspace);
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
@@ -95,13 +96,17 @@ export function createParkedWriteRoundTripTestWorld() {
       workerRuntime: { pool: unusedWorkerPool() },
     });
 
-    const park = async (failCommit = true) => {
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
-      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope,
+    const enqueue = (runId?: string, attempt = 1) => {
+      const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
+      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
+        ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
         configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
       assert.equal(database.authority.runs.enqueue(run).state, "inserted");
       createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
         runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
+    };
+    const park = async (failCommit = true) => {
+      enqueue();
       // The write lands nowhere provable: probe says absent, then the click
       // throws AFTER the fence — the canonical post-fence unknown.
       world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
@@ -109,10 +114,10 @@ export function createParkedWriteRoundTripTestWorld() {
       return resume();
     };
     const resume = () => runWorkerLoop({
-        ...testWorkerPorts(database, clock, { path: profile.path, descriptor: writeFixtureDescriptor, poolIndex: 1 }),
+        ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
         workflowId: WorkflowIdSchema.parse(WRITE_FIXTURE_WORKFLOW_ID),
         workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
-        descriptor: writeFixtureDescriptor,
+        descriptor: executionDescriptor,
         stores,
         authority: database,
         sessionFactory: sessions.factory,
@@ -143,7 +148,7 @@ export function createParkedWriteRoundTripTestWorld() {
         }),
       });
 
-    return { profile, database, clock, world, kernel, park, resume, spans: recorded.events };
+    return { profile, database, clock, world, kernel, enqueue, park, resume, spans: recorded.events };
   }
 
   function parkedIntent(database: AuthorityDatabase) {
@@ -161,7 +166,7 @@ export function createParkedWriteRoundTripTestWorld() {
   }
 
   function resolutionCommand(
-    type: "recheck-write" | "resolve-write-absent",
+    type: "recheck-write" | "resolve-write-absent" | "fail-read-back",
     target: Readonly<{
       runId: string;
       expectedVersion: number;

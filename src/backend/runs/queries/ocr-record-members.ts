@@ -322,14 +322,29 @@ export function readOcrQueueMembers(repositories: AuthorityRepositories, reader:
   return readOcrRecordPresentation(repositories,reader,runId,workflowLabel,true);
 }
 
-/** An open member's own delegated child that failed or is held on an unsure write: the person reads that state and their line opens that child's logs. */
+/** The person's row opens the logs of a delegated child that needs an operator decision. */
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {
     const status = deriveRunStatus({ ...child.child,delegationWait: repositories.dependencies.waitState(child.child.envelope.runId) });
-    if (status === "failed" || status === "blocked") return { run: child.child, status, history: child.history };
+    if (status === "failed" || status === "blocked" || status === "awaiting-approval") return { run: child.child, status, history: child.history };
   }
   return undefined;
+}
+
+function omittedMemberWrite(member: RunRecord, descriptor: AnyWorkflowDescriptor, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
+  const skipped = new Set(descriptor.stepOmissions.flatMap(spec => spec.off === "manual"
+    && member.envelope.stepOmissions?.some(({ workflow, step }) => workflow === undefined && step === spec.step) === true
+    ? spec.skips ?? [] : []));
+  return skipped.size > 0 && descriptorRuntimeNodes(descriptor).some(node => {
+    if (!skipped.has(node.id)) return false;
+    if (node.kind === "transaction" || node.kind === "task" && node.dryRun === "stop-before-publish") return true;
+    if (node.kind !== "child-run") return false;
+    const target = resolve(node.target.id);
+    if (target === undefined) throw new OcrReviewRefusedError();
+    const support = workflowDryRunSupport(target);
+    return support.state === "supported" || support.reason !== "no-transaction-node";
+  });
 }
 
 function approvedParentMembers(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
@@ -380,13 +395,14 @@ function approvedParentMembers(repositories: AuthorityRepositories, reader: Pick
     const member = bound.get(row.record.recordId);
     if (member === undefined) {
       const status = deriveRunStatus({ ...parent,delegationWait: repositories.dependencies.waitState(parent.envelope.runId) });
+      if (status === "done") return { ...row, status: "cancelled", statusLabel: "Skipped" };
       return { ...row, status: ["failed","blocked","cancelled"].includes(status) ? status : "running",
         statusLabel: status === "failed" ? "Failed" : status === "blocked" ? "Blocked" : status === "cancelled" ? "Cancelled" : parent.envelope.dryRun ? "Previewing" : "Saving" };
     }
     const waiting = held.get(row.record.recordId);
     if (waiting !== undefined) {
       const run = waiting.run;
-      return { ...row, status: waiting.status, statusLabel: waiting.status === "failed" ? "Failed" : "Blocked",
+      return { ...row, status: waiting.status, statusLabel: waiting.status === "failed" ? "Failed" : waiting.status === "blocked" ? "Blocked" : "Needs review",
         childRunIds: [...new Set([...row.childRunIds,...member.history,...waiting.history])],
         target: { runId: run.envelope.runId, workflowId: run.envelope.workflow,
           partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), label: resolve(run.envelope.workflow)?.label ?? run.envelope.workflow,
@@ -400,8 +416,11 @@ function approvedParentMembers(repositories: AuthorityRepositories, reader: Pick
     const status = deriveRunStatus({ ...child,delegationWait: repositories.dependencies.waitState(child.envelope.runId) });
     const terminal = member.terminal;
     if (status === "done" && terminal?.state !== "satisfied") throw new OcrReviewRefusedError();
+    const omittedWrite = terminal?.state === "satisfied" && terminal.kind === "ordinary" && exactDescriptor
+      && omittedMemberWrite(child, descriptor, resolve);
     const statusLabel = status === "failed" ? "Failed" : status === "blocked" ? "Blocked" : status === "cancelled" ? "Cancelled"
-      : terminal?.state === "satisfied" ? terminal.kind === "preview" ? "Previewed" : !exactDescriptor ? "Done" : readOnly ? "Verified" : "Saved"
+      : terminal?.state === "satisfied" ? terminal.kind === "preview" ? "Previewed" : omittedWrite ? "Done outside Relay"
+        : !exactDescriptor ? "Done" : readOnly ? "Verified" : "Saved"
       : !exactDescriptor ? "Running" : readOnly ? "Looking up" : child.envelope.dryRun ? "Previewing" : "Saving";
     return { ...row, status: status === "done" || status === "failed" || status === "blocked" || status === "cancelled" ? status : "running", statusLabel,
       childRunIds: [...new Set([...row.childRunIds,...member.history])],

@@ -228,6 +228,9 @@ describe("control-command-single-path", () => {
           : harness.kernel.execute(structuredClone(request)));
       // Arms execute: against an empty store they refuse on exact authority lookups with a typed code.
       assert.notEqual(result.state, "applied", key);
+      if (request.type === "fail-read-back") {
+        assert.ok(result.state === "rejected" && result.code === "target-not-found", key);
+      }
       if (result.state === "rejected") {
         assert.notEqual(result.code, "capability-unavailable", `${key} must execute`);
       }

@@ -253,7 +253,7 @@ describe("served Logs wiring", () => {
     await act(async () => button("Cancel run").click());
     assert.deepEqual(sent, ["resume", "cancel"]);
   });
-  it("draws the Duo card after the recorded steps", async () => {
+  it("draws the Duo wait on the running step", async () => {
     const h = commandBindingFixture();
     const selected = { ...selection(), row: QueueSurfaceWireSchema.parse({ ...selection().row, status: "awaiting-approval",
       endedAt: { state: "absent", reason: "still running" }, operatorWait: { state: "present", kind: "duo", system: "ucpath", since: AT } }) };
@@ -264,7 +264,8 @@ describe("served Logs wiring", () => {
       children: createElement(LogSample, { selection: selected }) }) }));
     const text = document.body.textContent ?? "";
     assert.ok(text.indexOf("Authoritative note 0") >= 0);
-    assert.ok(text.indexOf("Approving Duo for") > text.indexOf("Authoritative note 0"), text);
+    assert.ok(text.includes("Approve the Duo push on your phone to sign in to UCPath."), text);
+    assert.ok(!text.includes("Approving Duo for"), text);
   });
   it("retains exact parked UNKNOWN identity with no submission control", async () => {
     let writes = 0;

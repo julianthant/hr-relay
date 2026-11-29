@@ -4,7 +4,7 @@ import type { createSpreadsheetWiringAdapter } from '../../state/spreadsheet-wir
 import { draftHasUnsavedWork } from '../../state/spreadsheet-draft.js';
 import { exportSheetInWorker, exportSpreadsheetInWorker } from './spreadsheet-import-client.js';
 import { spreadsheetSaveMatches, type SpreadsheetSaveResult } from './spreadsheet-editor-model.js';
-import { type EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
+import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 
 export type SpreadsheetFileReference = Readonly<{ libraryId: string; version: number; name: string; status: 'Attached' | 'Generated' | 'Updated' }>;
 export type SpreadsheetRegistrationRequest = Readonly<{
