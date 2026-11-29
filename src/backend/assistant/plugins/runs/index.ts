@@ -61,7 +61,7 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
         return JsonValueSchema.parse({ runs: page.results.map(result => runRow(result, context, workflowLabel)), more: page.totalMatches > page.results.length });
       } },
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read one run's status, attempt, review gate, outcome and failure. A finished Check in UCPath also returns the lookup outcome and, when found, job status and termination date.",
+      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns the lookup outcome, job status and termination date.",
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
         { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" }],
