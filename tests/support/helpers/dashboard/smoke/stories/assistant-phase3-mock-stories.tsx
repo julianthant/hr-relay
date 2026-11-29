@@ -44,19 +44,16 @@ function reply(title: string, authored: readonly unknown[], session?: AssistantS
 }
 
 const ask = say(plain("Reply yes to answer 'Saved in UCPath'."));
-// Evidence: the check run's proof, as one sentence or as bullets.
+// Evidence: the check run's proof, in bullets.
 const EVIDENCE = {
-  "sentence": reply("A proposal citing its check run in one sentence", [say(plain("UCPath shows "), value("T01234567"), plain(" saved "), value("11/28"), plain(" ("), link("check run"), plain("). Reply yes to answer 'Saved in UCPath'."))]),
   "bullets": reply("A proposal citing its check run in bullets", [say(plain("Answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain("?")),
     list([plain("UCPath shows "), value("T01234567"), plain(" saved "), value("11/28")], [plain("Proof: "), link("Check in UCPath · 09:31")]), ask]),
 };
 const NO_PROOF = {
-  "sentence": reply("A proposal with no proof, in one sentence", [say(plain("I found no UCPath check for "), link("Sample, Avery"), plain(" today, so I can't confirm it saved. Want me to run Check in UCPath first?"))]),
   "bullets": reply("A proposal with no proof, in bullets", [say(plain("Can't answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain(" yet.")),
     list([plain("No UCPath check has run for this person today")], [plain("Nothing saved is recorded")]), say(plain("Reply yes to run Check in UCPath."))]),
 };
 const CONFLICT = {
-  "sentence": reply("A proposal whose proof conflicts, in one sentence", [say(plain("UCPath shows "), value("T01234567"), plain(" saved "), value("11/21", "11/28"), plain(", not 11/28 as the run says ("), link("check run"), plain("). I won't answer 'Saved in UCPath'. Tell me what to do."))]),
   "bullets": reply("A proposal whose proof conflicts, in bullets", [say(plain("Proof conflicts for "), bold("Sample, Avery"), plain(". Not answering 'Saved in UCPath'.")),
     list([plain("The run says saved "), value("11/28")], [plain("UCPath shows saved "), value("11/21"), plain(" · "), link("Check in UCPath · 09:31")]), say(plain("Tell me whether to rerun the check or answer anyway."))]),
 };
@@ -72,15 +69,14 @@ const CHIP = {
 // The answered line in Logs: the served answer printed by the real card, with the check-run link beside it.
 const answered: LogDecision = { ...exampleDecision("review-identity"),
   answered: { optionId: "approve", label: "Saved in UCPath", at: IsoInstantSchema.parse("2026-11-28T17:31:05.000Z"), actor: { kind: "assistant", onBehalfOf: { name: "Sam Rivera" } } } };
-function Logs({ linkAt }: { linkAt: "below" | "header" }) {
+function Logs() {
   const proof = <a className="reply-link" href="#" onClick={event => { event.preventDefault(); }}>Check in UCPath · T01234567 saved 11/28</a>;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column" /><div className="dashboard-log-column">
     <LogPanel title="Sample, Avery" steps={withInlineCaptures(decisionSteps("run-decision-entry", answered))} timeline={logTimelineSample("waiting")} onDecision={noop} onCancelRun={noop} initialStepId="run-decision"
-      {...(linkAt === "header" ? { subtitle: proof } : { trailingContent: <p className="px-4 pb-3 text-caption text-ui-muted">Proof · {proof}</p> })} />
+      trailingContent={<p className="px-4 pb-3 text-caption text-ui-muted">Proof · {proof}</p>} />
   </div></div></main></StoryFrame>;
 }
-const logs = (title: string, linkAt: "below" | "header"): Story => ({ title, ready: "section[aria-label='Selected run logs']", render: () => <Logs linkAt={linkAt} /> });
-const ANSWERED = { below: logs("The answered line with the check-run link below the card", "below"), header: logs("The answered line with the check-run link under the run title", "header") };
+const ANSWERED = { below: { title: "The answered line with the check-run link below the card", ready: "section[aria-label='Selected run logs']", render: () => <Logs /> } satisfies Story };
 
 // Watcher toasts: text only, top centre, like every toast.
 type ToastInput = Parameters<ReturnType<typeof useToasts>["toast"]>[0];
