@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { buildRunDetail, buildRunSection, readCommittedRunNotes, readRunPanel, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
-import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
+import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend/runs/queries/run-logs.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs, projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
@@ -117,13 +117,14 @@ it("opens a historical run's timeline from the log database when an earlier scre
   try { logs.reconcile(); } finally { logs.close(); }
   const { installationId, profileId } = w.database.getMeta();
   assert.ok(installationId && profileId);
-  const { page, highWaterMark, withReadSnapshot, close } = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
-  const panel = await readRunPanel({ ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
+  const logReader = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
+  const { page, highWaterMark, withReadSnapshot, close } = logReader;
+  const { panel, search } = await readRunPanel({ ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
     authority: { listByRun: () => [bundle], get: () => bundle,
       listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })) },
     artifactReader: { verify: async () => { throw new VerifiedArtifactSourceMissingError(); },
       prepare: async () => assert.fail("availability does not prepare a download") },
-  } }, runId, new AbortController().signal).finally(close);
+  } }, runId, new AbortController().signal).then(panel => ({ panel, search: searchRunStepNotes(run, "unavailable", logReader) })).finally(close);
   assert.equal(panel.detail.header.attempt, 2);
   assert.ok(panel.detail.captures?.state === "error");
   assert.equal(panel.detail.captures.code, "DIAGNOSTIC_BUNDLE_BYTES_MISSING");
@@ -132,7 +133,11 @@ it("opens a historical run's timeline from the log database when an earlier scre
   const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("unavailable screenshot has no URL") });
   const completed = projected.timeline.flatMap(stage => stage.substeps).filter(step => step.state === "completed");
   assert.deepEqual(completed.map(step => step.id), ["searching", "active-status"]);
-  assert.ok(projected.steps.some(step => step.entries.some(entry => entry.kind === "note" && entry.message === "Screenshot unavailable.")));
+  const placeholder = projected.steps.flatMap(step => step.entries).find(entry => entry.kind === "note" && entry.message === "Screenshot unavailable.");
+  assert.ok(placeholder?.kind === "note");
+  assert.ok(search.indexedNoteIds.some(id => id === placeholder.id));
+  assert.ok(!search.matchedNoteIds.some(id => id === placeholder.id));
+  assert.equal(placeholder.indexedMessage, undefined);
 });
 
 it.each(["historical", "current"] as const)("checks unmapped observations when opening failed-run Logs (%s)", async definition => {

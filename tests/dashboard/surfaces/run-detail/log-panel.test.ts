@@ -73,6 +73,32 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor); else Reflect.deleteProperty(Element.prototype, 'scrollIntoView'); }
   });
 
+  it_m0('finds the historical screenshot placeholder after the indexed capture command misses', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot_m0(host);
+    const noteId = '33a627de-084a-4b79-a019-766fbc0051bf';
+    const screenshotSteps: readonly LogStep_m0[] = [{ ...steps[0], entries: [{
+      id: noteId, kind: 'note', time: '09:09:00', message: 'Screenshot unavailable.',
+    }] }];
+    const searchNotes = vi.fn(() => Promise.resolve({
+      runId: RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360'), indexedNoteIds: [noteId], matchedNoteIds: [],
+    }));
+    try {
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
+        title: 'Jordan', steps: screenshotSteps, timeline: [], searchNotes,
+      }))));
+      const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
+      assert_m0(openSearch);
+      await act_m0(async () => openSearch.click());
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
+      assert_m0(input);
+      await typeInto(input, 'unavailable');
+      assert_m0.equal(searchNotes.mock.calls.length, 1);
+      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
   it_m0.each([
     { fails: false, status: /1 of 1/ },
     { fails: true, status: /Search unavailable/ },
@@ -82,7 +108,7 @@ afterEach_m0(_afterEachFixture1);
     const root = createRoot_m0(host);
     const noteId = '33a627de-084a-4b79-a019-766fbc0051bf';
     const searchSteps: readonly LogStep_m0[] = [{ ...steps[0], entries: [{
-      id: noteId, kind: 'note', time: '09:09:00', message: 'Identity read finished.',
+      id: noteId, kind: 'note', time: '09:09:00', message: 'Identity read finished.', indexedMessage: true,
     }, ...steps[0].entries] }];
     const searchNotes = vi.fn(() => fails ? Promise.reject(new Error('search failed')) : Promise.resolve({
       runId: RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360'), indexedNoteIds: [noteId], matchedNoteIds: [],
