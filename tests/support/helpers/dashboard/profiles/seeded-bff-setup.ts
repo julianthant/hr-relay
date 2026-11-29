@@ -176,6 +176,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
         queueParents: envelopes => database.authority.dependencies.parents(envelopes),
         listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
         listGateResults: runId => database.authority.gateResults.listByRun(runId),
+        runStateFacts: database.authority.runStateFacts,
         listWorkerSlots: () => database.authority.workerSlots.list(),
         listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
         workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity })]; }),

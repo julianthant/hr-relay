@@ -27,7 +27,7 @@ async function scenario(options: Parameters<typeof seedPersonLookupPresentation>
     read: (id: string) => w.runReader.read(id),
     descriptor: () => personLookupDescriptor,
     receipt: (id: string) => w.authority.getReceipt(id),
-    presentation: w,
+    presentation: w.authority, runStateFacts: w.authority.runStateFacts,
     checkpoints: { listByAttempt: () => { throw new Error("result-title-must-not-read-subject-checkpoint"); } },
     command: () => undefined,
   } satisfies Parameters<typeof notificationDisplayContext>[1];

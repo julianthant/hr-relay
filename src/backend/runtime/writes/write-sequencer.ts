@@ -1066,10 +1066,15 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     const envelope = context.run.envelope;
     const trace = TraceIdSchema.parse(envelope.traceId);
     const spanPath = transactionTaskSpanPath(context, role);
+    const at = instant();
+    const identity = { attempt: envelope.attempt, execution: spanPath, at };
+    deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, event === "span.started"
+      ? { kind: "step-started", ...identity, name: role }
+      : { kind: "step-finished", ...identity, outcome: outcome ?? "done", notRunReason: null });
     const span = ExecutorSpanEventSchema.parse({
       t: event,
       kind: "task",
-      ts: instant(),
+      ts: at,
       workflow: context.descriptor.id,
       runId: envelope.runId,
       attempt: envelope.attempt,

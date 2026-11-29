@@ -44,7 +44,7 @@ export async function walkRunPlan(
 ): Promise<RunExecutionOutcome> {
   const {
     deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, omissionPlan, instant, getRun,
-    requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, runningLifecycle, runSpanIdentity,
+    requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, recordSteps, runningLifecycle, runSpanIdentity,
     drainBrowserActions, emit, checkCancellation, terminalizeAsFailure, boundInputIdentity, labelOf,
   } = context;
   const {
@@ -168,28 +168,22 @@ export async function walkRunPlan(
   };
 
   const CONDITION_SKIP = { outcome: "skipped", notRunReason: "condition-false" } as const;
-  /** A task span for a node that owns no task execution, so its timeline step reads settled. */
-  const emitSettledSpan = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }> | typeof CONDITION_SKIP,
-    spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration)): void => {
-    emit({ t: "span.started", kind: "task", ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name: runtimeNodeLabel(node) });
-    emit({ t: "span.ended", kind: "task", ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end });
+  const settleStep = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }>
+    | { outcome: "skipped"; notRunReason: "condition-false" | "required-evidence-unavailable" | "step-omitted" | "operator-asserted" },
+    spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration), name = runtimeNodeLabel(node)): void => {
+    const at = instant();
+    const identity = { attempt: envelope.attempt, execution: spanPath, at };
+    recordSteps({ kind: "step-started", ...identity, name },
+      { kind: "step-finished", ...identity, outcome: end.outcome, notRunReason: "notRunReason" in end ? end.notRunReason : null });
+    emit({ t: "span.started", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name });
+    emit({ t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end });
   };
-  /** Whether this attempt's timeline already closed the task span at `spanPath` (an ordinary reclaim re-reads a settled join). */
-  const spanEnded = (spanPath: string): boolean => {
-    const timeline = deps.authority.authority.timelineEvents;
-    for (let after = 0; ;) {
-      const page = timeline.page({ runId, after, limit: 1000 });
-      if (page.some(({ payload }) => payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task"
-        && payload.event.attempt === envelope.attempt && payload.event.spanPath === spanPath)) return true;
-      const last = page.at(-1);
-      if (page.length < 1000 || last === undefined) return false;
-      after = last.cursor;
-    }
-  };
+  const stepFinished = (execution: string): boolean => deps.authority.authority.runStateFacts.list(runId).some(({ fact }) =>
+    fact.kind === "step-finished" && fact.attempt === envelope.attempt && fact.execution === execution);
   const recordConditionSkip = (node: RuntimeFlowNode): void => {
     skippedReasons.set(String(node.id), "condition-false");
     if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "condition-false" });
-    emitSettledSpan(node, CONDITION_SKIP);
+    settleStep(node, CONDITION_SKIP);
   };
 
   const childSourceEvidence = (node: ChildRunRuntimeNode) => {
@@ -316,18 +310,8 @@ export async function walkRunPlan(
       const reason = omissionPlan.stopped.has(String(node.id)) ? "required-evidence-unavailable" : "step-omitted";
       skippedReasons.set(String(node.id), reason);
       if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "step-omitted" });
-      const spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration);
-      emit({
-        t: "span.started", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        name: node.kind === "task" ? labelOf(node) : node.kind === "transaction" ? (node.label ?? node.commit.uses.title) : String(node.id),
-      });
-      emit({
-        t: "span.ended", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        outcome: "skipped",
-        notRunReason: reason,
-      });
+      settleStep(node, { outcome: "skipped", notRunReason: reason }, undefined,
+        node.kind === "task" ? labelOf(node) : node.kind === "transaction" ? (node.label ?? node.commit.uses.title) : String(node.id));
       continue;
     }
     if (entry.mode === "asserted") {
@@ -351,18 +335,7 @@ export async function walkRunPlan(
           output: Object.freeze({ ...replayed.output,
             ...(retainedRunProtectedBindings(initial).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(initial) }) }),
         }));
-        const replaySpanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration);
-        emit({
-          t: "span.started", kind: "task",
-          ...runSpanIdentity, spanPath: replaySpanPath, parentSpanPath: runSpanIdentity.spanPath,
-          name: labelOf(node),
-        });
-        emit({
-          t: "span.ended", kind: "task",
-          ...runSpanIdentity, spanPath: replaySpanPath, parentSpanPath: runSpanIdentity.spanPath,
-          outcome: "skipped",
-          notRunReason: "operator-asserted",
-        });
+        settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node));
         continue;
       }
       const scope = scopeFor(node.dependsOn);
@@ -417,18 +390,7 @@ export async function walkRunPlan(
         output: Object.freeze({ schemaHash: outputSchemaHash, value,
           ...(retainedRunProtectedBindings(initial).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(initial) }) }),
       }));
-      const spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration);
-      emit({
-        t: "span.started", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        name: labelOf(node),
-      });
-      emit({
-        t: "span.ended", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        outcome: "skipped",
-        notRunReason: "operator-asserted",
-      });
+      settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node));
       continue;
     }
 
@@ -811,8 +773,8 @@ export async function walkRunPlan(
           outputs[String(node.id)] = JsonValueSchema.parse(resolution.output);
           // A settled join reads done, or not needed when it bound no members, once per manifest; its dry-run and dependency accounting stay resolved.
           const joinSpanPath = `${envelope.traceId}/${node.id}#join-${evidence.manifest.manifestId}`;
-          if (entry.mode !== "replay-child" && evidence.manifest.join !== "none" && !spanEnded(joinSpanPath)) {
-            emitSettledSpan(node, evidence.manifest.children.length === 0 ? CONDITION_SKIP : { outcome: "done" }, joinSpanPath);
+          if (entry.mode !== "replay-child" && evidence.manifest.join !== "none" && !stepFinished(joinSpanPath)) {
+            settleStep(node, evidence.manifest.children.length === 0 ? CONDITION_SKIP : { outcome: "done" }, joinSpanPath);
           }
         } catch (error) {
           if (error instanceof WorkerLogChannelError) throw error;

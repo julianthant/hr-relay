@@ -116,7 +116,7 @@ export function createTaskExecution(
 ) {
   const {
     deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, instant, getRun, pauseAtBoundary,
-    transitionTo, runningLifecycle, runSpanIdentity, drainBrowserActions, emit, labelOf,
+    transitionTo, recordSteps, runningLifecycle, runSpanIdentity, drainBrowserActions, emit, labelOf,
   } = context;
   const {
     accounting, assertAccounting, canonicalInput, taskIndex, outputs, checkpointRecords,
@@ -610,14 +610,25 @@ export function createTaskExecution(
     const backoffMs = task.impl.retry?.backoffMs ?? 0;
     const need = task.impl.sessions[0];
     for (let taskAttempt = 1; taskAttempt <= attempts; taskAttempt += 1) {
-      await transitionTo(runningLifecycle(node.id));
       const spanPath = taskSpanPath(envelope.traceId, node.id, taskAttempt, claim.claimGeneration);
+      const startedAt = instant(), name = labelOf(node);
+      await transitionTo(runningLifecycle(node.id), { kind: "step-started", attempt: envelope.attempt, execution: spanPath, at: startedAt, name });
       emit({
-        t: "span.started", kind: "task",
+        t: "span.started", kind: "task", ts: startedAt,
         ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        name: labelOf(node),
+        name,
         ...(need === undefined ? {} : { system: need.system }),
       });
+      const finish = (outcome: "done" | "cancelled" | "failed") => {
+        const at = instant();
+        recordSteps({ kind: "step-finished", attempt: envelope.attempt, execution: spanPath, at, outcome, notRunReason: null });
+        emit({
+          t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
+          outcome,
+          ...(outcome !== "failed" ? {} : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
+            errorSummary: `task ${contract.id} failed; inspect its structured failure record` }),
+        });
+      };
       const failureCauses: FailureEvidenceCause[] = [];
       try {
         const record = await invokeTask(node, task, scope, need, capabilityWiring, spanPath, failureCauses);
@@ -675,20 +686,10 @@ export function createTaskExecution(
         }
         checkpointRecords.set(String(node.id), record);
         outputs[String(node.id)] = JsonValueSchema.parse(record.output.value);
-        emit({
-          t: "span.ended", kind: "task",
-          ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-          outcome: "done",
-        });
-        return undefined;
       } catch (error) {
         if (error instanceof WorkerLogChannelError) throw error;
         if (input.signal.aborted) {
-          emit({
-            t: "span.ended", kind: "task",
-            ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-            outcome: "cancelled",
-          });
+          finish("cancelled");
           throw abortReason(`run ${runId} was aborted during ${contract.id}`);
         }
         if (error instanceof RunAbandonedError || (refreshedRetained || refreshedMember) && error instanceof RunContinuationRefusedError) throw error;
@@ -699,17 +700,14 @@ export function createTaskExecution(
           : loginFailure !== undefined
           ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
           : wrapUnhandledTaskError(contract.id, error);
-        emit({
-          t: "span.ended", kind: "task",
-          ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-          outcome: "failed",
-          diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
-          errorSummary: `task ${contract.id} failed; inspect its structured failure record`,
-        });
+        finish("failed");
         const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
         if (!retryable) return await failNode(node, contract.id, taskError, failureCauses);
         await waitForBackoff(backoffMs);
+        continue;
       }
+      finish("done");
+      return undefined;
     }
     throw new Error(`task ${contract.id} exhausted its retry loop without a terminal decision`);
   };

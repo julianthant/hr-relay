@@ -21,6 +21,7 @@ import { createNotificationTargetQuery } from "../../../../src/backend/runs/quer
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
@@ -35,7 +36,6 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { chatGptFixture } from "../../../support/helpers/chatgpt-account-fixtures.js";
 import { completedResponseStream } from "../../../support/helpers/chatgpt-response-stream.js";
 import { makeWorld, runRecordOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
-import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import { createSubjectTitleTestWorld } from "../../../support/helpers/backend/subject-title-world.js";
 import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { seedInitialSettingsRuntimeConfig } from "../../../support/fixtures/operator-command-fixtures.js";
@@ -96,9 +96,8 @@ async function seededOwners() {
   const search = createCrossDateSearchService({ clock, sourceIdentity: database.getSourceDatabaseIdentity(), cursorSigningKey: new Uint8Array(32).fill(7),
     descriptors: { resolve: () => subjectDescriptor }, authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: database.getMeta().authorityGeneration, searchRuns: input => database.authority.runs.search(input) })) } });
-  const runDetail = createRunDetailTestWorld().depsOf(w);
   const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
-  const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor }, runDetailDeps: runDetail, assertCurrent() {},
+  const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor }, assertCurrent() {},
     notificationObserver: { status: () => { throw new Error("observer unused by the snapshot"); } } as never,
     notificationTarget: createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
       command: commandId => database.authority.commands.readForNotice(commandId), bulk: () => undefined }) });

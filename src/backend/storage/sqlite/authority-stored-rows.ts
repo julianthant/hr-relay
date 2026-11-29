@@ -35,6 +35,7 @@ import { assistantAttachmentFromRow } from "./assistant-attachments.js";
 import { assertAssistantChainConfirmationOwner } from "./assistant-chains.js";
 import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
+import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
 import { authorityIntegrityError } from "./authority-errors.js";
 import { type StoredReaders, PREDECESSOR_CUSTODY_READERS, CURRENT_READERS, inspectionRunReader, readTimelineRun, assertTimelineOwner, assertTerminalEvidenceOwner, assertRefreshedReceiptSettlement, authenticateStoredWriteResolution, assertConfirmationPublication, authenticateStoredResolutionAudit } from "./authority-run-evidence.js";
@@ -364,6 +365,12 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
             ...(expectedSchemaVersion >= 7 ? { installation_id: z.uuid(), profile_id: z.uuid() } : {}) }).parse(raw);
           if (row.search_state === "ready" && row.search_generation !== row.authority_generation) throw authorityIntegrityError("search-generation-mismatch");
         } else if (table === "runs") read.run(raw);
+        else if (table === "run_state_facts") {
+          const fact = runStateFactFromRow(raw);
+          const run = readTimelineRun(database, fact.runId, read);
+          if (run === undefined) throw authorityIntegrityError("run-state-fact-owner-missing");
+          assertRunStateFactOwner(run, fact);
+        }
         else if (table === "commands") {
           if (predecessorCustody && isPredecessorWorkerHistory(raw)) assertPredecessorWorkerHistory(raw);
           else read.command(convertPreferences(table, raw));

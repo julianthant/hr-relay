@@ -121,11 +121,30 @@ export async function executeClaimedRun(
     ...(lifecycle.state === "parked-gate" ? { expectedVersion: current.version } : {}),
   });
 
-  const transitionTo = async (lifecycle: RunLifecycle): Promise<RunRecord> => {
+  const recordSteps: RunExecutionContext["recordSteps"] = (...facts) => {
+    const repository = deps.authority.authority.runStateFacts;
+    if (facts.length < 2) {
+      for (const fact of facts) repository.step(runId, claim, fact);
+      return;
+    }
+    if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
+    deps.authority.withAuthorityTransaction(repositories => {
+      for (const fact of facts) repositories.runStateFacts.step(runId, claim, fact);
+    });
+  };
+
+  const transitionTo: RunExecutionContext["transitionTo"] = async (lifecycle, step) => {
     if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
-    const current = getRun();
-    checkCancellation(current);
-    return requireLifecycleApplied(workerTransition(current, lifecycle));
+    const transition = () => {
+      const current = getRun();
+      checkCancellation(current);
+      const next = requireLifecycleApplied(workerTransition(current, lifecycle));
+      if (step !== undefined) recordSteps(step);
+      return next;
+    };
+    if (step === undefined) return transition();
+    if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
+    return deps.authority.withAuthorityTransaction(transition);
   };
 
   const runningLifecycle = (currentNodeId?: NodeId): RunLifecycle => RunLifecycleSchema.parse({
@@ -325,7 +344,7 @@ export async function executeClaimedRun(
 
     const context: RunExecutionContext = {
       deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, omissionPlan, instant, getRun,
-      requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, runningLifecycle, runSpanIdentity,
+      requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, recordSteps, runningLifecycle, runSpanIdentity,
       drainBrowserActions, emit, checkCancellation, terminalizeAsFailure, boundInputIdentity, labelOf,
     };
     const state: RunExecutionState = {

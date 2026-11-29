@@ -20,6 +20,7 @@ import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import type { planStepOmissions } from "../../../models/workflow/step-omission.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import type { RunStepFact } from "../../storage/sqlite/run-state-facts.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import type { runSpanPath, SpanEmitter } from "../../logs/span-emitter.js";
 import type { RunMutationOutcome, WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
@@ -31,7 +32,7 @@ import type { WriteSequencer } from "./run-execution-write.js";
 /** The authority surface a run execution needs; `AuthorityDatabase` satisfies it. */
 export interface RunExecutionAuthority {
   readonly evidenceSchemaHash?: EvidenceSchemaReader;
-  readonly authority: Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "artifactOutbox" | "timelineEvents" | "runResults">
+  readonly authority: Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "artifactOutbox" | "timelineEvents" | "runResults" | "runStateFacts">
     & { readonly runs: Pick<AuthorityRepositories["runs"], "get"> }
     & Partial<Pick<AuthorityRepositories, "configSnapshots">>;
   afterAuthorityCommit(publish: () => void): void;
@@ -119,7 +120,8 @@ export interface RunExecutionContext {
   readonly requireOriginalClaim: (current: RunRecord) => void;
   readonly pauseAtBoundary: () => void;
   readonly workerTransition: (current: RunRecord, lifecycle: RunLifecycle) => RunMutationOutcome;
-  readonly transitionTo: (lifecycle: RunLifecycle) => Promise<RunRecord>;
+  readonly transitionTo: (lifecycle: RunLifecycle, step?: RunStepFact) => Promise<RunRecord>;
+  readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{
     runId: RunRecord["envelope"]["runId"];

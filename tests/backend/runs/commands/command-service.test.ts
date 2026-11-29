@@ -30,7 +30,7 @@ it("routes admitted ordinary Settings commands to the worker and protected comma
     kernel: { execute(input) { assert.deepEqual(input, { ...protectedCommand, source: "dashboard" }); return protectedResult; },
       assistantAvailability: unexpected, assistantManifest: unexpected, executeStart: unexpected, executeWorkerPool: unexpected,
       executeAssistantModelPreference: unexpected },
-    projection: { ingestFromTimeline: unexpected, refreshRun: unexpected },
+    projection: { ingestAuthority: unexpected, refreshRun: unexpected },
     executeOrdinarySettings(command) { assert.deepEqual(command, { ...ordinary, source: "dashboard" }); return held.promise; },
   });
 
@@ -52,7 +52,7 @@ for (const type of ["pause-all", "pause-all-and-quit"] as const) it(`${type} ref
     affectedTargets: [{ family: "application", runtimeGeneration: 1 }] });
   const service = createDashboardCommandService({ kernel: { execute: () => result, assistantAvailability: unexpected,
     assistantManifest: unexpected, executeStart: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
-    projection: { ingestFromTimeline: unexpected, refreshRun: runId => { events.push(runId); } },
+    projection: { ingestAuthority: unexpected, refreshRun: runId => { events.push(runId); } },
     quitAccepted: () => { events.push("quit"); } });
   assert.deepEqual(await service.submit(request), result);
   assert.deepEqual(events, [...runIds, ...(type === "pause-all" ? [] : ["quit"])]);
@@ -144,7 +144,7 @@ for (const capacityMode of ["absent", "workflow", "unknown-workflow"] as const) 
       const service = createDashboardCommandService({ kernel: { execute: unexpected, executeStart: async input => {
         assert.deepEqual(input, request); events.push("start"); await Promise.resolve(); events.push("settled"); return result;
       }, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
-      projection: { ingestFromTimeline: () => { events.push("projection"); }, refreshRun: unexpected },
+      projection: { ingestAuthority: () => { events.push("projection"); }, refreshRun: unexpected },
       ...(capacityMode === "absent" ? {} : { startWorkerCapacity: {
         workflowOf: () => capacityMode === "unknown-workflow" ? undefined : "person-lookup",
         ensure: async (_request, settlement) => { assert.deepEqual(settlement, result); events.push("capacity"); await capacityHeld; events.push("capacity settled"); },
@@ -173,7 +173,7 @@ it("hands a Start's failing capacity step to its owner, which settles it after t
   const closed = new Error("pool authority closed"), detached: Promise<void>[] = [];
   const service = createDashboardCommandService({ kernel: { execute: unexpected, executeStart: () => Promise.resolve(result),
     assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
-  projection: { ingestFromTimeline: () => undefined, refreshRun: unexpected },
+  projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
   startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: () => Promise.reject(closed), detach: work => { detached.push(work); }, startupPending: () => false } });
   assert.deepEqual(await service.submit(request), result);
   assert.equal(detached.length, 1);
@@ -193,7 +193,7 @@ it("admits Starts of one workflow one at a time without waiting for the first St
     events.push(`admit ${request.commandId.slice(-1)}`); await new Promise(resolve => { setImmediate(resolve); }); events.push(`commit ${request.commandId.slice(-1)}`);
     return CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [{ family: "start", ...request.target }] });
   }, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
-  projection: { ingestFromTimeline: () => undefined, refreshRun: unexpected },
+  projection: { ingestAuthority: () => undefined, refreshRun: unexpected },
   startWorkerCapacity: { workflowOf: () => "person-lookup", ensure: async request => { events.push(`capacity ${request.commandId.slice(-1)}`); await new Promise(() => undefined); },
     detach: () => undefined, startupPending: () => false } });
   const replies = await Promise.all([service.submit(start("1")), service.submit(start("2"))]);

@@ -50,6 +50,7 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     }),
     listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
     listGateResults: runId => database.authority.gateResults.listByRun(runId),
+    runStateFacts: database.authority.runStateFacts,
     listWorkerSlots: () => database.authority.workerSlots.list(),
     ...(input.samples === undefined ? {} : { listSampleWorkerSlots: input.samples.slots }),
     listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
@@ -155,7 +156,7 @@ interface LaneReplica {
 }
 const replicas = new WeakMap<AuthorityDatabase, LaneReplica>();
 
-/** One projection per lane connection, folded from the timeline pages that connection reads. */
+/** One state projection per lane connection. */
 function laneReplica(context: LaneWarmContext): LaneReplica {
   const held = replicas.get(context.history);
   if (held !== undefined) return held;
@@ -204,7 +205,7 @@ export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day
       replica.projection.processFactsChanged();
     }
     return context.history.withDashboardQueueRead(() => {
-      replica.projection.ingestFromTimeline();
+      replica.projection.ingestAuthority();
       const health = replica.projection.health();
       if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);
       return replica.projection.buildLaneDay(day);

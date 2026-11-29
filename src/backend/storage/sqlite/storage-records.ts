@@ -78,6 +78,8 @@ const AssistantSessionClaimStorageRowSchema = z.strictObject({
     && row.request_digest === claim.requestDigest && row.command_id === claim.command.commandId && row.state === row.outcome_json.state;
 }, "assistant-session-claim-storage-row-mismatch");
 
+import { RunStateFactSchema } from "./run-state-facts.js";
+
 export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   assistant_model_preference: AssistantModelPreferenceRecordSchema,
   database_upgrades: AuthorityUpgradeRecordSchema,
@@ -99,6 +101,7 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   run_batches: RunSessionRecordSchema,
   deleted_runs: DeletedRunRecordSchema,
   runs: RunRecordSchema,
+  run_state_facts: RunStateFactSchema,
   run_requests: StartPlanRecordSchema,
   run_delegations: DelegationManifestSchema,
   delegation_dependencies: DependencyRecordSchema,

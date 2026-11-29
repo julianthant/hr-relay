@@ -9,7 +9,6 @@ import type { DashboardApp } from "../../../../src/backend/transports/http/route
 import { afterAll, afterEach, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
-import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { registerQueueRoutes } from "../../../../src/backend/transports/http/routes/queue.js";
 import { DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -39,7 +38,7 @@ it("serves the same storage group through the inbox route and stream row, keepin
     ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
     healthDueAt: () => Infinity,
   };
-  const input = { database, clock, lifecycle, descriptors, runDetailDeps: createRunDetailTestWorld().depsOf(w) };
+  const input = { database, clock, lifecycle, descriptors };
   const routes = composeNotificationRoutes({ ...input, assertCurrent: () => undefined, notificationObserver: observer,
     notificationTarget: () => ({ kind: "storage" }) });
   const publications = composeNotificationPublications({ ...input, notificationInbox: inbox, target: routes.target });
@@ -209,7 +208,7 @@ it("refreshes a streamed storage notice when only its concern's health clears", 
   const reads = composeNotificationReads(database);
   let listFailed = false;
   const reportListReadFailure = vi.fn();
-  const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors, runDetailDeps: createRunDetailTestWorld().depsOf(w),
+  const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors,
     assertCurrent: () => undefined, notificationObserver: observer, notificationTarget: () => ({ kind: "storage" }), reportListReadFailure,
     notificationReads: { ...reads, list: actor => {
       if (listFailed) throw new Error("synthetic inbox read failure");

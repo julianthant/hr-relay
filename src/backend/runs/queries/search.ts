@@ -566,12 +566,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
 }
 
 export function storedSearchQueuedTitle(database: Pick<AuthorityDatabase, "authority">, runId: string): string | undefined {
-  const [queued, duplicate] = database.authority.timelineEvents.page({ after: 0, runId, spanTypes: ["run.queued"], limit: 2 });
-  if (queued === undefined) return undefined;
-  if (duplicate !== undefined || queued.payload.kind !== "span" || queued.payload.event.t !== "run.queued") {
-    throw new Error(`search-queued-title-source-invalid: ${runId}`);
-  }
-  return queued.payload.event.title;
+  return database.authority.runStateFacts.admission(runId)?.title ?? undefined;
 }
 
 export function createAuthorityCrossDateSearchService(input: {
