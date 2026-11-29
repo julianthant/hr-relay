@@ -437,11 +437,14 @@ export const AssistantSessionOutcomeSchema = z.discriminatedUnion("state", [
 ]);
 export type AssistantSessionOutcome = z.infer<typeof AssistantSessionOutcomeSchema>;
 const AdmittedDuplicateRunIdsSchema = z.array(RunIdSchema).refine(ids => new Set(ids).size === ids.length).optional();
+const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "waiting", "queued", "running"]) }))
+  .refine(runs => new Set(runs.map(run => run.runId)).size === runs.length).optional();
+const DuplicateReviewFields = { admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema, admittedDuplicates: AdmittedDuplicatesSchema };
 /** One reviewed row's closed operation; Relay issues its command only after typed yes. */
 export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema, admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema }),
+  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(),
-    reviewed: FingerprintSchema, admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema }),
+    reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, action: z.enum(["pause", "resume", "cancel"]) }),
 ]);
 export const AssistantProposalRowSchema = AssistantPlannedRowSchema.safeExtend({ id: z.uuid(), ordinal: PositiveIntSchema, operation: AssistantProposalOperationSchema });

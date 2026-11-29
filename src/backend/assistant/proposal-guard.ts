@@ -70,12 +70,16 @@ export function activeProposalConflict(guard: AssistantProposalGuard, descriptor
   return guard.runs(descriptor.id).find(run => run.lifecycle.state !== "terminal" && runSubject(descriptor, run) === subject);
 }
 
+export function duplicateStatus(run: RunRecord): "filed" | "waiting" | "queued" | "running" {
+  if (run.lifecycle.state === "terminal") return "filed";
+  if (run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause?.state === "paused") return "waiting";
+  return run.lifecycle.state === "queued" ? "queued" : "running";
+}
+
 export function duplicateReason(run: RunRecord): string {
   if (run.lifecycle.state === "terminal") {
     const [, month, day] = searchPartitionDay(new Date(run.lifecycle.endedAt)).split("-");
     return `already filed ${String(Number(month))}/${String(Number(day))}`;
   }
-  const state = run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause?.state === "paused"
-    ? "waiting" : run.lifecycle.state === "queued" ? "queued" : "running";
-  return `already ${state}${run.envelope.dryRun ? " (dry run)" : ""}`;
+  return `already ${duplicateStatus(run)}${run.envelope.dryRun ? " (dry run)" : ""}`;
 }

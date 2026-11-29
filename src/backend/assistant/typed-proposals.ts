@@ -24,7 +24,7 @@ import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
-import { activeProposalConflict, duplicateReason, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
+import { activeProposalConflict, duplicateReason, duplicateStatus, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
 import type { RunRecord } from "../../models/run/record.js";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
@@ -162,8 +162,12 @@ const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
 type Rerun = Readonly<{ source: JsonValue; steps: readonly string[] }>;
 type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
-const overrideBinding = (reviewed: string, matches: readonly RunRecord[]) => FingerprintSchema.parse(createHash("sha256")
-  .update(canonicalJsonStringify(["include-duplicates", reviewed, matches.map(run => run.envelope.runId).sort()])).digest("hex"));
+const duplicateReview = (run: RunRecord) => ({ runId: run.envelope.runId, status: duplicateStatus(run) });
+type DuplicateReview = ReturnType<typeof duplicateReview>;
+const unreviewedDuplicate = (matches: readonly RunRecord[], admitted: readonly DuplicateReview[]) => matches.find(run =>
+  !admitted.some(review => review.runId === run.envelope.runId && review.status === duplicateStatus(run)));
+const startBinding = (reviewed: string, duplicates: readonly DuplicateReview[]) => duplicates.length === 0 ? reviewed : FingerprintSchema.parse(createHash("sha256")
+  .update(canonicalJsonStringify(["include-duplicates", reviewed, duplicates.toSorted((a, b) => a.runId.localeCompare(b.runId))])).digest("hex"));
 class ActiveStartRefusal extends AssistantToolRefusal {
   constructor() { super("ASSISTANT_PROPOSAL_REFUSED"); }
 }
@@ -259,7 +263,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const skipped: AssistantInline[][] = [], skippedMatches = new Map<string, readonly RunRecord[]>();
     const pending: typeof entries = [], preview: AssistantInline[][] = [];
     const unadmittedMatch = (subject: string, matches: readonly RunRecord[]) =>
-      matches.find(run => !admitted.get(subject)?.some(previous => previous.envelope.runId === run.envelope.runId));
+      unreviewedDuplicate(matches, admitted.get(subject)?.map(duplicateReview) ?? []);
     const skip = (entry: StartEntry, subject: string, earlier: RunRecord, matches: readonly RunRecord[]) => {
       skipped.push(skippedRuns(entryDisplay(descriptor, entry, subject), earlier));
       skippedMatches.set(subject, matches);
@@ -312,13 +316,14 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
           continue;
         }
       }
-      const binding = matches.length === 0 ? reviewed : overrideBinding(reviewed, matches);
-      const duplicateReview = subject === undefined ? {} : { admittedDuplicateRunIds: matches.map(run => run.envelope.runId).sort() };
+      const admittedDuplicates = matches.map(duplicateReview);
+      const binding = startBinding(reviewed, admittedDuplicates);
+      const reviewFields = subject === undefined ? {} : { admittedDuplicates };
       priorities.add(planned.priority);
       rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
         display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
-        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding, ...duplicateReview }
-          : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding, ...duplicateReview } });
+        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding, ...reviewFields }
+          : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding, ...reviewFields } });
     }
     if (rows.length === 0) return { ...draft(), options: null, rows };
     const [priority] = priorities;
@@ -402,11 +407,11 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const validate = (applying?: true) => {
         const current = subject === undefined ? [] : proposalDuplicates(ports.guard, descriptor, new Set([subject]),
           applying ? { commandId: identity.commandId, startPlanId: planned.startPlanId } : undefined).get(subject) ?? [];
-        const binding = current.length === 0 ? fresh.reviewed : overrideBinding(fresh.reviewed, current);
+        const binding = startBinding(fresh.reviewed, current.map(duplicateReview));
         if (binding === operation.reviewed) return;
         // An older snapshot can prove it had no override when its reviewed plan matches the fresh plan.
-        const admittedIds = operation.admittedDuplicateRunIds ?? (fresh.reviewed === operation.reviewed ? [] : undefined);
-        const duplicate = admittedIds === undefined ? undefined : current.find(run => !admittedIds.includes(run.envelope.runId));
+        const admitted = operation.admittedDuplicates ?? (fresh.reviewed === operation.reviewed ? [] : undefined);
+        const duplicate = admitted === undefined ? undefined : unreviewedDuplicate(current, admitted);
         if (subject !== undefined && duplicate !== undefined)
           throw new DuplicateRow({ run: duplicate, entry, subject, matches: current });
         refuse("ASSISTANT_PROPOSAL_CHANGED");

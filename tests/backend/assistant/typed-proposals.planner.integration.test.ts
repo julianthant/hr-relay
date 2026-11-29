@@ -10,7 +10,8 @@ import { createStartPlanService } from "../../../src/backend/runs/commands/start
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { AssistantAcceptedTurnSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
-import { RunRecordSchema } from "../../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
+import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
 import { personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
@@ -31,7 +32,7 @@ afterEach(async () => {
 
 /** The typed-proposal owner over the real start planner, with `plannedInputs` read from the stored `StartPlanRecord` as composition supplies it. */
 async function fixture() {
-  const served = DESCRIPTORS.filter(descriptor => ["person-lookup", "emergency-contact", "separations"].includes(descriptor.id));
+  const served = DESCRIPTORS.filter(descriptor => ["person-lookup", "emergency-contact", "separations", "work-study"].includes(descriptor.id));
   const resolve = (id: string) => served.find(descriptor => descriptor.id === id);
   const h = await world.createHarness(undefined, { descriptors: served });
   const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: h.clock, sync: unexpectedWorkbookSync });
@@ -44,17 +45,20 @@ async function fixture() {
   const T = h.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), table = createAssistantReferenceTable(1);
   const submitted: CommandRequest[] = [], planIds: string[] = [];
   const knobs: { beforePreflight?: () => Promise<void> } = {};
+  const filed = new Map<string, { run: RunRecord; receipt: RunEvidenceReceipt }>();
   let uploads = 0;
   const owner = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
     guard: {
-      runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)),
-      receipt: () => undefined,
+      runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
+        .map(run => filed.get(run.envelope.runId)?.run ?? run)),
+      receipt: runId => filed.get(runId)?.receipt,
       async preflight() { await knobs.beforePreflight?.(); },
     },
     plans: { plan(request) { const wire = planner.plan(request); planIds.push(wire.startPlanId); return wire; } },
     plannedInputs: (id): PlannedInputs | undefined => { const r = h.database.authority.startPlans.get(id);
       return r && { capturedAt: r.plannedAt, runs: r.planned.map(p => ({ input: p.input, rawInput: p.rawInput, workbookReferences: p.workbookReferences })) }; },
-    runs: { read: runId => ({ state: "present" as const, run: RunRecordSchema.parse(personLookupQueuedRun({ runId, itemId: randomUUID() })), disposition: "live" as const }) }, rerunValues: () => { throw new Error("unused"); },
+    runs: { read: runId => ({ state: "present" as const, run: h.database.authority.runs.get(runId)
+      ?? RunRecordSchema.parse(personLookupQueuedRun({ runId, itemId: randomUUID() })), disposition: "live" as const }) }, rerunValues: () => { throw new Error("unused"); },
     attachment: () => ({ name: "scan.pdf", mediaType: "application/pdf", bytes: new Uint8Array([1]) }) as never,
     ocrSources: () => ({ upload: () => { uploads++; return Promise.reject(new Error("unused")); } }),
     submit(command) {
@@ -69,21 +73,23 @@ async function fixture() {
     const accepted = storage.history.accept({ ...storage.input(chat), proposalAnswer: AssistantAcceptedTurnSchema.shape.proposalAnswer.parse(proposalAnswer) });
     assert.ok(accepted.state === "accepted"); return accepted;
   };
-  const propose = async () => {
-    const source = accept(), draft = await tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context), id = randomUUID();
+  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context)) => {
+    const source = accept(), draft = await prepare(), id = randomUUID();
     const parts: AssistantReplyPart[] = assistantProposalParts(draft);
     assert.ok(storage.history.settle(source, { delivery: "answered", usage, reply: { id, kind: "answer", parts, modelText: "x" } }, T));
     return owner.issue(draft, { conversationId: chat, renderedMessageId: id, sourceMessageId: source.acceptedTurn.messageId, revision: storage.revision(chat) });
   };
-  const yes = async (record: Awaited<ReturnType<typeof propose>>) => {
+  const answer = async (record: Awaited<ReturnType<typeof propose>>) => {
     const attempt = accept({ proposalId: record.snapshot.id, proposalRevision: record.snapshot.revision, renderedMessageId: record.snapshot.renderedMessageId, renderedDigest: record.snapshot.renderedDigest });
-    await owner.answer(attempt, new AbortController().signal, () => {});
-    return storage.proposals().read(record.snapshot.id)?.rows.map(row => row.result);
+    const reply = await owner.answer(attempt, context.signal, context.assertCurrent), id = randomUUID();
+    assert.ok(storage.history.settle(attempt, { delivery: "answered", usage, reply: { id, kind: "answer", parts: reply.parts, modelText: reply.modelText } }, T));
+    return reply;
   };
+  const results = (id: string) => storage.proposals().read(id)?.rows.map(row => row.result);
   const proposePdf = () => tool.prepare({ workflow: "emergency-contact", entries: [table.issue("A", randomUUID(), "scan.pdf")], dryRun: false }, context);
   const prepareSeparations = (...entries: string[]) => tool.prepare({ workflow: "separations", entries, dryRun: false }, context);
-  async function queueSeparation(documentNumber: string) {
-    const wire = planner.plan({ workflowId: "separations", submissions: [{ documentNumber }], dryRun: false, browserMode: "headless", captureBrowserScreenshots: true });
+  async function queue(workflowId: string, submission: object, dryRun = false) {
+    const wire = planner.plan({ workflowId, submissions: [submission], dryRun, browserMode: "headless", captureBrowserScreenshots: true });
     const plan = h.database.authority.startPlans.get(wire.startPlanId);
     assert.ok(plan && plan.refused.length === 0);
     const result = await h.kernel.executeStart(world.startCommand(plan));
@@ -92,17 +98,62 @@ async function fixture() {
     assert.ok(run);
     return run.runId;
   }
-  return { h, propose, proposePdf, prepareSeparations, queueSeparation, yes, submitted, planIds, knobs, uploads: () => uploads };
+  const queueSeparation = (documentNumber: string) => queue("separations", { documentNumber });
+  const prepareWorkStudy = (runId: string) => tool.prepare({ workflow: "work-study", entries: [table.issue("R", runId, "Work Study run")], dryRun: false }, context);
+  const markFiled = (runId: string) => {
+    const run = h.database.authority.runs.get(runId); assert.ok(run);
+    const endedAt = h.clock.now().toISOString();
+    const { workflow, traceId, attempt, contractFingerprint, configFingerprint } = run.envelope;
+    const finished = RunRecordSchema.parse({ ...run, updatedAt: endedAt, lifecycle: { state: "terminal", outcome: "done", endedAt },
+      version: 2, claimGeneration: 1, completion: { schemaVersion: 1, kind: "done", expectedVersion: 1, authorizedAt: endedAt,
+        claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) } });
+    filed.set(runId, { run: finished, receipt: RunEvidenceReceiptSchema.parse({ composition: 5, receiptId: randomUUID(), runId, traceId, workflowId: workflow,
+      attempt, generatedAt: endedAt, descriptorFingerprint: contractFingerprint, configFingerprint, result: "verified-done", confidence: "verified",
+      failure: { state: "absent" }, retryOf: { state: "absent" }, input: [], observations: [], decisions: [], actions: [], verification: [], output: [], reuse: [], warnings: [] }) });
+  };
+  return { h, propose, proposePdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markFiled, answer, results,
+    review: (include: NonNullable<Awaited<ReturnType<typeof prepareWorkStudy>>["include"]>) => propose(() => include(context.signal, context.assertCurrent)),
+    submitted, planIds, knobs, uploads: () => uploads };
 }
 
 it("runs a proposal answered hours later against a fresh real plan whose stored inputs still match the review", async () => {
   const f = await fixture(), record = await f.propose();
   f.h.clock.advanceWall(5 * HOUR);
-  const [row] = (await f.yes(record)) ?? [];
+  await f.answer(record);
+  const [row] = f.results(record.snapshot.id) ?? [];
   expect(row?.state).toBe("applied");
   expect(f.submitted).toHaveLength(1);
   const [proposed, fresh] = f.planIds; assert.ok(proposed && fresh && proposed !== fresh);
   expect(f.submitted[0]?.target).toMatchObject({ startPlanId: fresh });
+});
+
+it("requires a fresh Work Study confirmation when an included run becomes verified filed", async () => {
+  const f = await fixture(), emplId = "10000001";
+  const earlier = await f.queue("work-study", { emplId, effectiveDate: "2026-08-03" });
+  const source = await f.queue("work-study", { emplId, effectiveDate: "2026-08-10" }, true);
+  const sourceRun = f.h.database.authority.runs.get(source); assert.ok(sourceRun);
+  assert.equal(f.h.kernel.execute(world.runCommand("cancel", source, sourceRun.version)).state, "applied");
+  const initial = await f.prepareWorkStudy(source);
+  assert.equal(initial.rows.length, 0);
+  assert.match(JSON.stringify(assistantProposalParts(initial)), /already queued/u);
+  assert.ok(initial.include);
+  const approved = await f.review(initial.include);
+
+  f.h.clock.advanceWall(HOUR);
+  f.markFiled(earlier);
+  const reply = await f.answer(approved);
+  const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(inline => inline.kind === "link" && inline.target.kind === "run"
+    ? [{ runId: inline.target.runId, label: inline.label }] : []) : []);
+  assert.deepEqual(links, [{ runId: earlier, label: "already filed 7/31" }]);
+  assert.deepEqual(f.results(approved.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
+  assert.equal(f.submitted.length, 0);
+
+  assert.ok(reply.include);
+  const fresh = await f.review(reply.include);
+  assert.equal(f.submitted.length, 0);
+  await f.answer(fresh);
+  assert.equal(f.submitted.length, 1);
+  assert.equal(f.results(fresh.snapshot.id)?.[0]?.state, "applied");
 });
 
 it("shows the missing reference spreadsheet before any upload or plan", async () => {
