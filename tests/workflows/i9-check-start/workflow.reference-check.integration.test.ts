@@ -77,13 +77,12 @@ describe("I-9 Check reference spreadsheet check", () => {
   describe("with only the required roster picked", () => {
     const owner = createI9CheckStartWorld();
     let f: Awaited<ReturnType<typeof fixture>>;
-    beforeAll(async () => { f = await fixture({}, owner); });
-    afterAll(owner.cleanup);
-
-    it("approves both PDFs before checking the people", async () => {
+    beforeAll(async () => {
+      f = await fixture({}, owner);
       await f.approvePdfs();
       assert.deepEqual(f.people(), []);
     });
+    afterAll(owner.cleanup);
 
     it("skips the reference check in every person child", async () => {
       await f.checkPeople();
@@ -100,13 +99,12 @@ describe("I-9 Check reference spreadsheet check", () => {
   describe("with additional reference spreadsheets", () => {
     const owner = createI9CheckStartWorld();
     let f: Awaited<ReturnType<typeof fixture>>;
-    beforeAll(async () => { f = await fixture({ checks: [ROSTER, BADGES] }, owner); });
-    afterAll(owner.cleanup);
-
-    it("approves both PDFs before checking the people", async () => {
+    beforeAll(async () => {
+      f = await fixture({ checks: [ROSTER, BADGES] }, owner);
       await f.approvePdfs();
       assert.deepEqual(f.people(), []);
     });
+    afterAll(owner.cleanup);
 
     it("i9-check/reference-check — reads once after the delegated lookup, compares earlier fields and waits for the differing name", async () => {
       await f.checkPeople();
