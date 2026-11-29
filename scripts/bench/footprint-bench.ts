@@ -443,12 +443,11 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       const inventory = await processes(pid, dashboardDirectory, workspace, signal);
       if (inventory.some(row => row.role.startsWith("workflow Chromium"))) throw new Error("footprint-unexpected-workflow-browser");
       const load = loadavg();
-      try {
-        return { checkpoint, processes: await measure(inventory, signal), load };
-      } finally {
-        const after = await processes(pid, dashboardDirectory, workspace, signal);
-        if (!sameInventory(inventory, after)) throw new UnstableProcessSampleError("footprint-process-inventory-changed");
-      }
+      const [measured] = await Promise.allSettled([measure(inventory, signal)]);
+      const after = await processes(pid, dashboardDirectory, workspace, signal);
+      if (!sameInventory(inventory, after)) throw new UnstableProcessSampleError("footprint-process-inventory-changed");
+      if (measured.status === "rejected") throw measured.reason;
+      return { checkpoint, processes: measured.value, load };
     };
     const settledSample = async (checkpoint: Sample["checkpoint"]): Promise<Sample> => {
       const started = systemClock.monotonicMs();
