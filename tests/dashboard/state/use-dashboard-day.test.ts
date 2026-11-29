@@ -7,7 +7,7 @@ import { afterEach,describe,it } from "vitest";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import type { DashboardClient,SubscriptionState } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { runDataVersion } from "../../../src/dashboard/state/run-data-changes.js";
+import { subscribeRunData } from "../../../src/dashboard/state/run-data-changes.js";
 import { KEPT_DAYS_LIMIT,useDashboardDay,type DashboardDayState } from "../../../src/dashboard/state/use-dashboard-day.js";
 import { NotificationPublicationWireSchema } from "../../../src/models/dashboard/subscription.js";
 import { ProjectionCursorSchema } from "../../../src/rules/identity/ids.js";
@@ -412,15 +412,23 @@ describe("useDashboardDay — the last known day first", () => {
     await h.show(next);
     await h.serve(KEPT_DAYS_LIMIT + 1, original(next));
     await h.show(retained);
-    const retainedVersion = runDataVersion(h.client, retained, retained);
-    await h.serve(KEPT_DAYS_LIMIT + 2, { ...original(retained), queueSurfaces: [second, first] });
-    assert.equal(runDataVersion(h.client, retained, retained), retainedVersion);
-    await h.serve(KEPT_DAYS_LIMIT + 2, changed(retained));
-    assert.ok(runDataVersion(h.client, retained, retained) > retainedVersion);
-    const evictedVersion = runDataVersion(h.client, evicted, evicted);
-    await h.show(evicted);
-    assert.deepEqual(h.latest().day, { state: "loading" });
-    await h.serve(KEPT_DAYS_LIMIT + 3, changed(evicted));
-    assert.ok(runDataVersion(h.client, evicted, evicted) > evictedVersion);
+    const keptReport = { from: retained, to: retained, version: 0 };
+    const evictedReport = { from: evicted, to: evicted, version: 0 };
+    const stopKept = subscribeRunData(h.client, keptReport, () => undefined);
+    const stopEvicted = subscribeRunData(h.client, evictedReport, () => undefined);
+    try {
+      await h.serve(KEPT_DAYS_LIMIT + 2, { ...original(retained), queueSurfaces: [second, first] });
+      assert.equal(keptReport.version, 0);
+      await h.serve(KEPT_DAYS_LIMIT + 2, changed(retained));
+      assert.ok(keptReport.version > 0);
+      assert.equal(evictedReport.version, 0);
+      await h.show(evicted);
+      assert.deepEqual(h.latest().day, { state: "loading" });
+      await h.serve(KEPT_DAYS_LIMIT + 3, changed(evicted));
+      assert.ok(evictedReport.version > 0);
+    } finally {
+      stopKept();
+      stopEvicted();
+    }
   });
 });

@@ -15,7 +15,7 @@ import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import { noteRunData } from "../../../src/dashboard/state/run-data-changes.js";
+import { keptActivityRanges, noteRunData, type RunDataRevision } from "../../../src/dashboard/state/run-data-changes.js";
 import { KEPT_DAYS_LIMIT, keptDayFrame, useDashboardDay } from "../../../src/dashboard/state/use-dashboard-day.js";
 import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
@@ -409,8 +409,11 @@ it("refreshes a kept Activity report after a status-only Queue change on an evic
     await serve(day, [{ ...row, runId, status: "queued" }]);
     await show(createElement(ActivityProbe));
     assert.equal(reportStatus(), "queued");
-    for (let index = 0; index < KEPT_DAYS_LIMIT; index++) await serve(`2026-08-${20 + index}`, []);
+    for (let index = 0; index <= KEPT_DAYS_LIMIT; index++) await serve(`2026-08-${20 + index}`, []);
     assert.equal(keptDayFrame(client, undefined, undefined, day), undefined);
+    const retained: RunDataRevision[] = [];
+    keptActivityRanges.forEach(client, entry => { retained.push(entry.value.revision); });
+    assert.deepEqual(retained.map(({ from, to }) => ({ from, to })), [{ from: initial.report.from, to: initial.report.to }]);
     await show(createElement(ActivityProbe));
     assert.equal(activityPopulation.mock.calls.length, 1);
 

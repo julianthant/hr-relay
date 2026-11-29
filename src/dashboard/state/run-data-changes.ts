@@ -1,16 +1,33 @@
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
+import type { ActivityPopulationSelection } from "../../models/dashboard/activity-population.js";
+import { createKeptResults } from "./async-resource.js";
+
+export interface RunDataRevision {
+  readonly from: string;
+  readonly to: string;
+  version: number;
+}
+
+/** A report's revision lives in the same entry as its payload. */
+export const keptActivityRanges = createKeptResults<{
+  readonly revision: RunDataRevision;
+  readonly selection: ActivityPopulationSelection;
+  readonly readVersion: number;
+  readonly readAt: number;
+  readonly lifetimeMs: number;
+}>(16);
+
+type ChangeListener = (touched: ReadonlySet<string>, version: number) => void;
 
 interface Changes {
   seq: number;
-  /** The sequence at which each day's run data last changed. */
-  readonly days: Map<string, number>;
   counts: Map<string, number> | undefined;
-  readonly listeners: Set<() => void>;
+  readonly listeners: Set<ChangeListener>;
 }
 const changes = new WeakMap<object, Changes>();
 const stateFor = (client: object): Changes => {
   let held = changes.get(client);
-  if (held === undefined) { held = { seq: 0, days: new Map(), counts: undefined, listeners: new Set() }; changes.set(client, held); }
+  if (held === undefined) { held = { seq: 0, counts: undefined, listeners: new Set() }; changes.set(client, held); }
   return held;
 };
 
@@ -43,20 +60,23 @@ export function noteRunData(client: object, frame: DashboardDayWire, previous?: 
   if (state.counts !== undefined) for (const day of new Set([...state.counts.keys(), ...counts.keys()])) if (state.counts.get(day) !== counts.get(day)) touched.add(day);
   state.counts = counts;
   if (touched.size === 0) return;
-  state.seq += 1;
-  for (const day of touched) state.days.set(day, state.seq);
-  for (const listener of [...state.listeners]) listener();
+  const version = ++state.seq;
+  keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });
+  for (const listener of [...state.listeners]) listener(touched, version);
 }
 
-/** Moves whenever a day inside `from`..`to` has changed since the page began watching. */
-export function runDataVersion(client: object, from: string, to: string): number {
-  let version = 0;
-  for (const [day, seq] of stateFor(client).days) if (day >= from && day <= to && seq > version) version = seq;
-  return version;
+function reviseRange(revision: RunDataRevision, touched: ReadonlySet<string>, version: number): boolean {
+  for (const day of touched) {
+    if (day < revision.from || day > revision.to) continue;
+    revision.version = version;
+    return true;
+  }
+  return false;
 }
 
-export function subscribeRunData(client: object, listener: () => void): () => void {
+export function subscribeRunData(client: object, revision: RunDataRevision, notify: () => void): () => void {
   const { listeners } = stateFor(client);
+  const listener: ChangeListener = (touched, version) => { if (reviseRange(revision, touched, version)) notify(); };
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
