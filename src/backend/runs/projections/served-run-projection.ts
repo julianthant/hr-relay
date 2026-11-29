@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
-import { RunWorkbookWritesWireSchema } from "../../../models/dashboard/run-detail.js";
+import { RunWorkbookWritesWireSchema, TimelineUsesTypedWireSchema, usesTypedLine } from "../../../models/dashboard/run-detail.js";
 import { isOnboardingI9LookupDelegation, ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../models/workflows/i9-lookup/input.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -17,6 +17,7 @@ const CONTROL_FIELDS = new Set([
   "cancelledBy", "requestedBy", "originKind", "sourceKind", "mode", "coverage", "i9Status", "declaration", "reasonCode",
   "dir", "assertedStep", "typedMark", "valueState", "override", "browserMode", "notRunReason", "step",
   "obligation", "verdict", "confidence", "completion", "proofSource", "proofRef", "evidence", "supersedes",
+  "commandId", "nextCursor", "partitionDay", "deletedAt",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,7 +37,12 @@ function wireArm(schema: z.ZodType | undefined, value: unknown): z.ZodType | und
   return schema;
 }
 
+declare const servedRunProjection: unique symbol;
+export type ServedRunProjection<T> = T & { readonly [servedRunProjection]: true };
+
 /** Apply the retained run's canary policy at the operator wire boundary. */
+export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
+  getRun?: (id: string) => RunRecord | undefined): ServedRunProjection<z.output<S>>;
 export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
   getRun?: (id: string) => RunRecord | undefined): z.output<S> {
   if (run === undefined) return schema.parse(value);
@@ -65,6 +71,10 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
       return input.map((entry: unknown) => project(entry, element instanceof z.ZodType ? element : undefined, field));
     }
     if (!isRecord(input)) return input;
+    if (Object.is(arm, TimelineUsesTypedWireSchema)) {
+      const labels = TimelineUsesTypedWireSchema.parse(input).labels.map(label => privateValue(label) ? WITHHELD : label);
+      return { labels, line: usesTypedLine(labels) };
+    }
     if ("transform" in input && "classification" in input) {
       const evidence = RedactedFieldSchema.safeParse(input);
       if (evidence.success) return protect(evidence.data);

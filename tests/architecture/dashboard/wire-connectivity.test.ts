@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll,describe,it,vi } from "vitest";
+import ts from "typescript";
 import { z } from "zod";
 import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../src/backend/runs/commands/command-arms.js";
 import { queueRowActions } from "../../../src/backend/runs/projections/queue-row-actions.js";
@@ -82,6 +83,69 @@ function servedDashboardRoutes() {
 function bindingsFor(prefix: string): readonly PendingWireBinding[] {
   return MANIFEST.filter(({ binding }) => binding.startsWith(prefix));
 }
+
+function runRouteResponders(handler: ts.Expression | undefined): string[] {
+  assert.ok(handler !== undefined && ts.isArrowFunction(handler) && ts.isBlock(handler.body));
+  const locals = new Map<string, ts.Expression>();
+  for (const statement of handler.body.statements.filter(ts.isVariableStatement)) {
+    for (const { name, initializer } of statement.declarationList.declarations) {
+      if (ts.isIdentifier(name) && initializer !== undefined) locals.set(name.text, initializer);
+    }
+  }
+  const responders = (expression: ts.Expression): string[] => {
+    if (ts.isAwaitExpression(expression)) return responders(expression.expression);
+    if (ts.isConditionalExpression(expression)) return [...responders(expression.whenTrue), ...responders(expression.whenFalse)];
+    if (ts.isIdentifier(expression)) {
+      const initializer = locals.get(expression.text);
+      return initializer === undefined ? [expression.getText()] : responders(initializer);
+    }
+    if (ts.isCallExpression(expression)) {
+      const target = expression.expression;
+      if (ts.isPropertyAccessExpression(target) && target.expression.getText() === "c"
+        && (target.name.text === "body" || target.name.text === "json")) {
+        const [value, status] = expression.arguments;
+        assert.ok(value);
+        if (ts.isObjectLiteralExpression(value) && status?.getText() === "400"
+          && value.getText() === '{ error: "RERUN_VALUES_REQUEST_INVALID" }') return ["rerun request refusal"];
+        return responders(value);
+      }
+      if (ts.isIdentifier(target)) return [target.text];
+      if (ts.isPropertyAccessExpression(target)) return [target.getText()];
+    }
+    return [expression.getText()];
+  };
+  const names: string[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) {
+      assert.ok(node.expression);
+      names.push(...responders(node.expression));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(handler.body);
+  return [...new Set(names)].sort();
+}
+
+it("admits every registered run read through its declared response producer", () => {
+  const registered: [string, string[]][] = [];
+  const root = "/api/v1/runs/:runId";
+  const { violations } = dashboardRouteRegistrations(undefined, undefined, undefined, (route, handler) => {
+    if (route.method === "get" && (route.path === root || route.path.startsWith(`${root}/`))) {
+      registered.push([route.path.slice(root.length), runRouteResponders(handler)]);
+    }
+  });
+  assert.deepEqual(violations, []);
+  assert.deepEqual(registered, [
+    ["/rerun-values", ["queries().rerunValues", "rerun request refusal"]],
+    ["/:section", ["next", "queries().contextAttempts", "queries().contextData"]],
+    ["", ["readRunDetailBody"]],
+    ["/attempt-history", ["readRunAttemptHistoryBody"]],
+    ["/:section", ["readRunSectionBody"]],
+    ["/ocr/commands/:commandId", ["deps.ocr.commandResult"]],
+    ["/ocr/pages/:sourcePage", ["verifiedByteResponse"]],
+  ]);
+});
 
 /* ── the reachable-section sweep ─────────────────────────────────────────── */
 

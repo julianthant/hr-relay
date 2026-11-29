@@ -28,7 +28,7 @@ import { workbookInputBinding } from "../workbooks.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { interruptedRetainedSteps, isInterruptedRerunSource } from "./recovery-plan.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
@@ -226,7 +226,8 @@ export function sourceBrowserMode(repositories: AuthorityDatabase["authority"], 
 }
 
 /** One snapshot, only reads. This response carries no plan or repeat authorization. */
-export function readRerunValues(deps: RerunValuesDependencies, input: unknown): RerunValuesResponse {
+export function readRerunValues(deps: RerunValuesDependencies, input: unknown): Extract<RerunValuesResponse, { state: "refused" }>
+  | { state: "available"; snapshot: ServedRunProjection<RerunValuesSnapshot> } {
   const request = RerunValuesRequestSchema.parse(input);
   try {
     const schemaReader = rerunEvidenceReader(deps.database.evidenceSchemaHash?.bind(deps.database));

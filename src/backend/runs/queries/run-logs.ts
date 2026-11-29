@@ -31,7 +31,7 @@ import { resolveObservationOrigin } from "../../../models/events/data-observatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
@@ -559,7 +559,7 @@ export function buildRunLogsWhole(
   runId: string,
   row: RunFoldRecord | undefined,
   authority: RunRecord,
-): RunLogsSection {
+): { section: "logs"; payload: ServedRunProjection<RunLogsSection["payload"]> } {
   const entries = logLinesForRun(deps, row, authority, runId);
   const { payload } = logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
   return { section: "logs", payload: serveRunProjection(NotePageSchema, payload, authority, id => deps.authority.getRun(id)) };

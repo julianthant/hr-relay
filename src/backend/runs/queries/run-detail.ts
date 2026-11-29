@@ -14,7 +14,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
 import { availableSections } from "./run-detail/availability.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -29,6 +29,7 @@ import {
   TimelineStepWireSchema,
   NativeRunEventWireSchema,
   type RunDetailWire,
+  type RunDetailSectionResponse,
   type RunCaptureAvailabilityWire,
   type TimelineDuration,
   type TimelineStepWire,
@@ -267,7 +268,7 @@ export function buildRunDetail(
   deps: RunDetailQueryDeps,
   runId: string,
   captures?: RunCaptureAvailabilityWire,
-): RunDetailWire {
+): ServedRunProjection<RunDetailWire> {
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
@@ -573,7 +574,11 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-function laneReply(build: () => object): LaneReply {
+type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse>
+  | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
+      sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
+
+function laneReply(build: () => ServedLaneProjection): LaneReply {
   try {
     return { state: "served", body: JSON.stringify(build()) };
   } catch (error: unknown) {
