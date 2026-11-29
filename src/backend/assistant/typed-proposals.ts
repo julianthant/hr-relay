@@ -29,7 +29,7 @@ import { AssistantAttachmentRefusal, attachmentPdfPageCount } from "./attachment
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
-import { activeProposalConflict, duplicateReason, duplicateStatus, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
+import { activeProposalConflict, createProposalStartClaims, duplicateReason, duplicateStatus, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
 import type { RunRecord } from "../../models/run/record.js";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
@@ -129,6 +129,7 @@ export interface AssistantTypedProposalPorts {
   readonly rerunValues: (request: unknown) => RerunValuesResponse;
   readonly attachment: AssistantPluginDeps["attachment"];
   pdfBatch?(conversationId: string): ReturnType<typeof latestAssistantPdfBatch>;
+  workflowChoices(): readonly Pick<AnyWorkflowDescriptor, "id" | "label">[];
   pdfRoster?(descriptor: AnyWorkflowDescriptor): PdfRoster | undefined;
   /** Registers an attached PDF as an OCR source; a local write, like preparing a plan. */
   ocrSources(): Pick<OcrSourceService, "upload">;
@@ -185,27 +186,39 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
     || (message.payload.recording.kind === "accepted-turn" && message.payload.recording.acceptedTurn.proposalAnswer !== null)));
   const attached = messages[start]?.attachments;
   if (attached === undefined || !attached.some(file => /\.pdf$/iu.test(file.name))) return undefined;
-  const operatorText = messages.slice(start).flatMap(row => row.role !== "operator" || row.kind !== "turn" ? []
-    : row.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []));
+  const operatorText = end.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
   return { attachments: attached.map(file => file.id), operatorText };
 }
 
-function selectsWorkflow(text: string, descriptor: AnyWorkflowDescriptor): boolean {
-  const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const names = [words(descriptor.label), words(descriptor.id)];
-  return text.normalize("NFKC").toLowerCase().split(/(?<=[.!?;])|\n/u).some(statement => {
-    const clause = statement.trim();
-    if (clause.endsWith("?")) return false;
-    const selection = clause.replace(/\s+and\s+(?:file to|skip|(?:do not|don['’]t) file(?: to)?)\s+onbase[.!;]?$/u, "");
-    const name = words(selection).replace(/ workflow(?: please)?$| please$/u, "");
-    return names.includes(name) || names.includes(name.replace(
-      /^(?:please )?(?:file (?:these(?: (?:pdfs|forms|documents))?|this|them) as|use|start|run) (?:the )?/u, ""));
-  });
-}
+const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
+const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?)|file to)\s+(?<target>onbase|it)$/u;
+const correctionPrefix = /^(?:actually|instead|correction|no)[,:]?\s+/u;
 
-const onbaseChoices = (text: string) => [...text.normalize("NFKC").replaceAll("’", "'").toLowerCase().matchAll(
-  /(?:^|(?<=[.!;\n])|\band\b)\s*(?:actually,?\s+)?(?:please\s+)?(?:(?<skip>skip|(?:do not|don't) file(?: to)?)|file to)\s+onbase(?=\s*(?:[.!;\n]|$))/gu,
-)].map(choice => choice.groups?.skip === undefined ? "file" as const : "skip" as const);
+function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedProposalPorts["workflowChoices"]>) {
+  let workflowId: string | undefined, onbaseFiling: OnbaseFiling | undefined;
+  for (const statement of text.normalize("NFKC").replaceAll("’", "'").toLowerCase().split(/(?<=[.!?;])|\n/u)) {
+    if (statement.trimEnd().endsWith("?")) continue;
+    const clauses = statement.split(/(?:,?\s+but\s+|,\s*)(?=(?:actually|instead|correction|no)\b)|\s+and\s+(?=(?:please\s+)?(?:file|skip|do not|don't|use|start|run)\b)/u);
+    for (const clause of clauses) {
+      const trimmed = clause.trim(), correction = correctionPrefix.exec(trimmed);
+      const directive = trimmed.slice(correction?.[0].length ?? 0).replace(/^please\s+/u, "")
+        .replace(/[.!;]+$/u, "").replace(/\s+(?:instead|please)$/u, "");
+      const filing = onbaseRequest.exec(directive)?.groups;
+      if (filing !== undefined) {
+        if (filing.target === "onbase" || onbaseFiling !== undefined) onbaseFiling = filing.skip === undefined ? "file" : "skip";
+        continue;
+      }
+      const request = workflowRequest.exec(directive);
+      const name = workflowWords(directive.slice(request?.[0].length ?? 0)).replace(/ workflow$/u, "");
+      const picked = workflows.find(({ id, label }) => name === workflowWords(id) || name === workflowWords(label));
+      if (picked !== undefined) workflowId = request?.groups?.decline === undefined ? picked.id : undefined;
+      else if (correction !== null) { workflowId = undefined; onbaseFiling = undefined; }
+      else if (request !== null) workflowId = undefined;
+    }
+  }
+  return { workflowId, onbaseFiling };
+}
 
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
 type Rerun = Readonly<{ source: JsonValue; steps: readonly string[] }>;
@@ -223,6 +236,7 @@ class ActiveStartRefusal extends AssistantToolRefusal {
 /** Typed-yes proposals: tools that record what the operator will review, and the one owner that runs a reviewed proposal's rows after its typed yes. */
 export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts) {
   const active = new Map<string, Readonly<{ command: CommandRequest; check: () => void }>>();
+  const claimStart = createProposalStartClaims();
   const now = () => ports.clock.now().toISOString();
 
   function startable(workflowId: string, dryRun: boolean) {
@@ -393,8 +407,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const rosterMissing = (dryRun: boolean) => prompt("Choose a current reference spreadsheet in Start run.", dryRun);
 
   async function preparePdfStart(descriptor: AnyWorkflowDescriptor, title: string, entries: readonly string[], dryRun: boolean, context: AssistantToolContext,
-    batch: NonNullable<ReturnType<typeof latestAssistantPdfBatch>>): Promise<TypedProposalDraft> {
-    const { attachments, operatorText } = batch;
+    attachments: readonly string[], onbaseFiling: OnbaseFiling | undefined): Promise<TypedProposalDraft> {
     const ids = new Set(entries.map(entry => context.references.resolve(entry, ["A"]).target));
     if (entries.length !== attachments.length || ids.size !== attachments.length || attachments.length > ASSISTANT_ATTACHMENTS_PER_SEND || attachments.some(id => !ids.has(id))) refuse();
     const files = attachments.map(id => {
@@ -403,9 +416,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return file;
     });
     if (files.some(file => file.mediaType !== "application/pdf")) return prompt("Emergency Contact accepts PDF attachments only.", dryRun);
-    const choices = onbaseChoices(operatorText.at(-1) ?? "");
-    const [onbaseFiling] = choices;
-    if (onbaseFiling === undefined || choices.some(choice => choice !== onbaseFiling)) return prompt(onbaseQuestion, dryRun);
+    if (onbaseFiling === undefined) return prompt(onbaseQuestion, dryRun);
     const roster = ports.pdfRoster?.(descriptor);
     if (roster === undefined) return rosterMissing(dryRun);
 
@@ -447,12 +458,12 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
       const title = `Start ${descriptor.label}`;
       const batch = ports.pdfBatch?.(context.conversationId);
+      const choices = batch === undefined ? undefined : pdfStartChoices(batch.operatorText, ports.workflowChoices());
+      if (choices !== undefined && choices.workflowId !== descriptor.id) return prompt(workflowQuestion, dryRun);
       if (PDF_START_WORKFLOWS.has(descriptor.id)) {
         if (batch === undefined) return prompt("Attach the PDFs to start Emergency Contact.", dryRun);
-        if (!batch.operatorText.some(text => selectsWorkflow(text, descriptor))) return prompt(workflowQuestion, dryRun);
-        return preparePdfStart(descriptor, title, entries, dryRun, context, batch);
+        return preparePdfStart(descriptor, title, entries, dryRun, context, batch.attachments, choices?.onbaseFiling);
       }
-      if (batch !== undefined && !selectsWorkflow(context.operatorText, descriptor)) return prompt(workflowQuestion, dryRun);
       const blocked = workbookBlocked(descriptor, dryRun, title);
       if (blocked !== undefined) return blocked;
       const sources = entrySubmissions(descriptor, entries, context);
@@ -525,7 +536,8 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
           throw new DuplicateRow({ run: duplicate, entry, subject, matches: current });
         refuse("ASSISTANT_PROPOSAL_CHANGED");
       };
-      return { check: validate, command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
+      return { check: validate, claim: subject === undefined ? undefined : () => claimStart(descriptor.id, subject),
+        command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
         target: { workflowId: planned.workflowId, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints }) };
     } catch (error) {
       if (error instanceof ActiveStartRefusal && subject !== undefined) {
@@ -545,35 +557,41 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal) {
     let command: CommandRequest;
     let checkDuplicates: ((applying?: true) => void) | undefined;
+    let releaseStart: (() => void) | undefined;
     try {
       check();
       const current = await rowCommand(snapshot, row, signal);
       ({ command, check: checkDuplicates } = current);
       check();
       checkDuplicates?.();
+      releaseStart = current.claim?.();
     } catch (error) {
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: refusalCode(error), commandId: null });
       return error instanceof DuplicateRow ? error.skipped : undefined;
     }
     const { commandId } = command;
-    if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
     let duplicate: SkippedStart | undefined;
-    active.set(commandId, { command, check() {
-      check();
-      try { checkDuplicates?.(true); }
-      catch (error) {
-        if (!(error instanceof DuplicateRow)) throw error;
-        duplicate = error.skipped;
-        rejectCommandRequest(command, "policy-refused", ERROR_CATALOG.ASSISTANT_PROPOSAL_REFUSED.text);
-      }
-    } });
     let result: CommandResult;
-    try { result = await ports.submit(command, attribution(turn, snapshot, row)); }
-    catch {
-      ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
-      return;
+    try {
+      if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
+      active.set(commandId, { command, check() {
+        check();
+        try { checkDuplicates?.(true); }
+        catch (error) {
+          if (!(error instanceof DuplicateRow)) throw error;
+          duplicate = error.skipped;
+          rejectCommandRequest(command, "policy-refused", ERROR_CATALOG.ASSISTANT_PROPOSAL_REFUSED.text);
+        }
+      } });
+      try { result = await ports.submit(command, attribution(turn, snapshot, row)); }
+      catch {
+        ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
+        return;
+      }
+    } finally {
+      active.delete(commandId);
+      releaseStart?.();
     }
-    finally { active.delete(commandId); }
     if (duplicate !== undefined && result.state === "rejected" && result.code === "policy-refused" && result.commandId === commandId) {
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId });
       return duplicate;

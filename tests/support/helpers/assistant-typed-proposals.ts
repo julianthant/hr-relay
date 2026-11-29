@@ -5,7 +5,6 @@ import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-regist
 import type { RerunValuesResponse } from "../../../src/models/dashboard/rerun-values.js";
 import type { StartPlanWire } from "../../../src/models/dashboard/start-plan.js";
 import { RunRecordSchema, type RunLifecycleSchema, type RunRecord } from "../../../src/models/run/record.js";
-import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
 import type { ProposalCheckFailure } from "../../../src/backend/assistant/proposal-guard.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
@@ -13,33 +12,18 @@ import type { assistantM1HistoryFixture } from "./assistant-m1-history-fixture.j
 import { personLookupQueuedRun } from "./phase1f-executor-harness.js";
 
 const hex = (digit: string) => digit.repeat(64);
-type SeparationReceiptResult = "verified-done" | "partial" | "done-with-warnings";
 
 /** The real typed-proposal owner over the real M2 store and fake plan/submit/run ports; `submit` runs the effect hook before its effect, like the command kernel.
  * Like the real planner, each fake plan binds its own capture instant into the canonical input (and so its input fingerprint); `knobs` change config and workbook bindings. */
 export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1HistoryFixture>, "proposals" | "profileId" | "epoch">, at: string) {
   const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
-  const receipts = new Map<string, RunEvidenceReceipt>();
   const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown; guardReads: number; failure?: ProposalCheckFailure;
     beforePreflight?: () => Promise<void> } =
     { configFingerprint: hex("b"), workbookVersion: 1, guardReads: 0 };
   const clock = manualClock(new Date(at));
   let plans = 0;
   const run = (dryRun?: boolean) => { const runId = randomUUID(); runs.set(runId, personLookupQueuedRun({ runId, itemId: randomUUID(), dryRun })); return RunRecordSchema.parse(runs.get(runId)); };
-  const publishSeparationReceipt = (run: RunRecord, receiptResult: SeparationReceiptResult = "verified-done") => {
-    const { envelope: { runId, workflow, attempt, traceId, contractFingerprint, configFingerprint }, lifecycle } = run;
-    if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") throw new Error("Expected a done separation run");
-    receipts.set(runId, RunEvidenceReceiptSchema.parse({
-      composition: 5, receiptId: randomUUID(), runId, traceId, workflowId: workflow, attempt, generatedAt: lifecycle.endedAt,
-      descriptorFingerprint: contractFingerprint, configFingerprint, failure: { state: "absent" }, retryOf: { state: "absent" },
-      input: [], observations: [], decisions: [], actions: [], verification: [], output: [], reuse: [],
-      confidence: receiptResult === "partial" ? "partial" : "verified", result: receiptResult,
-      warnings: receiptResult === "done-with-warnings"
-        ? [{ id: randomUUID(), code: "ASSISTANT_READ_STALE", summary: "A nonessential detail could not be verified.", loadBearing: false, evidence: [] }] : [],
-    }));
-  };
-  const separation = (documentNumber: string, lifecycle: z.input<typeof RunLifecycleSchema>, dryRun = false,
-    receiptResult: SeparationReceiptResult | null = "verified-done") => {
+  const separation = (documentNumber: string, lifecycle: z.input<typeof RunLifecycleSchema>, dryRun = false) => {
     const row = run(dryRun), input = { documentNumber }, enqueuedAt = "2026-10-12T11:00:00.000Z";
     const terminal = lifecycle.state === "terminal" && lifecycle.outcome === "done" ? lifecycle : undefined;
     const separation = RunRecordSchema.parse({ ...row, envelope: { ...row.envelope, workflow: "separations", enqueuedAt },
@@ -48,10 +32,10 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
         expectedVersion: 1, authorizedAt: terminal.endedAt, claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: hex("a") } }),
       input: { ...row.input, raw: input, parsed: { ...row.input.parsed, value: input } } });
     runs.set(row.envelope.runId, separation);
-    if (terminal !== undefined && receiptResult !== null) publishSeparationReceipt(separation, receiptResult);
     return separation;
   };
   const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
+    workflowChoices: () => DESCRIPTORS,
     plans: { plan(input) {
       const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean;
         rerunSource?: unknown; workbookReferences?: unknown };
@@ -71,7 +55,6 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
     runs: { read: runId => ({ state: "present" as const, run: RunRecordSchema.parse(runs.get(runId)), disposition: "live" as const }) },
     guard: {
       runs: workflowId => { knobs.guardReads++; return [...runs.values()].map(row => RunRecordSchema.parse(row)).filter(row => row.envelope.workflow === workflowId); },
-      receipt: runId => receipts.get(runId),
       async preflight() { await knobs.beforePreflight?.(); return knobs.failure; },
     },
     rerunValues(request) {
@@ -90,5 +73,5 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
     },
     browserMode: () => "headless", current: () => ({ profileId: storage.profileId(), epoch: storage.epoch() }), clock, actorId: "local-operator" };
   const owner: AssistantTypedProposals = createAssistantTypedProposals(ports);
-  return { owner, ports, submitted, knobs, run, separation, publishSeparationReceipt, clock };
+  return { owner, ports, submitted, knobs, run, separation, clock };
 }

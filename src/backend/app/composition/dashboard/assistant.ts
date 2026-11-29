@@ -155,6 +155,7 @@ export function composeAssistant(options: Readonly<{
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
   const proposals = createAssistantTypedProposals({ ...common, store,
+    workflowChoices: () => service.facts().facts,
     plannedInputs: startPlanId => {
       const record = database.authority.startPlans.get(startPlanId);
       return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };

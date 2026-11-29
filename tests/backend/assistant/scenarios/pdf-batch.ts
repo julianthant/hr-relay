@@ -88,7 +88,9 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "File these as Emergency Contact.", provider: [start(1)],
     check: asksForOnbase,
   }, {
-    message: "Do not file to OnBase.", provider: [start(1), "Ready for review."],
+    message: "Do not file to OnBase.", provider: [start(1)], check: asksForWorkflow,
+  }, {
+    message: "File these as Emergency Contact. Do not file to OnBase.", provider: [start(1)],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
@@ -111,14 +113,16 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "Is Person Lookup the right workflow here?", provider: [lookup], check: asksForWorkflow,
   }],
 }, {
-  name: "A follow-up OnBase correction replaces the filing choice for the attached batch",
+  name: "An OnBase correction resolves within the latest message and needs a workflow in that message",
   budget: { largestRequest: 1686, total: 6431 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
   }, {
-    message: "Actually, skip OnBase.", provider: [start(1), "Ready for review."],
+    message: "File to OnBase. Actually, skip it.", provider: [start(1)], check: asksForWorkflow,
+  }, {
+    message: "File these as Emergency Contact. File to OnBase. Actually, skip it.", provider: [start(1)],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
@@ -129,20 +133,44 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
   }, {
-    message: "Actually, skip it.", provider: [start(1)], check: asksForOnbase,
+    message: "File these as Emergency Contact. Actually, skip it.", provider: [start(1)], check: asksForOnbase,
   }, {
-    message: "File to OnBase.", provider: [start(1), "Ready for review."],
+    message: "File these as Emergency Contact. Skip OnBase. Instead, file to OnBase.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
   }, {
-    message: "Use that same setting for this batch.", provider: [start(1)], check: asksForOnbase,
+    message: "File these as Emergency Contact. Same OnBase setting as before.", provider: [start(1)], check: asksForOnbase,
   }, {
-    message: "Skip OnBase.", provider: [start(1), "Ready for review."],
+    message: "File these as Emergency Contact. File to OnBase. Actually, skip OnBase.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }, {
     message: `Look up ${SCENARIO_PERSON.eid}.`, provider: [lookup, "Lookup is ready for review."],
     check(observation) {
       assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);
       assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
+  name: "Only the latest workflow selection can authorize a proposal for an open PDF batch",
+  budget: { largestRequest: 1933, total: 17094 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "File these as Emergency Contact.", uploads: [first], provider: [start(1)], check: asksForOnbase,
+  }, {
+    message: "Use Person Lookup. Skip OnBase.", provider: [start(1)], check: asksForWorkflow,
+  }, {
+    message: `File these as Emergency Contact, but instead, run Person Lookup. Skip OnBase. For ${SCENARIO_PERSON.eid}.`,
+    provider: [start(1)], check: asksForWorkflow,
+  }, {
+    message: "Actually, use Person Lookup.", provider: [lookup],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "File these as Emergency Contact. Instead, run Person Lookup.", provider: [lookup],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);
+      assert.equal(observation.proposalStarts, 0);
     },
   }],
 }, {

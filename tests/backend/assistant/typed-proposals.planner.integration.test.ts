@@ -7,12 +7,9 @@ import { afterAll, afterEach, expect, it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposalPorts, type AssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
 import type { AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
-import { resolveDashboardRunReceipt } from "../../../src/backend/app/composition/dashboard/trust.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
-import { createTrustRunReader } from "../../../src/backend/runs/trust/canonical-reader.js";
-import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
@@ -24,7 +21,6 @@ import { EmergencyContactInputSchema } from "../../../src/models/workflows/emerg
 import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../../src/models/workflows/ocr/roster.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
-import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
 import { UcpathPayPathReadSchema } from "../../../src/models/ui/ucpath-paypath.js";
 import { ManualScheduler, personLookupQueuedRun, recordingLogger, sessionFactoryHarness, sessionManagerFor } from "../../support/helpers/phase1f-executor-harness.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
@@ -81,12 +77,12 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
 
   const T = h.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), table = createAssistantReferenceTable(1);
   const submitted: CommandRequest[] = [], planIds: string[] = [];
-  const filed = new Map<string, { run: RunRecord; receipt: RunEvidenceReceipt }>();
-  const receipts = createReceiptService({ database: h.database, descriptors: served, runReader: createTrustRunReader(h.database, h.clock) });
+  const completed = new Map<string, RunRecord>();
   const attachments = new Map<string, NonNullable<ReturnType<AssistantTypedProposalPorts["attachment"]>>>();
   const uploaded = new Map<string, ReturnType<typeof OcrSourceUploadSchema.parse>>();
-  let rosterAvailable = withRoster;
+  let rosterAvailable = withRoster, pdfOperatorText = "File these as Emergency Contact. Skip OnBase.";
   const owner: AssistantTypedProposals = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
+    workflowChoices: () => served,
     guard: {
       runs: (workflowId, applying) => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
         .filter(run => {
@@ -95,8 +91,7 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
           const session = h.database.authority.runSessions.get(run.sessionId);
           return plan?.consumedBy?.commandId !== applying.commandId || session?.origin.kind !== "start-plan"
             || session.origin.startPlanId !== applying.startPlanId;
-        }).map(run => filed.get(run.envelope.runId)?.run ?? run)),
-      receipt: runId => filed.get(runId)?.receipt ?? resolveDashboardRunReceipt(h.database, h.database, receipts, runId),
+        }).map(run => completed.get(run.envelope.runId) ?? run)),
       async preflight() { await knobs.beforePreflight?.(); },
     },
     plans: { plan(request, onActiveConflict) { const wire = planner.plan(request, onActiveConflict); planIds.push(wire.startPlanId); return wire; } },
@@ -105,7 +100,7 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
     runs: { read: runId => ({ state: "present" as const, run: h.database.authority.runs.get(runId)
       ?? RunRecordSchema.parse(personLookupQueuedRun({ runId, itemId: randomUUID() })), disposition: "live" as const }) }, rerunValues: () => { throw new Error("unused"); },
     attachment: (_, id) => attachments.get(id),
-    pdfBatch: () => attachments.size === 0 ? undefined : ({ attachments: [...attachments.keys()], operatorText: ["File these as Emergency Contact. Skip OnBase."] }),
+    pdfBatch: () => attachments.size === 0 ? undefined : ({ attachments: [...attachments.keys()], operatorText: pdfOperatorText }),
     pdfRoster: () => rosterAvailable ? roster : undefined,
     ocrSources: () => ({ upload: async ({ fileName, mediaType, bytes }) => {
       const retained = uploaded.get(fileName);
@@ -127,36 +122,38 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
   const context: AssistantToolContext = { signal: new AbortController().signal, references: table, actorId: "local-operator", conversationId: chat, operatorText: "x",
     assertCurrent() {}, assertRetainedCurrent() {} };
   const tool = owner.plugin.tools.find(entry => entry.name === "propose_workflow_start"); assert.ok(tool?.kind === "proposal");
-  const accept = (proposalAnswer: unknown = null) => {
-    const accepted = storage.history.accept({ ...storage.input(chat), proposalAnswer: AssistantAcceptedTurnSchema.shape.proposalAnswer.parse(proposalAnswer) });
+  const accept = (proposalAnswer: unknown = null, conversationId = chat) => {
+    const accepted = storage.history.accept({ ...storage.input(conversationId), proposalAnswer: AssistantAcceptedTurnSchema.shape.proposalAnswer.parse(proposalAnswer) });
     assert.ok(accepted.state === "accepted"); return accepted;
   };
-  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context)) => {
-    const source = accept(), draft = await prepare(), id = randomUUID();
+  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context), conversationId = chat) => {
+    const source = accept(null, conversationId), draft = await prepare(), id = randomUUID();
     const parts: AssistantReplyPart[] = assistantProposalParts(draft);
     assert.ok(storage.history.settle(source, { delivery: "answered", usage, reply: { id, kind: "answer", parts, modelText: "x" } }, T));
-    return owner.issue(draft, { conversationId: chat, renderedMessageId: id, sourceMessageId: source.acceptedTurn.messageId, revision: storage.revision(chat) });
+    return owner.issue(draft, { conversationId, renderedMessageId: id, sourceMessageId: source.acceptedTurn.messageId, revision: storage.revision(conversationId) });
   };
   const answer = async (record: Awaited<ReturnType<typeof propose>>) => {
-    const attempt = accept({ proposalId: record.snapshot.id, proposalRevision: record.snapshot.revision, renderedMessageId: record.snapshot.renderedMessageId, renderedDigest: record.snapshot.renderedDigest });
+    const attempt = accept({ proposalId: record.snapshot.id, proposalRevision: record.snapshot.revision, renderedMessageId: record.snapshot.renderedMessageId,
+      renderedDigest: record.snapshot.renderedDigest }, record.snapshot.conversationId);
     const reply = await owner.answer(attempt, context.signal, () => context.assertCurrent()), id = randomUUID();
     assert.ok(storage.history.settle(attempt, { delivery: "answered", usage, reply: { id, kind: "answer", parts: reply.parts, modelText: reply.modelText } }, T));
     return reply;
   };
   const results = (id: string) => storage.proposals().read(id)?.rows.map(row => row.result);
-  const proposePdf = async (count = 1) => {
+  const prepareAttachedPdf = () => tool.prepare({ workflow: "emergency-contact", dryRun: false,
+    entries: [...attachments.values()].map(file => table.issue("A", file.id, file.name)) }, context);
+  const proposePdf = async (count = 1, operatorText = "File these as Emergency Contact. Skip OnBase.") => {
     const messageId = randomUUID();
+    pdfOperatorText = operatorText;
     attachments.clear();
-    const entries: string[] = [];
     for (let index = 0; index < count; index++) {
       const id = randomUUID(), name = `scan-${String(index + 1)}.pdf`, pdf = await PDFDocument.create({ updateMetadata: false });
       pdf.addPage([100 + index, 200]);
       const bytes = await pdf.save();
       attachments.set(id, { id, name, mediaType: "application/pdf", bytes, sha256: createHash("sha256").update(bytes).digest("hex"), byteLength: bytes.length,
         conversationId: chat, messageId, ordinal: index + 1, createdAt: T, expiresAt: T });
-      entries.push(table.issue("A", id, name));
     }
-    return tool.prepare({ workflow: "emergency-contact", entries, dryRun: false }, context);
+    return prepareAttachedPdf();
   };
   const prepareSeparations = (...entries: string[]) => tool.prepare({ workflow: "separations", entries, dryRun: false }, context);
   async function queue(workflowId: string, submission: object, dryRun = false) {
@@ -172,18 +169,15 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
   }
   const queueSeparation = (documentNumber: string) => queue("separations", { documentNumber });
   const prepareWorkStudy = (runId: string) => tool.prepare({ workflow: "work-study", entries: [table.issue("R", runId, "Work Study run")], dryRun: false }, context);
-  const markFiled = (runId: string) => {
+  const markCompleted = (runId: string) => {
     const run = h.database.authority.runs.get(runId); assert.ok(run);
     const endedAt = h.clock.now().toISOString();
-    const { workflow, traceId, attempt, contractFingerprint, configFingerprint } = run.envelope;
     const finished = RunRecordSchema.parse({ ...run, updatedAt: endedAt, lifecycle: { state: "terminal", outcome: "done", endedAt },
       version: 2, claimGeneration: 1, completion: { schemaVersion: 1, kind: "done", expectedVersion: 1, authorizedAt: endedAt,
         claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) } });
-    filed.set(runId, { run: finished, receipt: RunEvidenceReceiptSchema.parse({ composition: 5, receiptId: randomUUID(), runId, traceId, workflowId: workflow,
-      attempt, generatedAt: endedAt, descriptorFingerprint: contractFingerprint, configFingerprint, result: "verified-done", confidence: "verified",
-      failure: { state: "absent" }, retryOf: { state: "absent" }, input: [], observations: [], decisions: [], actions: [], verification: [], output: [], reuse: [], warnings: [] }) });
+    completed.set(runId, finished);
   };
-  return { h, propose, proposePdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markFiled, answer, results,
+  return { h, propose, proposePdf, prepareAttachedPdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markCompleted, answer, results, createChat: storage.create,
     review: (include: NonNullable<Awaited<ReturnType<typeof prepareWorkStudy>>["include"]>) => propose(() => include(context.signal, () => context.assertCurrent())),
     submitted, planIds, knobs, uploads: () => uploaded.size, loseRoster: () => { rosterAvailable = false; } };
 }
@@ -199,7 +193,7 @@ it("runs a proposal answered hours later against a fresh real plan whose stored 
   expect(f.submitted[0]?.target).toMatchObject({ startPlanId: fresh });
 });
 
-it("requires a fresh Work Study confirmation when an included run becomes verified filed", async () => {
+it("requires a fresh Work Study confirmation when an included run completes", async () => {
   const f = await fixture(), emplId = "10000001";
   const earlier = await f.queue("work-study", { emplId, effectiveDate: "08/03/2026" });
   const source = await f.queue("work-study", { emplId, effectiveDate: "08/10/2026" }, true);
@@ -212,11 +206,11 @@ it("requires a fresh Work Study confirmation when an included run becomes verifi
   const approved = await f.review(initial.include);
 
   f.h.clock.advanceWall(HOUR);
-  f.markFiled(earlier);
+  f.markCompleted(earlier);
   const reply = await f.answer(approved);
   const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(inline => inline.kind === "link" && inline.target.kind === "run"
     ? [{ runId: inline.target.runId, label: inline.label }] : []) : []);
-  assert.deepEqual(links, [{ runId: earlier, label: "already filed 7/31" }]);
+  assert.deepEqual(links, [{ runId: earlier, label: "already completed 7/31" }]);
   assert.deepEqual(f.results(approved.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
   assert.equal(f.submitted.length, 0);
 
@@ -254,7 +248,7 @@ it("links the Work Study run blocking the requested date at proposal and confirm
   assert.equal(f.submitted.length, 0);
 });
 
-it("links Work Study completed between proposal and yes even before its receipt has been materialized", async () => {
+it("blocks Work Study completed between proposal and yes while its receipt is absent", async () => {
   const f = await fixture({ useKernel: true });
   const { database, clock, stateRoot } = f.h;
   const { evidenceReceipts, runs, writeIntents } = database.authority;
@@ -288,11 +282,11 @@ it("links Work Study completed between proposal and yes even before its receipt 
     assert.equal(links.length, 1);
     const [link] = links; assert.ok(link?.target.kind === "run");
     assert.equal(link.target.runId, earlierId);
-    assert.match(link.label, /^already filed /u);
+    assert.match(link.label, /^already completed /u);
     assert.deepEqual(f.results(record.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
     assert.deepEqual(f.submitted, []);
     assert.equal(runs.listByWorkflow(descriptor.id).length, 2);
-    expect(evidenceReceipts.findByRun(earlierId)).toMatchObject({ result: "verified-done", confidence: "verified" });
+    assert.equal(evidenceReceipts.findByRun(earlierId), undefined);
   } finally {
     await sessions.closeAll("worker-stop");
   }
@@ -325,6 +319,42 @@ it("audits a duplicate found after start admission as refused and links the comp
   assert.equal(startPlans.get(command.target.startPlanId)?.consumedBy, undefined);
 });
 
+it("blocks a second plan for the same PDF while the first start has no visible run", async () => {
+  const f = await fixture({ useKernel: true, withRoster: true });
+  const first = await f.propose(() => f.proposePdf());
+  const second = await f.propose(f.prepareAttachedPdf, f.createChat());
+  const firstOperation = first.snapshot.rows[0]?.operation, secondOperation = second.snapshot.rows[0]?.operation;
+  assert.ok(firstOperation?.kind === "workflow-start" && secondOperation?.kind === "workflow-start");
+  const firstInput = EmergencyContactInputSchema.parse(firstOperation.submission), secondInput = EmergencyContactInputSchema.parse(secondOperation.submission);
+  assert.equal(firstInput.document.sha256, secondInput.document.sha256);
+  assert.notEqual(firstInput.readingId, secondInput.readingId);
+
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  f.knobs.duringKernelPreflight = async () => {
+    delete f.knobs.duringKernelPreflight;
+    entered.resolve();
+    await release.promise;
+  };
+  const starting = f.answer(first);
+  try {
+    await Promise.race([entered.promise, starting.then(() => assert.fail("First start did not reach kernel preflight"))]);
+    const firstCommand = f.submitted[0]; assert.ok(firstCommand?.family === "start");
+    assert.equal(f.h.database.authority.commands.readForNotice(firstCommand.commandId)?.state, "admitted");
+    assert.deepEqual(f.h.database.authority.runs.listByWorkflow("emergency-contact"), []);
+    await f.answer(second);
+    const secondPlan = f.planIds.at(-1); assert.ok(secondPlan && secondPlan !== firstCommand.target.startPlanId);
+    assert.equal(f.h.database.authority.startPlans.get(secondPlan)?.consumedBy, undefined);
+    assert.equal(f.submitted.length, 1);
+    assert.equal(f.results(second.snapshot.id)?.[0]?.state, "refused");
+    assert.deepEqual(f.h.database.authority.runs.listByWorkflow("emergency-contact"), []);
+  } finally {
+    release.resolve();
+    await starting;
+  }
+  assert.equal(f.results(first.snapshot.id)?.[0]?.state, "applied");
+  assert.equal(f.h.database.authority.runs.listByWorkflow("emergency-contact").length, 1);
+});
+
 it("shows the missing reference spreadsheet before any upload or plan", async () => {
   const f = await fixture();
   const draft = await f.proposePdf();
@@ -350,6 +380,18 @@ it("starts the whole reviewed PDF batch against the real planner and kernel with
   assert.ok(inputs.every(input => input.onbaseFiling === "skip"));
   assert.equal(new Set(inputs.map(input => input.document.sha256)).size, 10);
   assert.ok(runs.every(run => run.input.workbookReferences?.length === 1));
+});
+
+it.each([
+  "File these as Emergency Contact. File to OnBase. Actually, skip it.",
+  "Use Emergency Contact and please file to OnBase, but instead, don't file it.",
+])("binds the corrected OnBase choice to the reviewed PDF input for %s", async operatorText => {
+  const f = await fixture({ withRoster: true });
+  const { rows } = await f.proposePdf(1, operatorText);
+  assert.equal(rows.length, 1);
+  const operation = rows[0]?.operation;
+  assert.ok(operation?.kind === "workflow-start");
+  assert.equal(EmergencyContactInputSchema.parse(operation.submission).onbaseFiling, "skip");
 });
 
 it("refuses a reviewed PDF whose roster disappears before yes", async () => {

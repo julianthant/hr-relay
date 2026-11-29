@@ -20,7 +20,7 @@ export const guardScenarios: readonly AssistantScenario[] = [{
     check(observation) {
       const bullets = parts(observation).find(part => part.kind === "bullets");
       assert.deepEqual(bullets?.items.map(row => row[0]?.kind === "value" ? row[0].value : ""), ["4503", "4502"]);
-      assert.ok(bullets?.items[1]?.some(run => run.kind === "link" && run.label === "already filed 10/12" && run.target.kind === "run"));
+      assert.ok(bullets?.items[1]?.some(run => run.kind === "link" && run.label === "already completed 10/12" && run.target.kind === "run"));
       assert.match(JSON.stringify(parts(observation)), /Reply yes to file it/u);
       assert.equal(observation.proposalStarts, 0);
     },
