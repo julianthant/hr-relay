@@ -13,18 +13,18 @@ const plugins = (edits = false) => createAssistantPlugins({ findLookupRuns: unus
 it("offers every plugin's tools in one strict namespace with unique names", () => {
   const registry = assistantToolRegistry(plugins());
   assert.equal(registry.namespace.name, ASSISTANT_TOOL_NAMESPACE);
-  assert.deepEqual(registry.tools.map(tool => tool.name), ["describe_workflow", "find_runs", "read_run", "read_run_logs", "find_people", "list_notifications", "read_spreadsheets", "inspect_attachment", "read_settings", "list_today_activity"]);
+  assert.deepEqual(registry.tools.map(tool => tool.name), ["describe_workflow", "find_runs", "read_run", "read_run_logs", "find_people", "list_notifications", "read_spreadsheets", "inspect_attachment", "read_settings", "navigate", "list_today_activity"]);
   assert.deepEqual(registry.namespace.tools.map(tool => tool.name), registry.tools.map(tool => tool.name));
   for (const tool of registry.tools) assert.ok(tool.description.length > 40, tool.name);
   const [first] = plugins(); assert.ok(first);
   assert.throws(() => assistantToolRegistry([first, first]), /assistant-tool-registry-invalid/u);
 });
 
-it("fits the full served tool set (19 tools) exactly at the cap", () => {
+it("fits the full served tool set (20 tools) exactly at the cap", () => {
   // Construction reads no owner; the declarations alone are registered.
   const proposals = createAssistantTypedProposals({} as Parameters<typeof createAssistantTypedProposals>[0]);
   const registry = assistantToolRegistry([...plugins(true), proposals.plugin, sessionsPlugin()]);
-  assert.equal(registry.tools.length, 19);
+  assert.equal(registry.tools.length, 20);
   assert.deepEqual(registry.tools.filter(tool => ["list_today_edits", "undo_edit"].includes(tool.name)).map(tool => tool.name), ["list_today_edits", "undo_edit"]);
   assert.deepEqual(registry.namespace.tools.find(tool => tool.name === "list_today_edits")?.parameters.required, []);
   // Strict function schemas refuse `oneOf` (discriminated unions); unions must emit `anyOf`.
@@ -32,7 +32,7 @@ it("fits the full served tool set (19 tools) exactly at the cap", () => {
   assert.deepEqual(proposals.plugin.tools.map(tool => tool.name), ["propose_workflow_start", "propose_rerun", "propose_run_action"]);
   const [first] = plugins(true); assert.ok(first);
   assert.throws(() => assistantToolRegistry([...plugins(true), proposals.plugin, sessionsPlugin(), { domain: "extra", tools: [{ ...first.tools[0], name: "extra_read" }] }]),
-    /assistant-tool-registry-invalid/u, "a twentieth tool refuses");
+    /assistant-tool-registry-invalid/u, "a twenty-first tool refuses");
 });
 
 it("declares a privacy origin for exactly the free-text leaves of every tool output", () => {

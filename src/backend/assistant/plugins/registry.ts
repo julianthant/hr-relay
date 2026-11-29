@@ -3,7 +3,7 @@ import type { CrossDateSearchPage, CrossDateSearchQueryInput, CrossDateSearchRes
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
 import type { NotificationWire } from "../../../models/dashboard/projection.js";
 import type { WorkbookLibraryService } from "../../workbooks/workbook-library-service.js";
-import { ASSISTANT_MAX_TOOLS, AssistantFunctionNamespaceSchema, type AssistantAttachmentRecord, type AssistantFunctionNamespace, type AssistantToolTier } from "../../../models/dashboard/assistant.js";
+import { ASSISTANT_MAX_TOOLS, AssistantFunctionNamespaceSchema, type AssistantAttachmentRecord, type AssistantDataTarget, type AssistantFunctionNamespace, type AssistantToolTier } from "../../../models/dashboard/assistant.js";
 import type { SettingsFileRecord } from "../../../models/config/settings.js";
 import type { AssistantEditOwner } from "../applied-edits.js";
 import type { AssistantPlugin, AssistantTool } from "./plugin.js";
@@ -16,12 +16,14 @@ import { notificationsPlugin } from "./notifications/index.js";
 import { spreadsheetsPlugin } from "./spreadsheets/index.js";
 import { settingsPlugin } from "./settings/index.js";
 import { undoPlugin, type AssistantUndoHistory } from "./undo/index.js";
+import { navigationPlugin } from "./navigation/index.js";
 
 /** Existing read owners; every getter is read at call time so later composition stays current. */
 export interface AssistantPluginDeps {
   search(query: CrossDateSearchQueryInput): CrossDateSearchPage;
   runDetail(runId: string): RunDetailWire;
   runReferenceLabel(runId: string, expectedVersion: number): string;
+  navigationPerson?(runId: string, expectedVersion?: number): Extract<AssistantDataTarget, { kind: "person" }>;
   findLookupRuns(eid: string): readonly Readonly<{ runId: string; version: number; day: string; status: CrossDateSearchResult["state"]; label: string }>[];
   notifications(actorId: string): readonly NotificationWire[];
   /** The Spreadsheets library owner; every read and change goes through it. */
@@ -42,7 +44,7 @@ const KIND_TIERS: Readonly<Record<AssistantTool["kind"], readonly AssistantToolT
 export function createAssistantPlugins(deps: AssistantPluginDeps, activity?: Parameters<typeof activityPlugin>[0]): readonly AssistantPlugin[] {
   const workflowLabel = (id: string) => deps.facts().facts.find(entry => entry.id === id)?.label ?? id;
   return [workflowsPlugin(() => deps.facts()), runsPlugin(deps, workflowLabel), peoplePlugin(deps, workflowLabel),
-    notificationsPlugin(deps), spreadsheetsPlugin(deps), settingsPlugin(deps), undoPlugin(deps),
+    notificationsPlugin(deps), spreadsheetsPlugin(deps), settingsPlugin(deps), undoPlugin(deps), navigationPlugin(deps),
     ...(activity === undefined ? [] : [activityPlugin(activity)])];
 }
 

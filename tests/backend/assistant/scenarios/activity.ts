@@ -5,6 +5,8 @@ import { SCENARIO_PERSON, assertScenarioBudget, type AssistantScenario } from ".
 const day = "2026-10-12", at = `${day}T12:00:00.000Z`;
 const proposed = "Proposed: Start Person Lookup", approved = "Approved: Start Person Lookup";
 const run = "[[R1.g1]]";
+// The merged navigation tool adds 2,109 bytes per request to the existing Activity budgets.
+const navigationTokens = 528;
 const prepare: AssistantScenario["turns"][number] = {
   message: `Prepare a Lookup for ${SCENARIO_PERSON.eid}.`,
   provider: [{ tool: "propose_workflow_start", args: { workflow: "person-lookup", entries: ["[[E1.g1]]"], dryRun: false } }, "Lookup is ready for review."],
@@ -40,14 +42,14 @@ function outputAt(requests: Parameters<AssistantScenario["turns"][number]["check
 
 export const activity: AssistantScenario = {
   name: "What did you do today?",
-  budget: { largestRequest: 4792, total: 19092 },
+  budget: { largestRequest: 4792 + navigationTokens, total: 19092 + 4 * navigationTokens },
   activity: { earlierRefusals: 0 },
   turns: [prepare, confirm, {
     message: "What did you do today?",
     provider: [list(null), `${proposed}. ${approved} (${run}).`],
     check({ envelope, requests, measurement, proposalStarts, sessionStarts }) {
       assert.ok(envelope.kind === "result" && envelope.result.state === "answered");
-      assert.equal(requests[0]?.tools[0]?.tools.length, 19);
+      assert.equal(requests[0]?.tools[0]?.tools.length, 20);
       assert.deepEqual(envelope.result.reply.parts, [{ kind: "text", runs: [
         { kind: "plain", text: `${proposed}. ${approved} (` }, { kind: "value", value: `Run on ${day}` }, { kind: "plain", text: ")." },
       ] }]);
@@ -56,14 +58,14 @@ export const activity: AssistantScenario = {
         { day, total: 2, nextOffset: null, counts, rows: activityRows });
       assert.equal(proposalStarts, 1);
       assert.equal(sessionStarts, 0);
-      assertScenarioBudget("Activity question and answer", { largestRequest: 4792, total: 9433 }, measurement);
+      assertScenarioBudget("Activity question and answer", { largestRequest: 4792 + navigationTokens, total: 9433 + 2 * navigationTokens }, measurement);
     },
   }],
 };
 
 export const busyActivity: AssistantScenario = {
   name: "Activity summarizes a 141-row Pacific day and leaves room to answer",
-  budget: { largestRequest: 6461, total: 31907 },
+  budget: { largestRequest: 6461 + navigationTokens, total: 31907 + 6 * navigationTokens },
   activity: { earlierRefusals: 139 },
   turns: [prepare, confirm, {
     message: "What did you do today? Show me more of the latest actions too.",

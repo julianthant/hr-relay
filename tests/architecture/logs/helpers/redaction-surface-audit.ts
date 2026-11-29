@@ -932,7 +932,7 @@ const OCR_REVIEW_ORIGINS: readonly Readonly<{ path: string; origin: LeafOrigin }
 /** A reply part's free-text leaves, inline and in bullets: model text, the HR values it quotes and the chip's subject; ids are served keys. */
 const ASSISTANT_INLINE_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ["text", "external-text"], ["label", "external-text"], ["value", "captured-hr-value"], ["previous", "captured-hr-value"],
-  ["target.query.q", "external-text"], ["target.query.facets.subject", "captured-hr-value"],
+  ["target.query.q", "external-text"], ["target.query.facets.subject", "captured-hr-value"], ["target.libraryId", "repository-authored"],
   ...["source.fieldId", "source.fieldPath[]", "source.libraryId"].map(path => [path, "repository-authored"] as const),
   ...["source.rowId", "source.sheetId"].map(path => [path, "captured-hr-value"] as const),
 ];
@@ -1293,6 +1293,9 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
     exception: "Operator decision D3 (11-06): a stored answer's model text, which carries references and never substituted values, is replayed to ChatGPT in later turns of the same chat; imported and local rows never replay." },
   { surface: "egress/assistant-replay", path: "caption", origin: "repository-authored" },
   ...assistantToolEgress().origins,
+  { surface: "wire/assistant", path: "result.reply.navigation.libraryId", origin: "repository-authored" },
+  { surface: "wire/assistant", path: "result.reply.navigation.query.q", origin: "repository-authored" },
+  { surface: "wire/assistant", path: "result.reply.navigation.query.facets.subject", origin: "captured-hr-value" },
   ...ASSISTANT_PART_LEAF_ORIGINS.map(([path, origin]) => ({ surface: "wire/assistant", path: `result.reply.parts[].${path}`, origin })),
   ...ASSISTANT_PART_LEAF_ORIGINS.map(([path, origin]) => ({ surface: "wire/assistant-conversation", path: `messages[].payload.parts[].${path}`, origin })),
   { surface: "wire/assistant-conversation", path: "messages[].payload.parts[]", origin: "repository-authored" },
