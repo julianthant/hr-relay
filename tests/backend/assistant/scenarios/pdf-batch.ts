@@ -89,7 +89,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "A workflow name in a question does not select it for the attached batch",
-  budget: { largestRequest: 1800, total: 1800 },
+  budget: { largestRequest: 1537, total: 1537 },
   pdfRoster: "saved",
   turns: [{
     message: "Which workflow should I use for these Emergency Contact forms? Skip OnBase.",
@@ -97,7 +97,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "A follow-up OnBase correction replaces the filing choice for the attached batch",
-  budget: { largestRequest: 2400, total: 8500 },
+  budget: { largestRequest: 1686, total: 6431 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
