@@ -7,10 +7,12 @@ import { afterEach,describe,it } from "vitest";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
 import type { DashboardClient,SubscriptionState } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { runDataVersion } from "../../../src/dashboard/state/run-data-changes.js";
 import { KEPT_DAYS_LIMIT,useDashboardDay,type DashboardDayState } from "../../../src/dashboard/state/use-dashboard-day.js";
 import { NotificationPublicationWireSchema } from "../../../src/models/dashboard/subscription.js";
 import { ProjectionCursorSchema } from "../../../src/rules/identity/ids.js";
 import { DashboardDayWireSchema,type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
@@ -259,7 +261,7 @@ describe("useDashboardDay — the last known day first", () => {
     };
     const serve = async (index: number, day: DashboardDayWire) => { await act(async () => subscriptions[index].input.onDay(day)); };
     const state = async (index: number, connection: SubscriptionState) => { await act(async () => subscriptions[index].input.onState(connection)); };
-    return { subscriptions, renders, show, serve, state, latest: () => renders.at(-1)!.state, beforeCleanup: (act: () => void) => { duringRender = act; } };
+    return { client, subscriptions, renders, show, serve, state, latest: () => renders.at(-1)!.state, beforeCleanup: (act: () => void) => { duringRender = act; } };
   }
 
   it("renders a returning day's kept frame in the switch's first render, then the fresh frame", async () => {
@@ -390,5 +392,32 @@ describe("useDashboardDay — the last known day first", () => {
     assert.deepEqual(oldest?.state.day, { state: "loading" });
     const newest = await h.show(days[1]);
     assert.equal(newest?.state.day.state === "loading" ? newest.state.day.kept?.at : undefined, "pc:2");
+  });
+
+  it("only compares Queue changes against days whose frames are still kept", async () => {
+    const h = await mountDays();
+    const days = Array.from({ length: KEPT_DAYS_LIMIT + 1 }, (_, index) => `2026-07-${String(index + 1).padStart(2, "0")}`);
+    const [first, second] = FIXTURE_DAY_WIRE.queueSurfaces; assert.ok(first && second);
+    const original = (day: string) => ({ ...frame(day, "pc:1"), monthCounts: [], queueSurfaces: [first, second] });
+    const changed = (day: string): DashboardDayWire => ({ ...original(day),
+      queueSurfaces: [second, { ...first, status: first.status === "failed" ? "done" : "failed" }] });
+    for (const [index, day] of days.slice(0, KEPT_DAYS_LIMIT).entries()) {
+      await h.show(day);
+      await h.serve(index, original(day));
+    }
+
+    const [retained, evicted] = days;
+    await h.show(retained);
+    const next = days[KEPT_DAYS_LIMIT];
+    await h.show(next);
+    await h.serve(KEPT_DAYS_LIMIT + 1, original(next));
+    await h.show(retained);
+    await h.serve(KEPT_DAYS_LIMIT + 2, { ...original(retained), queueSurfaces: [second, first] });
+    assert.equal(runDataVersion(h.client, retained, retained), 0);
+    await h.serve(KEPT_DAYS_LIMIT + 2, changed(retained));
+    assert.ok(runDataVersion(h.client, retained, retained) > 0);
+    await h.show(evicted);
+    await h.serve(KEPT_DAYS_LIMIT + 3, changed(evicted));
+    assert.equal(runDataVersion(h.client, evicted, evicted), 0);
   });
 });
