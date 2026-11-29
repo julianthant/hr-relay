@@ -173,7 +173,7 @@ async function cloneProfile(source: string, workspace: string) {
   } finally { await lock.close(); }
 }
 
-async function admitCopy(workspace: string) {
+async function admitCopy(workspace: string, retainClone: () => void) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../src/backend/storage/admission/bootstrap-admission.js");
   const { openReadOnlyDatabase } = await import("../../src/backend/storage/sqlite/readonly-authority-snapshot.js");
@@ -183,6 +183,7 @@ async function admitCopy(workspace: string) {
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
   const { readBootSettings } = await import("../../src/backend/runtime/settings/settings-runtime.js");
   const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
   const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
@@ -190,6 +191,9 @@ async function admitCopy(workspace: string) {
   const { deriveSettingsPatchFingerprint, mergeSettingsPatch, SettingsPatchSchema } = await import("../../src/models/config/settings.js");
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
+    const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
+    // Admission requires the current schema, so prepare each disposable copy outside the timed launch.
+    await upgradeRegisteredPersonStores(workspace, lock, host);
     const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
     try {
       const registry = machine.readProfileRegistry();
@@ -217,7 +221,6 @@ async function admitCopy(workspace: string) {
         const authority = AuthorityDatabase.open(person, { path, busyTimeoutMs: 5000, migrationOwner: "footprint-bench" },
           systemClock, undefined, undefined, undefined, credentials);
         try {
-          const host = hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay));
           const pair = { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot };
           const resolveSettings = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock, pair);
           const saved = readBootSettings(authority.authority);
@@ -257,7 +260,19 @@ async function admitCopy(workspace: string) {
         return { profileId: row.profileId, logTarget };
       } finally { person.release(); }
     } finally { machine.release(); }
-  } finally { await lock.close(); }
+  } finally {
+    await lock.close().catch((error: unknown) => {
+      retainClone();
+      throw error;
+    });
+  }
+}
+
+async function refuseKeychainWrites() {
+  const { Entry } = await import("@napi-rs/keyring");
+  const refuseKeychainWrite = (): never => { throw new Error("footprint-keychain-write-refused"); };
+  Entry.prototype.setPassword = refuseKeychainWrite;
+  Entry.prototype.deletePassword = refuseKeychainWrite;
 }
 
 async function serveClone(workspace: string) {
@@ -265,10 +280,6 @@ async function serveClone(workspace: string) {
     || !basename(workspace).startsWith(clonePrefix) || realpathSync(workspace) !== workspace) {
     throw new Error("footprint-backend-clone-required");
   }
-  const { Entry } = await import("@napi-rs/keyring");
-  const refuseKeychainWrite = (): never => { throw new Error("footprint-keychain-write-refused"); };
-  Entry.prototype.setPassword = refuseKeychainWrite;
-  Entry.prototype.deletePassword = refuseKeychainWrite;
   const config = new URL("../../src/backend/app/config/runtime-isolation.ts", import.meta.url).href;
   const cli = new URL("../../src/cli.ts", import.meta.url).href;
   const hook = registerHooks({ load(url, context, next) {
@@ -556,10 +567,11 @@ async function runBenchmark() {
       process.stderr.write(`Footprint trial ${String(i)} of 3\n`);
       const workspace = mkdtempSync(join(realpathSync(tmpdir()), clonePrefix));
       let retain = false;
+      const retainClone = () => { retain = true; };
       try {
         await cloneProfile(source, workspace);
-        const admitted = await admitCopy(workspace);
-        const run = await trial(workspace, admitted, stop.signal, () => { retain = true; });
+        const admitted = await admitCopy(workspace, retainClone);
+        const run = await trial(workspace, admitted, stop.signal, retainClone);
         printTrial(i, run);
         if (run.samples.length === checkpoints.length) runs.push(run);
         else process.stderr.write(`Trial ${String(i)} incomplete: footprint-checkpoint-settle-timeout\n`);
@@ -602,6 +614,7 @@ if (entry !== undefined && pathToFileURL(entry).href === import.meta.url) {
     if (values.help) process.stdout.write(`${usage}\n`);
     else {
       process.env[RUNTIME_PROFILE_ENV] = profile;
+      await refuseKeychainWrites();
       if (values.serve !== undefined) await serveClone(values.serve);
       else await runBenchmark();
     }
