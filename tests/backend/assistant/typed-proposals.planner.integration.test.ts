@@ -70,8 +70,16 @@ async function fixture({ useKernel = false } = {}) {
   let uploads = 0;
   const owner: AssistantTypedProposals = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
     guard: {
-      runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
-        .map(run => filed.get(run.envelope.runId)?.run ?? run)),
+      runs: (workflowId, applying) => h.database.withAuthorityReadSnapshot(() => {
+        const { runs, startPlans, runSessions } = h.database.authority;
+        const plan = applying === undefined ? undefined : startPlans.get(applying.startPlanId);
+        const consumed = plan !== undefined && plan.consumedBy?.commandId === applying?.commandId ? plan : undefined;
+        return runs.listByWorkflow(workflowId).filter(run => {
+          if (consumed === undefined || run.sessionId === undefined) return true;
+          const origin = runSessions.get(run.sessionId)?.origin;
+          return origin?.kind !== "start-plan" || origin.startPlanId !== consumed.startPlanId;
+        }).map(run => filed.get(run.envelope.runId)?.run ?? run);
+      }),
       receipt: runId => filed.get(runId)?.receipt ?? resolveDashboardRunReceipt(h.database, h.database, receipts, runId),
       async preflight() { await knobs.beforePreflight?.(); },
     },
@@ -94,11 +102,11 @@ async function fixture({ useKernel = false } = {}) {
   const context: AssistantToolContext = { signal: new AbortController().signal, references: table, actorId: "local-operator", conversationId: chat, operatorText: "x",
     assertCurrent() {}, assertRetainedCurrent() {} };
   const tool = owner.plugin.tools.find(entry => entry.name === "propose_workflow_start"); assert.ok(tool?.kind === "proposal");
-  const accept = (proposalAnswer: unknown = null, conversationId = chat) => {
+  const accept = (proposalAnswer: unknown = null, conversationId: string = chat) => {
     const accepted = storage.history.accept({ ...storage.input(conversationId), proposalAnswer: AssistantAcceptedTurnSchema.shape.proposalAnswer.parse(proposalAnswer) });
     assert.ok(accepted.state === "accepted"); return accepted;
   };
-  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context), conversationId = chat) => {
+  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context), conversationId: string = chat) => {
     const source = accept(null, conversationId), draft = await prepare(), id = randomUUID();
     const parts: AssistantReplyPart[] = assistantProposalParts(draft);
     assert.ok(storage.history.settle(source, { delivery: "answered", usage, reply: { id, kind: "answer", parts, modelText: "x" } }, T));
@@ -262,15 +270,15 @@ it("refuses a second plan for a subject while the first start is admitted but ha
     await release.promise;
   };
   const firstAnswer = f.answer(first);
-  await entered.promise;
   try {
+    await Promise.race([entered.promise, firstAnswer.then(() => assert.fail("First start settled before reaching kernel preflight"))]);
     await f.answer(second);
     assert.equal(new Set(f.planIds).size, 4);
     assert.equal(f.submitted.length, 1);
     assert.deepEqual(f.h.database.authority.runs.listByWorkflow("separations"), []);
     assert.deepEqual(f.results(second.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
   } finally { release.resolve(); await firstAnswer; }
-  assert.equal(f.results(first.snapshot.id)?.[0]?.state, "applied");
+  assert.equal(f.results(first.snapshot.id)?.[0]?.state, "applied", JSON.stringify(f.results(first.snapshot.id)));
   assert.equal(f.h.database.authority.runs.listByWorkflow("separations").length, 1);
 });
 

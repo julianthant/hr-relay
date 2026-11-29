@@ -17,7 +17,7 @@ import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, assi
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
-import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
+import { FingerprintSchema, IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import type { JsonValue } from "../../../src/rules/validation/canonical-json.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
@@ -179,7 +179,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             return { ...row, operation };
           });
           const legacy = { ...snapshot, rows };
-          return nativeProposals.issue({ ...legacy, renderedDigest: assistantProposalDigest(legacy) });
+          return nativeProposals.issue({ ...legacy, renderedDigest: FingerprintSchema.parse(assistantProposalDigest(legacy)) });
         } } : nativeProposals;
         for (const earlier of scenario.guard?.previous ?? []) proposals.separation(...earlier);
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
