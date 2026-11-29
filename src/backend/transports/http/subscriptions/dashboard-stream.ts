@@ -16,6 +16,8 @@ import {
 } from "../../../../models/dashboard/subscription.js";
 import { ProjectionGenerationSchema, WireErrorSchema } from "../../../../models/dashboard/primitives.js";
 import { DashboardDayWireSchema, type DashboardDayWire } from "../../../../models/dashboard/projection.js";
+import type { NoteWireSchema } from "../../../../models/dashboard/run-detail.js";
+import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { queueRowBasis, type DashboardDayRead, type QueuePatchBasis, type RunQueueProjection, type RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
@@ -27,7 +29,7 @@ import type { NotificationWire } from "../../../../models/dashboard/projection.j
 import type { BackfillGapNotifier } from "../../../runs/notifications/backfill-gap.js";
 import { failureStatus } from "../routes/failure-status.js";
 import { errorText } from "../../../runs/lifecycle/support.js";
-import { DashboardSnapshotOvertakenError } from "../../../runs/commands/refusals.js";
+import { DashboardSnapshotOvertakenError, TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 
 const CURSOR_PATTERN = /^pc:([1-9]\d*)$/;
@@ -67,6 +69,10 @@ interface DashboardStreamProjection {
 /** Reads one run's panel by the queries its routes serve; a refusal throws as the route's would. */
 export interface DashboardStreamRunPanels {
   read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
+  committedNotes?: {
+    subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;
+    project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
+  };
 }
 
 export interface DashboardStreamHubDeps {
@@ -210,6 +216,7 @@ interface Subscriber {
   /** Cursor of the last `change` or `snapshot` handed to this connection; the next change's `after`. */
   handedCursor: ProjectionCursor;
   handedBasis: QueuePatchBasis | undefined;
+  handedRunPanel: boolean;
   readonly handedSyncRows: Map<SyncRowModel, StreamRow>;
   /** Settles when a handoff's first snapshot is framed or its place is released. */
   framed?: PromiseWithResolvers<void>;
@@ -330,6 +337,7 @@ export class DashboardStreamHub {
   /** Cursor of the newest shared entry dropped from the retained window; 0 at the start of a generation. */
   #evictedThrough = 0;
   #disposeProjection: () => void;
+  readonly #disposeNotes?: () => void;
   #disposePublications?: () => void;
   #sourcesDisposed = false;
 
@@ -342,6 +350,7 @@ export class DashboardStreamHub {
     this.#schedule = deps.schedule ?? defaultSchedule;
     this.#clock = deps.clock ?? systemClock;
     this.#disposeProjection = deps.projection.onChange((change) => this.#onProjectionChange(change));
+    this.#disposeNotes = deps.runPanels?.committedNotes?.subscribe(notes => this.#publishNotes(notes));
     const publications = deps.notificationPublications;
     this.#disposePublications = publications?.subscribe(publication => {
       if (publication.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
@@ -498,6 +507,7 @@ export class DashboardStreamHub {
 
   close(): void {
     this.#disposeProjection();
+    this.#disposeNotes?.();
     this.#disposePublications?.();
     for (const source of this.#syncRows) {
       source.dispose?.();
@@ -757,6 +767,7 @@ export class DashboardStreamHub {
         const phase = subscriber.phase;
         if (phase.state !== "open") continue;
         this.#release(subscriber, phase.outbox);
+        subscriber.handedRunPanel = false;
         this.#replaceOutbox(subscriber, []);
         this.#push(subscriber, { kind: "ready", envelope: reset });
       }
@@ -797,6 +808,35 @@ export class DashboardStreamHub {
       const shared = subscriber.day === change.day ? unstamped : rowsOnly;
       if (shared === undefined) throw new Error("dashboard stream rows-only change was not built for another day's subscriber");
       this.#push(subscriber, { kind: "change", change: shared, rows: [], sync: [], reads: this.#readOf(reads, subscriber) });
+    }
+  }
+
+  #publishNotes(notes: readonly TimelineEventRecord[]): void {
+    const source = this.#runPanels?.committedNotes;
+    if (source === undefined || this.#projection.health().state !== "live") return;
+    const byRun = new Map<RunId, TimelineEventRecord[]>();
+    for (const note of notes) {
+      if (note.scope.kind !== "run") throw new Error("dashboard stream received a committed note without a run");
+      const records = byRun.get(note.scope.runId);
+      if (records === undefined) byRun.set(note.scope.runId, [note]);
+      else records.push(note);
+    }
+    for (const [runId, records] of byRun) {
+      const subscribers = [...this.#subscribers].filter(subscriber => subscriber.run === runId && subscriber.phase.state === "open");
+      if (subscribers.length === 0) continue;
+      let envelope: DashboardStreamEnvelope;
+      try {
+        envelope = DashboardStreamEnvelopeSchema.parse({
+          type: "run-notes", runId, projectionGeneration: this.#projection.generation(), notes: source.project(runId, records),
+        });
+      } catch (error) {
+        if (!(error instanceof TargetNotFoundError)) throw error;
+        // Deletion can win after the note commits. The normal panel read serves that refusal.
+        this.#publishRows([runId], this.#projection.position());
+        continue;
+      }
+      if (envelope.type !== "run-notes") throw new Error("dashboard stream notes parsed as another envelope");
+      for (const subscriber of subscribers) this.#push(subscriber, { kind: "ready", envelope });
     }
   }
 
@@ -950,6 +990,7 @@ export class DashboardStreamHub {
       if (entry.envelope.type === "reset-required") {
         subscriber.handedSyncRows.clear();
         subscriber.handedBasis = undefined;
+        subscriber.handedRunPanel = false;
       }
       // The publication can change the browser's list between two whole-list reads.
       if (entry.envelope.type === "notification-publication") subscriber.handedSyncRows.delete("notification-list");
@@ -963,6 +1004,9 @@ export class DashboardStreamHub {
       if (read.row === undefined) throw new Error(`dashboard stream handed out ${read.key} without its row`);
       return read.row;
     })].filter(row => {
+      if (row.model === "run-panel") {
+        subscriber.handedRunPanel = row.value.state === "available" && row.value.logsPosition !== undefined;
+      }
       const source = this.#syncRows.find(candidate => candidate.model === row.model);
       if (source === undefined) return true;
       // The outbox may still have held an earlier update when this snapshot was framed.
@@ -1030,7 +1074,11 @@ export class DashboardStreamHub {
         this.#release(subscriber, [entry]);
         return;
       case "open": {
-        const outbox = [...phase.outbox, entry];
+        // Notes leave the day cursor alone and can pass an unfinished full panel read after the initial panel.
+        const waitAt = subscriber.handedRunPanel && entry.kind === "ready" && entry.envelope.type === "run-notes"
+          ? phase.outbox.findIndex(queued => !entryReady(queued)) : -1;
+        const outbox = waitAt === -1 ? [...phase.outbox, entry]
+          : [...phase.outbox.slice(0, waitAt), entry, ...phase.outbox.slice(waitAt)];
         if (outbox.length > this.#maxPending) {
           this.#overflow(subscriber, phase, outbox);
           return;
@@ -1051,6 +1099,7 @@ export class DashboardStreamHub {
     this.#release(subscriber, outbox);
     subscriber.handedSyncRows.clear();
     subscriber.handedBasis = undefined;
+    subscriber.handedRunPanel = false;
     if (phase.waiter === undefined) {
       subscriber.phase = { state: "reset-pending", reason: "cursor-expired" };
       return;
@@ -1132,7 +1181,7 @@ export class DashboardStreamHub {
    */
   async #admit(day: string, run: RunId | undefined, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined): Promise<DashboardStreamConnection> {
     const subscriber: Subscriber = { day, run, phase: { state: "open", outbox: [] }, handedCursor: this.#projection.cursor(),
-      handedBasis: undefined, handedSyncRows: new Map() };
+      handedBasis: undefined, handedRunPanel: false, handedSyncRows: new Map() };
     const hello = this.#hello();
     if (this.#projection.health().state === "degraded") {
       subscriber.phase = { state: "open", outbox: [this.#health("degraded")] };

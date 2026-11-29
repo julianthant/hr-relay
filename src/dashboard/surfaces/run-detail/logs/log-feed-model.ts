@@ -43,6 +43,8 @@ export type LogEntry = Readonly<{
   id: string;
   time: string;
   message: string;
+  /** This message is the original note text that the server may index. */
+  indexedMessage?: true;
   captureFailure?: "pre-submit-failed" | "post-submit-unknown" | "post-submit-proved";
   tone?: "info" | "danger" | "positive";
   /** A recorded step's state, drawn as its icon. */

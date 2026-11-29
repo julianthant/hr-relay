@@ -387,6 +387,14 @@ export function subscribeDashboardDay(deps: DashboardDaySubscriptionDeps): Dashb
       case "notification-publication":
         applyPublication(envelope);
         return;
+      case "run-notes":
+        if (requireGreeted() === undefined) return;
+        if (envelope.runId !== run || envelope.projectionGeneration !== baseline.authority?.generation || baseline.held === undefined) {
+          stop(protocolError("run-notes-stream-authority-mismatch"));
+          return;
+        }
+        deps.rows?.applyRunNotes(envelope);
+        return;
       case "snapshot":
         applySnapshot(envelope);
         return;

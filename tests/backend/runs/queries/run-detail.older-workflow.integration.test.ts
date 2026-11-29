@@ -1,12 +1,13 @@
 import { afterAll, afterEach, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
-import { buildRunDetail, buildRunSection, readRunPanel, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
+import { join } from "node:path";
+import { buildRunDetail, buildRunSection, readCommittedRunNotes, readRunPanel, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
-import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
+import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend/runs/queries/run-logs.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs, projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
-import { TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
+import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import { assertRunTimelineCompatible } from "../../../../src/backend/runs/queries/run-timeline-compatibility.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
@@ -14,6 +15,8 @@ import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.
 import { deriveDiagnosticContentDigest } from "../../../../src/models/trust/diagnostic-capture.js";
 import { VerifiedArtifactSourceMissingError } from "../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { redactDiagnosticFields } from "../../../../src/rules/redaction/redaction.js";
 import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -78,7 +81,7 @@ it.each([0, 1])("loads older run detail and Logs with current names after a fing
   assert.match(JSON.stringify(projectedStep.entries), /Quillan, Petra A\./u);
 });
 
-it("opens a historical run's timeline across attempts when its earlier screenshot is unavailable", async () => {
+it("opens a historical run's timeline from the log database when an earlier screenshot is unavailable", async () => {
   const { w, run, descriptor, deps } = await fixture(2);
   descriptor.version++;
   const { runId, traceId, workflow, enqueuedAt } = run.envelope;
@@ -110,12 +113,18 @@ it("opens a historical run's timeline across attempts when its earlier screensho
   const bundle = DiagnosticBundleSchema.parse({ ...content, bundleId, createdAt: at,
     contentDigest: deriveDiagnosticContentDigest({ ...content, capturedAt: at }),
     retention: { kind: "ordinary", purgeAfter: at } });
-  const panel = await readRunPanel({ ...deps, captures: {
+  const logs = openLogDatabases(join(w.stateRoot, "state.db"), w.stateRoot);
+  try { logs.reconcile(); } finally { logs.close(); }
+  const { installationId, profileId } = w.database.getMeta();
+  assert.ok(installationId && profileId);
+  const logReader = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
+  const { page, highWaterMark, withReadSnapshot, close } = logReader;
+  const { panel, search } = await readRunPanel({ ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot }, captures: {
     authority: { listByRun: () => [bundle], get: () => bundle,
       listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })) },
     artifactReader: { verify: async () => { throw new VerifiedArtifactSourceMissingError(); },
       prepare: async () => assert.fail("availability does not prepare a download") },
-  } }, runId, new AbortController().signal);
+  } }, runId, new AbortController().signal).then(panel => ({ panel, search: searchRunStepNotes(run, "unavailable", logReader) })).finally(close);
   assert.equal(panel.detail.header.attempt, 2);
   assert.ok(panel.detail.captures?.state === "error");
   assert.equal(panel.detail.captures.code, "DIAGNOSTIC_BUNDLE_BYTES_MISSING");
@@ -124,7 +133,11 @@ it("opens a historical run's timeline across attempts when its earlier screensho
   const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("unavailable screenshot has no URL") });
   const completed = projected.timeline.flatMap(stage => stage.substeps).filter(step => step.state === "completed");
   assert.deepEqual(completed.map(step => step.id), ["searching", "active-status"]);
-  assert.ok(projected.steps.some(step => step.entries.some(entry => entry.kind === "note" && entry.message === "Screenshot unavailable.")));
+  const placeholder = projected.steps.flatMap(step => step.entries).find(entry => entry.kind === "note" && entry.message === "Screenshot unavailable.");
+  assert.ok(placeholder?.kind === "note");
+  assert.ok(search.indexedNoteIds.some(id => id === placeholder.id));
+  assert.ok(!search.matchedNoteIds.some(id => id === placeholder.id));
+  assert.equal(placeholder.indexedMessage, undefined);
 });
 
 it.each(["historical", "current"] as const)("checks unmapped observations when opening failed-run Logs (%s)", async definition => {
@@ -226,11 +239,11 @@ it("retains the identity of an unmapped checkpoint-only node when no task span e
   assert.deepEqual(detail.timeline.events, []);
 });
 
-it.each([false, true])("retains an unmapped action-only node (declared operation %s)", async declared => {
+it.each([false, true])("adds an unmapped action-only node to open Logs (declared operation %s)", async declared => {
   const { w, run, descriptor, deps } = await fixture();
   descriptor.version++;
   const at = w.clock.now().toISOString();
-  w.timeline.append(TimelineAppendSchema.parse({ schemaVersion: 1, eventId: uuidOf(901), workflow: run.envelope.workflow,
+  const action = TimelineAppendSchema.parse({ schemaVersion: 1, eventId: uuidOf(901), workflow: run.envelope.workflow,
     scope: { kind: "run", runId: run.envelope.runId }, occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10),
     source: { kind: "native" }, payload: { kind: "note", note: { pid: 4242, ts: at, workflow: run.envelope.workflow,
       runId: run.envelope.runId, attempt: 1, traceId: run.envelope.traceId, spanPath: `${run.envelope.traceId}/removed-node#1`,
@@ -238,10 +251,49 @@ it.each([false, true])("retains an unmapped action-only node (declared operation
         ...(declared ? { operation: { runId: run.envelope.runId, definitionFingerprint: run.envelope.contractFingerprint,
           nodeId: "removed-node", taskId: "ucpath/search-person-org", attempt: 1, claimGeneration: 1, taskAttempt: 1,
           invocationId: "search", occurrencePath: ["search"], logicalActionId: "search", occurrence: 1,
-          logicalSessionId: "ucpath" } } : {}) } } } }));
-  const detail = buildRunDetail(deps, run.envelope.runId);
-  assert.equal(detail.timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "removed-node");
-  assert.deepEqual(detail.timeline.events, []);
+          logicalSessionId: "ucpath" } } : {}) } } } });
+  const logs = openLogDatabases(join(w.stateRoot, "state.db"), w.stateRoot);
+  try {
+    logs.reconcile();
+    const { installationId, profileId } = w.database.getMeta();
+    assert.ok(installationId && profileId);
+    const { page, highWaterMark, withReadSnapshot, close } = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
+    const panelDeps = { ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot } };
+    let publishNotes: ((records: readonly TimelineEventRecord[]) => void) | undefined;
+    const hub = createDashboardStreamHub({ projection: w.projection,
+      backfillGaps: { detected: () => assert.fail("unexpected stream backfill") },
+      runPanels: { read: (id, signal) => readRunPanel(panelDeps, id, signal),
+        committedNotes: {
+          subscribe(listener) { publishNotes = listener; return () => { publishNotes = undefined; }; },
+          project: (id, records) => readCommittedRunNotes(panelDeps, id, records),
+        },
+      },
+    });
+    const unbind = w.database.bindLogPublisher(mutation => {
+      const committed = logs.apply([mutation]);
+      assert.ok(publishNotes);
+      publishNotes(committed);
+    });
+    try {
+      const connection = await hub.connect({ day: action.retentionDate, run: run.envelope.runId });
+      const initial = connection.initial.find(frame => frame.type === "snapshot") ?? await connection.next();
+      assert.ok(initial?.type === "snapshot");
+      const starting = initial.rows.find(row => row.model === "run-panel");
+      assert.ok(starting?.value.state === "available");
+      assert.ok(!starting.value.detail.timeline.steps?.some(step => step.label === "Historical steps"));
+      if (!connection.initial.some(frame => frame.type === "health")) assert.equal((await connection.next())?.type, "health");
+
+      w.timeline.append(action);
+      w.projection.ingestFromTimeline();
+      const change = await connection.next();
+      assert.ok(change?.type === "change");
+      const panel = change.rows.find(row => row.model === "run-panel")?.value;
+      assert.ok(panel?.state === "available");
+      assert.equal(panel.detail.timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "removed-node");
+      assert.deepEqual(panel.detail.timeline.events, []);
+      assert.ok(panel.logs.notes.some(note => note.native?.eventId === action.eventId && note.native.nodeId === "removed-node"));
+    } finally { unbind(); hub.close(); close(); }
+  } finally { logs.close(); }
 });
 
 it("refuses ambiguous recorded membership while preserving the explicit no-timeline mode", async () => {
