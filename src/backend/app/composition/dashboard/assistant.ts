@@ -142,6 +142,7 @@ export function attributionOwnsCommand(store: AuthorityDatabase['authority']['as
 export function composeAssistant(options: Readonly<{
   service: Omit<AssistantM1ServiceOptions, 'history' | 'proposals' | 'tools'>;
   chainStore?: AuthorityDatabase['authority']['assistantChains'];
+  onRunChange?: Parameters<typeof createAssistantChains>[0]["onRunChange"];
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   readPlugins: () => readonly AssistantPlugin[];
@@ -164,7 +165,7 @@ export function composeAssistant(options: Readonly<{
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
   const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
-    runs: options.starts.runs, readClaim: store.sessions.byAction, plugins, atomic, clock: service.clock,
+    runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
   let activeEdit: LocalEditCommand | undefined;
   const applyEdit = createAssistantEditApply({ clock: service.clock, transaction: work => database.withAuthorityTransaction(work),
@@ -184,7 +185,7 @@ export function composeAssistant(options: Readonly<{
   });
   const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic,
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
-    tools: () => ({ plugins, sessions,
+    tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });
   return Object.freeze({ assistant, applyEdit, chains,
     /** The command and worker effect hook: an assistant command runs only from its claimed proposal row or session claim. */

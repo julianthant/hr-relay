@@ -516,18 +516,22 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   type Rendering = Readonly<{ conversationId: string; renderedMessageId: string; sourceMessageId: string; revision: number }>;
   type ChainDraft = Readonly<{ stepId: string; draft: AssistantProposalDraft }>;
   const proposalIdentity = (at: Rendering) => ({ id: randomUUID(), profileId: ports.current().profileId, ...at, createdAt: now() });
-  const recordReviewed = (base: Omit<AssistantProposalSnapshot, "renderedDigest">) =>
+  const recordReviewed = (base: Parameters<typeof assistantProposalDigest>[0]) =>
     ports.store.issue(AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) }));
   const stepRows = (snapshot: AssistantProposalSnapshot, stepId: string) => {
     const step = snapshot.chainSteps?.find(step => step.stepId === stepId);
     if (step === undefined) refuse();
     return { step, rows: snapshot.rows.filter(row => step.rowIds.includes(row.id)) };
   };
-  const preflight = async (operation: AssistantProposalRow["operation"] | undefined, dryRun: boolean, signal: AbortSignal) => {
+  const guardedWorkflow = (operation: AssistantProposalRow["operation"] | undefined, dryRun: boolean) => {
     const source = operation?.kind === "rerun" ? ports.runs.read(operation.runId) : undefined;
     const workflowId = operation?.kind === "workflow-start" ? operation.workflowId : source?.state === "present" ? source.run.envelope.workflow : undefined;
     const descriptor = workflowId === undefined ? undefined : ports.descriptors.resolve(workflowId);
-    return descriptor !== undefined && guardsStart(descriptor, dryRun) ? ports.guard.preflight(descriptor, signal) : undefined;
+    return descriptor !== undefined && guardsStart(descriptor, dryRun) ? descriptor : undefined;
+  };
+  const preflight = async (operation: AssistantProposalRow["operation"] | undefined, dryRun: boolean, signal: AbortSignal) => {
+    const descriptor = guardedWorkflow(operation, dryRun);
+    return descriptor === undefined ? undefined : ports.guard.preflight(descriptor, signal);
   };
 
   return Object.freeze({
@@ -541,7 +545,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) });
     },
     issueChain(drafts: readonly ChainDraft[], at: Rendering) {
-      const rows: AssistantProposalRow[] = [];
+      const rows: z.input<typeof AssistantProposalSnapshotSchema>["rows"] = [];
       const chainSteps = drafts.map(({ stepId, draft }) => {
         if (!canAnswerProposal(draft)) refuse();
         const members = draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: rows.length + index + 1 }));
@@ -568,6 +572,20 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         if (failure !== undefined) {
           for (const row of rows) ports.store.settleRow(record.snapshot.id, row.id, { state: "refused", code: failure.code, commandId: null });
           return { stepId: group.stepId, failure };
+        }
+        for (const row of rows) {
+          const { operation } = row;
+          if (operation.kind === "run-action") continue;
+          const descriptor = guardedWorkflow(operation, group.dryRun);
+          if (descriptor === undefined) continue;
+          const value = operation.kind === "workflow-start" ? operation.submission : requireTrustRun(ports.runs, operation.runId).input.parsed.value;
+          const subject = proposalSubject(descriptor, value);
+          const matches = proposalDuplicates(ports.guard, descriptor, new Set([subject])).get(subject) ?? [];
+          const duplicate = unreviewedDuplicate(matches, operation.admittedDuplicates ?? []);
+          if (duplicate === undefined) continue;
+          ports.store.settleRow(record.snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null });
+          return { stepId: group.stepId, failure: { code: "ASSISTANT_PROPOSAL_REFUSED" as const, text: "The step has a newly skipped duplicate." },
+            duplicateParts: [{ kind: "text" as const, runs: skippedRuns(row, duplicate) }] };
         }
       }
       return undefined;

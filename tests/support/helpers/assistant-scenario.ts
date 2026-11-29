@@ -67,6 +67,7 @@ export interface AssistantScenario {
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
     failLookup?: string;
+    unknownStart?: boolean;
     check(observation: TurnObservation): void;
   }>[];
 }
@@ -166,7 +167,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             source: "settings-surface", target: { expectedRevision: settings.database.authority.settingsCurrent.get()?.revision ?? 1 },
             payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
         };
-        let revokeAtEffect = false;
+        let revokeAtEffect = false, unknownStart = false;
         let failLookup: string | undefined;
         const chainLookups: string[] = [];
         const personRun = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
@@ -206,6 +207,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           if (revokeAtEffect) saveFullAccess(false);
           composed.assertEffect(command.commandId, command);
           proposals.submitted.push({ command, attribution });
+          if (unknownStart && command.family === "start")
+            return Promise.resolve(CommandResultSchema.parse({ state: "pending", commandId: command.commandId }));
           const dryRun = proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
           const run = command.family === "start" ? proposals.run(dryRun) : undefined;
           if (activityDb !== undefined && run !== undefined) retainedRuns.set(run.envelope.runId,
@@ -268,6 +271,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           if (turn.fullAccess !== undefined) saveFullAccess(turn.fullAccess);
           revokeAtEffect = turn.revokeAtEffect ?? false;
           failLookup = turn.failLookup;
+          unknownStart = turn.unknownStart === true;
           pending = [...turn.provider];
           const firstRequest = requests.length;
           const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond({

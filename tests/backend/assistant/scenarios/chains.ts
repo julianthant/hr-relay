@@ -98,6 +98,31 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     },
   }],
 }, {
+  name: "A step with an unknown result is never retried or bypassed",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start a dry run for 4502 and then look someone up.",
+    provider: [plan(dryRun("4502"), lookup(first))],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes", "pending"]); },
+  }, {
+    message: "yes",
+    provider: [],
+    unknownStart: true,
+    check(observation) {
+      assert.deepEqual(states(observation), ["failed", "skipped"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "retry",
+    provider: [],
+    check(observation) {
+      assert.match(JSON.stringify(reply(observation)), /outcome is unknown/u);
+      assert.equal(observation.proposalStarts, 1);
+      assert.deepEqual(observation.chainLookups, []);
+    },
+  }],
+}, {
   name: "Six steps are refused in one sentence before any operation",
   chain: true,
   budget: { largestRequest: 2600, total: 2600 },

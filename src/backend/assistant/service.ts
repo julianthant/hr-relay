@@ -11,7 +11,7 @@ import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../r
 import type { RunRecord } from "../../models/run/record.js";
 import { ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { z } from "zod";
-import { AssistantHistoryOperationSchema, type AssistantActivityWire, type AssistantHistoryResult, type AssistantReceipt, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, ASSISTANT_FAILURES, type AssistantReplyPart,
+import { AssistantChainProgressSchema, AssistantHistoryOperationSchema, type AssistantActivityWire, type AssistantHistoryResult, type AssistantReceipt, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, ASSISTANT_FAILURES, type AssistantReplyPart,
   AssistantInferenceResultSchema, ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENT_UPLOAD_MS, ASSISTANT_CHATS_MAX, type AssistantStageResult, ASSISTANT_CONTEXT_MEDIA_MAX_BYTES, ASSISTANT_CONTEXT_TEXT_MAX_BYTES,
   type AssistantAttachmentRecord, type AssistantUserContentPart, assistantInputMedia, type AssistantFailureCode, type AssistantInputItem } from "../../models/dashboard/assistant.js";
 import { ChatGptDeliveryUncertainError, ChatGptResourceClosureUnprovedError, ChatGptAccountError, type ChatGptAccountService } from "../accounts/chatgpt-account-service.js";
@@ -533,20 +533,19 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const chain = (() => {
         if (options.chains === undefined || latest === undefined || latest.state !== "running" && latest.state !== "stopped") return undefined;
         const parts = options.chains.render(latest), last = view.messages.at(-1);
-        if (latest.state === "stopped" && (last !== undefined && latest.updatedAt !== undefined && last.createdAt > latest.updatedAt
+        const recording = view.messages.findLast(message => message.role === "operator")?.payload.recording;
+        if (latest.state === "stopped" && (recording?.kind === "accepted-turn" && latest.updatedAt !== undefined && recording.acceptedTurn.acceptedAt > latest.updatedAt
           || canonicalJsonStringify(last?.payload.parts[0] ?? null) === canonicalJsonStringify(parts[0]))) return undefined;
-        return { id: latest.id, state: latest.state, parts };
+        return AssistantChainProgressSchema.parse({ id: latest.id, state: latest.state, parts });
       })();
-      const chainSessions = new Set<string>();
-      for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.add(part.runId); }
+      const chainSessions = new Map<string, string>();
+      for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
       // A chip whose run is gone or changed shows its stored label without status or Stop.
       const sessions = read === undefined ? [] : [...parts.values()].flatMap(part => {
-        try {
-          const current = readAssistantSession(part, read);
-          return [chainSessions.has(part.runId) ? { ...current, meta: part.meta } : current];
-        } catch (error) { if (error instanceof AssistantToolRefusal) return []; throw error; }
+        try { return [readAssistantSession(part, read)]; } catch (error) { if (error instanceof AssistantToolRefusal) return []; throw error; }
       });
-      return { ...view, sessions, ...(chain === undefined ? {} : { chain }) };
+      return { ...view, sessions: sessions.map(session => ({ ...session, meta: chainSessions.get(session.runId) ?? session.meta })),
+        ...(chain === undefined ? {} : { chain }) };
     },
     history(input: unknown): AssistantHistoryResult {
       const operation = AssistantHistoryOperationSchema.safeParse(input);

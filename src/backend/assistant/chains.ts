@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
 import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import type { RunRecord } from "../../models/run/record.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
@@ -68,6 +66,7 @@ export function createAssistantChains(ports: Readonly<{
   session: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
   readClaim: AssistantProposalRepository["sessions"]["byAction"];
   runs: Pick<RunRecordService, "read">;
+  onRunChange?: (runId: string, listener: () => void) => () => void;
   plugins(): readonly AssistantPlugin[];
   label(workflow: string): string;
   clock: Clock;
@@ -229,7 +228,21 @@ export function createAssistantChains(ports: Readonly<{
         }
         if (record.lifecycle.state === "parked-write" || record.lifecycle.state === "parked-gate")
           throw new StepFailure(unknown, "The run is waiting for review.");
-        await setTimeout(250, undefined, { signal });
+        const observe = ports.onRunChange;
+        if (observe === undefined) throw new StepFailure(unknown, "Live run progress is unavailable.");
+        let remove: (() => void) | undefined;
+        let abort: (() => void) | undefined;
+        try {
+          await new Promise<void>((resolve, reject) => {
+            abort = () => reject(signal.reason);
+            remove = observe(runId, resolve);
+            signal.addEventListener("abort", abort, { once: true });
+            if (signal.aborted) abort();
+          });
+        } finally {
+          remove?.();
+          if (abort !== undefined) signal.removeEventListener("abort", abort);
+        }
       }
     };
     try {
@@ -244,7 +257,7 @@ export function createAssistantChains(ports: Readonly<{
         const failure = await ports.proposals.answerChain(attempt, signal, check);
         if (failure !== undefined) {
           current = stepById(failure.stepId);
-          draftParts.push(assistantFailurePart(failure.failure.code, failure.failure.text));
+          draftParts.push(...(failure.duplicateParts ?? []), assistantFailurePart(failure.failure.code, failure.failure.text));
           throw new StepFailure(failure.failure.code, failure.failure.text);
         }
       }
@@ -371,7 +384,7 @@ export function createAssistantChains(ports: Readonly<{
     },
     stopRun(runId: string) {
       for (const id of live.keys()) {
-        const chain = get(id), step = chain.steps.find(step => step.state === "running" && runIds(step).includes(runId));
+        const chain = get(id), step = chain.steps.find(step => step.state === "running" && runIds(step).some(active => active === runId));
         if (step === undefined) continue;
         progress(chain, "stopped", step, "stopped", { phase: "stopped" });
         live.get(id)?.abort();

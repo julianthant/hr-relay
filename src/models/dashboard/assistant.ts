@@ -544,9 +544,18 @@ export const AssistantM1ConversationViewSchema = AssistantConversationViewSchema
   messages: z.array(AssistantStoredMessageSchema.omit({ text: true }).extend({ payload: AssistantM1MessagePayloadSchema })).max(ASSISTANT_MESSAGES_MAX),
 });
 /** The served chat read: its rows and the current view of each session chip it holds. */
+const ChainPlain = z.strictObject({ kind: z.literal("plain"), text: ReplyTextSchema });
+export const AssistantChainProgressSchema = z.strictObject({
+  id: z.uuid(), state: z.enum(["running", "stopped"]),
+  parts: z.array(z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.tuple([ChainPlain]), state: AssistantPlanStepStateSchema })).min(1).max(5) }),
+    z.strictObject({ kind: z.literal("text"), runs: z.tuple([ChainPlain]) }),
+    AssistantSessionPartSchema,
+  ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
+});
 export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
-  chain: z.strictObject({ id: z.uuid(), state: z.enum(["running", "stopped"]), parts: AssistantReplyPartsSchema }).optional(),
+  chain: AssistantChainProgressSchema.optional(),
 });
 export type AssistantM1ConversationWire = z.infer<typeof AssistantM1ConversationWireSchema>;
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;

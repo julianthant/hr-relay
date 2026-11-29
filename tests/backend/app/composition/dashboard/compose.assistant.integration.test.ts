@@ -419,8 +419,8 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
     assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
     let calls = 0;
     transport.setResponse(init => {
-      assert.equal(typeof init.body, 'string');
-      const request = AssistantTransportRequestSchema.parse(JSON.parse(String(init.body)));
+      if (typeof init.body !== 'string') throw Error('synthetic request body required');
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       assert.ok(request.tools[0]?.tools.some(tool => tool.name === 'propose_chain'));
       calls++;
       const output = [{ type: 'function_call', namespace: 'relay', name: 'propose_chain', call_id: 'chain', status: 'completed',
