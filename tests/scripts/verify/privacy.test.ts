@@ -85,6 +85,7 @@ describe("public repository privacy check", () => {
   it("rejects account, subject and deployment data without including matched values", () => {
     const cases = [
       ["account-email", ["employee", "@mail.vendor.com"].join("")],
+      ["account-email", ["Send the report to employee", "@mail.vendor.com."].join("")],
       ["subject-name", ["Employee name: Alina", " Martin"].join("")],
       ["student-id", ["Student ID: A", "72849063"].join("")],
       ["student-id", ["Student number: ", "98274906"].join("")],
@@ -109,6 +110,7 @@ describe("public repository privacy check", () => {
         assert.deepEqual(inspectTrackedFile(path, text(input)), [{ path, rule }], rule);
       }
     }
+    assert.deepEqual(inspectTrackedFile("note.txt", text("Send the report to staff@example.org.")), []);
     assert.deepEqual(inspectTrackedFile("note.txt", text("staff@example.org https://staff.example.invalid /Users/example/Documents")), []);
     assert.deepEqual(inspectTrackedFile("note.txt", text("http://[::1] https://[2001:db8::1] fd7a::12345")), []);
     const sensitiveFilename = ["fixtures/staff", "@mail.vendor.com.txt"].join("");
@@ -188,6 +190,24 @@ describe("public repository privacy check", () => {
     }
     const key = ["-----BEGIN PRIVATE", " KEY-----\nsecret\n-----END PRIVATE", " KEY-----"].join("");
     assert.deepEqual(inspectTrackedFile("key.txt", text(key)), [{ path: "key.txt", rule: "credential-value" }]);
+  });
+
+  it("rejects literal API-key assignments without provider prefixes", () => {
+    const path = "settings.txt";
+    const key = ["tV4r8", "-Np5s", "9qW2H"].join("");
+    for (const input of [`SERVICE_API_KEY=${key}`, `apiKey = '${key}'`, `"api_key": "${key}"`]) {
+      assert.deepEqual(inspectTrackedFile(path, text(input)), [{ path, rule: "credential-value" }]);
+    }
+    assert.deepEqual(inspectTrackedFile(path, text("apiKey = process.env.SERVICE_API_KEY")), []);
+  });
+
+  it("rejects unreviewed full-name examples in the canonical field registry", () => {
+    const path = "src/models/fields/registry.ts";
+    const registry = readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+    const seeded = registry.replace('"Casefixture Sampleworker"', '"Archiveexample Unreviewedexample"');
+    assert.notEqual(seeded, registry);
+    assert.deepEqual(inspectTrackedFile(path, text(registry)), []);
+    assert.deepEqual(inspectTrackedFile(path, text(seeded)), [{ path, rule: "subject-name" }]);
   });
 
   it("scopes reviewed subject examples to their original fixture locations", () => {

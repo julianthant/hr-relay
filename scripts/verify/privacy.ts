@@ -26,7 +26,7 @@ const valueRules = [
   { rule: "birth-date", pattern: /\b(?:dob|date[ _-]?of[ _-]?birth|birth[ _-]?date|birthday)["'\s:=]{1,14}(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/giu },
   { rule: "subject-name", pattern: /\b(?:[Ee]mployee|[Ss]tudent|[Ss]ubject|[Ll]egal|[Ff]ull|[Pp]referred)[ _-]?[Nn]ame["'\s:=]{1,12}([\p{Lu}][\p{Ll}'’-]+(?:[ ,]+[\p{Lu}][\p{Ll}'’-]+){1,3})\b/gu },
 ] as const;
-const accountEmail = /(?<![\w.@])[a-z0-9][a-z0-9._%+-]*@([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?![\w@.-])/giu;
+const accountEmail = /(?<![\w.@])[a-z0-9][a-z0-9._%+-]*@([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?![\w@-]|\.+[\w@-])/giu;
 const publicEmailDomain = /(?:^|\.)example\.(?:com|net|org)$|^(?:users\.)?noreply\.github\.com$|\.(?:example|test|invalid)$/iu;
 const deploymentRules = [
   { rule: "internal-host", pattern: /(?<![\w.@-])(?:[a-z\d][a-z\d-]*\.)+(?:edu|internal|corp|lan|ts\.net)\b|\b(?:https?|ssh):\/\/(?:[a-z\d][a-z\d-]*\.)+local\b/giu },
@@ -36,11 +36,20 @@ const deploymentRules = [
   { rule: "terminal-handle", pattern: /\b(?:term_|orca_session_id:|session:)[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\b/giu },
 ] as const;
 const credentialPattern = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|sk-(?:proj-)?[A-Za-z0-9_-]{32,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{20,})\b/gu;
+const apiKeyAssignment = /\b(?:[\w-]*[_-])?api[ _-]?key["']?[ \t]*[:=][ \t]*(?:(["'`])([\w./+~=-]{12,})\1|([\w+/=-]{12,})(?=$|[\s,;#}]))/giu;
 
 function isScopedExample(rule: string, path: string | undefined, value: string): boolean {
   if (path === undefined || (rule === "account-email" && !path.startsWith("tests/"))) return false;
   const digest = createHash("sha256").update(value.toUpperCase()).digest("hex");
   return scopedExamples.has(`${rule}:${path}:${digest}`);
+}
+
+function hasUnreviewedRegistryName(path: string, text: string): boolean {
+  if (path !== "src/models/fields/registry.ts") return false;
+  const field = /^\s*fullName:\s*defineCanonicalField\(\{([\s\S]*?)^\s*\}\),/mu.exec(text)?.[1] ?? "";
+  const examples = /\bexamples:\s*\[([^\]]*)\]/u.exec(field)?.[1] ?? "";
+  return [...examples.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\r\n])*)\1/gu)]
+    .some(([, , example]) => !isScopedExample("subject-name", path, example));
 }
 
 function inspectDeploymentText(text: string, rules: Set<string>, path?: string): void {
@@ -87,7 +96,7 @@ export function inspectTrackedFile(path: string, content: Buffer): PrivacyFindin
   for (const { rule, pattern } of valueRules) {
     if (path.search(pattern) !== -1) rules.add(rule);
   }
-  if (path.search(credentialPattern) !== -1) rules.add("credential-value");
+  if (path.search(credentialPattern) !== -1 || path.search(apiKeyAssignment) !== -1) rules.add("credential-value");
   const reportedPath = rules.size ? "[redacted tracked path]" : path;
   if (rules.size) rules.add("sensitive-filename");
   const digest = createHash("sha256").update(content).digest("hex");
@@ -103,9 +112,14 @@ export function inspectTrackedFile(path: string, content: Buffer): PrivacyFindin
     : reviewedFixture ? [] : decodeText(content);
   if (!binaryImage && !reviewedFixture && !texts.length) rules.add("unsupported-text-encoding");
   for (const text of texts) {
-    for (const [value] of text.matchAll(credentialPattern)) {
-      if (credentialCanaries.get(path) !== createHash("sha256").update(value).digest("hex")) rules.add("credential-value");
+    const credentials = [
+      ...Array.from(text.matchAll(credentialPattern), ([value]) => value),
+      ...Array.from(text.matchAll(apiKeyAssignment), ([, , quoted, bare]) => quoted ?? bare),
+    ];
+    if (credentials.some(value => credentialCanaries.get(path) !== createHash("sha256").update(value).digest("hex"))) {
+      rules.add("credential-value");
     }
+    if (hasUnreviewedRegistryName(path, text)) rules.add("subject-name");
     const syntheticPath = path.startsWith("tests/") || sourcePaths.has(path);
     for (const valueText of new Set([text, text.replace(/<[^>]*>/gu, " ")])) {
       inspectDeploymentText(valueText, rules, path);

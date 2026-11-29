@@ -269,6 +269,14 @@
       "sha256": "30ebee397701af1df6bb67817259f5bcc488a8586df6cf184dcd203920023417"
     },
     {
+      "path": "tests/backend/app/composition/dashboard/compose.explorer-settings-runtime.integration.test.ts",
+      "sha256": "506fe6abc2fdd539a6e4a65c809c48d85d37eaefa843865682dd25204631925f"
+    },
+    {
+      "path": "tests/backend/runtime/settings/settings-runtime.integration.test.ts",
+      "sha256": "95714473cce1301b3d586eada300a407666e74373f8cdcd5b17a4ee3d0686d82"
+    },
+    {
       "path": "tests/rules/redaction/redaction.test.ts",
       "sha256": "2a3397080c0586f4d0363b6cac072bf5e90580df68454426d52a0de4a56eb7ec"
     }
@@ -277,6 +285,13 @@
     "8161a4690248b729b704f25f0cc5d9f471fcee0a2841554765ad3893f2b02184"
   ],
   "scopedExamples": [
+    {
+      "rule": "subject-name",
+      "sha256": "5371e1f962629246b9ce27c5fdeab7276c70f47c3fad1b0fa76551ad48d130c2",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
     {
       "rule": "internal-host",
       "sha256": "7a3212316091706540e33213def1d672b6d9738dbe65a67ee2ec9cf1f4e22bc1",
@@ -1163,6 +1178,7 @@
       "rule": "subject-name",
       "sha256": "19e8c5078178482ce979206e38a597581604c9b8934a9ace626250205a42fa22",
       "paths": [
+        "src/models/fields/registry.ts",
         "src/models/systems/crm/read-onboarding-record.ts",
         "src/workflows/separations/steps/identity-check/step.ts",
         "src/workflows/separations/steps/kuali-finalization/step.ts",
