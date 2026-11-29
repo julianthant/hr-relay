@@ -3,7 +3,7 @@ import { EidSchema, taskId } from "../../../rules/identity/ids.js";
 import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../systems/ucpath/search-person-org.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
-export const UcpathCheckInput = z.strictObject({ emplId: EidSchema, kind: z.literal("job-row") });
+export const UcpathCheckInput = z.strictObject({ emplId: EidSchema, checkKind: z.literal("job-row") });
 export type UcpathCheckInputValue = z.output<typeof UcpathCheckInput>;
 
 const observedDate = z.string().regex(/^\d{2}\/\d{2}\/\d{4}$/u).refine(date => {

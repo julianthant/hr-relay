@@ -28,7 +28,7 @@ it("starts a job-row check from an employee ID using Person Lookup's read-only U
   const [entry, ...rest] = parseInputRunText(parser, "10000001");
   assert.ok(entry);
   assert.deepEqual(rest, []);
-  assert.deepEqual(toRawSubmission(entry), { emplId: "10000001", kind: "job-row" });
+  assert.deepEqual(toRawSubmission(entry), { emplId: "10000001", checkKind: "job-row" });
   assert.throws(() => parseInputRunText(parser, "Example, Person"));
 
   const read = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses.id === SearchPersonOrg.id);
@@ -42,7 +42,7 @@ it("ucpath-check/job-row — classifies the recorded job status and termination 
   const { descriptor } = module;
   const at = "2026-11-28T16:00:00.000Z";
   const clock = manualClock(new Date(at));
-  const canonicalInput = UcpathCheckInput.parse({ emplId: "10000001", kind: "job-row" });
+  const canonicalInput = UcpathCheckInput.parse({ emplId: "10000001", checkKind: "job-row" });
   const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222", attempt: 1, traceId: "uc-080000-2222" };
   const searchExecution = { ...execution, nodeId: "search-person", taskId: SearchPersonOrg.id };
   const searchSpan = "uc-080000-2222/search-person#1.1";

@@ -392,7 +392,7 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const served = createDashboardClient({ baseUrl: origin });
     if (workflowId === 'ucpath-check') {
-      const plan = await served.submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID, kind: 'job-row' }], dryRun: false,
+      const plan = await served.submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID, checkKind: 'job-row' }], dryRun: false,
         browserMode: 'headless', captureBrowserScreenshots: false });
       assert.equal(plan.planned.length, 1);
       const attemptedStart = CommandResultSchema.parse(await post('commands', { family: 'start', type: 'start-run',

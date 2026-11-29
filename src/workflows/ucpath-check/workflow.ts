@@ -5,7 +5,7 @@ import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { ucpathCheckJobRow } from "./steps/job-row/step.js";
 
-const example = { emplId: PERSON_LOOKUP_EXAMPLE_EID, kind: "job-row" } as const;
+const example = { emplId: PERSON_LOOKUP_EXAMPLE_EID, checkKind: "job-row" } as const;
 
 export const ucpathCheckWorkflow = defineWorkflow({
   id: "ucpath-check",
@@ -24,7 +24,7 @@ export const ucpathCheckWorkflow = defineWorkflow({
   actions: { enabled: ["cancel", "delete"] },
   role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["ucpath-check/job-row"],
-  identity: { matchKey: ({ kind, emplId }) => `${kind}:${emplId}` },
+  identity: { matchKey: ({ checkKind, emplId }) => `${checkKind}:${emplId}` },
   presentation: { title: ({ emplId }) => emplId },
   capabilities: { review: false, editData: false },
   details: [],
@@ -40,7 +40,7 @@ export const ucpathCheckWorkflow = defineWorkflow({
     parser: {
       split: { kind: "whole-text" },
       rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "emplId" }],
-      constants: [{ field: "kind", value: { kind: "text", text: example.kind } }],
+      constants: [{ field: "checkKind", value: { kind: "text", text: example.checkKind } }],
       unmatched: "Enter one employee ID.",
     },
     examples: [{

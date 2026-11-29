@@ -1,4 +1,5 @@
 import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../../models/workflows/person-lookup/input.js";
 import { ReadUcpathCheckJobRow, type UcpathCheckInput, type UcpathCheckInputValue } from "../../../../models/workflows/ucpath-check/read-job-row.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, inheritStepProof, reuseTask } from "../../../../workflow-kit/workflow-definition.js";
@@ -30,6 +31,23 @@ const group = {
     },
     { label: "Termination date", visibility: "logs", sources: [{ nodeId: "job-row", kind: "output", fieldPath: "terminationDate" }] },
   ],
+  review: {
+    pages: [{
+      id: "person-org-summary",
+      title: "Person Organizational Summary",
+      mode: "Fill form",
+      nodeIds: ["search-person", "job-row"],
+      lines: [
+        { id: "search", kind: "click", target: "Search", nodeIds: ["search-person"] },
+        { id: "read-job-row", kind: "read", text: "Reads job status and termination date when exactly one job row matches.", nodeIds: ["job-row"] },
+      ],
+      fields: [{
+        id: "employee-id", label: "Employee ID", inputField: "emplId", example: PERSON_LOOKUP_EXAMPLE_EID,
+        source: { origin: "Run input", detail: "The employee ID supplied through the Assistant.", chain: [] },
+      }],
+    }],
+    branchLabels: [],
+  },
 } as const;
 
 function build(author: WorkflowAuthor<typeof UcpathCheckInput>) {
