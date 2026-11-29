@@ -555,6 +555,8 @@ afterEach(_afterEachFixture0);
     const root = checkout();
     const path = testDataLocalPath(root);
     const args = ["check", "--json", "--subject", label, "--workflow", workflow];
+    assert.equal(TEST_TARGET_REGISTRY.targets.find((target) => target.label === label)?.availability.state,
+      workflow === "emergency-contact" ? "available" : "pending");
     const missing = await run(root, args);
     assert.equal(missing.exitCode, 1);
     assert.deepEqual(missing.report.subjects, [{ label, workflow, state: "blocked",

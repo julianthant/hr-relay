@@ -52,7 +52,7 @@ export const SeparationsChainSubjectKindSchema = z.enum([
 ]);
 
 export const TestTargetAvailabilitySchema = z.strictObject({
-  state: z.enum(["available", "consumed", "gone", "unknown"]),
+  state: z.enum(["available", "pending", "consumed", "gone", "unknown"]),
   lastObserved: z.iso.date(),
   reason: z.string().min(1),
 });
@@ -491,7 +491,9 @@ export function resolveWorkflowDryRunCanary(
   if (target === undefined) return blocked(label, `blocked: needs ${label}`);
   const arm = target.workflows[workflow];
   if (arm === undefined) throw new TestTargetRegistryDefectError(missingArmMessage(target, workflow));
-  if (target.availability.state !== "available") return blocked(label, unavailableReason(target));
+  if (target.availability.state !== "available" && target.availability.state !== "pending") {
+    return blocked(label, unavailableReason(target));
+  }
 
   const references = Object.values<{ name: TestDataInputName }>(arm.publicInput);
   let missing: TestDataInputName[];

@@ -103,7 +103,7 @@
       {
         "label": "onboarding-canary",
         "availability": {
-          "state": "available",
+          "state": "pending",
           "lastObserved": "2026-11-29",
           "reason": "Start admission is pending until the operator configures a saved roster row."
         },
@@ -129,7 +129,7 @@
       {
         "label": "work-study-canary",
         "availability": {
-          "state": "available",
+          "state": "pending",
           "lastObserved": "2026-11-29",
           "reason": "Start admission is pending until the operator configures the employee ID."
         },
@@ -155,7 +155,7 @@
       {
         "label": "crm-doc-download-canary",
         "availability": {
-          "state": "available",
+          "state": "pending",
           "lastObserved": "2026-11-29",
           "reason": "Start admission is pending until the operator configures the employee ID."
         },
@@ -181,7 +181,7 @@
       {
         "label": "i9-check-canary",
         "availability": {
-          "state": "available",
+          "state": "pending",
           "lastObserved": "2026-11-29",
           "reason": "Start admission is pending until the operator configures the packet and reference workbook."
         },
