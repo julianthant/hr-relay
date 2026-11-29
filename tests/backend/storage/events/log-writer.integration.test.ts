@@ -7,11 +7,15 @@ import { it } from "vitest";
 import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
+import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { DebugTimelineAppendSchema } from "../../../../src/backend/storage/events/log-mutations.js";
+import { withStagedHistory } from "../../../../src/backend/storage/maintenance/isolated-history-import.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { openAuthorityHarness, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
 function ssePair() {
@@ -51,6 +55,39 @@ it("accepts BFF debug events while state is locked and drains exact rows in emis
   } finally {
     try { await writer.close(); } finally { await dispose(); }
   }
+});
+
+it("refuses to persist a run-scoped debug event for an imported-only owner", async () => {
+  const source = await openAuthorityHarness();
+  try {
+    const run = RunRecordSchema.parse(personLookupQueuedRun());
+    const { runId, workflow } = run.envelope;
+    source.database.authority.runs.enqueue(run);
+    const local = await openBoundDatabaseFixture("log-writer-history", source.clock);
+    try {
+      using archiveSource = new DatabaseSync(source.path, { readOnly: true });
+      const { history } = await withStagedHistory(local.profile.admission, stage => {
+        stage(archiveSource, IsoInstantSchema.parse(source.clock.now().toISOString()));
+        return Promise.resolve({});
+      });
+      assert.equal(history.runs, 1);
+      assert.equal(local.database.authority.runs.get(runId), undefined);
+      assert.equal(local.database.dashboardHistory().authority.runs.get(runId)?.envelope.runId, runId);
+
+      const faults: Error[] = [];
+      const writer = startLogWriter({ statePath: local.path, root: local.stateRoot, onFault: error => faults.push(error) });
+      try {
+        await writer.ready;
+        const debug = createDebugEventWriter({ enqueue: writer.appendDebug, clock: source.clock, build: "fixture" });
+        await assert.rejects(debug.emit({ category: "worker", phase: "failed", correlationId: "imported-owner" },
+          { kind: "run", runId }, workflow), /timeline-event-owner-missing/u);
+        assert.deepEqual(local.database.authority.timelineEvents.debugPage({ runId }), []);
+        using dashboard = new DatabaseSync(join(local.stateRoot, "dashboard.db"), { readOnly: true });
+        assert.deepEqual(dashboard.prepare("SELECT id FROM debug_events WHERE run_id=?").all(runId), []);
+        assert.deepEqual(faults, []);
+      } finally { await writer.close(); }
+    } finally { await local.close(); }
+  } finally { await source.dispose(); }
 });
 
 it.each(["before commit", "after commit before acknowledgment"])("replays the original SSE pair after a writer exit %s", async (window) => {

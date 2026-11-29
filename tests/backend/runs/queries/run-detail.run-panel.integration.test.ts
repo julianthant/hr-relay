@@ -2,10 +2,17 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { readRunDetail, readRunPanel, readRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
+import { runDetailLane } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { bindRunDetailReadLane, readRunDetail, readRunPanel, readRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { RunPanelSchema } from "../../../../src/models/dashboard/subscription.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { queuedEventOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -52,6 +59,50 @@ describe("the run panel read", () => {
     assert.deepEqual(panel.logs.rows, [...first.payload.rows ?? [], ...second.payload.rows ?? []], "the same rows the pages serve, in order");
     assert.deepEqual(panel.logs.notes, [...first.payload.notes, ...second.payload.notes]);
     assert.deepEqual(panel.sections, [], "a queued run offers none of the panel's sections");
+  });
+
+  it("drops a pruned observation from a warm Logs panel when another run advances the timeline", async () => {
+    const fixture = await trustWorld();
+    const { database, profile, world: { clock } } = fixture;
+    const repository = database.authority.timelineEvents;
+    try {
+      const original = fixture.create(830);
+      const { workflow, runId, traceId, attempt } = original.envelope;
+      const observationId = uuidOf(833);
+      const emitter = createTimelineEmitter({ repository, clock, uuid: () => observationId });
+      emitter.emit(runQueuedSpanEvent({ run: original, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Original run" }));
+      const at = clock.now().toISOString();
+      emitter.emit({ t: "data.observed", ts: at, observedAt: at, workflow, runId, traceId, attempt,
+        spanPath: `${traceId}/searching#1`, nodeId: "searching", taskId: "ucpath/search-person-org",
+        points: [{ direction: "read", field: "results", values: [{ key: "results", state: "allowed",
+          classification: "safe-diagnostic", transform: "allow", value: [{ name: "Pruned fixture name" }] }] }] });
+      fixture.cancel(original, 831);
+      const logs = openLogDatabases(profile.path, profile.stateRoot);
+      try {
+        logs.reconcile();
+        const lane = createComposedDashboardReadHost({ admission: profile.admission, database, clock, lanes: ["navigation"] });
+        try {
+          const deps = { ...fixture.deps, operatorName: () => "Fixture operator" };
+          bindRunDetailReadLane(deps, lane, runDetailLane);
+          const signal = new AbortController().signal;
+          const before = await readRunPanel(deps, runId, signal);
+          assert.ok(before.logs.rows?.some(row => row.kind === "observed"));
+          assert.equal(before.logsPosition, repository.highWaterMark());
+
+          assert.ok(repository.pruneBefore("2026-08-05") > 0);
+          assert.equal(repository.get(observationId), undefined);
+          clock.advanceWall(2 * 24 * 60 * 60 * 1000);
+          const peer = fixture.create(832);
+          emitter.emit(runQueuedSpanEvent({ run: peer, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Peer run" }));
+          logs.reconcile();
+
+          const after = await readRunPanel(deps, runId, signal);
+          assert.equal(after.logsPosition, repository.highWaterMark());
+          assert.notEqual(after.logsPosition, before.logsPosition);
+          assert.deepEqual(after.logs.rows?.filter(row => row.kind === "observed"), []);
+        } finally { await lane.close(); }
+      } finally { logs.close(); }
+    } finally { await fixture.dispose(); }
   });
 
   it("refuses as the detail route would for a run authority does not hold", async () => {

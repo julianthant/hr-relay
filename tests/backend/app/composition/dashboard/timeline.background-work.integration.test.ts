@@ -16,6 +16,9 @@ import type { StartupCleanup } from "../../../../../src/backend/app/composition/
 import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-events.js";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
+import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
+import { createWorkerLogChannel } from "../../../../../src/backend/runtime/workers/worker-child-channel.js";
+import { createWorkerLogReceiver } from "../../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -78,6 +81,70 @@ it("closes the timeline on an operator-sized synthetic store without using its c
     for (const cleanup of startupCleanups.reverse()) await cleanup();
     vi.restoreAllMocks();
     await f.dispose();
+  }
+});
+
+it("publishes a committed worker note while the timeline read is in flight", async () => {
+  const f = await trustWorld();
+  const { database, world: { clock }, profile } = f;
+  const loggingRepository = database.authority.timelineEvents;
+  const projection = createOperatorProjection({ database, reader: f.service, clock, stateRoot: profile.stateRoot,
+    appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
+    ledger: createTransactionHistory(database.authority) });
+  const startupCleanups: StartupCleanup[] = [];
+  const faults: Error[] = [];
+  const logs = startLogWriter({ statePath: profile.path, root: profile.stateRoot, onFault: error => faults.push(error) });
+  const child = createWorkerLogChannel();
+  const receiver = createWorkerLogReceiver(logs, message => child.receive(message), child.fail);
+  child.attach(message => receiver.receive(message));
+  const unbind = database.bindLogPublisher(child.publish);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const poll = projection.pollBackground.bind(projection);
+  vi.spyOn(projection, "pollBackground").mockImplementationOnce((read, now, revisions) => poll(async request => {
+    const page = await read(request);
+    entered.resolve();
+    await release.promise;
+    return page;
+  }, now, revisions));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const run = f.create(824), { runId, traceId, attempt, workflow } = run.envelope;
+    createTimelineEmitter({ repository: loggingRepository, clock }).emit(runQueuedSpanEvent({
+      run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run",
+    }));
+    await child.flush();
+    const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: profile.admission,
+      lifecycle: f.service, loggingRepository, logs, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    await entered.promise;
+    const published: string[] = [];
+    const unsubscribe = projection.onChange(change => {
+      if (change.kind === "runs") published.push(...change.runIds);
+    });
+    const unsubscribeNotes = logs.onTimelineCommitted(notes => {
+      for (const { payload } of notes) {
+        if (payload.kind === "note") published.push(payload.note.message);
+      }
+    });
+    try {
+      runtime.noteWriter.emitNote({ workflow, address: { runId, attempt, traceId, spanPath: traceId },
+        level: "step", message: "Worker note committed while Logs is open" });
+      expect(published).toEqual([]);
+      await logs.waitForPending();
+      expect(published).toEqual(["Worker note committed while Logs is open"]);
+      release.resolve();
+      await runtime.settled();
+      expect(published).toEqual(["Worker note committed while Logs is open", runId]);
+      expect(faults).toEqual([]);
+    } finally { unsubscribeNotes(); unsubscribe(); }
+  } finally {
+    release.resolve();
+    vi.useRealTimers();
+    unbind();
+    try {
+      for (const cleanup of startupCleanups.reverse()) await cleanup();
+    } finally {
+      try { await logs.close(); } finally { await f.dispose(); }
+    }
   }
 });
 
