@@ -107,8 +107,8 @@ interface ReviewMemory {
   rowWait?: ReturnType<typeof createRowWait>;
   version: number;
   listeners: Set<() => void>;
-  subscribe(notify: () => void): () => void;
-  prune(): void;
+  readonly subscribe: (notify: () => void) => () => void;
+  readonly prune: () => void;
 }
 function hasReviewDraft(draft: ReviewDraft | undefined): draft is ReviewDraft {
   return draft !== undefined && (Object.keys(draft.fields).length > 0 || Object.keys(draft.includes).length > 0);
@@ -126,7 +126,7 @@ function reviewMemory(client: DashboardClient, runId: string, epoch: object | un
   const memory: ReviewMemory = {
     version: 0,
     listeners: new Set(),
-    subscribe(notify) {
+    subscribe: notify => {
       memories.set(key, memory);
       memory.listeners.add(notify);
       return () => {
@@ -135,7 +135,7 @@ function reviewMemory(client: DashboardClient, runId: string, epoch: object | un
         queueMicrotask(memory.prune);
       };
     },
-    prune() {
+    prune: () => {
       if (memory.listeners.size > 0) return;
       memory.binding = undefined;
       if (!hasReviewDraft(memory.draft) && memory.attempt?.state !== "pending" && memory.attempt?.state !== "uncertain"
