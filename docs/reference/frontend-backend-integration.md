@@ -364,7 +364,7 @@ reports keep their identity and migration authority.
 `useDashboardDay` opens one day subscription only when its composition needs served data. The
 subscription states are `connecting`, `live`, `reconnecting`, `degraded`, and `stopped`.
 `DashboardStreamEnvelopeSchema` names `hello`, `snapshot`, `change`, `reset-required`, `health`,
-and `notification-publication`.
+`notification-publication`, and `run-notes`.
 The client holds projection generation and `pc:<number>` cursor. A generation change resets both
 snapshot and cursor. A snapshot behind the held cursor is stale; a same-cursor snapshot replaces
 the day. Every `snapshot` and `change` has its own cursor and names `position`, the timeline
@@ -388,13 +388,20 @@ topics, never patched. A `run:<runId>` topic adds that run's `run-panel` row: th
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
 error the route would have answered. The row rides every envelope that carries the run's queue row,
-the handoff, and a rows-only `change` whenever the projection folds any timeline record of the run,
-notes included. Rows are never retained or replayed. The hub reads each run's panel one read at a
+the handoff, and a rows-only `change` when the projection folds records that still need a full panel
+refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
 connection still has the run open. A refusal the read returned is not retried. Overflow, close and
 generation change empty the outbox and abort reads nobody else is owed.
+
+Eligible native step notes ride a `run-notes` envelope after the timeline writer commits them.
+It leaves the day cursor alone and can pass a pending panel read once the run's initial panel has
+arrived. The browser applies notes above the full log's timeline position to the matching run
+and keeps them until a full panel covers that position. The handoff reads the whole log on
+reconnect. Screenshot, confirmed-action and recovery notes use the full panel path, which
+verifies captures through the existing queries.
 
 Notification subjects use the registered title projection and the matching retained evidence receipt when a workflow declares one, through the same canonical title resolver as Queue. Unavailable or refused title authority withholds the subject without falling back to a checkpoint or guessed name; a readable linked run and descriptor still serve the workflow-only context. Other declared subject projections retain their checkpoint identity checks. Workflow-only previews omit the subject and retain the reason. A retained failed-row summary can supply that reason when the source publication is unavailable only if it exactly matches a current error-catalog sentence; other retained summaries leave the reason unavailable. Toast eligibility still requires the source-event policy. Run rows show the unavailable notice when their context or display reason cannot be read. This display context belongs only to the served inbox; durable notification summaries and OS delivery are unchanged.
 
