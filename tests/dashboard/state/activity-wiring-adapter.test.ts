@@ -388,11 +388,11 @@ it("refreshes a kept Activity report after a status-only Queue change on an evic
   const initial = selection([{ status: "queued" }]), updated = selection([{ status: "running" }]);
   const { day, runId } = initial.population[0];
   const [row] = FIXTURE_DAY_WIRE.queueSurfaces; assert.ok(row);
-  const counts = [{ day, count: 1 }];
+  const counts = [{ day: LocalDateSchema.parse(day), count: 1 }];
   let subscription: Parameters<DashboardClient["subscribeDay"]>[0] | undefined;
-  const client: DashboardClient = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), ...clientOf(initial),
+  const activityPopulation = vi.fn<DashboardClient["activityPopulation"]>(async () => initial);
+  const client: DashboardClient = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), ...clientOf(initial), activityPopulation,
     subscribeDay: input => { subscription = input; return { select() {}, close() {} }; } };
-  const activityPopulation = vi.mocked(client.activityPopulation);
   let state: ReturnType<typeof useActivityWiring> | undefined;
   function ActivityProbe() { state = useActivityWiring(client, initial.report, null, sources, true); return null; }
   function QueueProbe({ day }: { day: string }) { useDashboardDay(day); return null; }
@@ -475,8 +475,6 @@ it("refuses an in-flight export after same-client authority replacement loads an
   } finally { act(() => root.unmount()); }
 });
 
-import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 
 it("retains a coherent completed report and browse across population refresh, failure and revisit, then promotes together", async () => {
