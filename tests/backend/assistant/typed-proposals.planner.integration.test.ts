@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, expect, it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { assistantProposalParts, createAssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
 import type { AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
@@ -15,7 +15,8 @@ import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/
 import { personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
-import { createCommandKernelTestWorld } from "../../support/helpers/backend/command-kernel-harness.js";
+import { createCommandKernelTestWorld, type Harness } from "../../support/helpers/backend/command-kernel-harness.js";
+import { healthyDashboardPreflightReport } from "../../support/fixtures/preflight-seams.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { protectedSecretSource } from "../../support/helpers/protected-secret-source.js";
 
@@ -31,10 +32,18 @@ afterEach(async () => {
 });
 
 /** The typed-proposal owner over the real start planner, with `plannedInputs` read from the stored `StartPlanRecord` as composition supplies it. */
-async function fixture() {
+async function fixture({ useKernel = false } = {}) {
   const served = DESCRIPTORS.filter(descriptor => ["person-lookup", "emergency-contact", "separations", "work-study"].includes(descriptor.id));
   const resolve = (id: string) => served.find(descriptor => descriptor.id === id);
-  const h = await world.createHarness(undefined, { descriptors: served });
+  const knobs: { beforePreflight?: () => Promise<void>; duringKernelPreflight?: () => Promise<void> } = {};
+  const h: Harness = await world.createHarness(undefined, { descriptors: served, ...(useKernel ? {
+    assistantRevalidate: command => owner.assertEffect(command.commandId, command),
+    preflight: {
+      async prepare() { await knobs.duringKernelPreflight?.(); return healthyDashboardPreflightReport(h.clock); },
+      assertReady() {},
+      read: () => healthyDashboardPreflightReport(h.clock),
+    },
+  } : {}) });
   const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: h.clock, sync: unexpectedWorkbookSync });
   const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
   const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,
@@ -44,10 +53,9 @@ async function fixture() {
 
   const T = h.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), table = createAssistantReferenceTable(1);
   const submitted: CommandRequest[] = [], planIds: string[] = [];
-  const knobs: { beforePreflight?: () => Promise<void> } = {};
   const filed = new Map<string, { run: RunRecord; receipt: RunEvidenceReceipt }>();
   let uploads = 0;
-  const owner = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
+  const owner: AssistantTypedProposals = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
     guard: {
       runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
         .map(run => filed.get(run.envelope.runId)?.run ?? run)),
@@ -62,6 +70,10 @@ async function fixture() {
     attachment: () => ({ name: "scan.pdf", mediaType: "application/pdf", bytes: new Uint8Array([1]) }) as never,
     ocrSources: () => ({ upload: () => { uploads++; return Promise.reject(new Error("unused")); } }),
     submit(command) {
+      if (useKernel) {
+        submitted.push(command);
+        return h.kernel.executeStart(command);
+      }
       owner.assertEffect(command.commandId, command); submitted.push(command);
       return Promise.resolve(CommandResultSchema.parse({ state: "applied", commandId: command.commandId, affectedTargets: [{ family: "run", runId: randomUUID() }] }));
     },
@@ -154,6 +166,33 @@ it("requires a fresh Work Study confirmation when an included run becomes verifi
   await f.answer(fresh);
   assert.equal(f.submitted.length, 1);
   assert.equal(f.results(fresh.snapshot.id)?.[0]?.state, "applied");
+});
+
+it("audits a duplicate found after start admission as refused and links the competing run", async () => {
+  const f = await fixture({ useKernel: true });
+  const record = await f.propose(() => f.prepareSeparations("4502"));
+  const { commands, commandAudits, runs, startPlans } = f.h.database.authority;
+  let earlier: string | undefined;
+  f.knobs.duringKernelPreflight = async () => {
+    delete f.knobs.duringKernelPreflight;
+    const [command] = f.submitted; assert.ok(command);
+    assert.equal(commands.readForNotice(command.commandId)?.state, "admitted");
+    earlier = await f.queueSeparation("4502");
+  };
+
+  const reply = await f.answer(record);
+  const [command] = f.submitted; assert.ok(command?.family === "start" && earlier);
+  assert.deepEqual(f.results(record.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: command.commandId }]);
+  assert.equal(commands.readForNotice(command.commandId)?.state, "refused");
+  expect(commandAudits.findByCommand(command.commandId)?.result).toMatchObject({
+    state: "rejected", commandId: command.commandId, code: "policy-refused",
+  });
+  const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(inline => inline.kind === "link" && inline.target.kind === "run"
+    ? [{ runId: inline.target.runId, label: inline.label }] : []) : []);
+  assert.deepEqual(links, [{ runId: earlier, label: "already queued" }]);
+  assert.ok("include" in reply && reply.include);
+  assert.deepEqual(runs.listByWorkflow(command.target.workflowId).map(run => run.envelope.runId), [earlier]);
+  assert.equal(startPlans.get(command.target.startPlanId)?.consumedBy, undefined);
 });
 
 it("shows the missing reference spreadsheet before any upload or plan", async () => {

@@ -13,6 +13,7 @@ import { descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, type A
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
 import { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
 import { SchemaBoundCanonicalValueSchema } from "../../models/validation/schema-bound-value.js";
+import { rejectCommandRequest } from "../runs/commands/command-refusal.js";
 import type { OcrSourceService } from "../runs/commands/ocr-source-service.js";
 import type { StartPlanService } from "../runs/commands/start-plan-service.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
@@ -432,7 +433,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const refusalCode = (error: unknown) => ErrorCatalogCodeSchema.safeParse(error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined).data
     ?? "ASSISTANT_PROPOSAL_REFUSED";
 
-  /** One row: a refusal before its claim leaves nothing behind; after its claim every failure is UNKNOWN and never retried. */
+  /** After a row is claimed, only a typed command result can prove its outcome. */
   async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal) {
     let command: CommandRequest;
     let checkDuplicates: ((applying?: true) => void) | undefined;
@@ -448,18 +449,27 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     }
     const { commandId } = command;
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
-    active.set(commandId, { command, check() { check(); checkDuplicates?.(true); } });
+    let duplicate: SkippedStart | undefined;
+    active.set(commandId, { command, check() {
+      check();
+      try { checkDuplicates?.(true); }
+      catch (error) {
+        if (!(error instanceof DuplicateRow)) throw error;
+        duplicate = error.skipped;
+        rejectCommandRequest(command, "policy-refused", ERROR_CATALOG.ASSISTANT_PROPOSAL_REFUSED.text);
+      }
+    } });
     let result: CommandResult;
     try { result = await ports.submit(command, attribution(turn, snapshot, row)); }
-    catch (error) {
-      if (error instanceof DuplicateRow) {
-        ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId });
-        return error.skipped;
-      }
+    catch {
       ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
       return;
     }
     finally { active.delete(commandId); }
+    if (duplicate !== undefined && result.state === "rejected" && result.code === "policy-refused" && result.commandId === commandId) {
+      ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId });
+      return duplicate;
+    }
     const runIds = result.state !== "applied" ? [] : row.operation.kind === "run-action" ? [row.operation.runId]
       : result.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
     if (result.state === "applied" && runIds.length === 1) ports.store.settleRow(snapshot.id, row.id, { state: "applied", commandId, runIds });
