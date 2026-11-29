@@ -35,7 +35,7 @@ describe("native summary snapshots", () => {
     expect(rows).toHaveLength(2);
     expect(rows.every(row => row.sourceGeneration === 7)).toBe(true);
     expect(f.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%summar%'").all()).toEqual([]);
-    expect(f.summaries.workflows(7)).toEqual([QUEUED_RUN.envelope.workflow]);
+    expect(f.summaries.workflows()).toEqual([QUEUED_RUN.envelope.workflow]);
   });
 
   it("retains filtering, stable cursors and calendar navigation across the full population", () => {
@@ -60,7 +60,7 @@ describe("native summary snapshots", () => {
   it("selects bounded indexed runs before decoding sources and keeps calendar independent of summary materialization", () => {
     const f = fixture();
     for (let index = 1; index <= 40; index++) f.add(index, `2026-10-${String((index % 20) + 1).padStart(2, "0")}T12:00:00.000Z`);
-    const expected = f.summaries.read(9);
+    const expected = createRunSummaries(f.db, () => null, rootParentage).read(9);
     const prepare = f.db.prepare.bind(f.db);
     const queries: string[] = [];
     const spy = vi.spyOn(f.db, "prepare").mockImplementation(sql => {
