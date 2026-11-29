@@ -33,18 +33,21 @@ async function measure({ context, page, origin }: HeadlessCopySession, fixture: 
 
   await page.getByRole("button", { name: "Search logs" }).click();
   const response = expectIndex ? page.waitForResponse(value => new URL(value.url()).pathname === `/api/v1/runs/${runId}/log-search`) : undefined;
+  const count = page.getByRole("search").getByText(/^1 of [1-9]\d*$/u);
   const searchAt = performance.now();
-  await page.getByRole("searchbox", { name: "Search logs" }).fill(query);
-  if (response !== undefined) {
-    const reply = await response;
+  const painted = page.getByRole("searchbox", { name: "Search logs" }).fill(query).then(async () => {
+    await count.waitFor();
+    await paint();
+    const searchMs = performance.now() - searchAt;
+    return { searchMs, matches: Number((await count.innerText()).split(" ").at(-1)) };
+  });
+  const [search, reply] = await Promise.all([painted, response]);
+  if (reply !== undefined) {
     if (!reply.ok()) throw new Error(`log-window-bench-search-http-${String(reply.status())}`);
     const hits = RunLogSearchResponseSchema.parse(await reply.json());
     if (hits.runId !== runId || hits.matchedNoteIds.length === 0) throw new Error("log-window-bench-search-hit-missing");
   }
-  const count = page.getByRole("search").getByText(/^1 of [1-9]\d*$/u);
-  await count.waitFor();
-  await paint();
-  return { openMs, searchMs: performance.now() - searchAt, matches: Number((await count.innerText()).split(" ").at(-1)) };
+  return { openMs, ...search };
 }
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
