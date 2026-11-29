@@ -462,6 +462,7 @@ const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative(
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
   const { db, ...reader } = openLogReader(root, binding, timeline, timeout);
   return { ...reader,
+    revision: () => reader.withReadSnapshot(() => readIntPragma(db, "data_version")),
     activityTimingRevision: () => reader.withReadSnapshot(() => z.strictObject({ revision: z.number().int().nonnegative() })
       .parse(db.prepare("SELECT revision FROM activity_timing_revision WHERE id=1").get()).revision),
     runTimingRows: (runIds: readonly string[]) => reader.withReadSnapshot(() => db.prepare(`
