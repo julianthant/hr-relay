@@ -2,16 +2,19 @@ import { z } from "zod";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { RunRecord } from "../../models/run/record.js";
+import type { RunEvidenceReceipt } from "../../models/trust/evidence.js";
 import { KualiDocumentNumberSchema } from "../../models/ui/kuali-document-identity.js";
 import { EidSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
+import { assertTrustEvidenceIdentity } from "../runs/trust/run-reader.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 
 export type ProposalCheckFailure = Readonly<{ code: ErrorCatalogCode; text: string }>;
 export type ApplyingStart = Readonly<{ commandId: string; startPlanId: string }>;
 export interface AssistantProposalGuard {
   runs(workflowId: string, applying?: ApplyingStart): readonly RunRecord[];
+  receipt(runId: string): RunEvidenceReceipt | undefined;
   preflight(descriptor: AnyWorkflowDescriptor, signal: AbortSignal): Promise<ProposalCheckFailure | undefined>;
 }
 
@@ -37,13 +40,24 @@ export function proposalSubject(descriptor: AnyWorkflowDescriptor, input: unknow
   return subject;
 }
 
-export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, applying?: ApplyingStart) {
+function runSubject(descriptor: AnyWorkflowDescriptor, run: RunRecord): string | undefined {
+  if (run.envelope.workflow !== descriptor.id) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+  if (hasProtectedSubject(run.input.parsed.protectedBindings)) return undefined;
+  return proposalSubject(descriptor, run.input.parsed.value);
+}
+
+export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subjects: ReadonlySet<string>, applying?: ApplyingStart) {
   const bySubject = new Map<string, RunRecord[]>();
   for (const run of guard.runs(descriptor.id, applying)) {
-    if (run.envelope.workflow !== descriptor.id) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
-    if (run.envelope.dryRun || hasProtectedSubject(run.input.parsed.protectedBindings)
-      || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done") continue;
-    const subject = proposalSubject(descriptor, run.input.parsed.value);
+    if (run.envelope.dryRun || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done") continue;
+    const subject = runSubject(descriptor, run);
+    if (subject === undefined || !subjects.has(subject)) continue;
+    if (run.lifecycle.state === "terminal") {
+      const receipt = guard.receipt(run.envelope.runId);
+      if (receipt === undefined) continue;
+      assertTrustEvidenceIdentity(run, receipt, "receipt");
+      if (receipt.result !== "verified-done" || receipt.confidence !== "verified") continue;
+    }
     const rows = bySubject.get(subject) ?? [];
     rows.push(run);
     bySubject.set(subject, rows);
@@ -51,11 +65,17 @@ export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: An
   return bySubject;
 }
 
+/** A start planner refusal can also come from an active dry run. */
+export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string): RunRecord | undefined {
+  return guard.runs(descriptor.id).find(run => run.lifecycle.state !== "terminal" && runSubject(descriptor, run) === subject);
+}
+
 export function duplicateReason(run: RunRecord): string {
   if (run.lifecycle.state === "terminal") {
     const [, month, day] = searchPartitionDay(new Date(run.lifecycle.endedAt)).split("-");
     return `already filed ${String(Number(month))}/${String(Number(day))}`;
   }
-  if (run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause !== undefined) return "already waiting";
-  return run.lifecycle.state === "queued" ? "already queued" : "already running";
+  const state = run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause?.state === "paused"
+    ? "waiting" : run.lifecycle.state === "queued" ? "queued" : "running";
+  return `already ${state}${run.envelope.dryRun ? " (dry run)" : ""}`;
 }

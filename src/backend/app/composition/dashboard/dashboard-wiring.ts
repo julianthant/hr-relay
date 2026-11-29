@@ -348,6 +348,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
           } while (cursor !== undefined);
           return rows;
         }),
+        receipt: runId => history.withAuthorityReadSnapshot(() => {
+          assertCurrent();
+          return history.authority.evidenceReceipts.findByRun(runId);
+        }),
         async preflight(descriptor, signal) {
           try {
             assertCurrent();

@@ -16,6 +16,7 @@ import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-hi
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
 import { createCommandKernelTestWorld } from "../../support/helpers/backend/command-kernel-harness.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
+import { protectedSecretSource } from "../../support/helpers/protected-secret-source.js";
 
 const HOUR = 3_600_000;
 const usage = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
@@ -30,20 +31,26 @@ afterEach(async () => {
 
 /** The typed-proposal owner over the real start planner, with `plannedInputs` read from the stored `StartPlanRecord` as composition supplies it. */
 async function fixture() {
-  const served = DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || descriptor.id === "emergency-contact");
+  const served = DESCRIPTORS.filter(descriptor => ["person-lookup", "emergency-contact", "separations"].includes(descriptor.id));
   const resolve = (id: string) => served.find(descriptor => descriptor.id === id);
   const h = await world.createHarness(undefined, { descriptors: served });
   const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: h.clock, sync: unexpectedWorkbookSync });
   const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
   const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,
     descriptors: { resolve }, workbooks: library, planTtlMs: 600_000,
-    configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId, plannedBy: "local-operator" });
+    configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId, plannedBy: "local-operator",
+    protectedSecrets: protectedSecretSource({ profileName: "Synthetic Timekeeper" }) });
 
   const T = h.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), table = createAssistantReferenceTable(1);
   const submitted: CommandRequest[] = [], planIds: string[] = [];
+  const knobs: { beforePreflight?: () => Promise<void> } = {};
   let uploads = 0;
   const owner = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
-    guard: { runs: () => [], preflight: () => Promise.resolve(undefined) },
+    guard: {
+      runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)),
+      receipt: () => undefined,
+      async preflight() { await knobs.beforePreflight?.(); },
+    },
     plans: { plan(request) { const wire = planner.plan(request); planIds.push(wire.startPlanId); return wire; } },
     plannedInputs: (id): PlannedInputs | undefined => { const r = h.database.authority.startPlans.get(id);
       return r && { capturedAt: r.plannedAt, runs: r.planned.map(p => ({ input: p.input, rawInput: p.rawInput, workbookReferences: p.workbookReferences })) }; },
@@ -74,7 +81,18 @@ async function fixture() {
     return storage.proposals().read(record.snapshot.id)?.rows.map(row => row.result);
   };
   const proposePdf = () => tool.prepare({ workflow: "emergency-contact", entries: [table.issue("A", randomUUID(), "scan.pdf")], dryRun: false }, context);
-  return { h, propose, proposePdf, yes, submitted, planIds, uploads: () => uploads };
+  const prepareSeparations = (...entries: string[]) => tool.prepare({ workflow: "separations", entries, dryRun: false }, context);
+  async function queueSeparation(documentNumber: string) {
+    const wire = planner.plan({ workflowId: "separations", submissions: [{ documentNumber }], dryRun: false, browserMode: "headless", captureBrowserScreenshots: true });
+    const plan = h.database.authority.startPlans.get(wire.startPlanId);
+    assert.ok(plan && plan.refused.length === 0);
+    const result = await h.kernel.executeStart(world.startCommand(plan));
+    assert.ok(result.state === "applied", JSON.stringify(result));
+    const run = result.affectedTargets.find(target => target.family === "run");
+    assert.ok(run);
+    return run.runId;
+  }
+  return { h, propose, proposePdf, prepareSeparations, queueSeparation, yes, submitted, planIds, knobs, uploads: () => uploads };
 }
 
 it("runs a proposal answered hours later against a fresh real plan whose stored inputs still match the review", async () => {
@@ -94,4 +112,28 @@ it("shows the missing reference spreadsheet before any upload or plan", async ()
   expect(assistantProposalParts(draft).at(-1)).toMatchObject({ kind: "text", runs: [{ kind: "failure" }, { text: ": Choose the reference spreadsheet in Run." }] });
   expect(f.uploads()).toBe(0);
   expect(f.planIds).toHaveLength(0);
+});
+
+it.each(["became active during preflight", "was explicitly included"])("skips only the native conflict when a row %s", async mode => {
+  const f = await fixture();
+  const queued: { runId?: string } = {};
+  let draft: Awaited<ReturnType<typeof f.prepareSeparations>>;
+  if (mode === "became active during preflight") {
+    f.knobs.beforePreflight = async () => { queued.runId = await f.queueSeparation("4502"); };
+    draft = await f.prepareSeparations("4502", "4503");
+  } else {
+    queued.runId = await f.queueSeparation("4502");
+    const initial = await f.prepareSeparations("4502", "4503");
+    assert.ok(initial.include);
+    draft = await initial.include(new AbortController().signal, () => {});
+  }
+  assert.ok(f.planIds.some(id => f.h.database.authority.startPlans.get(id)?.refused.some(row => row.code === "active-run-exists")));
+  assert.equal(draft.failure, undefined);
+  assert.deepEqual(draft.rows.map(row => row.display), [{ kind: "document", documentNumber: "4503" }]);
+  const parts = assistantProposalParts(draft);
+  assert.ok(queued.runId);
+  assert.ok(parts.some(part => part.kind === "bullets" && part.items.some(row => row.some(inline =>
+    inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === queued.runId && inline.label === "already queued"))));
+  assert.match(JSON.stringify(parts), /Reply yes to file it/u);
+  assert.equal(f.submitted.length, 0);
 });

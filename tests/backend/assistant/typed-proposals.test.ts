@@ -63,6 +63,23 @@ it("lists a filed document beside the rows covered by yes", async () => {
   assert.equal(w.f.submitted.length, 1);
 });
 
+it("keeps terminal documents eligible without a verified-done receipt", async () => {
+  const w = world();
+  const terminal = { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" } as const;
+  const unverified = [
+    w.f.separation("4502", terminal, false, "partial"),
+    w.f.separation("4503", terminal, false, "done-with-warnings"),
+    w.f.separation("4504", terminal, false, null),
+  ];
+  const entries = ["4502", "4503", "4504"];
+  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries, dryRun: false });
+  assert.equal(draft.skipped, undefined);
+  assert.deepEqual(record.snapshot.rows.map(row => row.title), entries);
+  for (const run of unverified) assert.ok(!JSON.stringify(assistantProposalParts(draft)).includes(run.envelope.runId));
+  await w.answer(w.yes(record));
+  assert.equal(w.f.submitted.length, 3);
+});
+
 it("skips a matching run found at yes and sends no command for that row", async () => {
   const w = world();
   const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });

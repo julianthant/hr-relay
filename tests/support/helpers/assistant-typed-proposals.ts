@@ -5,6 +5,7 @@ import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-regist
 import type { RerunValuesResponse } from "../../../src/models/dashboard/rerun-values.js";
 import type { StartPlanWire } from "../../../src/models/dashboard/start-plan.js";
 import { RunRecordSchema, type RunLifecycleSchema } from "../../../src/models/run/record.js";
+import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
 import type { ProposalCheckFailure } from "../../../src/backend/assistant/proposal-guard.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
@@ -17,12 +18,14 @@ const hex = (digit: string) => digit.repeat(64);
  * Like the real planner, each fake plan binds its own capture instant into the canonical input (and so its input fingerprint); `knobs` change config and workbook bindings. */
 export function typedProposalFixture(storage: ReturnType<typeof assistantM1HistoryFixture>, at: string) {
   const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
+  const receipts = new Map<string, RunEvidenceReceipt>();
   const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown; guardReads: number; failure?: ProposalCheckFailure } =
     { configFingerprint: hex("b"), workbookVersion: 1, guardReads: 0 };
   const clock = manualClock(new Date(at));
   let plans = 0;
   const run = (dryRun?: boolean) => { const runId = randomUUID(); runs.set(runId, personLookupQueuedRun({ runId, itemId: randomUUID(), dryRun })); return RunRecordSchema.parse(runs.get(runId)); };
-  const separation = (documentNumber: string, lifecycle: z.input<typeof RunLifecycleSchema>, dryRun = false) => {
+  const separation = (documentNumber: string, lifecycle: z.input<typeof RunLifecycleSchema>, dryRun = false,
+    receiptResult: "verified-done" | "partial" | "done-with-warnings" | null = "verified-done") => {
     const row = run(dryRun), input = { documentNumber }, enqueuedAt = "2026-10-12T11:00:00.000Z";
     const terminal = lifecycle.state === "terminal" && lifecycle.outcome === "done" ? lifecycle : undefined;
     const separation = RunRecordSchema.parse({ ...row, envelope: { ...row.envelope, workflow: "separations", enqueuedAt },
@@ -31,6 +34,17 @@ export function typedProposalFixture(storage: ReturnType<typeof assistantM1Histo
         expectedVersion: 1, authorizedAt: terminal.endedAt, claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: hex("a") } }),
       input: { ...row.input, raw: input, parsed: { ...row.input.parsed, value: input } } });
     runs.set(row.envelope.runId, separation);
+    if (terminal !== undefined && receiptResult !== null) {
+      const { runId, workflow, attempt, traceId, contractFingerprint, configFingerprint } = separation.envelope;
+      receipts.set(runId, RunEvidenceReceiptSchema.parse({
+        composition: 5, receiptId: randomUUID(), runId, traceId, workflowId: workflow, attempt, generatedAt: terminal.endedAt,
+        descriptorFingerprint: contractFingerprint, configFingerprint, failure: { state: "absent" }, retryOf: { state: "absent" },
+        input: [], observations: [], decisions: [], actions: [], verification: [], output: [], reuse: [],
+        confidence: receiptResult === "partial" ? "partial" : "verified", result: receiptResult,
+        warnings: receiptResult === "done-with-warnings"
+          ? [{ id: randomUUID(), code: "ASSISTANT_READ_STALE", summary: "A nonessential detail could not be verified.", loadBearing: false, evidence: [] }] : [],
+      }));
+    }
     return separation;
   };
   const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
@@ -52,6 +66,7 @@ export function typedProposalFixture(storage: ReturnType<typeof assistantM1Histo
     runs: { read: runId => ({ state: "present" as const, run: RunRecordSchema.parse(runs.get(runId)), disposition: "live" as const }) },
     guard: {
       runs: workflowId => { knobs.guardReads++; return [...runs.values()].map(row => RunRecordSchema.parse(row)).filter(row => row.envelope.workflow === workflowId); },
+      receipt: runId => receipts.get(runId),
       preflight: () => Promise.resolve(knobs.failure),
     },
     rerunValues(request) {
