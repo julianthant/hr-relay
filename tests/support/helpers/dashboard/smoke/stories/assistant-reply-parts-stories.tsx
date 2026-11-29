@@ -34,7 +34,12 @@ export function scene(title: string, authored: readonly unknown[], authoredSessi
   </StoryFrame> };
 }
 
+const STEP_STATES = ["pending", "running", "done", "failed", "skipped", "waiting-for-yes"] as const;
+const step = (state: (typeof STEP_STATES)[number], ...runs: AssistantInline[]) => ({ runs, state });
+const PLAN_NAMES = ["Look up the people in UCPath", "Check the end date against the roster", "Fill the separation form", "Review the form before the commit", "Stop before the commit"];
+
 const PART = {
+  plan: scene("A plan with every step state", [say(plain("Six steps:")), { kind: "plan", steps: STEP_STATES.map(state => step(state, plain(`Step ${state}`))) }]),
   text: scene("One sentence", [say(plain("Their employee ID is "), { kind: "value", value: "10101010" }, plain("."))]),
   bullets: scene("A sentence and its bullets", [say(plain("Two runs need you:")), list([[LINK, plain(" · identity review")], [{ kind: "link", label: "Brooks, Dana", target: TARGET }, plain(" · save contact")]])]),
   session: scene("A running session", [SESSION], view("running")),
@@ -59,6 +64,9 @@ const CHIP = {
 
 const LONG = "Wolfeschlegelsteinhausenbergerdorff-Featherstonehaugh, Alexandria Cassiopeia Montgomery";
 const STRESS = {
+  "plan-long": scene("Five steps with long names, 20 people in one", [{ kind: "plan", steps: PLAN_NAMES.map((name, index) => step(STEP_STATES[Math.min(index + 1, 5)] ?? "pending",
+    plain(index === 1 ? `${name} for ` : LONG + " " + name), ...(index === 1 ? [{ kind: "value", value: "20" } as AssistantInline, plain(" people")] : []))) },
+    { ...SESSION, meta: "Step 2 of 5 · Check the end date" }], { ...view("running"), meta: "Step 2 of 5 · Check the end date" }),
   "long-names": scene("Long names", [say(plain(LONG.replaceAll(" ", ""))), list([[{ kind: "link", label: LONG, target: TARGET }, plain(" "), { kind: "value", previous: LONG, value: LONG.replaceAll(" ", "") }]]),
     { ...SESSION, meta: `Person Lookup · ${LONG}` }], { ...view("running"), meta: `Person Lookup · ${LONG}` }),
   "twenty-bullets": scene("Twenty bullets", [list(Array.from({ length: 20 }, (_, index) => [plain(`Row ${String(index + 1)}: `), LINK]))]),
