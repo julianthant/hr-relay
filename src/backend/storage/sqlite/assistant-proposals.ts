@@ -131,6 +131,15 @@ export function createAssistantProposalRepository(ports: Ports) {
         return raw === undefined ? undefined : claimRecord(raw);
       });
     },
+    startedForActivity(day: string, now: string) {
+      const since = `${z.iso.date().parse(day)}T00:00:00.000Z`;
+      return ports.read(() => database.prepare(`SELECT s.state,s.claim_json,s.outcome_json FROM assistant_session_claims s
+        JOIN assistant_conversations c ON c.id=s.conversation_id
+        WHERE c.profile_id=? AND c.expires_at>? AND s.state='started'
+          AND (json_extract(s.claim_json,'$.claimedAt')>=? OR EXISTS (
+            SELECT 1 FROM json_each(s.outcome_json,'$.runIds') ids JOIN runs r ON r.id=ids.value WHERE r.local_day=?
+          ))`).all(ports.profileId(), z.iso.datetime().parse(now), since, day).map(claimRecord));
+    },
   };
   return Object.freeze({
     sessions,
@@ -156,6 +165,18 @@ export function createAssistantProposalRepository(ports: Ports) {
       });
     },
     read: (id: string) => ports.read(() => find(id)),
+    forActivity(since: string, now: string) {
+      const row = ProposalRowSchema.extend({ answered_at: z.iso.datetime().nullable() });
+      const lowerBound = z.iso.datetime().parse(since);
+      return ports.read(() => database.prepare(`SELECT p.*, a.updated_at AS answered_at FROM assistant_proposals p
+        JOIN assistant_conversations c ON c.id=p.conversation_id
+        LEFT JOIN assistant_messages a ON a.id=p.answer_message_id
+        WHERE c.profile_id=? AND c.expires_at>? AND (p.created_at>=? OR a.updated_at>=?)`)
+        .all(ports.profileId(), z.iso.datetime().parse(now), lowerBound, lowerBound).map(raw => {
+          const { answered_at, ...proposal } = row.parse(raw);
+          return { ...record(proposal), answeredAt: answered_at };
+        }));
+    },
     /** The chat's open proposal: the only one the next operator message can answer. */
     open(conversationId: string) {
       return ports.read(() => {
