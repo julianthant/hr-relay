@@ -86,7 +86,7 @@ export const personLookupWorkflow = defineWorkflow({
           { field: "keepNonHdh", label: "Keep non-HDH candidates", placement: "hidden", modes: ["search"], requires: [] },
           { field: "includeCrmDates", label: "Read CRM dates", placement: "step", modes: ["search"], requires: ["crmCheck"] },
         ],
-      }, placeholder: "e.g. 10873698; Battistessa, Johnnie", parser: {
+      }, placeholder: "e.g. 10873698; Sampleworker, Casefixture", parser: {
         ...SEARCH_ENTRIES,
         constants: [{ field: "mode", value: { kind: "text", text: "search" } }, { field: "crmCheck", value: { kind: "boolean", value: true } }, { field: "keepNonHdh", value: { kind: "boolean", value: false } }, { field: "includeCrmDates", value: { kind: "boolean", value: true } }],
       }, examples: [{ key: "one-eid", label: "One employee ID", text: "10000001", note: "Search one employee ID" }]

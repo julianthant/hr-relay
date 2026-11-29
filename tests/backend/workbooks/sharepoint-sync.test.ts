@@ -18,7 +18,7 @@ const command = (url = "https://ucsdcloud.sharepoint.com/sites/hr/Documents/Rost
 const noUse = async () => { throw new Error("No download should have completed"); };
 
 it.each([
-  "https://other.sharepoint.com/sites/hr/Documents/Roster.xlsx",
+  "https://relay-audit-fixture-five-1.sharepoint.com/sites/hr/Documents/Roster.xlsx",
   "https://ucsdcloud.sharepoint.com/:x:/s/hr/opaque",
   "https://ucsdcloud.sharepoint.com/sites/hr/Documents/Roster.xlsx?token=private",
 ])("rejects unsupported sources before protected access or browser admission: %s", async url => {

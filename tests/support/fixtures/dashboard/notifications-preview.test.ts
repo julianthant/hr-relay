@@ -34,7 +34,7 @@ describe("interactive notification destinations", () => {
     expect(state.items.find(item => item.subject === "Rehire eligibility sweep")).toMatchObject({ title: "Approval waiting", action: "Review run", destination: { kind: "run", runId: FIXTURE_IDS.groupOf4 } });
     expect(state.items.find(item => item.subject === "EID 10333015")).toMatchObject({ title: "Run completed with issues", tone: "warning", detail: "CRM separation dates were replayed from a checkpoint older than the freshness limit" });
     expect(state.items.some(item => item.subject === "Tran, Bao")).toBe(false);
-    expect(state.items.some(item => item.subject === "Battistessa, Johnnie")).toBe(false);
+    expect(state.items.some(item => item.subject === "Sampleworker, Casefixture")).toBe(false);
   });
   it("removes notifications whose queue rows are gone", () => {
     const state = ready();

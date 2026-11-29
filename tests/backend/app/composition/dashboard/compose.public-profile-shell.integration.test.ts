@@ -222,7 +222,7 @@ it("serves public profile state without minting a selected profile, actor or aut
 it("records unknown profile failure name, code and source frames without message values and stops cleanly", async () => {
   const f = await fixture();
   const actual = await vi.importActual<typeof storageCompose>("../../../../../src/backend/app/composition/storage-compose.js");
-  const sensitive = "disposable-private-value fixture@example.edu";
+  const sensitive = "disposable-private-value fixture@fixture-mail.example.org";
   const error = Object.assign(new TypeError(sensitive), { code: "SYNTHETIC_PROFILE_FAILURE" });
   error.stack = `TypeError: ${sensitive}\n    at login (/repo/src/backend/profiles/profile-session.ts:454:3)\n    at ${sensitive}\n    at private (/private/${sensitive}:1:2)`;
   error.cause = error;

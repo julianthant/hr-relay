@@ -59,7 +59,7 @@ describe("failureStatus", () => {
       { error: new CommandBrowserClosureError([new Error(privateDetail)]), status: 500 },
       { error: new SharePointDownloadError("SHAREPOINT_LINK_UNSUPPORTED"), status: 400 },
       { error: new SharePointDownloadError("SHAREPOINT_DOWNLOAD_TOO_LARGE"), status: 409 },
-      { error: new BrowserLoginError("sharepoint", "verify-landing", privateDetail, "https://tenant.sharepoint.com/private?key=private"), status: 409 },
+      { error: new BrowserLoginError("sharepoint", "verify-landing", privateDetail, "https://relay-audit-fixture-two-1.sharepoint.com/private?key=private"), status: 409 },
     ];
     for (const { error, status } of cases) {
       const result = failureStatus(error);

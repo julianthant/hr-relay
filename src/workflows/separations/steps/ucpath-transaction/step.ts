@@ -419,7 +419,7 @@ export const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
   [
     {
       documentNumber: "4510",
-      employeeName: "Battistessa, Johnnie",
+      employeeName: "Sampleworker, Casefixture",
       emplId: "10873698",
       emplIdSource: "document-eid",
       documentEid: { state: "present", value: "10873698" },

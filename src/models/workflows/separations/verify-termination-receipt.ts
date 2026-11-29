@@ -42,7 +42,7 @@ export const SeparationsVerifyTerminationReceipt = defineTaskContract({
     approvalStatus: "Pending",
     effectiveDate: "06/20/2026",
     emplId: "10873698",
-    displayedName: "Battistessa, Johnnie",
+    displayedName: "Sampleworker, Casefixture",
     disposition: "committed",
   },
 });

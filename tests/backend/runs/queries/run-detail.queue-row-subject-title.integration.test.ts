@@ -51,7 +51,7 @@ describe("the subject-derived queue-row title (ref dashboard-surfaces)", () => {
     assert.equal(rowOf(w, 1).title, "EID 10873698");
 
     w.authority.putCheckpoint(searchingCheckpoint(1, RESOLVED) as never);
-    assert.equal(rowOf(w, 1).title, "Battistessa, Johnnie");
+    assert.equal(rowOf(w, 1).title, "Sampleworker, Casefixture");
   });
 
   it("keeps the start-input title while the declared node has produced no checkpoint", async () => {
@@ -116,13 +116,13 @@ describe("the subject-derived queue-row title (ref dashboard-surfaces)", () => {
 
   it("serves the operator's own name BESIDE the title, never folded into it", async () => {
     const w = await world();
-    seedRun(w, 8, { displayName: "Johnnie — final check" });
+    seedRun(w, 8, { displayName: "Casefixture — final check" });
     w.authority.putCheckpoint(searchingCheckpoint(8, RESOLVED) as never);
 
     const row = rowOf(w, 8);
 
-    assert.deepEqual(row.displayName, { state: "present", value: "Johnnie — final check" });
-    assert.equal(row.title, "Battistessa, Johnnie");
+    assert.deepEqual(row.displayName, { state: "present", value: "Casefixture — final check" });
+    assert.equal(row.title, "Sampleworker, Casefixture");
   });
 
   it("names the absence of an operator title rather than omitting it", async () => {
@@ -152,7 +152,7 @@ describe("the subject-derived queue-row title (ref dashboard-surfaces)", () => {
       descriptors: { resolve: () => subjectDescriptor },
     }, uuidOf(10));
 
-    assert.equal(detail.header.title, "Battistessa, Johnnie");
+    assert.equal(detail.header.title, "Sampleworker, Casefixture");
     assert.equal(detail.header.title, rowOf(w, 10).title);
   });
 
@@ -163,6 +163,6 @@ describe("the subject-derived queue-row title (ref dashboard-surfaces)", () => {
 
     const wire = w.projection.buildDashboardDayWire(DAY);
     const row = wire.queueSurfaces.find((surface) => surface.runId === uuidOf(11));
-    assert.equal(row?.title, "Battistessa, Johnnie");
+    assert.equal(row?.title, "Sampleworker, Casefixture");
   });
 });

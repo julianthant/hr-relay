@@ -21,7 +21,7 @@ it("names the newest receipt that set or cleared each entry, in history order, u
   try {
     const before = store.lastEntryWriters();
     apply(LOGIN, { ucpathUserId: { set: "synthetic.keeper@ucsd.edu" }, ucpathPassword: { set: "synthetic-entry-writer-secret" } });
-    apply(SETTINGS, { sharepointOnboardingRosterUrl: { set: "https://synthetic.example.edu/roster" } });
+    apply(SETTINGS, { sharepointOnboardingRosterUrl: { set: "https://fixture-auth.example.org/roster" } });
     assert.deepEqual({ ucpathUserId: store.lastEntryWriters().ucpathUserId, ucpathPassword: store.lastEntryWriters().ucpathPassword },
       { ucpathUserId: { commandFingerprint: LOGIN, operation: "set" }, ucpathPassword: { commandFingerprint: LOGIN, operation: "set" } });
     apply(SETTINGS, { ucpathUserId: { clear: true } });
@@ -31,7 +31,7 @@ it("names the newest receipt that set or cleared each entry, in history order, u
     assert.deepEqual(writers.sharepointOnboardingRosterUrl, { commandFingerprint: SETTINGS, operation: "set" });
     assert.equal(Object.isFrozen(writers), true);
     const serialized = JSON.stringify(writers);
-    for (const secret of ["synthetic.keeper", "synthetic-entry-writer-secret", "synthetic.example.edu"]) assert.equal(serialized.includes(secret), false);
+    for (const secret of ["synthetic.keeper", "synthetic-entry-writer-secret", "fixture-auth.example.org"]) assert.equal(serialized.includes(secret), false);
     for (const valueId of Object.values(store.read().entries).map(entry => entry.valueId)) assert.equal(serialized.includes(valueId), false);
     assert.equal(Object.keys(before).every(name => name in writers), true);
   } finally { await f.close(); }
@@ -42,7 +42,7 @@ it("reports an erase mark carried by authenticated history", async () => {
   try {
     apply(LOGIN, { ucpathUserId: { set: "synthetic.keeper@ucsd.edu" } });
     apply(SETTINGS, { ucpathUserId: { clear: true } });
-    apply(SETTINGS, { sharepointOnboardingRosterUrl: { set: "https://synthetic.example.edu/roster" } });
+    apply(SETTINGS, { sharepointOnboardingRosterUrl: { set: "https://fixture-auth.example.org/roster" } });
     const History = z.object({ history: z.array(z.object({ marked: z.record(z.string(), z.unknown()) }).passthrough()) }).passthrough();
     rewriteAuthenticatedCredentialFixture(f.machine.stateRoot, f.admission.profileBinding.profileId, payload => {
       const document = History.parse(payload), cleared = document.history.findLastIndex(entry => "ucpathUserId" in entry.marked);

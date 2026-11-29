@@ -24,7 +24,7 @@ const eidCell = (value: string): KualiEidField_m0 =>
 
 const CANDIDATE = {
   emplId: OTHER_EID,
-  name: "Hernandez, Jose Santos",
+  name: "Exampleperson, Identity Middle",
   department: "Facilities",
   jobTitle: "Maintenance Worker",
   employeeStatus: "active" as const,
@@ -39,7 +39,7 @@ function proof(overrides: Partial<UcpathTerminationProof_m0> = {}): UcpathTermin
     effectiveDate: "06/20/2026",
     transactionId: "T002209631",
     approvalStatus: "Pending",
-    displayedName: "Battistessa, Johnnie",
+    displayedName: "Sampleworker, Casefixture",
     source: "ss-smart-hr-detail-read",
     ...overrides,
   };

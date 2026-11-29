@@ -58,7 +58,7 @@ const readCrmContact = defineTaskContract({
   scenarios: [SCENARIO],
   freshness: { defaultMaxAgeMs: 3_600_000 },
   provenance: { default: "live" },
-  example: { email: "a@b.edu", phone: null },
+  example: { email: "operator@example.org", phone: null },
 });
 
 const listDocuments = defineTaskContract({
@@ -86,7 +86,7 @@ const mergeEnrichment = defineTaskContract({
   scenarios: [],
   freshness: { defaultMaxAgeMs: Number.POSITIVE_INFINITY },
   provenance: { default: "derived" },
-  example: { summary: "HR / a@b.edu" },
+  example: { summary: "HR / operator@example.org" },
 });
 
 const fillTermination = defineTaskContract({

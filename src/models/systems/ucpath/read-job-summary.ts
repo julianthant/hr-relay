@@ -44,7 +44,7 @@ export const UcpathReadJobSummary = defineTaskContract({
   example: {
     pageStateId: UCPATH_JOB_SUMMARY_PAGE_STATE,
     emplId: "10873698",
-    displayedName: "Battistessa, Johnnie",
+    displayedName: "Sampleworker, Casefixture",
     jobRows: [{
       rowIndex: 0,
       emplRecord: "0",
