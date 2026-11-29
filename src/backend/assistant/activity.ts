@@ -74,8 +74,11 @@ export function createAssistantActivityQuery(options: Readonly<{
         for (const { id, operation } of snapshot.rows) {
           const action = operation.kind === "workflow-start" ? "start-run" : operation.kind === "rerun" ? "rerun" : operation.action;
           const source = operation.kind === "workflow-start" ? undefined : runs.get(operation.runId);
-          const label = (run: RunRecord | undefined) => operation.kind === "workflow-start" ? `Start ${options.workflowLabel(operation.workflowId)}`
-            : runLabel(operation.kind === "rerun" ? "rerun" : operation.action, run);
+          const label = (run: RunRecord | undefined) => {
+            const caption = operation.kind === "workflow-start" ? `Start ${options.workflowLabel(operation.workflowId)}`
+              : runLabel(operation.kind === "rerun" ? "rerun" : operation.action, run);
+            return snapshot.dryRun && operation.kind !== "run-action" ? `${caption} (dry run)` : caption;
+          };
           if (id === snapshot.rows[0]?.id && dayOf(snapshot.createdAt) === day) rows.push({ id: snapshot.renderedMessageId, label: `Proposed: ${label(source)}`,
             at: snapshot.createdAt, action, status: "proposed", ...(source === undefined ? {} : { target: runTarget(source) }) });
           if (answeredAt === null || dayOf(answeredAt) !== day) continue;
@@ -84,7 +87,7 @@ export function createAssistantActivityQuery(options: Readonly<{
           const status = result.state === "applied" ? "approved" : result.state === "refused" ? "refused" : result.state === "unknown" ? "unknown" : "reviewed";
           const [runId] = result.state === "applied" && result.runIds.length === 1 ? result.runIds : [];
           const run = runId === undefined ? undefined : runs.get(runId);
-          const target = operation.kind === "run-action" ? source : run;
+          const target = operation.kind === "run-action" ? source : run ?? source;
           rows.push({ id, label: `${statusLabel[status]}: ${label(source ?? run)}`, at: answeredAt, action, status,
             ...(target === undefined ? {} : { target: runTarget(target) }) });
         }

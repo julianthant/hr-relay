@@ -4,11 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
 import { Hono } from "hono";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
-import { activityPlugin } from "../../../src/backend/assistant/plugins/activity/index.js";
+import { AssistantActivityToolOutputSchema, activityPlugin } from "../../../src/backend/assistant/plugins/activity/index.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import type { AssistantM1HistoryRepository } from "../../../src/backend/storage/sqlite/assistant-history.js";
 import { registerAssistantRoutes } from "../../../src/backend/transports/http/routes/assistant.js";
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
+import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantProposalRow } from "../../../src/models/dashboard/assistant.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { CommandRequestSchema, NotificationCommandRequestSchema, StartCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
@@ -16,7 +17,7 @@ import { runRecordOf } from "../../support/helpers/backend/dashboard-harness.js"
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedSyntheticRuntimeConfig } from "../../support/fixtures/operator-command-fixtures.js";
 import { testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 
 const owners: { close(): Promise<void> }[] = [];
 const USAGE = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
@@ -40,7 +41,7 @@ async function world(assertCurrent: () => void = () => {}) {
   fixture.database.bindAssistantEpoch(() => 1);
   const history = fixture.database.authority.assistantHistory;
   const query = createAssistantActivityQuery({ database: fixture.database, clock,
-    assertCurrent, workflowLabel: () => "Person Lookup" });
+    assertCurrent, workflowLabel: id => id === separationsDescriptor.id ? separationsDescriptor.label : personLookupDescriptor.label });
   const refuse = (acceptedAt: string, settledAt: string) => {
     const conversationId = randomUUID(), messageId = randomUUID();
     history.apply({ operation: "create", conversationId, title: "Private chat title" }, acceptedAt);
@@ -72,6 +73,63 @@ it("serves uncached activity through HTTP, validates search, and refuses unavail
   assert.equal((await stale.text()).includes("Private"), false);
   const unavailable: DashboardApp = new Hono(); registerAssistantRoutes(unavailable, undefined);
   assert.equal((await unavailable.request(url)).status, 503);
+});
+
+it.each([false, true])("projects start and rerun mode and opens the resulting or retained source run (dry run: %s)", async dryRun => {
+  const w = await world(), day = "2026-11-06", sourceDay = "2026-11-05";
+  const at = `${day}T12:00:00.000Z`, workflow = separationsDescriptor.id;
+  const proposalStore = w.database.authority.assistantProposals;
+  seedSyntheticRuntimeConfig(w.database);
+  w.database.authority.configSnapshots.insert(CONFIG_SNAPSHOT);
+  testWorkerPorts(w.database, w.clock, { path: w.path, descriptor: separationsDescriptor, poolIndex: 1 });
+  const source = runRecordOf({ seed: 74, workflow, descriptor: separationsDescriptor, enqueuedAt: `${sourceDay}T20:00:00.000Z` });
+  const started = runRecordOf({ seed: 75, workflow, descriptor: separationsDescriptor, enqueuedAt: at, dryRun });
+  const rerun = runRecordOf({ seed: 76, workflow, descriptor: separationsDescriptor, enqueuedAt: at, dryRun });
+  for (const run of [source, started, rerun]) w.database.authority.runs.enqueue(run);
+  const reviewed = "a".repeat(64);
+  const start: AssistantProposalRow["operation"] = { kind: "workflow-start", workflowId: workflow, submission: { documentNumber: "4502" }, reviewed };
+  const repeat: AssistantProposalRow["operation"] = { kind: "rerun", runId: source.envelope.runId, expectedVersion: source.version, selectedStepKeys: [], reviewed };
+  const suffix = dryRun ? " (dry run)" : "";
+
+  for (const [index, { operation, result, proposed, answered, target }] of [
+    { operation: start, result: started.envelope.runId, proposed: "Proposed: Start Separations", answered: "Approved: Start Separations", target: started },
+    { operation: repeat, result: rerun.envelope.runId, proposed: "Proposed: Rerun Separations", answered: "Approved: Rerun Separations", target: rerun },
+    { operation: repeat, result: randomUUID(), proposed: "Proposed: Rerun Separations", answered: "Approved: Rerun Separations", target: source },
+    { operation: repeat, result: undefined, proposed: "Proposed: Rerun Separations", answered: "Refused: Rerun Separations", target: source },
+  ].entries()) {
+    const conversationId = randomUUID(), messageId = randomUUID(), renderedMessageId = randomUUID(), rowId = randomUUID();
+    w.history.apply({ operation: "create", conversationId, title: "Synthetic proposal" }, at);
+    const revision = w.history.settle(accept(w.history, { conversationId, messageId, text: "Prepare", modelText: "Prepare", now: at }),
+      { delivery: "answered", usage: USAGE, reply: { id: renderedMessageId, kind: "answer", parts: words("Ready for review"), modelText: "Ready for review" } }, at);
+    assert.ok(revision !== undefined);
+    const draft = { id: randomUUID(), profileId: w.database.getMeta().profileId, conversationId, sourceMessageId: messageId, renderedMessageId, revision,
+      label: "Ready for review", dryRun, options: { browserMode: "headless", captureBrowserScreenshots: true, priority: "interactive" } as const, createdAt: at,
+      rows: [{ id: rowId, ordinal: 1, title: "Private row title", display: { kind: "request" } as const, operation }] };
+    const snapshot = AssistantProposalSnapshotSchema.parse({ ...draft, renderedDigest: assistantProposalDigest(draft) });
+    proposalStore.issue(snapshot);
+
+    const binding = { proposalId: snapshot.id, proposalRevision: revision, renderedMessageId, renderedDigest: snapshot.renderedDigest };
+    const answeredAt = `${day}T12:00:0${String(index + 1)}.000Z`;
+    const attempt = w.history.accept({ conversationId, messageId: randomUUID(), expectedRevision: revision, text: "Yes", modelText: "Yes", now: answeredAt,
+      subjectRef: null, attachments: [], proposalAnswer: binding });
+    assert.ok(attempt.state === "accepted");
+    assert.equal(proposalStore.claimAnswer({ ...binding, attempt, now: answeredAt }), true);
+    if (result === undefined) proposalStore.settleRow(snapshot.id, rowId, { state: "refused", code: "ASSISTANT_PROPOSAL_CHANGED", commandId: null });
+    else {
+      const commandId = randomUUID();
+      assert.equal(proposalStore.claimRow(snapshot.id, rowId, commandId), true);
+      proposalStore.settleRow(snapshot.id, rowId, { state: "applied", commandId, runIds: [result] });
+    }
+    assert.ok(w.history.settle(attempt, { delivery: "answered", usage: USAGE }, answeredAt));
+
+    const rows = w.query.read().rows;
+    assert.equal(rows.find(row => row.id === renderedMessageId)?.label, proposed + suffix);
+    assert.deepEqual(rows.find(row => row.id === rowId), { id: rowId, label: answered + suffix, at: answeredAt,
+      target: { kind: "run", runId: target.envelope.runId, day: target === source ? sourceDay : day, section: "logs" } });
+    const tool = AssistantActivityToolOutputSchema.parse(await readActivityTool(w.query, conversationId));
+    assert.ok(tool.rows.some(row => row.label === proposed + suffix && row.at === at));
+    assert.deepEqual(tool.rows[0], { label: answered + suffix, at: answeredAt, run: "[[R1.g1]]" });
+  }
 });
 
 it("serves recorded refusals by settlement time in the dashboard day, newest first, without message text", async () => {
