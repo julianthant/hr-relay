@@ -108,7 +108,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
     const canarySeed = 62 + index;
     const firstName = "Saffrin";
     const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
-    const facts = { ...fields, firstName, lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
+    const facts = { ...fields, firstName, lastName, city: lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
       workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
     const onboardingSeed = runRecordOf({ seed: canarySeed, workflow: descriptor.id, descriptor, dryRun: true, enqueuedAt: NOW });
     const canary = RunRecordSchema.parse({

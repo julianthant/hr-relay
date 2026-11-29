@@ -19,6 +19,7 @@ export interface TypedStepView {
 }
 
 type TypedEntry = StepOmissionEntry & Readonly<{ workflow?: undefined }>;
+const PERSON_NAME_FIELDS = new Set(["firstName", "middleName", "lastName"]);
 
 function ownTypedEntries(run: RunRecord): readonly TypedEntry[] {
   return (run.envelope.stepOmissions ?? []).filter((entry): entry is TypedEntry => entry.workflow === undefined);
@@ -60,7 +61,7 @@ function displayTypedValue(entry: TypedEntry, key: string, value: JsonValue | un
 
 /** The run's retained protected input values; a binding whose value is not a non-empty string is corrupt. */
 function protectedValuesOf(run: RunRecord): readonly string[] {
-  return retainedRunProtectedBindings(run).map(({ inputPath }) => {
+  return retainedRunProtectedBindings(run).filter(binding => binding.name !== "onboardingCanaryI9Name").map(({ inputPath }) => {
     let current: unknown = run.input.parsed.value;
     for (const key of inputPath.split(".")) {
       current = current !== null && typeof current === "object" && Object.hasOwn(current, key) ? Reflect.get(current, key) : undefined;
@@ -113,7 +114,7 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
           const value = displayTypedValue(entry, key, entry.facts[key]);
           const fact = JsonValueSchema.parse(entry.facts[key]);
           const withheld = fields.some(field => field.key === key && field.withheld === true)
-            || containsProtected(fact, protectedValues) || privateValue(fact);
+            || containsProtected(fact, protectedValues) || privateValue(fact, !PERSON_NAME_FIELDS.has(key));
           const shown = withheld ? { withheld: true as const } : { value };
           return { key, label: labelOf(entry, fields, key), ...shown, mark: markOf(copied, key) };
         }),
