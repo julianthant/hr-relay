@@ -9,6 +9,71 @@ import { projectFailureDisplay } from "../../../models/dashboard/failure-display
 import { ErrorCodeSchema } from "../../../rules/identity/ids.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
 import { ProfileInitialsSchema } from "../../../models/profiles/profile.js";
+import type { RunInputStorage } from "../../../models/run/record.js";
+import { OnboardingCanonicalValueSchema } from "../../../models/workflows/onboarding/input.js";
+import { ONBOARDING_ROSTER_TYPE_ID } from "../../../models/workflows/onboarding/roster.js";
+import { WorkStudyInput } from "../../../models/workflows/work-study/input.js";
+import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { redactValue, type RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
+import type { z } from "zod";
+
+type CanaryEvidenceField = z.input<typeof RedactedFieldSchema>;
+
+const nameWords = (name: string) => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+function containsPrivateValue(value: unknown, privateValues: readonly string[], privateEmail: string | undefined, privateNameWords?: ReadonlySet<string>): boolean {
+  if (typeof value === "string") return privateValues.some(secret => value.includes(secret))
+    || privateEmail !== undefined && value.toLowerCase().includes(privateEmail)
+    || privateNameWords !== undefined && privateNameWords.size > 0 && nameWords(value).some(word => privateNameWords.has(word));
+  return value !== null && typeof value === "object" && Object.values(value).some((child: unknown) =>
+    containsPrivateValue(child, privateValues, privateEmail, privateNameWords));
+}
+
+export function hasProtectedWorkbookReference(bindings: readonly ProtectedInputBinding[] = []): boolean {
+  // The binding covers the selected roster row as well as its resolved email.
+  return bindings.some(binding => binding.name === "onboardingCanaryRosterRow");
+}
+
+export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field: CanaryEvidenceField) => CanaryEvidenceField {
+  const privateValues: string[] = [];
+  const privateNameWords = new Set<string>();
+  let privateEmail: string | undefined;
+  for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
+    if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow") continue;
+    const input = runInput?.parsed.value;
+    const value: unknown = input !== null && typeof input === "object" ? Reflect.get(input, inputPath) : undefined;
+    if (typeof value !== "string" || value.length === 0) throw new Error(`protected input ${name} is absent`);
+    if (name === "workStudyCanaryEid") {
+      privateValues.push(value);
+      continue;
+    }
+    privateEmail = value.toLowerCase();
+
+    const { roster } = OnboardingCanonicalValueSchema.parse(input);
+    const binding = roster.state === "resolved" ? roster.row.binding : roster.binding;
+    privateValues.push(binding.workbookId, binding.referenceDigest);
+    if (roster.state === "resolved") {
+      const { sheetId, rowId } = roster.row.binding;
+      const { legalName, livedName } = roster.row.references;
+      privateValues.push(sheetId, rowId, legalName);
+      if (livedName !== null) privateValues.push(livedName);
+      for (const word of nameWords(`${legalName} ${livedName ?? ""}`)) privateNameWords.add(word);
+    }
+    for (const reference of runInput?.workbookReferences ?? []) {
+      const { request, snapshot } = parseRunWorkbookReference(reference);
+      if (request.typeId !== ONBOARDING_ROSTER_TYPE_ID || snapshot.libraryId !== binding.workbookId) continue;
+      if ("versionId" in snapshot && snapshot.versionId !== undefined) privateValues.push(snapshot.versionId);
+      if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
+    }
+  }
+  return field => {
+    const names = field.classification === "safe-diagnostic" ? undefined : privateNameWords;
+    return privateValues.length > 0 && (containsPrivateValue(field.rawValue, privateValues, privateEmail, names)
+      || ("value" in field && containsPrivateValue(field.value, privateValues, privateEmail, names)))
+      ? { key: field.key, ...redactValue("direct-identifier", "drop", null) }
+      : field;
+  };
+}
 
 
 export function hasProtectedSubject(bindings: readonly ProtectedInputBinding[]): boolean {
@@ -35,6 +100,9 @@ export class ProtectedSubjectDisplayRefusedError extends Error {
 
 export function protectedSubjectMatchKey(bindings: readonly ProtectedInputBinding[], canonicalInput: unknown): string {
   const base = `protected-input:${canonicalJsonStringify(bindings)}`;
+  if (bindings.some(({ name }) => name === "workStudyCanaryEid")) {
+    return `${base}:${WorkStudyInput.parse(canonicalInput).effectiveDate}`;
+  }
   if (!bindings.some(({ inputPath }) => inputPath === "documentNumber")) return base;
   if (canonicalInput === null || typeof canonicalInput !== "object" || Array.isArray(canonicalInput))
     throw new Error("protected document input must be a canonical object");

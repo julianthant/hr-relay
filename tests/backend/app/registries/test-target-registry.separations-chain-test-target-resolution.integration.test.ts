@@ -152,7 +152,7 @@ describe("separations chain test target resolution", () => {
 
     const parsed = parseTestTargetRegistry(registry([chainSubject({ availability: AVAILABLE })]));
     assert.throws(
-      () => resolveSeparationsTestTarget(parsed, "fixture-target", { read: () => { throw new TypeError("unexpected source failure"); } }),
+      () => resolveSeparationsTestTarget(parsed, "fixture-target", { has: () => true, read: () => { throw new TypeError("unexpected source failure"); } }),
       (error: unknown) => error instanceof TypeError && (error).name !== "TestTargetRegistryDefectError",
     );
     for (const malformed of ["abc", "1", "123456789", "CANARY_PRIVATE_DOCUMENT_NUMBER"]) {
