@@ -643,12 +643,12 @@ export class RuntimeAdmission {
     if (this.#scope !== "installation") throw new Error("profile-machine-authority-required");
     return (this.#authority as InstallationLease).readProfileOperations();
   }
-  async withDashboardRegistryProof(check: () => void): Promise<void> {
+  async withDashboardRegistryProof<T>(check: () => T): Promise<T> {
     this.assertLive();
     if (this.#scope !== "installation") throw new Error("profile-machine-authority-required");
-    await (this.#authority as InstallationLease).withDashboardRegistryProof(() => {
+    return await (this.#authority as InstallationLease).withDashboardRegistryProof(() => {
       this.assertLive();
-      check();
+      return check();
     });
   }
   readStartupProfileIds(): readonly string[] {

@@ -24,6 +24,7 @@ import { SourceRecordSchema,file as backupFile,hash as backupHash,profileAuthori
 import { FlatStartCleanIntentSchema,assertFlatStartCleanCredentials,flatStartCleanAfter,assertFlatStartCleanFiles,flatStartCleanPlan,readFlatStartCleanSource,type FlatStartCleanIntent } from "../maintenance/flat-start-clean.js";
 import type { StoppedBackupClosure } from "../maintenance/profile-inventory.js";
 import { createPrivateDirectory,fsyncPath,privatePathRejects,replacePrivateFile,writePrivateStage } from "../private-path.js";
+import { windowsPathSecurityWitness } from "../windows-private-path.js";
 import { AuthoritySourceClosureUnprovedError,assertSourceClosuresProved,hasUnprovedSourceClosure,rememberUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
 import type { StartupLogoutConversion } from "../sqlite/authority-upgrades.js";
@@ -316,7 +317,7 @@ export type InstallationLease = Readonly<{ retainSourceClosure(error: unknown): 
   assertOfflineMaintenance(operation: OfflineMaintenanceOperation): void;
   readProfileRegistry(): ProfileRegistryDocument;
   readProfileOperations(): readonly ProfileOperation[];
-  withDashboardRegistryProof(check: () => void): Promise<void>;
+  withDashboardRegistryProof<T>(check: () => T): Promise<T>;
   observeDashboardReadCustody(path: string): (() => boolean) | undefined;
   requiresFlatStoreMigration(): boolean;
   flatStoreMigrationPending(): boolean;
@@ -1173,14 +1174,17 @@ function captureProfileRegistryWitness(control: string, locator: RuntimeLocator,
   if (includeAncestry) for (const directory of roots) {
     for (let parent = dirname(directory); !ancestry.has(parent); parent = dirname(parent)) ancestry.add(parent);
   }
-  const paths = [...new Set([...profileEvidencePaths(control, locator), ...roots,
+  const files = profileEvidencePaths(control, locator);
+  const operationPaths = directories.flatMap(directory => lstatMaybe(directory) === undefined ? [] : readdirSync(directory).sort().map(name => join(directory, name)));
+  const paths = [...new Set([...files, ...roots,
     join(dirname(control), "fixed-layout.json"),
     ...["profile-publication.json", "journal.json", "profile-control-upgrade.json", "device-recertification.json", "account-deletion.json"].map(name => join(control, name)),
     join(locator.stateRoot, FENCE), join(locator.artifactRoot, FENCE),
-    ...directories.flatMap(directory => lstatMaybe(directory) === undefined ? [] : readdirSync(directory).sort().map(name => join(directory, name))), ...ancestry])];
+    ...operationPaths, ...ancestry])];
   const witness = profileRegistryStatWitness(control, locator, paths, ancestry);
   if (membership !== profileRegistryStatWitness(control, locator, directories)) fail("profile-registry-observation-changed");
-  return { paths, witness, ancestry };
+  return { paths, witness, ancestry, nativePaths: process.platform === "win32" && includeAncestry
+    ? new Set([...files, ...roots, ...ancestry, ...operationPaths.filter(path => path.endsWith(".json"))]) : undefined };
 }
 const BROWSER_ROOTS_STAGE = /^\.browser-roots\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
 const registryMembers = (members: string[]) => JSON.stringify(members.filter(name => name !== ".browser-roots.lock"
@@ -1203,19 +1207,24 @@ function profileRegistryStatWitness(control: string, locator: RuntimeLocator, pa
       stat !== undefined && path === machine ? registryMembers(readdirSync(path)) : undefined);
   }).join("|");
 }
-async function asyncRegistryWitness(control: string, locator: RuntimeLocator, capture: ReturnType<typeof captureProfileRegistryWitness>): Promise<string> {
+async function asyncRegistryWitness(control: string, locator: RuntimeLocator, capture: ReturnType<typeof captureProfileRegistryWitness>) {
   const machine = join(locator.stateRoot, "machine");
-  const parts = await Promise.all(capture.paths.map(async path => {
+  const observations = await Promise.allSettled(capture.paths.map(async path => {
     try {
       const stat = await lstat(path, { bigint: true });
-      return registryPathWitness(stat, registryIdentityOnly(path, control, capture.ancestry),
+      const metadata = registryPathWitness(stat, registryIdentityOnly(path, control, capture.ancestry),
         path === machine && stat.isDirectory() ? registryMembers(await readdir(path)) : undefined);
+      const security = capture.nativePaths?.has(path) === true ? await windowsPathSecurityWitness(path, stat) : "";
+      return { metadata, security };
     } catch (error) {
-      if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return "absent";
+      if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return { metadata: "absent", security: "" };
       throw error;
     }
   }));
-  return parts.join("|");
+  const parts = observations.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+  const errors: unknown[] = observations.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+  if (errors.length !== 0) throw new AggregateError(errors, "profile-registry-observation-failed");
+  return { metadata: parts.map(part => part.metadata).join("|"), security: parts.map(part => part.security).join("|") };
 }
 function provenProfileRegistry(control: string, locator: RuntimeLocator): ProfileRegistryDocument | undefined {
   const proof = outermostOperationProof()?.witnesses.get(profileRegistryProofKey(control, locator));
@@ -1782,7 +1791,15 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
   const publicLocator = Object.freeze({ ...locator });
   const dashboardProofKey = profileRegistryProofKey(control, locator);
   let dashboardProof: Readonly<{ evidence: ReturnType<typeof captureProfileRegistryWitness>;
-    document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }> | undefined;
+    security: string; document: ProfileRegistryDocument; operations: readonly ProfileOperation[] }> | undefined;
+  let dashboardProofEpoch = 0;
+  const observeDashboardRegistry = async (evidence: ReturnType<typeof captureProfileRegistryWitness>) => {
+    try { return await asyncRegistryWitness(control, locator, evidence); }
+    catch (error) {
+      if (rememberUnprovedSourceClosure(sourceFailures, error)) lifetime.retainSourceClosure(error);
+      throw error;
+    }
+  };
   const currentDashboardProof = () => dashboardProof !== undefined
     && outermostOperationProof()?.slots.get(dashboardProofKey) === dashboardProof ? dashboardProof : undefined;
   let released = false;
@@ -1807,6 +1824,7 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
     outermostOperationProof()?.slots.delete("symlink-free");
     dropProfileRegistryProof(control, locator);
     dashboardProof = undefined;
+    dashboardProofEpoch += 1;
     try { return withInstallationControl(control, callback); }
     catch (error) {
       if (rememberUnprovedSourceClosure(sourceFailures, error)) lifetime.retainSourceClosure(error);
@@ -2118,40 +2136,44 @@ export function acquireInstallation(workspacePath: string, mode: "shared" | "exc
       assertHeld();
       return currentDashboardProof()?.operations ?? readProfileOperations(locator.stateRoot, ProfileOperationSchema);
     },
-    async withDashboardRegistryProof(check: () => void) {
+    async withDashboardRegistryProof<T>(check: () => T) {
       assertHeld();
-      if (outermostOperationProof() !== undefined || process.platform === "win32"
-        || options?.stoppedControlForward === true || defaultLayoutSources.has(workspace)) {
-        withOperationProof(check);
-        return;
+      if (outermostOperationProof() !== undefined || options?.stoppedControlForward === true || defaultLayoutSources.has(workspace)) {
+        return withOperationProof(check);
       }
       let proof = dashboardProof;
-      if (proof === undefined || await asyncRegistryWitness(control, locator, proof.evidence) !== proof.evidence.witness
-        || proof !== dashboardProof) {
+      const observed = proof === undefined ? undefined : await observeDashboardRegistry(proof.evidence);
+      if (proof === undefined || observed?.metadata !== proof.evidence.witness || observed.security !== proof.security || proof !== dashboardProof) {
         dashboardProof = undefined;
-        proof = withOperationProof(() => {
-          const evidence = captureProfileRegistryWitness(control, locator, true);
+        const epoch = dashboardProofEpoch;
+        const evidence = withOperationProof(() => captureProfileRegistryWitness(control, locator, true));
+        const before = evidence.nativePaths === undefined ? undefined : await observeDashboardRegistry(evidence);
+        if (before !== undefined && before.metadata !== evidence.witness) fail("profile-registry-observation-changed");
+        const admitted = withOperationProof(() => {
+          assertHeld();
           // Pending publication can depend on credential files outside the registry witness.
           if (lstatMaybe(join(control, "profile-publication.json"))) return undefined;
           const document = this.readProfileRegistry();
           const operations = readProfileOperations(locator.stateRoot, ProfileOperationSchema);
           outermostOperationProof()?.slots.delete("symlink-free");
           if (evidence.witness !== profileRegistryStatWitness(control, locator, evidence.paths, evidence.ancestry)) fail("profile-registry-observation-changed");
-          return { evidence, document: deepFreeze(document), operations: deepFreeze(operations) };
+          return { document: deepFreeze(document), operations: deepFreeze(operations) };
         });
+        if (admitted === undefined) return withOperationProof(check);
+        if (before !== undefined) {
+          const after = await observeDashboardRegistry(evidence);
+          if (after.metadata !== evidence.witness || after.security !== before.security || epoch !== dashboardProofEpoch) fail("profile-registry-observation-changed");
+        }
+        proof = { evidence, security: before?.security ?? "", ...admitted };
         dashboardProof = proof;
       }
       assertHeld();
-      if (proof === undefined) {
-        withOperationProof(check);
-        return;
-      }
       const admitted = proof;
-      withOperationProof(() => {
+      return withOperationProof(() => {
         const slots = outermostOperationProof()?.slots;
         if (slots === undefined) fail("profile-registry-proof-scope-unavailable");
         slots.set(dashboardProofKey, admitted);
-        try { check(); }
+        try { return check(); }
         finally { slots.delete(dashboardProofKey); }
       });
     },

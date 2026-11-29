@@ -218,7 +218,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     return next();
   });
-  app.get("/api/v1/profile/state", c => {
+  app.get("/api/v1/profile/state", async c => {
     c.header("cache-control", "no-store");
     if (selection === undefined && onboardingSelection !== undefined && carries(c.req.raw, onboardingSelection.sessionId, "draft")) {
       return c.json(profileRuntime.session.readOnboarding(onboardingSelection.token, onboardingSelection.operationId));
@@ -232,12 +232,18 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         ...resumeState(registry),
         ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } }));
     }
-    if (!transitioning && !carries(c.req.raw, selection.sessionId)) {
-      profileRuntime.assertCurrent(selection.token);
-      return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) }));
-    }
-    const active = current(c.req.raw);
-    return c.json(PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch)));
+    const mounted = selection;
+    const state = await machine.withDashboardRegistryProof(() => {
+      if (transitioning || selection !== mounted) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      if (!carries(c.req.raw, mounted.sessionId)) {
+        profileRuntime.assertCurrent(mounted.token);
+        return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) });
+      }
+      const active = current(c.req.raw);
+      return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));
+    });
+    if (transitioning || selection !== mounted) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    return c.json(state);
   });
   app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
   app.use("/api/v1/profile/resume", operatorMutationIngressGuard);

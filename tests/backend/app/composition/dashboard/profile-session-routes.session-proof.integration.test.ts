@@ -77,7 +77,7 @@ it("completes authenticated onboarding without sending a host cookie", async () 
     assert.equal((await fresh.resumeProfile()).state, "active");
     assert.equal(fixture.machine.readProfileRegistry().sessionGeneration, epoch);
     await fresh.bootstrap();
-    if (process.platform !== "win32") {
+    {
       const session = response.headers.get("x-relay-session");
       assert.ok(session);
       const registryPath = join(fixture.machine.stateRoot, "machine", "profiles.json");
@@ -90,6 +90,9 @@ it("completes authenticated onboarding without sending a host cookie", async () 
       try {
         const missing = await fetch(origin + "/api/v1/missing", { headers: { "x-relay-session": session } });
         assert.equal(missing.status, 404);
+        const state = await fetch(origin + "/api/v1/profile/state", { headers: { "x-relay-session": session } });
+        assert.equal(state.status, 200);
+        assert.equal(PublicProfileStateSchema.parse(await state.json()).state, "active");
       }
       finally { witness.mockRestore(); syncBuiltinESMExports(); }
     }

@@ -103,6 +103,15 @@ function isNativeKoffi(value: unknown): value is NativeKoffi {
     && ["load", "decode", "array", "address"].every(name => typeof Reflect.get(value, name) === "function");
 }
 
+function nativeAsync(invoke: (callback: (error: unknown, result: unknown) => void) => void): Promise<unknown> {
+  return new Promise((resolve, reject) => invoke((error, result) => {
+    if (error != null) reject(error);
+    else resolve(result);
+  }));
+}
+
+function nativeSucceeded(result: unknown): boolean { return typeof result === "number" && result !== 0; }
+
 function loadNative() {
   requireFact(process.platform === "win32" && ["x64", "arm64"].includes(process.arch), "unsupported-platform");
   const loaded: unknown = createRequire(import.meta.url)("koffi");
@@ -174,8 +183,11 @@ function loadNative() {
       return parseWindowsSid(buffer.subarray(offset, offset + size));
     });
   }
-  function open(path: string, write = false): Resource {
+  function assertNativePath(path: string): void {
     requireFact(win32.isAbsolute(path) && /^[a-z]:[\\/]/iu.test(path) && !path.includes("\0") && !path.slice(2).includes(":"), "native-path-refused");
+  }
+  function open(path: string, write = false): Resource {
+    assertNativePath(path);
     return resource(create(path, 0x20080 | (write ? 0x40000000 : 0), 7, null, 3, 0x02200000, null));
   }
   function facts(handle: bigint) {
@@ -191,6 +203,9 @@ function loadNative() {
       && (id.readBigUInt64LE(0) & 0xffffffffn) === device, "native-node-identity-mapping-unproved");
     const owner: unknown[] = [null], dacl: unknown[] = [null], descriptor: unknown[] = [null];
     requireFact(security(handle, 1, 5, owner, null, dacl, null, descriptor) === 0, "native-security-query-failed");
+    return { device, inode, links: standard.readUInt32LE(40), security: parseSecurity(owner, dacl, descriptor, attributes) };
+  }
+  function parseSecurity(owner: unknown[], dacl: unknown[], descriptor: unknown[], attributes: Buffer): WindowsSecurity {
     requireFact(typeof descriptor[0] === "bigint" && descriptor[0] !== 0n, "native-security-descriptor-missing");
     const allocation = { pointer: descriptor[0], library: kernel };
     let observed: WindowsSecurity | undefined;
@@ -209,7 +224,32 @@ function loadNative() {
       : [primary.error, new WindowsPrivatePathError("native-security-free-failed")], { nativeResource: allocation });
     if (primary !== undefined) throw primary.error;
     requireFact(observed !== undefined, "native-security-result-missing");
-    return { device, inode, links: standard.readUInt32LE(40), security: observed };
+    return observed;
+  }
+  async function securityWitness(path: string, expected: PathStat): Promise<string> {
+    assertNativePath(path);
+    const item = resource(await nativeAsync(done => create.async(path, 0x20080, 7, null, 3, 0x02200000, null, done)));
+    const observed = await Promise.allSettled([(async () => {
+      const id = Buffer.alloc(24), attributes = Buffer.alloc(8);
+      requireFact(nativeSucceeded(await nativeAsync(done => informationEx.async(item.handle, 18, id, id.length, done)))
+        && nativeSucceeded(await nativeAsync(done => informationEx.async(item.handle, 9, attributes, attributes.length, done))), "native-identity-query-failed");
+      requireFact(id.readBigUInt64LE(16) === 0n && id.readBigUInt64LE(8) === exact(expected.ino)
+        && (id.readBigUInt64LE(0) & 0xffffffffn) === exact(expected.dev), "native-path-identity-changed");
+      requireFact((attributes.readUInt32LE(0) & 0x400) === 0 && attributes.readUInt32LE(4) === 0, "native-reparse-refused");
+      const owner: unknown[] = [null], dacl: unknown[] = [null], descriptor: unknown[] = [null];
+      requireFact(await nativeAsync(done => security.async(item.handle, 1, 5, owner, null, dacl, null, descriptor, done)) === 0, "native-security-query-failed");
+      return JSON.stringify(parseSecurity(owner, dacl, descriptor, attributes));
+    })()]);
+    const [result] = observed;
+    try {
+      item.state = "unproved";
+      requireFact(nativeSucceeded(await nativeAsync(done => close.async(item.handle, done))), "native-close-failed");
+      item.state = "closed"; retained.delete(item);
+    } catch (error) {
+      throw retainAuthoritySourceClosure(result.status === "fulfilled" ? [error] : [result.reason, error], { nativeResource: item });
+    }
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
   }
   function ancestry(path: string): void {
     const parent = win32.dirname(path), root = win32.parse(parent).root;
@@ -237,6 +277,7 @@ function loadNative() {
   }
   return {
     inspect,
+    securityWitness,
     rejectReparse(path: string): void { ancestry(path); usingHandle(open(path), handle => { facts(handle); }); },
     flush(path: string): void {
       ancestry(path);
@@ -286,4 +327,5 @@ export function assertWindowsPrivateParent(path: string): void {
 export function createWindowsPrivateDirectory(path: string): void { bridge().createDirectory(path); }
 export function flushWindowsPath(path: string): void { bridge().flush(path); }
 export function assertWindowsNoReparse(path: string): void { bridge().rejectReparse(path); }
+export function windowsPathSecurityWitness(path: string, expected: PathStat): Promise<string> { return bridge().securityWitness(path, expected); }
 export function publishWindowsPrivateFile(stage: string, path: string): void { bridge().publish(stage, path); }

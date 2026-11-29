@@ -15,7 +15,7 @@ import { ProtectedSettingsApplyInputSchema, PROTECTED_SETTINGS_SCHEMA_HASH } fro
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync, symlinkSync, linkSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
@@ -34,7 +34,7 @@ import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtur
 
 import { withOperationProof, revalidateOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 
-it.skipIf(process.platform === "win32")("checks mounted dashboard registry evidence without synchronous filesystem reads on reuse", async () => {
+it("checks mounted dashboard registry evidence without synchronous filesystem reads on reuse", async () => {
   const f = await createBoundProfileFixture();
   const root = f.machine.stateRoot, machine = join(root, "machine");
   const check = () => {
@@ -45,7 +45,7 @@ it.skipIf(process.platform === "win32")("checks mounted dashboard registry evide
   const path = join(machine, "profiles.json"), original = readFileSync(path);
   try {
     await f.machine.withDashboardRegistryProof(check);
-    const isRegistryEvidence = (path: fs.PathLike) => typeof path === "string" && (path === machine || path.startsWith(machine + "/"));
+    const isRegistryEvidence = (path: fs.PathLike) => typeof path === "string" && (path === machine || path.startsWith(machine + sep));
     const stat = fs.lstatSync, read = fs.readdirSync;
     const statSpy = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
       if (isRegistryEvidence(args[0])) throw new Error("synchronous profile witness");

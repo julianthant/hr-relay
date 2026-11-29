@@ -32,6 +32,18 @@ function intercept(actions: Readonly<Record<string, (args: readonly unknown[], i
 }
 
 describe.skipIf(process.platform !== "win32")("Windows shared native privacy failure boundaries", () => {
+  it("observes a changed DACL off-thread on the same native path identity", async () => {
+    const fixture = createWindowsPrivateFixture();
+    try {
+      const { windowsPathSecurityWitness } = await import("../../../src/backend/storage/windows-private-path.js");
+      const identity = lstatSync(fixture.root, { bigint: true });
+      const before = await windowsPathSecurityWitness(fixture.root, identity);
+      assert.equal(await windowsPathSecurityWitness(fixture.root, identity), before);
+      setWindowsFixtureAcl(fixture.root, true);
+      assert.notEqual(await windowsPathSecurityWitness(fixture.root, identity), before);
+    } finally { fixture.close(); }
+  });
+
   it("refuses SYSTEM-owned ordinary paths while accepting their trusted ancestry", async () => {
     const { privatePathRejects } = await import("../../../src/backend/storage/private-path.js");
     const path = "C:\\Users", stats = lstatSync(path, { bigint: true });
