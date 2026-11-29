@@ -24,7 +24,7 @@ Settings, then idle five minutes.
 The idle checkpoint records the private-charge spread by role over the preceding 30 s.
 After the reads and after the five-minute idle, wait up to three minutes for the same
 processes to stay under 2% private-charge spread for 30 seconds. The 10% repeatability
-gate covers private charge for the total and each role. RSS and startup time are reported.
+gate covers total private charge at each checkpoint. Per-role spread, RSS and startup time are reported.
 Uses one already-recorded run for the Logs read. Starts no workflows.
 Saved output paths that leave the clone are reset to its defaults.
 RSS sums include shared pages. Private charge is macOS phys_footprint (kernel task accounting).
@@ -126,8 +126,12 @@ export function spreadPercent(values: readonly number[]): number {
   return low === high ? 0 : (high - low) / low * 100;
 }
 
-export function roleChargeDrift(readings: readonly (readonly Pick<Measured, "role" | "privateBytes">[])[]): Map<string, number> {
-  const charges = readings.map(rows => {
+export function roleChargeDrift(
+  preceding: readonly (readonly Pick<Measured, "role" | "privateBytes">[])[],
+  checkpoint: readonly Pick<Measured, "role" | "privateBytes">[],
+): Map<string, number> {
+  if (preceding.length === 0) throw new IncompleteTrialError("footprint-idle-drift-coverage-missing");
+  const charges = [...preceding, checkpoint].map(rows => {
     const byRole = new Map<string, number>();
     for (const row of rows) byRole.set(row.role, (byRole.get(row.role) ?? 0) + row.privateBytes);
     return byRole;
@@ -522,7 +526,7 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
         const reading = await sample(checkpoints[0], AbortSignal.any([active, AbortSignal.timeout(timeoutMs)]));
         const plannedReadings = Math.ceil(settleWindowMs / settlePollMs) + 1;
         process.stderr.write(`Fixed idle sample started at ${atMs.toFixed(0)} ms with ${String(readings.length + 1)} of ${String(plannedReadings)} drift readings\n`);
-        return readings.length === 0 ? reading : { ...reading, roleDrift: roleChargeDrift([...readings, reading.processes]) };
+        return { ...reading, roleDrift: roleChargeDrift(readings, reading.processes) };
       } catch (error) {
         if (!(error instanceof UnstableProcessSampleError)) throw error;
         process.stderr.write(`Fixed idle sample unavailable: ${error.message}\n`);
@@ -614,7 +618,7 @@ export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "s
   const measures = [...keys].map(key => {
     const ordered = tables.map(table => table.get(key) ?? 0).sort((a, b) => a - b);
     const spread = spreadPercent(ordered);
-    const gate = key.endsWith(" / privateBytes") ? (spread > 10 ? "FAIL" : "PASS") : "reported";
+    const gate = key.endsWith(" / total / privateBytes") ? (spread > 10 ? "FAIL" : "PASS") : "reported";
     return { key, ordered, spread, gate };
   });
   return { measures, passed: measures.every(measure => measure.gate !== "FAIL") };

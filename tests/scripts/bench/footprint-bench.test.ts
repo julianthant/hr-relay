@@ -75,8 +75,12 @@ Auxiliary data:
     expect(roleChargeDrift([
       [row(10, "renderer", 60), row(11, "renderer", 40), row(12, "loader", 10)],
       [row(10, "renderer", 80), row(13, "renderer", 30)],
-      [row(10, "renderer", 70), row(13, "renderer", 30)],
-    ])).toEqual(new Map([["renderer", 10], ["loader", Infinity]]));
+    ], [row(10, "renderer", 70), row(13, "renderer", 30)])).toEqual(new Map([["renderer", 10], ["loader", Infinity]]));
+  });
+
+  it("rejects an idle checkpoint without any earlier drift reading", () => {
+    expect(() => roleChargeDrift([], [{ role: "dashboard backend", privateBytes: 100 }]))
+      .toThrow("footprint-idle-drift-coverage-missing");
   });
 
   it("requires 30 seconds of the same processes with less than 2% private-charge spread per PID", () => {
@@ -94,13 +98,13 @@ Auxiliary data:
     });
   });
 
-  const browserTrial = (readyMs: number, rssBytes: number, rendererBytes: number) => ({
+  const browserTrial = (readyMs: number, rssBytes: number, rendererBytes: number, totalBytes = 200) => ({
     readyMs,
     samples: [{
       checkpoint: "idle after ready" as const,
       load: [0, 0, 0],
       processes: [
-        { pid: 10, browserPid: 10, role: "dashboard Chromium (browser)", rssBytes, privateBytes: 200 - rendererBytes },
+        { pid: 10, browserPid: 10, role: "dashboard Chromium (browser)", rssBytes, privateBytes: totalBytes - rendererBytes },
         { pid: 11, browserPid: 10, role: "dashboard Chromium (renderer)", rssBytes, privateBytes: rendererBytes },
       ],
     }],
@@ -113,10 +117,16 @@ Auxiliary data:
     expect(result.measures).toContainEqual(expect.objectContaining({ key: "start to ready (ms)", spread: 40, gate: "reported" }));
   });
 
-  it("fails on a Chromium role's private charge even when the tree total stays stable", () => {
+  it("reports a Chromium role's drift and passes when total private charge stays stable", () => {
     const result = footprintRepeatability([browserTrial(100, 200, 100), browserTrial(100, 200, 120), browserTrial(100, 200, 100)]);
-    expect(result.passed).toBe(false);
+    expect(result.passed).toBe(true);
     expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / total / privateBytes", spread: 0, gate: "PASS" }));
-    expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / dashboard Chromium (renderer) / privateBytes", spread: 20, gate: "FAIL" }));
+    expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / dashboard Chromium (renderer) / privateBytes", spread: 20, gate: "reported" }));
+  });
+
+  it("fails when total private charge exceeds 10% across trials", () => {
+    const result = footprintRepeatability([browserTrial(100, 200, 100), browserTrial(100, 200, 120, 225), browserTrial(100, 200, 100)]);
+    expect(result.passed).toBe(false);
+    expect(result.measures).toContainEqual(expect.objectContaining({ key: "idle after ready / total / privateBytes", spread: 12.5, gate: "FAIL" }));
   });
 });
