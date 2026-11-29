@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { AssistantDataTargetSchema, AssistantInlineSchema, AssistantReplyPartSchema, AssistantAcceptedTurnSchema, AssistantSessionViewSchema, AssistantM1MessagePayloadSchema, AssistantM1RespondEnvelopeSchema, AssistantReplyPartsSchema, assistantReplyDisplayUnits } from "../../../src/models/dashboard/assistant.js";
 
-it("admits only stable data targets, complete workbook coordinates and inert stored session parts", () => {
+it("admits only stable data targets and inert stored session parts", () => {
   const id = "00000000-0000-4000-8000-000000000001";
-  const workbook = { kind: "workbook", libraryId: "book", revision: 2, location: { kind: "master" } };
-  assert.equal(AssistantDataTargetSchema.safeParse(workbook).success, true);
+  const queue = { kind: "queue", query: { q: "Ortega" } };
+  assert.equal(AssistantDataTargetSchema.safeParse(queue).success, true);
   for (const target of [{ kind: "url", url: "https://example.invalid" }, { kind: "command", command: "cancel" },
-    { kind: "person", identityRef: "[[P1.g1]]" }, { ...workbook, location: { kind: "cell", rowId: "r", fieldId: "name" } },
-    { ...workbook, location: { kind: "sheet", sheetId: "s", rowId: "r" } }, { ...workbook, url: "https://example.invalid" }])
+    { kind: "person", identityRef: "[[P1.g1]]" }, { kind: "workbook", libraryId: "book", revision: 2, location: { kind: "master" } },
+    { kind: "attachment", attachmentId: id, sha256: "1".repeat(64) }, { ...queue, url: "https://example.invalid" }])
     assert.equal(AssistantDataTargetSchema.safeParse(target).success, false);
   const session = { kind: "session", runId: id, label: "Lookup", meta: "queued" };
   assert.equal(AssistantReplyPartSchema.safeParse(session).success, true);

@@ -10,6 +10,8 @@ import { ReadI9LookupResult } from "../../../src/models/workflows/i9-lookup/read
 import { I9LookupInputSchema, I9ReadSection2Signer, I9SignerOutputSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
 import { i9LookupWorkflow } from "../../../src/workflows/i9-lookup/workflow.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { expectedReferenceNodes } from "../../support/fixtures/reference-check-graph.js";
 
 describe("I-9 Lookup child-only workflow", () => {
   it("binds the actual driver task and session without adding a public start surface or parent", () => {
@@ -24,14 +26,20 @@ describe("I-9 Lookup child-only workflow", () => {
     assert.equal(i9Store.tasks.readSection2Signer.contract, I9ReadSection2Signer);
     assert.equal(BROWSER_SYSTEM_BINDINGS.i9?.system, "i9");
     assert.equal(compileWorkflow(i9LookupWorkflow).descriptor, i9LookupModule.descriptor);
-    assert.deepEqual(i9LookupModule.descriptor.timeline.map(step => step.key), ["lookup"]);
+    assert.deepEqual(i9LookupModule.descriptor.timeline.map(step => step.key), ["reference-check", "lookup"]);
+    assert.deepEqual(i9LookupModule.descriptor.workbookCheck, { id: "reference-check", keyFieldId: "eid" });
+    assert.deepEqual(descriptorRuntimeNodes(i9LookupModule.descriptor).slice(0, 2).map(node => ({
+      id: node.id, kind: node.kind, dependsOn: node.dependsOn,
+      when: "when" in node ? node.when : undefined,
+    })), expectedReferenceNodes("start", [], []).graph);
   });
 
   it("groups the I-9 source task and typed workflow result in the same retained step proof", () => {
     assert.ok(STEP_PROOF_MODULES.includes(i9LookupStepModule));
     assert.deepEqual(i9LookupStepModule.role, { kind: "chunk-harness", of: "i9-lookup", step: "lookup" });
-    assert.deepEqual(i9LookupStepModule.definition.steps[0], i9LookupWorkflow.steps[0]);
-    assert.deepEqual(i9LookupWorkflow.steps[0]?.[1].map(entry => entry.id), ["lookup-source", "lookup"]);
+    const lookup = i9LookupWorkflow.steps.find(([step]) => step.key === "lookup");
+    assert.deepEqual(i9LookupStepModule.definition.steps[0], lookup);
+    assert.deepEqual(lookup?.[1].map(entry => entry.id), ["lookup-source", "lookup"]);
     assert.equal(i9LookupStore.tasks.readResult.contract, ReadI9LookupResult);
     assert.deepEqual(i9LookupStore.tasks.readResult.impl.sessions, []);
     assert.equal(i9LookupStepModule.descriptor.surfaces.inputRun, undefined);

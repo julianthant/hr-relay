@@ -97,6 +97,36 @@ it("keeps a connected day cursor contiguous across a log-only poll", async () =>
   }
 });
 
+it("advances a replica past filtered log spans and folds subsequent Queue spans", async () => {
+  const w = await world();
+  const { workflow, runId, traceId, attempt, ts } = queuedEventOf(w, { seed: 1 });
+  const pages: Parameters<typeof w.timeline.page>[0][] = [];
+  const replica = createRunQueueProjection({
+    replica: true, timeline: { ...w.timeline, page(input) { pages.push(input); return w.timeline.page(input); } },
+    reader: w.runReader, stateRoot: w.stateRoot, clock: w.clock, appVersion: APP_VERSION,
+    descriptorSetHash: DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(w.database.authority),
+    authority: w.authority, descriptors: { resolve: () => undefined },
+  });
+  const writer = createTimelineEmitter({ repository: w.timeline, clock: w.clock, pid: 4243 });
+  replica.ingestFromTimeline();
+  pages.length = 0;
+  writer.emit({ t: "transaction.previewed", workflow, runId, traceId, attempt, ts, spanPath: `${traceId}/searching/commit`,
+    node: "searching", subject: "match", externalCommit: "none" });
+  const through = w.timeline.highWaterMark();
+  replica.ingestFromTimeline();
+  assert.ok(pages.length > 0);
+  for (const page of pages) {
+    assert.ok(page.spanTypes?.includes("run.queued"));
+    assert.equal(page.spanTypes?.includes("transaction.previewed"), false);
+  }
+  assert.deepEqual(replica.runLogSnapshot(runId).entries, []);
+  pages.length = 0;
+  queuedEventOf(w, { seed: 2 });
+  replica.ingestFromTimeline();
+  assert.equal(pages[0]?.after, through);
+  assert.ok(replica.runFold(uuidOf(2)));
+});
+
 it.each(["data.observed", "transaction.fenced"] as const)("refreshes a warm notice when %s changes its run evidence without rebuilding the day", async type => {
   const w = await world();
   const descriptor = personLookupDescriptor;

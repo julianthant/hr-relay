@@ -9,7 +9,7 @@ import type { RunDecisionType } from "../../../../../../src/models/dashboard/run
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Badge, Banner, FailureNotice } from "../../../../../../src/dashboard/ds/ui.js";
+import { Badge, FailureNotice } from "../../../../../../src/dashboard/ds/ui.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import type { LinkedRunEntry } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs-model.js";
@@ -20,6 +20,7 @@ import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
+import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { pauseTimeline, type LogTimelineStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { RecordReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import type { RecordReviewProps } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
@@ -45,7 +46,7 @@ type PauseState = "paused" | "pause-pending";
 /** The cases `projectFailureDisplay` titles by error code, and every other code. */
 type FailureCase = "SUBJECT_MISMATCH" | "EMPLOYMENT_RECORD_MISMATCH" | "PROTECTED_SUBJECT_DISPLAY_REFUSED" | "DOCUMENT_READ_TIMEOUT" | "other";
 type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
-type LogsResource = "loading" | "refreshing" | "refresh-failed" | "load-failed" | "unavailable" | "empty" | "needs-duo";
+type LogsResource = "loading" | "refreshing" | "refresh-failed" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
 
@@ -65,6 +66,7 @@ interface PanelProps {
   navigation?: ReactNode;
   content?: ReactNode;
   trailingContent?: ReactNode;
+  timeNote?: (id: string) => ReactNode;
   initialStepId?: string;
   rerun?: { label: string; run: () => void };
 }
@@ -138,7 +140,8 @@ const DECISION: Record<RunDecisionType, Story> = {
   "pick-row": decisionStory("Pick a workbook row", RUN_DECISIONS["pick-row"]),
   "review-before-write": decisionStory("Review before the write", RUN_DECISIONS["review-before-write"]),
   "write-parked": exampleStory("A write that may not have saved", "parked"),
-  "write-unknown": exampleStory("A saved write that could not be read back", "parked-read-back"),
+  "write-unknown": exampleStory("A Kuali save that did not confirm", "parked-kuali"),
+  "read-back-failed": exampleStory("A saved write that could not be read back", "parked-read-back"),
   "failed-retryable": exampleStory("A step failed before any write", "failure-no-write"),
   "failed-after-write": exampleStory("A step failed after a write", "failure-committed"),
   "member-failed": decisionStory("A group member failed", RUN_DECISIONS["member-failed"]),
@@ -216,6 +219,7 @@ const ENTRY = {
 
 const LOGS_READ_FAILED = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_READ_FAILED_TITLE", {})).text;
 const LOGS_UNAVAILABLE = formatErrorCatalogFailure(createErrorCatalogFailure("LOGS_UNAVAILABLE_TITLE", {})).text;
+const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duoSystem: "UCPath" });
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
   refreshing: panel("Logs refreshing", { steps: readingSteps, timeline: reading, toolbar: <Badge tone="neutral">Refreshing</Badge> }),
@@ -224,8 +228,8 @@ const LOGS = {
   "load-failed": panel("Logs that could not load", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence="Couldn't load logs." action={{ label: "Retry", onClick: noop }} /></div> }),
   unavailable: panel("Logs for a step that is gone", { steps: [], timeline: [], content: <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${LOGS_UNAVAILABLE}: this run or step no longer exists.`} /></div> }),
   empty: panel("A run that has logged nothing yet", { steps: [], timeline: logTimelineSample("empty") }),
-  "needs-duo": panel("A run waiting for the Duo sign-in", { steps: [], timeline: logTimelineSample("empty"),
-    navigation: <div className="px-3 py-2"><Banner tone="info" title="Approving Duo for UCPath"><span className="tabular-nums">Waiting 2m 10s</span></Banner></div> }),
+  "needs-duo": panel("A run waiting for the Duo sign-in", { steps: duoWaitView.steps, timeline: duoWaitView.timeline, timeNote: id => id === duoWaitView.waitStepId ? <span className="mt-0.5 block text-ui-warning">Duo · 2m 10s</span> : undefined }),
+  claimed: panel("A claimed run before its first step logs", claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00" })),
 } satisfies Record<LogsResource, Story>;
 
 const preview = (state: DryRunState): Story => {

@@ -3,7 +3,7 @@ import type {
 WorkerCardWireSchema,
 WorkerPoolWireSchema
 } from "../../../models/dashboard/projection.js";
-import { type SubscriptionState } from "../../client/subscriptions/subscription.js";
+import type { SubscriptionState } from "../../client/subscriptions/subscription.js";
 import { dsClip,dsRadius,dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";

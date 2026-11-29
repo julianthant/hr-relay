@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { assertCredentialCopyResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { ExclusiveSessionLeaseSchema } from "../../../../src/models/sessions/exclusive-session-lease.js";
+import { WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
+import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { NOW, UUID_1, UUID_6, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
@@ -57,5 +59,45 @@ it("retains UNKNOWN only under its exact parked run and generation, without perm
     { ...parked.envelope, attempt: parked.envelope.attempt + 1 }, { ...parked.envelope, runId: UUID_6 }]) {
     const changed = RunRecordSchema.parse({ ...parked, envelope });
     assert.throws(() => assertShutdownResourcesClosed({ ...facts, runs: [changed] }), /profile-shutdown-custody-unproved/u);
+  }
+});
+
+it("accepts shutdown custody only for the exact authenticated terminal read-back owner", () => {
+  const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown",
+    message: "Synthetic read-back failure",
+    authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic read-back failure") });
+  assert.ok(intent.status === "parked");
+  const run = RunRecordSchema.parse({ ...queued,
+    envelope: { ...queued.envelope, workflow: intent.workflowId, itemId: intent.itemId, runId: intent.runId, attempt: intent.runAttempt },
+    version: 2, claimGeneration: 1,
+    lifecycle: { state: "terminal", outcome: "failed", endedAt: NOW, failureId: UUID_6 },
+    completion: { schemaVersion: 1, kind: "failed", expectedVersion: 1, authorizedAt: NOW, failureId: UUID_6,
+      claim: { workerId: "worker-1", claimGeneration: 1 } },
+  });
+  const facts = { ...empty, runs: [run], writeIntents: [intent], failedReadBackWriteAttempts: [intent.currentAttemptId] };
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
+  assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+
+  const cancelled = RunRecordSchema.parse({ ...run, completion: undefined,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
+  const attempting = WriteIntentRecordSchema.parse(WRITE_INTENT_ATTEMPTING);
+  const rechecking = WriteIntentRecordSchema.parse({ ...intent, recheck: {
+    nodeId: "termination", commandId: UUID_1, auditId: UUID_6, expectedRunVersion: 1, requestedAt: NOW,
+  } });
+  const wrongOwner = (fields: Partial<{ runId: string; workflow: string; itemId: string; attempt: number }>) =>
+    RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, ...fields } });
+  for (const [condition, overrides] of Object.entries({
+    "missing authentication": { failedReadBackWriteAttempts: [] },
+    "different authenticated attempt": { failedReadBackWriteAttempts: [WriteAttemptIdSchema.parse(UUID_6)] },
+    "non-failed terminal outcome": { runs: [cancelled] },
+    "unparked intent": { writeIntents: [attempting] },
+    "pending recheck": { writeIntents: [rechecking] },
+    "different run ID": { runs: [wrongOwner({ runId: UUID_6 })] },
+    "different workflow": { runs: [wrongOwner({ workflow: "other-workflow" })] },
+    "different item": { runs: [wrongOwner({ itemId: UUID_6 })] },
+    "different run attempt": { runs: [wrongOwner({ attempt: run.envelope.attempt + 1 })] },
+  })) {
+    assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
   }
 });

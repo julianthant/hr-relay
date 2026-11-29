@@ -18,6 +18,7 @@ export type LogTimelineStage = Readonly<{
   durationLabel?: string;
   stepId?: string;
   statusLabel?: string;
+  system?: string;
   substeps: readonly LogTimelineSubstep[];
 }>;
 
@@ -30,3 +31,13 @@ export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "run
     state: state === "paused" && stage.state === "active" ? "waiting" : stage.state,
     ...(statusLabel === undefined ? {} : { statusLabel }) });
 }
+
+export const LOG_TIMELINE_BAR: Readonly<Record<LogTimelineState, string>> = {
+  completed: "bg-ui-positive",
+  active: "bg-ui-info",
+  waiting: "bg-[repeating-linear-gradient(135deg,var(--ui-warning)_0_4px,var(--ui-table)_4px_8px)]",
+  failed: "bg-ui-danger",
+  pending: "border border-ui-stroke-control bg-ui-table",
+  skipped: "border border-dashed border-ui-stroke-control bg-ui-table",
+  cancelled: "border border-ui-stroke-control bg-ui-table",
+};

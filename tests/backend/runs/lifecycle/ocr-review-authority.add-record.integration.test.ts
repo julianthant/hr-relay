@@ -166,7 +166,7 @@ it("durably creates, corrects and approves an operator-added record through nati
   const filings = repositories.runs.listChildren(member.envelope.runId);
   assert.deepEqual(filings.map(run => run.envelope.workflow), ["onbase"]);
   const onbase = filings[0]; assert.ok(onbase?.envelope.dryRun);
-  assert.deepEqual(onbase.input.parsed.value, { ucpathId: "10800001", document: input.document, sourcePage: 1 });
+  assert.deepEqual(onbase.input.parsed.value, { ucpathId: "10800001", referenceName: "Example, Manual", document: input.document, sourcePage: 1 });
   assert.ok(onbase.lifecycle.state === "terminal" && onbase.lifecycle.outcome === "done");
   for (const run of [f.parentRun, f.run, member, onbase]) assert.deepEqual(repositories.writeIntents.listByRun(run.envelope.runId), []);
   assert.equal(filing.imports(), 0, "a dry run never clicks Import");
