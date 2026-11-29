@@ -1,6 +1,6 @@
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
-import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
+import { readRunPanel, resolveGateArmAnswer } from "../../../src/backend/runs/queries/run-detail.js";
 import { projectTypedSteps } from "../../../src/backend/runs/queries/run-detail/typed-values.js";
 import { readRerunValues } from "../../../src/backend/runs/start/rerun-values.js";
 import { projectStartRows, projectStartSteps, startRowWire } from "../../../src/backend/runs/start/step-selection.js";
@@ -9,6 +9,7 @@ import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/lo
 import { sourceBadge, startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
 import { EmergencyContactMemberResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterEach,it } from "vitest";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { releaseSeededWriteOwners } from "../../support/helpers/timeline-write-fixture.js";
@@ -16,10 +17,12 @@ import { interpretContactPage } from "../../../src/backend/systems/ucpath/driver
 import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
+import { GateArmAnswerRequestSchema } from "../../../src/rules/commands/commands.js";
 import { approvedEmergencyContact,contactEffect } from "../../../src/rules/ucpath/emergency-contact.js";
 import fixture from "../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { contactSaveMember as compiled, createEmergencyContactSaveWorld } from "../../support/helpers/backend/emergency-contact-save-world.js";
+import { referenceCheckLines } from "../../support/helpers/backend/reference-check-lines.js";
 
 const world = createEmergencyContactSaveWorld();
 afterEach(world.cleanup);
@@ -207,8 +210,11 @@ it("turns off the UCPath Save without preparing, fencing or clicking it and logs
   assert.match(logPlainText(projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps), /Done outside Relay/u);
 });
 
-it("uses the typed reference result to open the downstream review before a live Save", async () => {
-  const f = await memberFixture({ stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Unconfirmed" } }] });
+it.each([
+  { selection: "with no sheet", picked: false },
+  { selection: "with a selected sheet that OnBase misses", picked: true },
+])("opens the typed reference review before Save $selection", async ({ picked }) => {
+  const f = await memberFixture({ ...(picked ? { referenceMiss: true } : {}), stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Unconfirmed" } }] });
   const runId = f.run.envelope.runId;
   const blocked = f.database.authority.runs.get(runId);
   assert.ok(blocked?.lifecycle.state === "parked-gate");
@@ -225,12 +231,34 @@ it("uses the typed reference result to open the downstream review before a live 
   const projection = createOperatorProjection({ database: f.database, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
   projection.ingestFromTimeline();
-  const panel = await readRunPanel(createOperatorRunDetail({ database: f.database, stateRoot, projection, runReader: reader,
-    canonical: { database: f.database, reader, descriptors } }), runId, world.SIGNAL);
+  const detail = createOperatorRunDetail({ database: f.database, stateRoot, projection, runReader: reader,
+    canonical: { database: f.database, reader, descriptors } });
+  const panel = await readRunPanel(detail, runId, world.SIGNAL);
   const { gate } = panel.detail;
   assert.ok(gate.state === "open" && gate.decision !== undefined);
   assert.ok(gate.decision.options.some(option => option.id === "continue"));
   assert.equal(gate.decision.context, "Reference spreadsheet result: Unconfirmed");
+  if (!picked) return;
+
+  const answer = resolveGateArmAnswer(detail, GateArmAnswerRequestSchema.parse({
+    commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+    family: "gate", type: "answer-gate-arm", target: { runId, gateId: blocked.lifecycle.gateId, expectedVersion: blocked.version },
+    payload: { arm: "continue" },
+  }), undefined);
+  assert.ok(answer.state === "accepted", JSON.stringify(answer));
+  assert.equal(f.execution.kernel.execute(answer.request).state, "applied");
+  const { run: settled } = await f.execution.execute(f.run, world.SIGNAL);
+  const [filing] = f.children();
+  assert.ok(filing?.lifecycle.state === "terminal" && filing.lifecycle.outcome === "done", JSON.stringify(filing?.lifecycle));
+  assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
+  assert.equal(f.run.input.workbookReferences?.length, 1);
+  assert.deepEqual(filing.input.workbookReferences, f.run.input.workbookReferences);
+  const events = f.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === filing.envelope.runId);
+  assert.deepEqual(referenceCheckLines(events), ["Not in Issued"]);
+  assert.ok(events.some(({ payload }) => payload.kind === "note" && payload.note.message === "Reference review accepted by the parent run"));
+  assert.deepEqual(f.database.authority.gateResults.listByRun(runId).map(result => result.gateId), ["reference-field-review-read-contacts"]);
+  assert.deepEqual(f.database.authority.gateResults.listByRun(filing.envelope.runId), []);
+  assert.equal(f.filing.imports(), 1);
 });
 
 it("records the receipt after a confirmed manual reference read", async () => {

@@ -36,7 +36,9 @@ export const ReadReferenceFieldsRequestSchema = z.strictObject({
 });
 export const ReadReferenceFieldsResultSchema = z.strictObject({
   state: z.literal("read-fields"), sheets: ReferenceSheetsSchema,
-  parentReview: z.strictObject({ mismatches: z.array(MismatchSchema), missingSources: z.array(text) }).optional(),
+  parentReview: z.union([z.literal("manual"), z.strictObject({
+    mismatches: z.array(MismatchSchema), missingSources: z.array(text),
+  })]).optional(),
 });
 export const ReadReferenceFieldsResponseSchema = z.discriminatedUnion("state", [ReadReferenceFieldsResultSchema, WorkbookRefusalSchema]);
 

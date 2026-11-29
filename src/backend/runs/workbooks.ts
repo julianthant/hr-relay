@@ -27,7 +27,7 @@ import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { snapshotRetainedWorkbookReference, writeRecordedRunWorkbook, readRetainedWorkbookReference, verifyRetainedNamedWorkbookReference } from "../workbooks/workbook-library-service.js";
 import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
-import { CompareReferenceFields, ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema, ReferenceReviewSchema, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
+import { CompareReferenceFields, REFERENCE_CHECK_ID, ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema, ReferenceReviewSchema, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_GATE_ID, ONBOARDING_ROSTER_TYPE_ID, OnboardingRosterChoiceSchema } from "../../models/workflows/onboarding/roster.js";
 import { bindOnboardingRosterSources, onboardingRosterRow } from "../../rules/onboarding/roster.js";
@@ -141,27 +141,33 @@ function onbaseParentReferenceReview(repositories: AuthorityRepositories, run: R
   const comparisonAt = (nodeId: string, through: string) => {
     const checkpoint = repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
       .filter(row => row.runId === envelope.runId && row.writtenAt <= through).at(-1);
-    if (checkpoint === undefined || checkpoint.assertion !== undefined || checkpoint.contractFingerprint !== envelope.contractFingerprint
+    if (checkpoint === undefined || checkpoint.descriptorVersion !== envelope.descriptorVersion || checkpoint.contractFingerprint !== envelope.contractFingerprint
       || checkpoint.output.schemaHash !== deriveSchemaHash(CompareReferenceFields.output, "output")) return undefined;
-    return CompareReferenceFields.output.parse(checkpoint.output.value);
+    return { output: CompareReferenceFields.output.parse(checkpoint.output.value), assertion: checkpoint.assertion };
   };
-  const reviews = repositories.gateResults.listByRun(edge.runId).flatMap(gate => {
+  const reviews = repositories.gateResults.listByRun(edge.runId).map(gate => {
     const nodeId = referenceComparisonForGate(gate.gateId);
     if (nodeId === undefined || !("commandId" in gate) || gate.runId !== edge.runId || String(gate.nodeId) !== String(gate.gateId)
       || gate.result.schemaHash !== deriveSchemaHash(ReferenceReviewSchema, "output")
       || !ReferenceReviewSchema.safeParse(gate.result.value).success
-      || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)) return [];
+      || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)) return undefined;
     const comparison = comparisonAt(nodeId, gate.resolvedAt);
-    if (comparison?.review !== true) return [];
-    return [{
-      mismatches: comparison.mismatches,
-      missingSources: (comparisonAt("reference-fields-start", gate.resolvedAt)?.captured ?? [])
-        .filter(sheet => sheet.rows.length === 0).map(sheet => sheet.source),
-    }];
+    if (comparison?.output.review !== true) return undefined;
+    if (comparison.assertion !== undefined) {
+      const result = envelope.stepOmissions?.find(entry => entry.workflow === undefined && entry.step === REFERENCE_CHECK_ID)?.facts.referenceResult;
+      return comparison.assertion.step === REFERENCE_CHECK_ID && comparison.output.captured === null
+        && (result === "Unconfirmed" || result === "Not checked") ? "manual" as const : undefined;
+    }
+    const start = comparisonAt("reference-fields-start", gate.resolvedAt);
+    const captured = start?.assertion === undefined ? start?.output.captured ?? [] : [];
+    return { mismatches: comparison.output.mismatches,
+      missingSources: captured.filter(sheet => sheet.rows.length === 0).map(sheet => sheet.source) };
   });
-  return reviews.length === 0 ? undefined : {
-    mismatches: reviews.flatMap(review => review.mismatches),
-    missingSources: [...new Set(reviews.flatMap(review => review.missingSources))],
+  if (reviews.includes("manual")) return "manual" as const;
+  const compared = reviews.filter(review => review !== undefined && review !== "manual");
+  return compared.length === 0 ? undefined : {
+    mismatches: compared.flatMap(review => review.mismatches),
+    missingSources: [...new Set(compared.flatMap(review => review.missingSources))],
   };
 }
 

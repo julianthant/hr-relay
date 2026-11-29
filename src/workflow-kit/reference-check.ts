@@ -118,10 +118,12 @@ export function compareReferenceCapture(input: z.output<typeof CompareReferenceF
   if (unavailable) lines.push(`Reference not checked: no ${input.keyField === "eid" ? "Employee ID" : "email address"}`);
   for (const match of compared.matches) lines.push(`${match.sheet}, row ${match.row}: ${spreadsheetField(match.field).label} matches`);
   for (const mismatch of compared.mismatches) lines.push(`${mismatch.sheet}, row ${mismatch.row}: ${spreadsheetField(mismatch.field).label} differs`);
-  const approved = new Set(parentReview?.mismatches.map(mismatch => canonicalJsonStringify(mismatch)));
-  const differencesNeedReview = compared.mismatches.some(mismatch => !approved.has(canonicalJsonStringify(mismatch)));
+  const manual = parentReview === "manual";
+  const accepted = manual ? undefined : parentReview;
+  const approved = new Set(accepted?.mismatches.map(mismatch => canonicalJsonStringify(mismatch)));
+  const differencesNeedReview = !manual && compared.mismatches.some(mismatch => !approved.has(canonicalJsonStringify(mismatch)));
   const missingKey = input.reviewMissing === true && unavailable ? input.keyField : undefined;
-  const missingRows = input.reviewMissing === true ? missing.filter(sheet => !parentReview?.missingSources.includes(sheet.source)) : [];
+  const missingRows = input.reviewMissing === true && !manual ? missing.filter(sheet => !accepted?.missingSources.includes(sheet.source)) : [];
   const review = differencesNeedReview || missingKey !== undefined || missingRows.length > 0 ? true as const : null;
   if (parentReview !== undefined && review === null && (compared.mismatches.length > 0 || missing.length > 0)) {
     lines.push("Reference review accepted by the parent run");
