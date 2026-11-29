@@ -3,7 +3,7 @@
  * Reply parts are mounted directly with the real chip; nothing here is wired to a served assistant. */
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
-import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantInline } from "../../../../../../src/models/dashboard/assistant.js";
+import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantInline, type AssistantPlanStepState } from "../../../../../../src/models/dashboard/assistant.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import { QUEUE_STORY_DAY, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
@@ -24,11 +24,12 @@ const session = (label: string, meta: string) => ({ kind: "session", runId: ID, 
 const view = (state: "running" | "failed" | "done", label: string, meta: string) => ({ runId: ID, rowRevision: 1, label, meta, state,
   stop: state === "running" ? { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } : null });
 
-function scene(title: string, authored: readonly unknown[], chip?: unknown): Story {
+function scene(title: string, authored: readonly unknown[], chip?: unknown, operator?: string): Story {
   const parts = AssistantReplyPartsSchema.parse(authored), sessions = chip === undefined ? undefined : new Map([[ID, AssistantSessionViewSchema.parse(chip)]]);
   return { title, ready: "#hub-panel-assistant", render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
+        {operator === undefined ? null : <div className="hub-message operator">{operator}</div>}
         <AssistantReplyParts parts={parts} sessions={sessions} onOpen={noop} onStop={noop} />
       </div></div></div></section>
     </div>
@@ -52,6 +53,22 @@ const STOPPED = {
     session("Separations dry run", "Stopped at step 3 of 4"),
     say(FAILED, plain(": filling the separation form for "), link(WHO[1]), plain(". Steps 1 and 2 finished and saved nothing. Step 4 did not run. Want me to try step 3 again?"))],
     view("failed", "Separations dry run", "Stopped at step 3 of 4")),
+};
+
+const ordered = (first: AssistantPlanStepState, second: AssistantPlanStepState, third: AssistantPlanStepState) => ({ kind: "plan", steps: [
+  { runs: [plain("Look up people")], state: first },
+  { runs: [plain("Dry run Separations")], state: second },
+  { runs: [plain("Look up people")], state: third },
+] });
+const dryRunMeta = "Step 2 of 3 · Dry run Separations";
+const ORDERED = {
+  plan: scene("read completed and one dry run awaiting yes", [ordered("done", "waiting-for-yes", "pending"),
+    say(plain("Reply yes to approve these steps."))]),
+  progress: scene("the second step is running", [ordered("done", "running", "pending"), session("Dry run Separations", dryRunMeta)],
+    view("running", "Dry run Separations", dryRunMeta), "yes"),
+  stopped: scene("the second step stopped and the third was skipped", [ordered("done", "failed", "skipped"),
+    say(plain("Step 2 Dry run Separations: Stopped."))]),
+  retry: scene("retry finishes the remaining lookup", [ordered("done", "done", "done"), say(plain("1 found."))], undefined, "retry"),
 };
 
 const DEPENDENT = {
@@ -88,4 +105,4 @@ const ACTIVITY = {
   "read-only-session": activity("a read-only session", [queueStoryRow("done", 21, { title: "Sample, Avery", startedBy: { kind: "assistant", readOnly: true } })]),
 };
 
-export const ASSISTANT_PHASE_2_STORIES = defineSurface("assistant-phase-2", { plan: PLAN, chain: CHAIN, stopped: STOPPED, dependent: DEPENDENT, duplicate: DUPLICATE, preflight: PREFLIGHT, activity: ACTIVITY });
+export const ASSISTANT_PHASE_2_STORIES = defineSurface("assistant-phase-2", { plan: PLAN, chain: CHAIN, stopped: STOPPED, ordered: ORDERED, dependent: DEPENDENT, duplicate: DUPLICATE, preflight: PREFLIGHT, activity: ACTIVITY });
