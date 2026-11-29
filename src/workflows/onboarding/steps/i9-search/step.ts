@@ -87,10 +87,13 @@ export function buildI9Search(author: WorkflowAuthor<typeof OnboardingInput>, cr
     bind: ({ input, outputs }) => hireReviewChoices(input.mode, outputs["ucpath-source"], outputs["hire-plan"].employee).newHire ? [i9LookupInput(outputs["hire-plan"])] : [],
     deriveChildItemId: (_input, { canonicalItemId }) => canonicalItemId,
   });
-  const lookup = author.task(entries.task("i9-lookup", OnboardingReadI9Lookup, { replay: "checkpoint" }), [crm.plan, ucpath.subject, child], ({ outputs, protectedInputBindings }) => ({
-    subject: outputs["hire-subject"], expectedItemId: i9LookupItemId(i9LookupInput(outputs["hire-plan"]), protectedInputBindings),
-    outcomes: [...outputs["i9-lookup-child"]],
-  }));
+  const lookup = author.task(entries.task("i9-lookup", OnboardingReadI9Lookup, { replay: "checkpoint" }), [crm.plan, ucpath.subject, child], ({ outputs, protectedInputBindings }) => {
+    const input = i9LookupInput(outputs["hire-plan"]), outcomes = outputs["i9-lookup-child"];
+    const priorItemId = i9LookupItemId(input);
+    // These outcomes have already been authenticated against the retained invocation.
+    const expectedItemId = outcomes[0]?.itemId === priorItemId ? priorItemId : i9LookupItemId(input, protectedInputBindings);
+    return { subject: outputs["hire-subject"], expectedItemId, outcomes: [...outcomes] };
+  });
   return { child, lookup, steps: [[group, [child, lookup]]] as const,
     result: author.result(OnboardingReadI9Lookup.output, [lookup], ({ outputs }) => OnboardingReadI9Lookup.output.parse(outputs["i9-lookup"])) };
 }

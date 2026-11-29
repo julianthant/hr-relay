@@ -11,7 +11,7 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { retainedRunProtectedBindings, valueFreeProtectedData, valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { readRunPreviewResult, delegationDependencyRecord, delegationEvidenceOutput } from "../../../models/run/result.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
-import { assertDelegationReplayMatches, type DelegationPlan } from "../../../models/workflow/delegation.js";
+import type { DelegationPlan } from "../../../models/workflow/delegation.js";
 import { projectTransactionOutcome, type AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -28,7 +28,7 @@ import { resolveInstances } from "../start/plan.js";
 import { selectRunRuntime, selectRunSettings } from "../settings/run-settings.js";
 import type { CreateRunRequest, RunQueuedPublication, RunRecordServiceDependencies, RunRecoveryOutcome } from "./run-record-service.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
-import { canonicalDelegationChild, planCanonicalDelegation } from "./delegation-planning.js";
+import { canonicalDelegationChild, planCanonicalDelegation, planRetainedDelegation } from "./delegation-planning.js";
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import { delegatedCandidateEligible } from "./run-claim-admission.js";
 import { CheckpointExpectationSchema, loadCheckpoint, resolveFreshnessBound } from "../../../models/workflow/checkpoint.js";
@@ -175,12 +175,12 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
         throw new Error("delegation-scope-source-unavailable");
       });
       if (Object.keys(context.scope.outputs).some(key => !context.node.dependsOn.some(nodeId => nodeId === key))) throw new Error("delegation-scope-extra-output");
-      const plan = planCanonicalDelegation(context, target, schemaReader);
-      if (canonicalJsonStringify(plan) !== canonicalJsonStringify(suppliedPlan)) throw new Error("delegation-plan-mismatch");
+      const freshPlan = planCanonicalDelegation(context, target, schemaReader);
+      if (canonicalJsonStringify(freshPlan) !== canonicalJsonStringify(suppliedPlan)) throw new Error("delegation-plan-mismatch");
       const reused = parent.envelope.continuation === undefined ? undefined
         : AuthenticatedRunContinuation.authenticate(repositories, parent.envelope).delegation(context.node.id, context.node.edgeId);
       if (reused !== undefined) {
-        assertDelegationReplayMatches({ edgeId: reused.edgeId, planFingerprint: reused.manifest.manifestFingerprint }, plan);
+        planRetainedDelegation(context, target, freshPlan, reused.manifest, schemaReader);
         if ((schemaReader?.({ kind: "delegation-input", id: reused.manifest.manifestId }, reused.manifest, reused.manifest.inputSchemaHash, deriveSchemaHash(context.node.target.input, "input")) ?? reused.manifest.inputSchemaHash) !== deriveSchemaHash(context.node.target.input, "input")
           || (schemaReader?.({ kind: "delegation-result", id: reused.manifest.manifestId }, reused.manifest, reused.manifest.resultSchemaHash, deriveSchemaHash(context.node.target.result, "output")) ?? reused.manifest.resultSchemaHash) !== deriveSchemaHash(context.node.target.result, "output")) throw new Error("delegation-target-contract-mismatch");
         return { state: "reused" as const, evidence: reused };
@@ -241,6 +241,8 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
           invocationCommandId = delegationInvocationCommandId({ runId: parent.envelope.runId, attempt: parent.envelope.attempt, nodeId: context.node.id, revision });
         }
       }
+      const plan = retainedInvocation === undefined || currentManifest === undefined ? freshPlan
+        : planRetainedDelegation(context, target, freshPlan, currentManifest, schemaReader);
       const manifestId = DelegationManifestIdSchema.parse(lifecycleCommandId("delegation-manifest",invocationCommandId));
       const reuse = plan.children.map((planned,index) => retainedInvocation?.children[index]?.reuse ?? (revision === undefined || currentManifest === undefined || retainedInvocation !== undefined
         ? undefined : reusableDelegationRead(repositories,dependencies,currentManifest,planned,target)));
@@ -333,7 +335,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
       const projected = Object.fromEntries(Object.entries(parent.envelope.requestedInstance ?? {}).filter(([system]) => workflowProjections(target).systems.includes(system)));
       for (const [index, entry] of manifest.children.entries()) {
         const planned = plan.children[index], child = repositories.runs.get(entry.childRunId), dependency = repositories.dependencies.get(entry.dependencyId);
-        const bindings = planned === undefined ? undefined : canonicalDelegationChild(context, target, planned.input, schemaReader).bindings;
+        const bindings = planned === undefined ? undefined : canonicalDelegationChild(context, target, planned.input, schemaReader, plan !== freshPlan).bindings;
         if (planned === undefined
           || entry.dependencyId !== DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId, index }))
           || entry.childItemId !== planned.childItemId || entry.canonicalInputFingerprint !== planned.canonicalInputFingerprint
@@ -352,7 +354,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
           || canonicalJsonStringify(dependency.policy) !== canonicalJsonStringify(plan.policy)
           || child.lifecycle.state !== "terminal" && dependency.state !== "active") throw new Error("delegation-dependency-binding-mismatch");
       }
-      return { state: "admitted" as const, manifest, member: { state: "admitted" as const, nodeId: context.node.id,
+      return { state: "admitted" as const, manifest, plan, member: { state: "admitted" as const, nodeId: context.node.id,
         invocationCommandId, scopeEvidence, observedScopeDigest } };
 
     });
@@ -374,7 +376,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
       if (admission.state === "divergent") throw new Error("delegation-replay-divergent");
       return [{ request, admission }];
     });
-    const entries = admitted.map(member => member.state === "reused" ? member : { state: "admitted" as const, manifest: member.manifest });
+    const entries = admitted.map(member => member.state === "reused" ? member : { state: "admitted" as const, manifest: member.manifest, plan: member.plan });
     const anchor = admissions[0];
     if (!ready && anchor === undefined) throw new Error("delegation-release-anchor-unavailable");
     const released = ready ? parent : (() => {

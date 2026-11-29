@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, describe, it } from "vitest";
+import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -19,6 +19,8 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import * as i9LookupIdentity from "../../../../src/models/workflows/i9-lookup/input.js";
+import { i9LookupItemId } from "../../../../src/workflows/onboarding/steps/i9-search/step.js";
 
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 
@@ -26,6 +28,38 @@ describe("the run-detail route at Onboarding's hire review", () => {
   const runWorld = createOnboardingRunWorld();
   afterAll(runWorld.close);
   afterEach(runWorld.cleanup);
+
+  it("resumes a protected Onboarding invocation with its pre-upgrade I-9 child", async () => {
+    const firstName = "Saffrin", lastName = "Zinnel";
+    const hit = { emplId: "10800001", name: "Other, Person" };
+    const personMatch = SearchPersonMatchOutputSchema.parse({ hits: [hit], confirmed: [], dropped: [{ ...hit, reason: "Last name does not match" }] });
+    const f = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, dryRun: true, personMatch,
+      legalName: `${lastName}, ${firstName}`, protectedSubmissionBindings: [
+        { kind: "test-data-local", inputPath: "email", name: "onboardingCanaryRosterRow", sourceId: randomUUID() },
+      ] });
+    const root = f.start(), runId = root.envelope.runId;
+    const signal = new AbortController().signal;
+    const beforeUpgrade = vi.spyOn(i9LookupIdentity, "onboardingI9CanaryNames").mockReturnValue([]);
+    try {
+      assert.equal((await f.rawExecution.step(root, signal)).outcome.state, "yielded-delegation");
+    } finally {
+      beforeUpgrade.mockRestore();
+    }
+    const [child] = f.database.authority.runs.listChildren(runId);
+    assert.ok(child);
+    assert.equal(child.envelope.itemId, i9LookupItemId({ firstName, lastName }));
+    assert.deepEqual(child.input.parsed.protectedBindings, []);
+    const before = f.database.authority.delegationManifests.listByParentRun(runId);
+    assert.equal(before.length, 1);
+
+    const resumed = await f.rawExecution.execute(root, signal);
+    assert.ok(resumed.run?.lifecycle.state === "parked-gate" && resumed.run.lifecycle.gateId === "hire-review",
+      JSON.stringify({ lifecycle: resumed.run?.lifecycle, failures: f.database.authority.failures.listByRun(runId)
+        .map(({ code, nodeId }) => ({ code, nodeId })) }));
+    assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(runId), before);
+    assert.deepEqual(f.database.authority.runs.listChildren(runId).map(run => run.envelope.runId), [child.envelope.runId]);
+    assert.deepEqual(f.calls.filter(({ system }) => system === "i9"), [{ system: "i9", input: { firstName, lastName } }]);
+  });
 
   it.each([true, false])("serves a delegated I-9 Lookup with canary protection %s", async protectedRun => {
     const firstName = "Saffrin", lastName = "Zinnel";
