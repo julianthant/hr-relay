@@ -105,9 +105,10 @@ export function createAssistantChains(ports: Readonly<{
     return `${operation.kind === "session" ? "Read" : operation.dryRun ? "Dry run" : "Start"} ${ports.label(operation.workflow)}`;
   };
   function render(chain: AssistantChain, includeNotice = true): AssistantReplyPart[] {
+    const halted = chain.state === "failed" || chain.state === "stopped";
     const steps: Extract<AssistantReplyPart, { kind: "plan" }>["steps"] = chain.steps.map(step => ({
       runs: [{ kind: "plain", text: label(step.operation) }],
-      state: step.state === "stopped" ? "failed" : step.state === "pending" && (chain.state === "failed" || chain.state === "stopped") ? "skipped" : step.state,
+      state: step.state === "stopped" ? "failed" : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
     }));
     const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
     for (const step of chain.steps.filter(step => step.state === "running")) {
