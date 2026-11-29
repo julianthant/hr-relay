@@ -11,6 +11,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
+import { readActivityDurations, type ActivityTimingSource } from "./activity-timing.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
 
@@ -81,6 +82,7 @@ type ActivitySummaryInput = { from: string; to: string; generatedAt: string };
 type ActivitySummaryDeps = {
   descriptors: { resolve(workflow: string): AnyWorkflowDescriptor | undefined };
   ledger: { foldActivityRange(from: string, to: string): ActivityReportWire["ledger"] };
+  timing?: ActivityTimingSource;
 };
 
 export function queryActivitySummaries(database: AuthorityDatabase, input: ActivitySummaryInput, deps: ActivitySummaryDeps, visitTopLevel?: (row: ActivitySummaryRun) => void): ActivityReportWire {
@@ -108,13 +110,16 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
     }, chunked);
     if (chunked) yield;
     for (const run of peopleRuns) people.push(deriveCanonicalPerson(run, evidence.people.get(run.envelope.runId) ?? null));
+    const durations = deps.timing === undefined ? undefined : readActivityDurations(deps.timing, inRange.map(({ run }) => run));
 
     function* rows(): Generator<ActivityReportRow> {
       for (const { run, localDay, delegationWait } of inRange) {
         const { lifecycle } = run;
         const { workflow, runId, enqueuedAt, attempt, shape } = run.envelope;
         const status = deriveRunStatus({ ...run, delegationWait });
-        const elapsed = lifecycle.state === "terminal" ? Date.parse(lifecycle.endedAt) - Date.parse(enqueuedAt) : -1;
+        const elapsed = durations === undefined
+          ? (lifecycle.state === "terminal" ? Date.parse(lifecycle.endedAt) - Date.parse(enqueuedAt) : -1)
+          : (durations.get(runId) ?? -1);
         const durationMs = elapsed >= 0 ? elapsed : null;
         const parentRunId = run.envelope.parent?.runId ?? null;
         const receipt = evidence.receipts.get(runId);

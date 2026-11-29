@@ -1,3 +1,5 @@
+import { LOG_BATCH_SIZE } from "./log-mutations.js";
+
 export function createLogWriterBatch<Entry>(maxWaitMs: number, write: (rows: readonly Entry[]) => void, acknowledge: (through: number) => void) {
   let timer: ReturnType<typeof setTimeout> | undefined, through = 0;
   const queued: Entry[] = [];
@@ -17,7 +19,7 @@ export function createLogWriterBatch<Entry>(maxWaitMs: number, write: (rows: rea
     append(sequence: number, mutation: Entry, stepEnd: boolean) {
       through = sequence;
       queued.push(mutation);
-      if (stepEnd || queued.length >= 50) flush();
+      if (stepEnd || queued.length >= LOG_BATCH_SIZE) flush();
       else timer ??= setTimeout(flush, maxWaitMs);
     },
     drain,

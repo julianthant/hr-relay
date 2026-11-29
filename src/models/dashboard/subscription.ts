@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ActorIdSchema, LocalDateSchema, FingerprintSchema, ProjectionCursorSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { DashboardWireVersionSchema, ProjectionGenerationSchema, RowRevisionSchema, WireErrorSchema } from "./primitives.js";
 import { DashboardDayWireSchema, NotificationWireSchema, QueueSurfaceWireSchema, type NotificationWire } from "./projection.js";
-import { NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "./run-detail.js";
+import { NativeRunEventWireSchema, NotePageSchema, NoteWireSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "./run-detail.js";
 import { NotificationObservationStatusSchema } from "../notifications/notifications.js";
 import { NotificationTargetSchema, type NotificationTarget } from "../notifications/notification-target.js";
 import { EditableSettingsWireSchema } from "./settings-editor.js";
@@ -54,6 +54,7 @@ export const RunPanelSchema = z.discriminatedUnion("state", [
     state: z.literal("available"),
     detail: RunDetailWireSchema,
     logs: NotePageSchema,
+    logsPosition: z.number().int().nonnegative().optional(),
     sections: z.array(RunDetailSectionResponseSchema),
   }).superRefine((panel, context) => {
     if (panel.logs.runId !== panel.detail.runId) context.addIssue({ code: "custom", path: ["logs"], message: "run panel logs must belong to its run" });
@@ -62,6 +63,19 @@ export const RunPanelSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("refused"), error: WireErrorSchema }),
 ]);
 export type RunPanel = z.infer<typeof RunPanelSchema>;
+
+const RunNotesEnvelopeSchema = z.strictObject({
+  type: z.literal("run-notes"),
+  runId: RunIdSchema,
+  projectionGeneration: ProjectionGenerationSchema,
+  notes: z.array(NoteWireSchema.omit({ screenshot: true }).extend({ native: NativeRunEventWireSchema })).min(1).max(50),
+}).superRefine(({ runId, notes }, context) => {
+  if (notes.some(note => note.runId !== runId || note.native.runId !== runId || note.operatorAction?.kind === "screenshot")
+    || new Set(notes.map(note => note.native.order)).size !== notes.length) {
+    context.addIssue({ code: "custom", path: ["notes"], message: "committed notes must have distinct positions and belong to the open run" });
+  }
+});
+export type RunNotesEnvelope = z.infer<typeof RunNotesEnvelopeSchema>;
 
 /** A row read that failed or passed its deadline is sent as its error; the client keeps any good value it holds. */
 const ReadSchema = <Value extends z.ZodType>(value: Value) => z.discriminatedUnion("state", [
@@ -149,6 +163,7 @@ export type NotificationArrival = Readonly<{ publication: NotificationPublicatio
 export const DashboardStreamEnvelopeSchema = z.union([
   HelloEnvelopeSchema,
   NotificationPublicationEnvelopeSchema,
+  RunNotesEnvelopeSchema,
   SnapshotEnvelopeSchema,
   ChangeEnvelopeSchema,
   ResetRequiredEnvelopeSchema,

@@ -141,6 +141,7 @@ it("admits every registered run read through its declared response producer", ()
     ["/:section", ["next", "queries().contextAttempts", "queries().contextData"]],
     ["", ["readRunDetailBody"]],
     ["/attempt-history", ["readRunAttemptHistoryBody"]],
+    ["/log-search", ["readRunLogSearchBody"]],
     ["/:section", ["readRunSectionBody"]],
     ["/ocr/commands/:commandId", ["deps.ocr.commandResult"]],
     ["/ocr/pages/:sourcePage", ["verifiedByteResponse"]],

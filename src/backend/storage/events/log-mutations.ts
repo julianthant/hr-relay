@@ -19,6 +19,15 @@ export const LogMutationSchema = z.discriminatedUnion("kind", [
 ]);
 export type LogMutation = z.infer<typeof LogMutationSchema>;
 
+export const LOG_BATCH_SIZE = 50;
+
+export function isLiveRunNote(record: TimelineEventRecord): boolean {
+  if (record.source.kind !== "native" || record.scope.kind !== "run" || record.payload.kind !== "note") return false;
+  const { note } = record.payload;
+  return "runId" in note && note.level === "step" && note.action === undefined
+    && note.confirmedAction === undefined && note.recoveryActivityId === undefined;
+}
+
 export const DebugTimelineAppendSchema = TimelineAppendSchema.safeExtend({
   payload: z.strictObject({ kind: z.literal("debug"), event: DebugEventSchema }),
 });
@@ -55,6 +64,7 @@ export const LogWriterReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ready") }),
   z.strictObject({ kind: z.literal("state-version"), id: sequence, version: z.number().int().nonnegative() }),
   z.strictObject({ kind: z.literal("committed"), through: sequence,
-    debug: z.array(z.strictObject({ sequence, eventId: z.uuid(), result: DebugAppendResultSchema })) }),
+    debug: z.array(z.strictObject({ sequence, eventId: z.uuid(), result: DebugAppendResultSchema })),
+    notes: z.array(TimelineEventRecordSchema.refine(isLiveRunNote)).max(LOG_BATCH_SIZE) }),
 ]);
 export const LogWriterStartSchema = z.strictObject({ statePath: z.string().min(1), root: z.string().min(1), maxWaitMs: z.number().int().positive(), through: z.number().int().nonnegative() });
