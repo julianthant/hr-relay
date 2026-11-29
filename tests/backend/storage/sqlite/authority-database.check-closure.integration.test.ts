@@ -8,6 +8,7 @@ import { dropGuardTriggers, logCursor } from "../../../support/fixtures/storage/
 import { AuthorityTableNameSchema, type AuthorityTableName } from "../../../../src/models/config/authority.js";
 import { ASSISTANT_CHAT_TTL_MS } from "../../../../src/models/dashboard/assistant.js";
 import { NotificationCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedCheckClosureStore } from "../../../support/fixtures/storage/check-closure-store.js";
 import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
@@ -81,6 +82,7 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
 describe("authority check closure", () => {
   let store: Awaited<ReturnType<typeof seedCheckClosureStore>>;
   let raw: DatabaseSync;
+  let chainId: string;
   beforeAll(async () => {
     store = await seedCheckClosureStore();
     const { profileId } = store.database.getMeta();
@@ -104,7 +106,16 @@ describe("authority check closure", () => {
     });
     store.closeDatabase();
     raw = new DatabaseSync(store.databasePath);
-    seedAssistantPhaseOne(raw, profileId, expiresAt);
+    const conversationId = seedAssistantPhaseOne(raw, profileId, expiresAt);
+    chainId = randomUUID();
+    raw.prepare("INSERT INTO assistant_chains(id,conversation_id,operator_id,revision,state) VALUES(?,?,?,2,'running')")
+      .run(chainId, conversationId, LOCAL_OPERATOR_ACTOR_ID);
+    raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,proposal_id)
+      SELECT ?,?,1,'saving','running',id FROM assistant_proposals WHERE conversation_id=?`)
+      .run(randomUUID(), chainId, conversationId);
+    raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,session_claim_id)
+      SELECT ?,?,2,'read-only','pending',action_id FROM assistant_session_claims WHERE conversation_id=?`)
+      .run(randomUUID(), chainId, conversationId);
     // Another process's raw writer: no foreign keys and no guard triggers, inside a transaction this test rolls back. The
     // capture triggers stay, as they do for every writer that has not changed the schema.
     raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE");
@@ -118,6 +129,22 @@ describe("authority check closure", () => {
 
   it("starts from a store the whole-store check accepts", () => {
     expect(verdict(() => validateAuthorityStore(raw))).toBeUndefined();
+  });
+
+  it.each([
+    ["assistant_conversations", "id", "conversation", "SELECT conversation_id AS id FROM assistant_chains WHERE id=?"],
+    ["assistant_proposals", "id", "proposal", "SELECT proposal_id AS id FROM assistant_chain_steps WHERE chain_id=? AND ordinal=1"],
+    ["assistant_session_claims", "action_id", "session-claim", "SELECT session_claim_id AS id FROM assistant_chain_steps WHERE chain_id=? AND ordinal=2"],
+  ] as const)("rechecks chain dependents of the old key when %s changes identity", (table, column, kind, boundOwner) => {
+    raw.exec("SAVEPOINT chain_owner_key");
+    try {
+      const oldId = z.object({ id: z.uuid() }).parse(raw.prepare(boundOwner).get(chainId)).id;
+      const newId = randomUUID(), cursor = logCursor(raw);
+      raw.prepare(`UPDATE ${table} SET ${column}=? WHERE ${column}=?`).run(newId, oldId);
+      const changes = readAuthorityChanges(raw, cursor);
+      expect(changes).toMatchObject([{ table, op: "update", keys: [`${kind}:${oldId}`, `${kind}:${newId}`] }]);
+      expect(() => validateAuthorityChanges(raw, changes, [])).toThrow();
+    } finally { raw.exec("ROLLBACK TO chain_owner_key; RELEASE chain_owner_key"); }
   });
 
   it.each(AuthorityTableNameSchema.exclude(["debug_events"]).options)("refuses through the scoped check exactly when the whole check refuses an edit of %s", table => {
