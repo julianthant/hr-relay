@@ -105,7 +105,7 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
     runs: { read: runId => ({ state: "present" as const, run: h.database.authority.runs.get(runId)
       ?? RunRecordSchema.parse(personLookupQueuedRun({ runId, itemId: randomUUID() })), disposition: "live" as const }) }, rerunValues: () => { throw new Error("unused"); },
     attachment: (_, id) => attachments.get(id),
-    pdfBatch: () => attachments.size === 0 ? undefined : ({ attachments: [...attachments.keys()], operatorText: ["File these as Emergency Contact. Skip OnBase."], isCurrentTurn: false }),
+    pdfBatch: () => attachments.size === 0 ? undefined : ({ attachments: [...attachments.keys()], operatorText: ["File these as Emergency Contact. Skip OnBase."] }),
     pdfRoster: () => rosterAvailable ? roster : undefined,
     ocrSources: () => ({ upload: async ({ fileName, mediaType, bytes }) => {
       const retained = uploaded.get(fileName);

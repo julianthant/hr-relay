@@ -181,12 +181,13 @@ const onbaseQuestion = "Should I file to OnBase or skip OnBase?";
 export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["messages"]) {
   const end = messages.at(-1);
   if (end?.role !== "operator" || end.kind !== "turn" || end.delivery !== "sending") return undefined;
-  const start = messages.findLastIndex(message => message.role === "operator" && message.attachments.length > 0);
+  const start = messages.findLastIndex(message => message.role === "operator" && (message.attachments.length > 0
+    || (message.payload.recording.kind === "accepted-turn" && message.payload.recording.acceptedTurn.proposalAnswer !== null)));
   const attached = messages[start]?.attachments;
   if (attached === undefined || !attached.some(file => /\.pdf$/iu.test(file.name))) return undefined;
   const operatorText = messages.slice(start).flatMap(row => row.role !== "operator" || row.kind !== "turn" ? []
     : row.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []));
-  return { attachments: attached.map(file => file.id), operatorText, isCurrentTurn: start === messages.length - 1 };
+  return { attachments: attached.map(file => file.id), operatorText };
 }
 
 function selectsWorkflow(text: string, descriptor: AnyWorkflowDescriptor): boolean {
@@ -394,7 +395,6 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   async function preparePdfStart(descriptor: AnyWorkflowDescriptor, title: string, entries: readonly string[], dryRun: boolean, context: AssistantToolContext,
     batch: NonNullable<ReturnType<typeof latestAssistantPdfBatch>>): Promise<TypedProposalDraft> {
     const { attachments, operatorText } = batch;
-    if (!operatorText.some(text => selectsWorkflow(text, descriptor))) return prompt(workflowQuestion, dryRun);
     const ids = new Set(entries.map(entry => context.references.resolve(entry, ["A"]).target));
     if (entries.length !== attachments.length || ids.size !== attachments.length || attachments.length > ASSISTANT_ATTACHMENTS_PER_SEND || attachments.some(id => !ids.has(id))) refuse();
     const files = attachments.map(id => {
@@ -403,8 +403,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return file;
     });
     if (files.some(file => file.mediaType !== "application/pdf")) return prompt("Emergency Contact accepts PDF attachments only.", dryRun);
-    const latestOnbase = operatorText.findLast(text => /\bonbase\b/iu.test(text.normalize("NFKC")));
-    const choices = latestOnbase === undefined ? [] : onbaseChoices(latestOnbase);
+    const choices = onbaseChoices(operatorText.at(-1) ?? "");
     const [onbaseFiling] = choices;
     if (onbaseFiling === undefined || choices.some(choice => choice !== onbaseFiling)) return prompt(onbaseQuestion, dryRun);
     const roster = ports.pdfRoster?.(descriptor);
@@ -448,10 +447,12 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
       const title = `Start ${descriptor.label}`;
       const batch = ports.pdfBatch?.(context.conversationId);
-      if (batch?.isCurrentTurn && !selectsWorkflow(context.operatorText, descriptor)) return prompt(workflowQuestion, dryRun);
       if (PDF_START_WORKFLOWS.has(descriptor.id)) {
-        return batch === undefined ? prompt("Attach the PDFs to start Emergency Contact.", dryRun) : preparePdfStart(descriptor, title, entries, dryRun, context, batch);
+        if (batch === undefined) return prompt("Attach the PDFs to start Emergency Contact.", dryRun);
+        if (!batch.operatorText.some(text => selectsWorkflow(text, descriptor))) return prompt(workflowQuestion, dryRun);
+        return preparePdfStart(descriptor, title, entries, dryRun, context, batch);
       }
+      if (batch !== undefined && !selectsWorkflow(context.operatorText, descriptor)) return prompt(workflowQuestion, dryRun);
       const blocked = workbookBlocked(descriptor, dryRun, title);
       if (blocked !== undefined) return blocked;
       const sources = entrySubmissions(descriptor, entries, context);

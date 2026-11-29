@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { PDFDocument } from "@cantoo/pdf-lib";
-import type { AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
+import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
 
 type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
 const pdf = (name: string, pageCount: number) => ({ name, mediaType: "application/pdf", async bytes() {
@@ -30,6 +30,13 @@ function asksForWorkflow(observation: Observation) {
   assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which workflow should I use for these PDFs?" }] }]);
   assert.equal(observation.proposalStarts, 0);
 }
+
+function asksForOnbase(observation: Observation) {
+  assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Should I file to OnBase or skip OnBase?" }] }]);
+  assert.equal(observation.proposalStarts, 0);
+}
+
+const lookup = { tool: "propose_workflow_start", args: { workflow: "person-lookup", entries: ["[[E1.g1]]"], dryRun: false } };
 
 // GitHub Actions request sizes plus 10%, rounded up.
 export const pdfBatchScenarios: readonly AssistantScenario[] = [{
@@ -79,10 +86,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     check: asksForWorkflow,
   }, {
     message: "File these as Emergency Contact.", provider: [start(1)],
-    check(observation) {
-      assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Should I file to OnBase or skip OnBase?" }] }]);
-      assert.equal(observation.proposalStarts, 0);
-    },
+    check: asksForOnbase,
   }, {
     message: "Do not file to OnBase.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
@@ -96,6 +100,17 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     uploads: [first], provider: [start(1)], check: asksForWorkflow,
   }],
 }, {
+  name: "An unnamed PDF batch cannot acquire a workflow from follow-up model calls",
+  budget: { largestRequest: 2200, total: 7500 },
+  pdfRoster: "saved",
+  turns: [{
+    message: `File these for ${SCENARIO_PERSON.eid}.`, uploads: [first], provider: [start(1)], check: asksForWorkflow,
+  }, {
+    message: "Use the workflow you think fits.", provider: [lookup], check: asksForWorkflow,
+  }, {
+    message: "Is Person Lookup the right workflow here?", provider: [lookup], check: asksForWorkflow,
+  }],
+}, {
   name: "A follow-up OnBase correction replaces the filing choice for the attached batch",
   budget: { largestRequest: 1686, total: 6431 },
   pdfRoster: "saved",
@@ -106,6 +121,30 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: "Actually, skip OnBase.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
+}, {
+  name: "A later operator message clears the earlier OnBase choice until explicitly restated",
+  budget: { largestRequest: 2700, total: 20000 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
+  }, {
+    message: "Actually, skip it.", provider: [start(1)], check: asksForOnbase,
+  }, {
+    message: "File to OnBase.", provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
+  }, {
+    message: "Use that same setting for this batch.", provider: [start(1)], check: asksForOnbase,
+  }, {
+    message: "Skip OnBase.", provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
+  }, { message: "yes", provider: [], check: started(1) }, {
+    message: `Look up ${SCENARIO_PERSON.eid}.`, provider: [lookup, "Lookup is ready for review."],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
 }, {
   name: "Emergency Contact refuses a non-PDF attachment in its batch",
   budget: { largestRequest: 1559, total: 1559 },
