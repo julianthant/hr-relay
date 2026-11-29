@@ -536,6 +536,18 @@ afterEach(_afterEachFixture0);
     assert.equal((corrupt.report.shared as { state: string }).state, "invalid");
   });
 
+  it("reports a requested file for a pending subject without reading private configuration", async () => {
+    const root = checkout();
+    writeFileSync(testDataLocalPath(root), "{malformed", { mode: 0o600 });
+    const args = ["check", "--json", "--subject", "work-study-canary", "--file"];
+    const shared = await run(root, [...args, "synthetic-sample-pdf"]);
+    assert.equal(shared.exitCode, 1);
+    assert.deepEqual(shared.report.file, { name: "synthetic-sample-pdf", source: "shared", state: "readable" });
+    const local = await run(root, [...args, "private-scan"]);
+    assert.equal(local.exitCode, 1);
+    assert.deepEqual(local.report.file, { name: "private-scan", source: "local", state: "not-read" });
+  });
+
   const rosterRow = { libraryId: "fixture-library", versionId: "fixture-version", sheetId: "fixture-sheet", rowId: "fixture-row" };
   const cases = [
     { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },

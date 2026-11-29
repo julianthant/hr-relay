@@ -205,9 +205,13 @@ export async function composeTestDataCommand(
   };
   if (parsed.subject !== undefined && shared.subjects.targets.some(target => target.label === parsed.subject && target.availability.state === "pending")) {
     const subjects = subjectReports(shared, parsed.subject, parsed.workflow, absentTestDataInputSource());
-    const defect = subjects.some(subject => subject.state === "defect") || sharedReport.files.some(file => file.state !== "readable");
+    const file = parsed.file === undefined ? undefined : sharedReport.files.find(entry => entry.name === parsed.file);
+    const defect = subjects.some(subject => subject.state === "defect") || sharedReport.files.some(entry => entry.state !== "readable");
     return { output: `${JSON.stringify({ command: "test-data check", status: defect ? "defect" : "blocked", shared: sharedReport,
-      local: { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" }, subjects }, null, 2)}\n`, exitCode: defect ? 2 : 1 };
+      local: { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" }, subjects,
+      ...(parsed.file === undefined ? {} : { file: file === undefined ? { name: parsed.file, source: "local", state: "not-read" }
+        : { name: file.name, source: "shared", state: file.state } }),
+    }, null, 2)}\n`, exitCode: defect ? 2 : 1 };
   }
   let local: TestDataLocalReadOutcome;
   let localReport: Record<string, unknown>;
