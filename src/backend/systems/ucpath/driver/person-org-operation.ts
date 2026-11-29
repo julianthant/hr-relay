@@ -45,6 +45,7 @@ const PERSON_ORG_SUMMARY_URL =
   "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/NUI_FRAMEWORK.PT_AGSTARTPAGE_NUI.GBL?CONTEXTIDPARAMS=TEMPLATE_ID%3aPTPPNAVCOL&scname=ADMN_UC_ADMIN_LOC_HIRE_NAVCOLL&PanelCollapsible=Y&PTPPB_GROUPLET_ID=UC_HIRE_TASKS_TILE_FL&CRefName=UC_HIRE_TASKS_TILE_FL&AJAXTRANSFER=Y";
 const OUTCOME_TIMEOUT_MS = 30_000;
 const NO_RESULTS_TEXT = "No matching values were found";
+const SAN_DIEGO_BUSINESS_UNIT = "SDCMP";
 
 const ResultGridRowSchema = z.strictObject({
   emplId: EidSchema,
@@ -361,7 +362,8 @@ function toLastFirstName(fullName: string, lastName: string): string {
 
 function candidatesFromDetail(detail: PersonOrgDetail, expectedLastName: string, retainAssignments?: true): readonly UcpathCandidate[] {
   const assignments = detail.cells.map(deriveAssignmentDetailsFromCells);
-  const rows = retainAssignments ? assignments : [selectPreferredAssignmentDetails(assignments)];
+  const rows = retainAssignments ? assignments.filter(({ businessUnit }) => businessUnit === SAN_DIEGO_BUSINESS_UNIT)
+    : [selectPreferredAssignmentDetails(assignments)];
   const name = toLastFirstName(detail.displayedName, expectedLastName);
   return rows.map(assignment => UcpathCandidateSchema.parse({
     emplId: detail.observedEid,
@@ -422,7 +424,7 @@ function matchingGridRows(
   rows: readonly PersonOrgResultGridRow[],
   input: z.output<typeof SearchPersonOrgInputSchema>,
 ): readonly PersonOrgResultGridRow[] {
-  return rows.filter(row => row.businessUnit === "SDCMP" && (input.kind === "by-eid"
+  return rows.filter(row => row.businessUnit === SAN_DIEGO_BUSINESS_UNIT && (input.kind === "by-eid"
     ? row.emplId === input.emplId
     : matchesExactPersonName(row.name, input.name)));
 }
@@ -445,6 +447,7 @@ async function candidatesFromGrid(
       );
     }
     const observed = candidatesFromDetail(detail, row.lastName, retainAssignments);
+    if (retainAssignments && observed.length === 0) throw new Error("Person Org SDCMP results row has no matching assignment in detail");
     if (input.kind === "by-name" && !observed.every(candidate => matchesExactPersonName(candidate.name, input.name))) {
       throw new Error("Person Org detail name does not match the requested name");
     }
@@ -509,25 +512,22 @@ export async function searchPersonOrgWithPagePort(
   if (input.kind === "by-eid") {
     assertCurrent();
     const outcome = await pagePort.search({ kind: "by-eid", eid: input.emplId });
-    let candidateGroups: readonly (readonly UcpathCandidate[])[];
+    let candidateGroups: readonly (readonly UcpathCandidate[])[] = [];
     if (outcome.kind === "grid") {
       if (outcome.rows.length === 0) {
         throw new Error(`Person Org EID ${directIdentifierDisplay(input.emplId)} returned an unexpected results grid`);
       }
       assertCurrent();
       candidateGroups = await candidatesFromGrid(assertCurrent, pagePort, outcome.rows, input, retainAssignments);
-    } else {
+    } else if (outcome.kind === "detail") {
       assertCurrent();
-      candidateGroups = outcome.kind === "detail"
-        ? [candidatesFromDetail(outcome.detail, lastNameFromDisplayedName(outcome.detail.displayedName), retainAssignments)]
-        : [];
+      const { detail } = outcome;
+      if (detail.observedEid !== input.emplId) {
+        throw new Error(`Person Org EID search expected ${directIdentifierDisplay(input.emplId)} but observed ${directIdentifierDisplay(detail.observedEid)}`);
+      }
+      candidateGroups = [candidatesFromDetail(detail, lastNameFromDisplayedName(detail.displayedName), retainAssignments)];
     }
     const candidates = candidateGroups.flat();
-    for (const candidate of candidates) {
-      if (candidate.emplId !== input.emplId) {
-        throw new Error(`Person Org EID search expected ${directIdentifierDisplay(input.emplId)} but observed ${directIdentifierDisplay(candidate.emplId)}`);
-      }
-    }
     if (candidates.length > 0) {
       assertCurrent();
       recordBrowserAction("read", "ucpath.person-org.employment-instances", JSON.stringify(candidates));
@@ -553,7 +553,7 @@ export async function searchPersonOrgWithPagePort(
     assertCurrent();
     const outcome = await pagePort.search({ kind: "by-name", lastName: attempt.lastName, givenName: attempt.name });
     const total = outcome.kind === "grid" ? outcome.rows.length : outcome.kind === "detail" ? 1 : 0;
-    const sdcmp = outcome.kind === "grid" ? outcome.rows.filter(({ businessUnit }) => businessUnit === "SDCMP").length : total;
+    const sdcmp = outcome.kind === "grid" ? outcome.rows.filter(({ businessUnit }) => businessUnit === SAN_DIEGO_BUSINESS_UNIT).length : total;
     assertCurrent();
     recordBrowserAction("read", "ucpath.person-org.search-results", JSON.stringify({ total, sdcmp }));
     assertCurrent();

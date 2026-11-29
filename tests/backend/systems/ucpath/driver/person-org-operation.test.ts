@@ -413,12 +413,15 @@ describe("strict UCPath Person Org operation", () => {
     assert.deepEqual(harness.calls, [`eid:${EID_A}`]);
   });
 
-  it.each(["detail", "grid"] as const)("retains two assignments for the same EID in %s mode only when requested", async kind => {
+  it.each(["detail", "grid"] as const)("retains both SDCMP assignments for the same EID in %s mode only when requested", async kind => {
     const first = detail(EID_A, "John Smith");
-    const observed = { ...first, cells: [...first.cells, [...assignmentDetailsToCells(assignment({
-      emplRecord: "1", hrStatus: "Inactive", jobCodeDescription: "Second assignment",
-    }))]] };
-    const rows = parsePersonOrgGridRows([[EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""]]);
+    const second = detail(EID_A, "John Smith", { emplRecord: "1", hrStatus: "Inactive", jobCodeDescription: "Second assignment" });
+    const other = detail(EID_A, "John Smith", { emplRecord: "2", hrStatus: "Inactive", businessUnit: "LACMP", jobCodeDescription: "Other campus assignment" });
+    const observed = { ...first, cells: [...first.cells, ...second.cells, ...other.cells] };
+    const rows = parsePersonOrgGridRows([
+      [EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""],
+      [EID_A, "2", "Inactive", "LACMP", "004921", "Other campus assignment", "Smith", "John Smith", ""],
+    ]);
     const outcome: PersonOrgSearchPageOutcome = kind === "detail" ? { kind, detail: observed } : { kind, rows };
     const makePage = () => pageHarness({ outcomes: [outcome], details: { 0: observed } });
     const input = { kind: "by-eid", emplId: EID_A } as const;
@@ -429,10 +432,32 @@ describe("strict UCPath Person Org operation", () => {
       [[EID_A, "Dining Assistant", "active"], [EID_A, "Second assignment", "inactive"]]);
   });
 
-  it("never overwrites a mismatched observed EID with the query", async () => {
-    const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_B, "Wrong Person") }] });
+  it.each(["detail", "grid"] as const)("finds no SDCMP assignments when %s shows only another business unit", async kind => {
+    const observed = detail(EID_A, "John Smith", { businessUnit: "LACMP" });
+    const rows = parsePersonOrgGridRows([[EID_A, "0", "Active", "LACMP", "004921", "Dining Assistant", "Smith", "John Smith", ""]]);
+    const outcome: PersonOrgSearchPageOutcome = kind === "detail" ? { kind, detail: observed } : { kind, rows };
+    const harness = pageHarness({ outcomes: [outcome] });
+    const input = { kind: "by-eid", emplId: EID_A } as const;
+    const result = await searchPersonOrgWithPagePort(() => undefined, harness.port, input, true);
+    assert.deepEqual(result.results, []);
+    assert.equal(result.selection.status, "not-found");
+    assert.deepEqual(harness.calls, [`eid:${EID_A}`]);
+
+    const preferred = await searchPersonOrgWithPagePort(() => undefined, pageHarness({ outcomes: [outcome] }).port, input);
+    assert.equal(preferred.selection.status, kind === "detail" ? "resolved" : "not-found");
+  });
+
+  it("refuses a matching SDCMP grid row whose detail has no SDCMP assignment", async () => {
+    const rows = parsePersonOrgGridRows([[EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""]]);
+    const harness = pageHarness({ outcomes: [{ kind: "grid", rows }], details: { 0: detail(EID_A, "John Smith", { businessUnit: "LACMP" }) } });
+    await assert.rejects(searchPersonOrgWithPagePort(() => undefined, harness.port, { kind: "by-eid", emplId: EID_A }, true),
+      /SDCMP results row has no matching assignment in detail/);
+  });
+
+  it.each([undefined, true] as const)("refuses a mismatched observed EID with retainAssignments=%s", async retainAssignments => {
+    const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_B, "Wrong Person", { businessUnit: "LACMP" }) }] });
     await assert.rejects(
-      searchPersonOrgWithPagePort(() => undefined, harness.port, { kind: "by-eid", emplId: EID_A }),
+      searchPersonOrgWithPagePort(() => undefined, harness.port, { kind: "by-eid", emplId: EID_A }, retainAssignments),
       new RegExp(`expected ${directIdentifierDisplay(EID_A)} but observed ${directIdentifierDisplay(EID_B)}`),
     );
   });
