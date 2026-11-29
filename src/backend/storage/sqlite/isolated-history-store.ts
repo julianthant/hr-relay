@@ -26,6 +26,8 @@ import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
 import { timelineEventColumns } from "./timeline-repository.js";
 import { privatePathRejects } from "../private-path.js";
+import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
+import { readIntPragma } from "./authority-connection.js";
 
 export function historyArchivePath(stateRoot: string): string {
   const directory = join(stateRoot, "files");
@@ -58,7 +60,8 @@ const tables = Object.entries(historyTables);
 const headers = z.strictObject({ format: z.literal(archiveFormat), schema_version: z.literal(CURRENT_AUTHORITY_SCHEMA_VERSION),
   installation_id: z.uuid(), profile_id: z.uuid() });
 const Column = z.string().regex(/^[a-z_][a-z0-9_]*$/u);
-const validatedVersion = new WeakMap<DatabaseSync, number>();
+type HistoryValidation = Readonly<{ version: number; schemaCookie: number; through: number }>;
+const historyValidation = new WeakMap<DatabaseSync, HistoryValidation | undefined>();
 
 /** The archive answers the statements written for the native tables, so it carries their indexes: without one a lookup scans every archived row. */
 function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): string[] {
@@ -70,7 +73,7 @@ function missingNativeIndexes(native: DatabaseSync, archive: DatabaseSync): stri
 
 /** An index hint applies to a native table. The planner selects each side's index independently on the history union. */
 export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_workflow_day_idx" | "runs_parent_idx" | "runs_nonterminal_idx"): string {
-  return validatedVersion.has(database) ? "" : `INDEXED BY ${name}`;
+  return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
 }
 
 export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, at: IsoInstant) {
@@ -295,9 +298,25 @@ function checkIdentities(database: DatabaseSync): void {
 }
 
 export function validateHistoryRead(database: DatabaseSync, version: number): void {
-  if (validatedVersion.get(database) === version) return;
-  checkIdentities(database);
-  validatedVersion.set(database, version);
+  const previous = historyValidation.get(database);
+  const schemaCookie = readIntPragma(database, "schema_version"), through = changeLogHighWater(database);
+  if (previous?.version === version && previous.schemaCookie === schemaCookie && previous.through === through) return;
+  const count = through - (previous?.through ?? through);
+  const changes = previous?.schemaCookie === schemaCookie && count > 0 && count <= 256
+    ? readAuthorityChanges(database, previous.through, count) : undefined;
+  if (changes?.length === count && changes.every((change, index) => change.seq === through - count + index + 1
+    && (change.table === "settings" || change.table === "notification_states" || change.table === "settings_snapshots"
+      || change.table === "commands" || change.table === "command_audits"))) {
+    // Settings transactions can add archive keys even though they leave runs and checkpoints alone.
+    for (const { table, rowKey, op } of changes) {
+      if (op === "delete" || (table !== "settings_snapshots" && table !== "commands" && table !== "command_audits")) continue;
+      const [id] = z.tuple([z.string()]).parse(rowKey);
+      if (database.prepare(`SELECT 1 FROM history.${table} JOIN main.${table} USING(id) WHERE id=?`).get(id)) {
+        throw new Error(`isolated-history-local-id-collision: ${table}`);
+      }
+    }
+  } else checkIdentities(database);
+  historyValidation.set(database, { version, schemaCookie, through });
 }
 
 export function checkStagedHistory(localPath: string, archivePath: string, binding: ProfileDatabaseBinding): void {
@@ -421,6 +440,6 @@ export function attachHistoryArchive(database: DatabaseSync, path: string, bindi
     SELECT id AS command_id, 0 AS source, rowid AS ordinal FROM history.commands
     UNION ALL SELECT id AS command_id, 1 AS source, rowid AS ordinal FROM main.commands`);
   checkIdentities(database);
-  validatedVersion.set(database, -1);
+  historyValidation.set(database, undefined);
   return offset;
 }
