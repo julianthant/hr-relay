@@ -15,7 +15,6 @@ import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-const ID = "00000000-0000-4000-8000-0000000000c1";
 const RUN = "00000000-0000-4000-8000-0000000000d1";
 const TARGET: AssistantDataTarget = { kind: "queue", query: { q: "T01234567", scope: "all", facets: {} } };
 
