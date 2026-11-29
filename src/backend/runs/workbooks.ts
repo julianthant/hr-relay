@@ -33,7 +33,7 @@ import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../model
 import { CompareReferenceFields, REFERENCE_CHECK_ID, ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema, ReferenceReviewSchema, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_GATE_ID, ONBOARDING_ROSTER_TYPE_ID, OnboardingRosterChoiceSchema, type OnboardingRosterBindingSchema } from "../../models/workflows/onboarding/roster.js";
-import { bindOnboardingRosterSources, onboardingRosterRow } from "../../rules/onboarding/roster.js";
+import { bindOnboardingRosterSources, onboardingRosterChoiceCopies, onboardingRosterRow } from "../../rules/onboarding/roster.js";
 import { deriveGateResultCheckpointFingerprint, type GateResultRecord } from "../../models/workflow/gates.js";
 import { readRunCheckpoint, readContinuationGate, validateRunContinuation } from "../storage/sqlite/run-continuation.js";
 import { rejectCommandRequest } from "./commands/command-refusal.js";
@@ -45,7 +45,7 @@ import { I9_CHECK_REFERENCE } from "../../models/workflows/i9-check/start.js";
 import { resolveI9WorksheetRows } from "../../rules/i9-check/batch.js";
 import { bindOcrRoster } from "../../rules/spreadsheets/ocr-roster.js";
 import { CrmDocDownloadCanonicalInput } from "../../models/workflows/crm-doc-download/input.js";
-import { ReadCrmDocumentRows, CrmDocumentRowCandidateSchema, CrmDocumentRowChoiceSchema, CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../../models/workflows/crm-doc-download/read-document-rows.js";
+import { ReadCrmDocumentRows, CrmDocumentRowCandidateSchema, CrmDocumentRowCapturedCandidateSchema, CrmDocumentRowChoiceSchema, CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../../models/workflows/crm-doc-download/read-document-rows.js";
 import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
 import { workbookMatches } from "../workbooks/master-changes.js";
 
@@ -528,6 +528,8 @@ type BatchRows = Readonly<{
   sourceAttempt: number; checkpointDigest: string;
   pending: readonly { key: string; reason: "row-missing" | "row-ambiguous"; title: string; candidates: readonly BatchCandidate[] }[];
   complete(selections: ReadonlyMap<string, BatchSelection>): SchemaBoundCanonicalValue;
+  /** Refuses a pending row whose captured values cannot be used once chosen. */
+  usable?(key: string, candidate: BatchCandidate): boolean;
 }>;
 
 function crmReferenceRows(repositories: AuthorityRepositories, run: RunRecord, retained: boolean): BatchRows | undefined {
@@ -545,7 +547,7 @@ function crmReferenceRows(repositories: AuthorityRepositories, run: RunRecord, r
     checkpointDigest: sha256Hex(canonicalJsonStringify(checkpoint)), pending: rows.people.flatMap(person => {
       if (person.resolution.state === "resolved") return [];
       const legal = person.resolution.candidates[0]?.row.names.legalName;
-      return [{ key: person.subject.value, reason: person.resolution.reason, title: legal === undefined ? "Worksheet rows" : `${legal.firstName} ${legal.lastName}`,
+      return [{ key: person.subject.value, reason: person.resolution.reason, title: legal === undefined ? "Worksheet rows" : `${cellLabel(legal.firstName)} ${cellLabel(legal.lastName)}`,
         candidates: person.resolution.candidates.map(candidate => crmCandidateWire(candidate)) }];
     }),
     complete: selections => ({ schemaHash: deriveSchemaHash(CrmDocumentRowChoiceSchema, "output"),
@@ -557,6 +559,9 @@ function crmReferenceRows(repositories: AuthorityRepositories, run: RunRecord, r
         if (candidate === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
         return { ...person, resolution: { state: "resolved", selected: candidate } };
       }) }) }),
+    usable: (key, selected) => rows.people.some(person => person.subject.value === key && person.resolution.state === "resolve-required"
+      && person.resolution.candidates.some(item => item.referenceDigest === selected.referenceDigest && item.row.worksheetId === selected.sheetId
+        && item.row.rowId === selected.rowId && CrmDocumentRowCandidateSchema.safeParse(item).success)),
   };
 }
 
@@ -676,10 +681,13 @@ export function rowPickDecision(type: "pick-row" | "workbook-row", title: string
     } } }], { title: type === "pick-row" ? "Which row should Relay use?" : "Which row should Relay update?", context: `${candidates.length} rows match this person.` });
 }
 
-function crmCandidateWire(candidate: z.infer<typeof CrmDocumentRowCandidateSchema>): BatchCandidate {
+const cellLabel = (value: z.infer<typeof WorkbookReferenceRowCandidateWireSchema>["values"][number]["value"]) =>
+  value === null ? "" : typeof value === "object" ? value.value : String(value);
+
+function crmCandidateWire(candidate: z.infer<typeof CrmDocumentRowCapturedCandidateSchema>): BatchCandidate {
   const { row, key } = candidate, { legalName, livedName } = row.names;
   return { sheetId: row.worksheetId, rowId: row.rowId,
-    label: `${row.worksheetName} · ${legalName.lastName}, ${legalName.firstName} · ${row.rowId}`,
+    label: `${row.worksheetName} · ${cellLabel(legalName.lastName)}, ${cellLabel(legalName.firstName)} · ${row.rowId}`,
     referenceDigest: candidate.referenceDigest,
     values: [{ fieldId: "email", value: key }, { fieldId: "firstName", value: legalName.firstName }, { fieldId: "lastName", value: legalName.lastName },
       { fieldId: "middleName", value: legalName.middleName }, { fieldId: "roster.livedFirstName", value: livedName === null ? null : livedName.firstName },
@@ -762,6 +770,9 @@ function resolveBatchReference(repositories: AuthorityRepositories, run: RunReco
   const candidate = pending?.candidates.find(candidate => candidate.referenceDigest === source.digest
     && candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
   if (candidate === undefined || selections.has(command.target.key)) rejectCommandRequest(command, "invalid-state", "This row is not an unresolved member of the retained worksheet version.");
+  if (data.usable?.(command.target.key, candidate) === false) {
+    rejectCommandRequest(command, "invalid-state", "This row's name cells are invalid. Correct the worksheet or choose another row.");
+  }
   const appended = repositories.timelineEvents.append({ schemaVersion: 1, eventId: deriveStableUuid("workbook-reference-row-selected", command.commandId),
     workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId }, occurredAt: capturedAt, recordedAt: capturedAt,
     retentionDate: localDatePart(new Date(capturedAt)), source: { kind: "native" }, payload: {
@@ -1046,9 +1057,12 @@ export function createRunWorkbookService(deps: Readonly<{ database: AuthorityDat
       const command = WorkbookReferenceWriteSchema.parse(value);
       return deps.database.withAuthorityTransaction(repositories => {
         const run = claimedRun(repositories, captured);
-        const { roster, copies } = onboardingReference(run);
-        if (roster.state !== "resolved" || copies.length === 0) return undefined;
-        const primary = roster.row.binding;
+        const { roster, copies: resolvedCopies, group } = onboardingReference(run);
+        const primary = roster.state === "resolved" ? roster.row.binding : authenticateOnboardingRosterExecution(repositories, run)?.row.binding;
+        if (primary === undefined) return undefined;
+        const copies = roster.state === "resolved" ? resolvedCopies
+          : onboardingRosterChoiceCopies(group.map(reference => reference.bound), primary.rowKey.email, roster.binding.capturedAt, primary);
+        if (copies.length === 0) return undefined;
         if (run.envelope.dryRun || command.typeId !== primary.workbookType || command.key !== primary.rowKey.email
           || command.referenceDigest !== primary.referenceDigest) throw new WorkbookLibraryError("WORKBOOK_INVALID");
         const appliedVersions = new Map<string, number>();

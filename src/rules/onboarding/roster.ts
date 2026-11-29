@@ -63,11 +63,25 @@ export function bindOnboardingRosterSources(bounds: readonly SchemaBoundCanonica
   const primary = picked ?? (resolution.state === "resolved" ? resolution.row : undefined);
   if (primary !== undefined) {
     const row = onboardingRosterRow(primary.binding, primary.match);
-    const copies = matches.filter(candidate => candidate !== primary
-      && resolveWorksheetRows([primary, candidate], item => item.match.values).state === "resolved")
-      .map(({ match, binding }) => ({ ...binding, sheetId: match.sheetId, rowId: match.rowId }));
-    return { roster: OnboardingRosterReadOutputSchema.parse({ state: "resolved", row }), copies, anchor: first.binding };
+    return { roster: OnboardingRosterReadOutputSchema.parse({ state: "resolved", row }), copies: agreeingCopies(matches, primary), anchor: first.binding };
   }
   return { roster: OnboardingRosterReadOutputSchema.parse({ state: "resolve-required", binding: first.binding,
     reason: resolution.state === "missing" ? "row-missing" : "row-ambiguous" }), copies: [], anchor: first.binding };
+}
+
+type Candidate = ReturnType<typeof captureOnboardingRoster>["matches"][number];
+
+function agreeingCopies(matches: readonly Candidate[], primary: Candidate) {
+  return matches.filter(candidate => candidate !== primary
+    && resolveWorksheetRows([primary, candidate], item => item.match.values).state === "resolved")
+    .map(({ match, binding }) => ({ ...binding, sheetId: match.sheetId, rowId: match.rowId }));
+}
+
+/** The captured rows that agree with the row the operator chose at the roster gate; a chosen row absent from the capture has none. */
+export function onboardingRosterChoiceCopies(bounds: readonly SchemaBoundCanonicalValue[], email: string, capturedAt: string,
+  chosen: Readonly<{ referenceDigest: string; workbookId: string; sheetId: string; rowId: string }>) {
+  const matches = bounds.flatMap(bound => captureOnboardingRoster(bound, email, capturedAt).matches);
+  const primary = matches.find(({ binding, match }) => binding.referenceDigest === chosen.referenceDigest
+    && binding.workbookId === chosen.workbookId && match.sheetId === chosen.sheetId && match.rowId === chosen.rowId);
+  return primary === undefined ? [] : agreeingCopies(matches, primary);
 }

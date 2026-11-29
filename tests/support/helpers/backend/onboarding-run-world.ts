@@ -52,7 +52,7 @@ export function createOnboardingRunWorld() {
   const managers: Awaited<ReturnType<typeof sessionManagerFor>>[] = [];
   const fixtureProfiles = createProfileFixtureSet();
   const world = createCommandKernelTestWorld(fixtureProfiles.create);
-  async function fixture(match: "unique" | "missing" | "duplicate" = "duplicate", options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean | "archive"; second?: "same" | "other" | "conflicting" | "worksheet" | "blank"; general?: boolean; legalName?: string; livedName?: string; rosterEmail?: string; protectedSubmissionBindings?: readonly ProtectedInputBinding[] } = {}) {
+  async function fixture(match: "unique" | "missing" | "duplicate" = "duplicate", options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean | "archive"; second?: "same" | "other" | "conflicting" | "conflicting-worksheet" | "worksheet" | "blank"; general?: boolean; legalName?: string; livedName?: string; rosterEmail?: string; protectedSubmissionBindings?: readonly ProtectedInputBinding[] } = {}) {
     const h = await world.createHarness(undefined, { descriptors: [descriptor], publishQueued: (run, publication) => {
       assert.ok(publication);
       createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
@@ -72,13 +72,13 @@ export function createOnboardingRunWorld() {
             cells: [email, "Second Hire", null, null, null].map(value => ({ value })) }] : [])] };
     }
     const saved = library.create({ name: "Synthetic.xlsx", themes: [], hasFormulas: false,
-      sheets: [sheet("people", match === "missing" ? "other@example.test" : key), sheet("archive", options.second === "worksheet" ? key : "other@example.test")] });
+      sheets: [sheet("people", match === "missing" ? "other@example.test" : key), sheet("archive", options.second === "worksheet" || options.second === "conflicting-worksheet" ? key : "other@example.test")] });
     repository.putType({ id: "onboarding-roster", name: "Onboarding roster", keyFieldId: "email", fields: [...ONBOARDING_ROSTER_FIELDS], defaultWorkbookId: null });
     if (options.general !== true) library.operatorOperation(saved.libraryId, "declare-type", { kind: "metadata", expectedVersion: 1,
       metadata: { typeId: "onboarding-roster", sharePoint: null } });
     const second = options.second === undefined || options.second === "worksheet" ? undefined : library.create({ name: "Other roster.xlsx", themes: [], hasFormulas: false,
       sheets: [sheet("people", options.second === "other" ? "elsewhere@example.test" : match === "missing" ? "other@example.test" : key,
-        options.second === "conflicting" ? "Other Hire" : options.second === "blank" ? "" : undefined), sheet("archive", "other@example.test")] });
+        options.second === "conflicting" || options.second === "conflicting-worksheet" ? "Other Hire" : options.second === "blank" ? "" : undefined), sheet("archive", "other@example.test")] });
     if (second !== undefined && options.general !== true) library.operatorOperation(second.libraryId, "declare-type", { kind: "metadata", expectedVersion: 1,
       metadata: { typeId: "onboarding-roster", sharePoint: null } });
     const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
@@ -96,7 +96,9 @@ export function createOnboardingRunWorld() {
         versionId: selection.versionId, expectedVersion: version, sheetId: "archive",
         ...(options.selectedRow === "archive" ? { selectedRow: { sheetId: "archive", rowId: "archive-person" } } : {}) }] : second === undefined ? [selection]
         : [selection, { entry: 1, libraryId: second.libraryId, versionId: library.libraryVersion(second.libraryId).version.id, sheetId: "people",
-          expectedVersion: library.read(second.libraryId).version }] };
+          expectedVersion: library.read(second.libraryId).version },
+          ...(options.second === "conflicting-worksheet" ? [{ entry: 1, libraryId: selection.libraryId, versionId: selection.versionId,
+            expectedVersion: version, sheetId: "archive" }] : [])] };
     const plan = (value: unknown = request) => {
       const wire = planner.plan(value), record = h.database.authority.startPlans.get(wire.startPlanId); assert.ok(record); return record;
     };
@@ -159,7 +161,7 @@ export function createOnboardingRunWorld() {
   type ExecutionFault = "gate-missing" | "legal-name" | "lived-name" | "checkpoint" | "command" | "audit-missing" | "audit-changed" | "native-missing" | "native-changed";
 
   async function executionFixture(corruptAssertedSubject = false, options: {
-    match?: "unique" | "missing" | "duplicate"; dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean | "archive"; second?: "same" | "other" | "conflicting" | "worksheet" | "blank"; legalName?: string; livedName?: string; crmReadFails?: boolean;
+    match?: "unique" | "missing" | "duplicate"; dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean | "archive"; second?: "same" | "other" | "conflicting" | "conflicting-worksheet" | "worksheet" | "blank"; legalName?: string; livedName?: string; crmReadFails?: boolean;
     rosterEmail?: string; crmEmail?: string;
     protectedSubmissionBindings?: readonly ProtectedInputBinding[];
     personMatch?: z.output<typeof SearchPersonMatchOutputSchema>; ssn?: string;
