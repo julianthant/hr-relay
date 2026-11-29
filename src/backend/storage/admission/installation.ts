@@ -1222,7 +1222,11 @@ async function asyncRegistryWitness(control: string, locator: RuntimeLocator, ca
     }
   }));
   const parts = observations.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-  const errors: unknown[] = observations.flatMap(result => result.status === "rejected" ? [result.reason] : []);
+  const errors = observations.flatMap(result => {
+    if (result.status === "fulfilled") return [];
+    const reason: unknown = result.reason;
+    return [reason];
+  });
   if (errors.length !== 0) throw new AggregateError(errors, "profile-registry-observation-failed");
   return { metadata: parts.map(part => part.metadata).join("|"), security: parts.map(part => part.security).join("|") };
 }

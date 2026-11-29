@@ -105,7 +105,7 @@ function isNativeKoffi(value: unknown): value is NativeKoffi {
 
 function nativeAsync(invoke: (callback: (error: unknown, result: unknown) => void) => void): Promise<unknown> {
   return new Promise((resolve, reject) => invoke((error, result) => {
-    if (error != null) reject(error);
+    if (error != null) reject(error instanceof Error ? error : new WindowsPrivatePathError("native-async-call-failed"));
     else resolve(result);
   }));
 }
@@ -228,22 +228,22 @@ function loadNative() {
   }
   async function securityWitness(path: string, expected: PathStat): Promise<string> {
     assertNativePath(path);
-    const item = resource(await nativeAsync(done => create.async(path, 0x20080, 7, null, 3, 0x02200000, null, done)));
+    const item = resource(await nativeAsync(done => { create.async(path, 0x20080, 7, null, 3, 0x02200000, null, done); }));
     const observed = await Promise.allSettled([(async () => {
       const id = Buffer.alloc(24), attributes = Buffer.alloc(8);
-      requireFact(nativeSucceeded(await nativeAsync(done => informationEx.async(item.handle, 18, id, id.length, done)))
-        && nativeSucceeded(await nativeAsync(done => informationEx.async(item.handle, 9, attributes, attributes.length, done))), "native-identity-query-failed");
+      requireFact(nativeSucceeded(await nativeAsync(done => { informationEx.async(item.handle, 18, id, id.length, done); }))
+        && nativeSucceeded(await nativeAsync(done => { informationEx.async(item.handle, 9, attributes, attributes.length, done); })), "native-identity-query-failed");
       requireFact(id.readBigUInt64LE(16) === 0n && id.readBigUInt64LE(8) === exact(expected.ino)
         && (id.readBigUInt64LE(0) & 0xffffffffn) === exact(expected.dev), "native-path-identity-changed");
       requireFact((attributes.readUInt32LE(0) & 0x400) === 0 && attributes.readUInt32LE(4) === 0, "native-reparse-refused");
       const owner: unknown[] = [null], dacl: unknown[] = [null], descriptor: unknown[] = [null];
-      requireFact(await nativeAsync(done => security.async(item.handle, 1, 5, owner, null, dacl, null, descriptor, done)) === 0, "native-security-query-failed");
+      requireFact(await nativeAsync(done => { security.async(item.handle, 1, 5, owner, null, dacl, null, descriptor, done); }) === 0, "native-security-query-failed");
       return JSON.stringify(parseSecurity(owner, dacl, descriptor, attributes));
     })()]);
     const [result] = observed;
     try {
       item.state = "unproved";
-      requireFact(nativeSucceeded(await nativeAsync(done => close.async(item.handle, done))), "native-close-failed");
+      requireFact(nativeSucceeded(await nativeAsync(done => { close.async(item.handle, done); })), "native-close-failed");
       item.state = "closed"; retained.delete(item);
     } catch (error) {
       throw retainAuthoritySourceClosure(result.status === "fulfilled" ? [error] : [result.reason, error], { nativeResource: item });
