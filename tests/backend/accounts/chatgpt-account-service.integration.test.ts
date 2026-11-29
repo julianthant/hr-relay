@@ -25,14 +25,14 @@ it("absent account read is signed out without creating storage", async () => {
     assert.equal(f.calls.length, 0);
   } finally { await f.cleanup(); }
 });
-it("binds PKCE, nonce and exact loopback URI and keeps tokens private", async () => {
+it("accepts the expected callback issuer, binds PKCE, nonce and exact loopback URI, and keeps tokens private", async () => {
   const f = await chatGptFixture(); try {
     const attempt = await f.service.signIn({ usePlan: true }), url = new URL(attempt.authorizationUrl);
     assert.equal(url.searchParams.get("agent_name_hint"), "Relay"); assert.equal(url.searchParams.get("client_id"), "dynamic_agent_client");
     assert.equal(new URL(url.searchParams.get("redirect_uri") ?? "").hostname, "127.0.0.1");
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
     assert.equal((await f.callback(attempt, { state: "wrong" })).status, 400); assert.equal(f.calls.length, 0);
-    assert.equal((await f.callback(attempt)).status, 200);
+    assert.equal((await f.callback(attempt, { iss: "https://auth.openai.com" })).status, 200);
     const state = await attempt.completion; assert.equal(state.state, "connected");
     const call = f.calls.find(call => call.url.endsWith("/oauth/token")); assert.ok(call);
     const body = call.init.body; assert.ok(body instanceof URLSearchParams);
@@ -61,7 +61,9 @@ for (const [name, query, code, text] of [
   ["a success with a refusal's description", { error_description: "synthetic" }, "CHATGPT_AUTH_INVALID", "Invalid callback."],
   ["an undocumented refusal field", { error: "access_denied", session: "synthetic" }, "CHATGPT_AUTH_INVALID", "Invalid callback."],
   ["an empty code", { code: "" }, "CHATGPT_AUTH_INVALID", "Invalid callback."],
-  ["a documented refusal", { error: "access_denied", error_description: "synthetic", error_uri: "https://auth.openai.com/denied" }, "CHATGPT_AUTH_CANCELLED", "Sign-in refused."],
+  ["a success with a different issuer", { iss: "https://foreign.example" }, "CHATGPT_AUTH_INVALID", "Invalid callback."],
+  ["a refusal with a different issuer", { error: "access_denied", iss: "https://foreign.example" }, "CHATGPT_AUTH_INVALID", "Invalid callback."],
+  ["a documented refusal with the expected issuer", { error: "access_denied", error_description: "synthetic", error_uri: "https://auth.openai.com/denied", iss: "https://auth.openai.com" }, "CHATGPT_AUTH_CANCELLED", "Sign-in refused."],
   ["another documented refusal", { error: "server_error" }, "CHATGPT_AUTH_INVALID", "Sign-in refused."],
 ] as const) it(`settles the attempt on ${name} without a token exchange`, async () => {
   const f = await chatGptFixture(); try {

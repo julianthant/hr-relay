@@ -12,15 +12,15 @@ export const SESSION_CHIP_STATE = {
 
 export type SessionStop = NonNullable<AssistantSessionView["stop"]>;
 
-type SaidPart = Extract<AssistantReplyPart, { kind: "text" | "bullets" }>;
+type SaidPart = Extract<AssistantReplyPart, { kind: "text" | "bullets" | "plan" }>;
 export type ReplyBlock = SaidPart[] | Exclude<AssistantReplyPart, SaidPart>;
 
-/** Consecutive text and bullets are one assistant message; a session chip or an answered line stands alone. */
+/** Consecutive text, bullets and plans are one assistant message; a session chip or an answered line stands alone. */
 export function replyBlocks(parts: readonly AssistantReplyPart[]): ReplyBlock[] {
   const blocks: ReplyBlock[] = [];
   for (const part of parts) {
     const last = blocks.at(-1);
-    if (part.kind !== "text" && part.kind !== "bullets") blocks.push(part);
+    if (part.kind !== "text" && part.kind !== "bullets" && part.kind !== "plan") blocks.push(part);
     else if (Array.isArray(last)) last.push(part);
     else blocks.push([part]);
   }
@@ -32,5 +32,5 @@ const inlineText = (run: Inline) => run.kind === "value" ? run.value : run.kind 
 /** A reply's words as plain text, for a chat title or a caption. */
 export function replyText(parts: readonly AssistantReplyPart[]): string {
   return parts.flatMap(part => part.kind === "text" ? [part.runs.map(inlineText).join("")]
-    : part.kind === "bullets" ? part.items.map(runs => runs.map(inlineText).join("")) : part.kind === "session" ? [part.label] : []).join("\n");
+    : part.kind === "bullets" ? part.items.map(runs => runs.map(inlineText).join("")) : part.kind === "plan" ? part.steps.map(step => step.runs.map(inlineText).join("")) : part.kind === "session" ? [part.label] : []).join("\n");
 }

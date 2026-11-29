@@ -251,6 +251,8 @@ The assistant mark is **Orbit**: a core, a thin orbit and one satellite (`surfac
 | needs you (a decision waits) | Amber core and a halo | A gentle halo pulse |
 | error | Red core, broken orbit, no satellite | None |
 
+A chain is drawn as in the #1164 pick: a numbered plan in the reply (a plan part, one line per step: its number, a 12px state glyph, then the words; pending hollow circle, running spinner, done green check, failed red cross, skipped muted ban, waiting for yes muted hourglass), a yes line beneath it, and chain progress as `Step 2 of 4 · <step>` in the session chip's meta line with its Stop pill. Steps wrap inside the 480px panel; the spinner stops with reduced motion or Animations off; Stop is the only button.
+
 The assistant operates the dashboard through the operator's own commands and checks; it never edits workflows or code. It writes like a person: the answer sentence comes first, and it never explains behaviour that Relay enforces.
 
 ### How the panel shows data
