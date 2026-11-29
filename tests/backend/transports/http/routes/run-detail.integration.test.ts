@@ -97,7 +97,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
 
   const { descriptor } = onboardingModule;
   const { email, mode, roster } = ONBOARDING_INPUT_EXAMPLE;
-  const firstName = "Saffrin", lastName = "Zinnel";
+  const firstName = "Saffrin", lastName = "Page";
   const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
   const facts = { ...fields, firstName, lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
     workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
@@ -119,7 +119,8 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.equal(runs.enqueue(canary).state, "inserted");
     timeline.emit(runQueuedSpanEvent({ run: canary, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
   });
-  const canaryBody = await get("", `${origin}/api/v1/runs/${canary.envelope.runId}`);
+  const canaryPath = `${origin}/api/v1/runs/${canary.envelope.runId}`;
+  const canaryBody = await get("", canaryPath);
   const canaryDetail = RunDetailWireSchema.parse(JSON.parse(canaryBody));
   const typedFields = canaryDetail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
   assert.ok(typedFields);
@@ -132,6 +133,13 @@ it("serves run routes and the stream panel through the composed navigation lane"
   for (const name of [firstName, lastName]) assert.equal(canaryBody.toLowerCase().includes(name.toLowerCase()), false);
 
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
+  notes.emitRunLog({ workflow: descriptor.id,
+    address: { runId: canary.envelope.runId, traceId: canary.envelope.traceId, spanPath: canary.envelope.traceId, attempt: canary.envelope.attempt },
+    level: "step", message: `Reviewed ${lastName}'s record` }, canary);
+  const canaryLogs = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/logs", canaryPath)));
+  assert.ok(canaryLogs.section === "logs");
+  assert.deepEqual(canaryLogs.payload.nextCursor, { state: "absent", reason: "end-of-page" });
+  assert.deepEqual(canaryLogs.payload.notes.map(note => note.message), ["Protected test subject"]);
   for (let index = 0; index < 201; index++) {
     notes.emitRunLog({ workflow, address: { runId, traceId, attempt, spanPath: traceId },
       level: "step", message: `Recorded note ${String(index)}` }, run);

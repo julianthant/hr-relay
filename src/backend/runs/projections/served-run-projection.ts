@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
 import { RunWorkbookWritesWireSchema } from "../../../models/dashboard/run-detail.js";
@@ -23,9 +23,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function wireArm(schema: z.ZodType | undefined, value: unknown): z.ZodType | undefined {
+  if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable || schema instanceof z.ZodReadonly || schema instanceof z.ZodDefault) {
+    const inner: unknown = schema.unwrap();
+    return wireArm(inner instanceof z.ZodType ? inner : undefined, value);
+  }
+  if (schema instanceof z.ZodUnion || schema instanceof z.ZodDiscriminatedUnion) {
+    const options: readonly unknown[] = schema.options;
+    const arm = options.find((option): option is z.ZodType => option instanceof z.ZodType && option.safeParse(value).success);
+    return wireArm(arm, value);
+  }
+  return schema;
+}
+
 /** Apply the retained run's canary policy at the operator wire boundary. */
-export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord,
+export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
   getRun?: (id: string) => RunRecord | undefined): z.output<S> {
+  if (run === undefined) return schema.parse(value);
   const edge = run.envelope.parent;
   const parent = edge?.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID ? getRun?.(edge.runId) : undefined;
   const inputs = [run.input, ...(parent !== undefined && edge !== undefined
@@ -40,22 +54,43 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
     return protect({ key: "value", state: "allowed", classification: diagnostic ? "safe-diagnostic" : "sensitive-hr", transform: "allow", value }).state === "redacted";
   };
 
-  const project = (input: unknown, field?: string): unknown => {
-    if (typeof input === "string") return privateValue(input, field !== undefined && CONTROL_FIELDS.has(field)) ? WITHHELD : input;
-    if (Array.isArray(input)) return input.map((entry: unknown) => project(entry, field));
+  const project = (input: unknown, declared?: z.ZodType, field?: string): unknown => {
+    const arm = wireArm(declared, input);
+    if (typeof input === "string") {
+      if (arm instanceof z.ZodLiteral || arm instanceof z.ZodEnum) return input;
+      return privateValue(input, field !== undefined && CONTROL_FIELDS.has(field)) ? WITHHELD : input;
+    }
+    if (Array.isArray(input)) {
+      const element: unknown = arm instanceof z.ZodArray ? arm.element : undefined;
+      return input.map((entry: unknown) => project(entry, element instanceof z.ZodType ? element : undefined, field));
+    }
     if (!isRecord(input)) return input;
     if ("transform" in input && "classification" in input) {
       const evidence = RedactedFieldSchema.safeParse(input);
       if (evidence.success) return protect(evidence.data);
     }
+    let record = input;
     if (input.mark === "Typed by hand" || input.mark === "From the earlier run") {
       const { value: typed, ...display } = input;
-      if (typeof typed === "string" && privateValue(typed)) return project({ ...display, withheld: true });
+      if (typeof typed === "string" && privateValue(typed)) record = { ...display, withheld: true };
     }
-    if (input.valueState === "present" && typeof input.valueRedacted === "string" && privateValue(input.valueRedacted)) {
-      return project({ ...input, valueState: "redacted", valueRedacted: WITHHELD });
+    if (record.valueState === "present" && typeof record.valueRedacted === "string" && privateValue(record.valueRedacted)) {
+      record = { ...record, valueState: "redacted", valueRedacted: WITHHELD };
     }
-    return Object.fromEntries(Object.entries(input).map(([key, entry]) => [key, project(entry, key)]));
+    if (Object.is(arm, RunWorkbookWritesWireSchema)) {
+      const workbook = RunWorkbookWritesWireSchema.parse(record);
+      record = {
+        ...workbook,
+        referenceChoices: workbook.referenceChoices?.filter(choice => !privateValue({
+          libraryId: choice.libraryId, referenceDigest: choice.referenceDigest, key: choice.key,
+        }, true)),
+        operations: workbook.operations.filter(operation => !privateValue(operation.receipt)),
+      };
+    }
+    return Object.fromEntries(Object.entries(record).map(([key, entry]) => {
+      const child: unknown = arm instanceof z.ZodObject ? arm.shape[key] : undefined;
+      return [key, project(entry, child instanceof z.ZodType ? child : undefined, key)];
+    }));
   };
 
   // A redacted value cannot be copied into a new run or used as a workbook address.
@@ -72,15 +107,5 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
       ...(spreadsheets === undefined || inputs.some(input => hasProtectedWorkbookReference(input.parsed.protectedBindings)) ? {} : { spreadsheets }),
     };
   }
-  if (Object.is(schema, RunWorkbookWritesWireSchema)) {
-    const workbook = RunWorkbookWritesWireSchema.parse(value);
-    value = {
-      ...workbook,
-      referenceChoices: workbook.referenceChoices?.filter(choice => !privateValue({
-        libraryId: choice.libraryId, referenceDigest: choice.referenceDigest, key: choice.key,
-      }, true)),
-      operations: workbook.operations.filter(operation => !privateValue(operation.receipt)),
-    };
-  }
-  return schema.parse(project(value));
+  return schema.parse(project(value, schema));
 }

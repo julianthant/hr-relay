@@ -561,7 +561,8 @@ export function buildRunLogsWhole(
   authority: RunRecord,
 ): RunLogsSection {
   const entries = logLinesForRun(deps, row, authority, runId);
-  return logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  const { payload } = logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  return { section: "logs", payload: serveRunProjection(NotePageSchema, payload, authority, id => deps.authority.getRun(id)) };
 }
 
 function logsPage(
@@ -585,7 +586,7 @@ function logsPage(
   )));
   return {
     section: "logs",
-    payload: serveRunProjection(NotePageSchema, {
+    payload: NotePageSchema.parse({
       runId,
       ...(authority.envelope.dryRun ? { dryRunPreview: dryRunPreviewForLogs(deps, authority, row) } : {}),
       rows,
@@ -593,6 +594,6 @@ function logsPage(
       nextCursor: offset + size < all.length
         ? { state: "present", value: `lc:${snapshot.id}:${String(offset + size)}` }
         : { state: "absent", reason: "end-of-page" },
-    }, authority, id => deps.authority.getRun(id)),
+    }),
   };
 }

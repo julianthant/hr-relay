@@ -42,7 +42,6 @@ import { CrmDocDownloadCanonicalInput } from "../../models/workflows/crm-doc-dow
 import { ReadCrmDocumentRows, CrmDocumentRowCandidateSchema, CrmDocumentRowChoiceSchema, CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../../models/workflows/crm-doc-download/read-document-rows.js";
 import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
 import { workbookMatches } from "../workbooks/master-changes.js";
-import { serveRunProjection } from "./projections/served-run-projection.js";
 
 
 const onboardingInputBinding = Object.freeze({
@@ -751,7 +750,7 @@ function buildReferenceChoices(repositories: AuthorityRepositories, run: RunReco
 
 export function buildRunWorkbookSection(repositories: AuthorityRepositories, run: RunRecord, answer?: DecisionAnswerer): RunWorkbookWritesWire {
   const entries = capturedOperations(repositories, run);
-  return serveRunProjection(RunWorkbookWritesWireSchema, { runId: run.envelope.runId, referenceChoices: buildReferenceChoices(repositories, run, answer), operations: entries.map(entry => {
+  return RunWorkbookWritesWireSchema.parse({ runId: run.envelope.runId, referenceChoices: buildReferenceChoices(repositories, run, answer), operations: entries.map(entry => {
     const event = repositories.timelineEvents.get(operationEventId(run.envelope.runId, entry.libraryId, entry.operation.operationId));
     if (event?.payload.kind !== "workbook-write-recorded" || event.payload.runId !== run.envelope.runId
       || event.payload.attempt > run.envelope.attempt || event.payload.traceId !== run.envelope.traceId
@@ -781,7 +780,7 @@ export function buildRunWorkbookSection(repositories: AuthorityRepositories, run
     });
     return { ...base, resolution: { state: "available", target, candidates: live.candidates.map(({ sheetId, rowId, label }) => ({ sheetId, rowId, label })), action,
       decision: rowPickDecision("workbook-row", "Matching rows", action, live.candidates.map(({ sheetId, rowId, label, rowNumber }) => ({ sheetId, rowId, label, rowNumber }))) } };
-  }) }, run, id => repositories.runs.get(id));
+  }) });
 }
 
 /** The run as the worker claimed it: still running, same claim, same envelope and input. */

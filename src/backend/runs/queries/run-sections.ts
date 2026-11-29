@@ -28,7 +28,7 @@ export async function readRunSection(
 ): Promise<RunDetailSectionResponse> {
   RunIdSchema.parse(runId);
   const section = SectionNameSchema.parse(sectionInput);
-  if (section === "captures") return readRunCaptureSection(deps, runId, signal);
+  if (section === "captures") return serveSection(deps, runId, await readRunCaptureSection(deps, runId, signal));
   return buildRunSection(deps, runId, section, cursorInput);
 }
 
@@ -40,8 +40,18 @@ export function buildRunSection(
   noteScanCache?: RunNoteScanCache,
 ): RunDetailSectionResponse {
   const section = SectionNameSchema.parse(sectionInput);
-  const serve = (value: RunDetailSectionResponse) => serveRunProjection(RunDetailSectionResponseSchema, value,
-    requireTrustRun(deps.runReader, runId), id => deps.authority.getRun(id));
+  return serveSection(deps, runId, projectSection(deps, runId, section, cursorInput, noteScanCache));
+}
+
+function serveSection(deps: RunDetailQueryDeps, runId: string, projection: RunDetailSectionResponse): RunDetailSectionResponse {
+  const context = projection.section === "context-data" || projection.section === "context-attempts";
+  const reader = context ? deps.canonical?.reader ?? deps.runReader : deps.runReader;
+  const run = projection.section === "context-data" && projection.payload.state === "deleted" ? undefined : requireTrustRun(reader, runId);
+  return serveRunProjection(RunDetailSectionResponseSchema, projection, run, id => deps.authority.getRun(id));
+}
+
+function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDetailSectionResponse["section"],
+  cursorInput?: string, noteScanCache?: RunNoteScanCache): RunDetailSectionResponse {
   switch (section) {
     case "workbook-writes": {
       const canonical = deps.canonical;
@@ -60,10 +70,10 @@ export function buildRunSection(
       return buildLogsSection(deps, runId, cursorInput, noteScanCache);
     case "receipt":
     case "failure":
-      return serve(buildReceiptFailureSection(deps, runId, section));
+      return buildReceiptFailureSection(deps, runId, section);
     case "parked-write":
     case "identity-gate":
-      return serve(buildGateParkSection(deps, runId, section));
+      return buildGateParkSection(deps, runId, section);
     case "captures":
     case "people":
     case "context-evidence": {
@@ -73,6 +83,6 @@ export function buildRunSection(
         `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,
       );
     }
-    case "review": return serve(buildOcrReviewSection(deps, runId));
+    case "review": return buildOcrReviewSection(deps, runId);
   }
 }

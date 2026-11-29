@@ -1,5 +1,4 @@
 import { RunDetailSectionResponseSchema, type RunDetailSectionResponse } from "../../../models/dashboard/run-detail.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import {
@@ -195,12 +194,12 @@ export async function readRunCaptureAvailability(
 export async function readRunCaptureSection(deps:RunCaptureQueryDeps,runId:string,signal?:AbortSignal):Promise<RunDetailSectionResponse> {
   requireTrustRun(deps.runReader, runId);
   const inspected = await verifyRunCaptures(deps, runId, signal);
-  const run = requireTrustRun(deps.runReader, runId);
+  requireTrustRun(deps.runReader, runId);
   if (inspected.state === "absent") {
     throw new SectionUnavailableError(`section captures is not available for run ${runId}: ${inspected.reason}`);
   }
-  return serveRunProjection(RunDetailSectionResponseSchema, {
+  return RunDetailSectionResponseSchema.parse({
     section: "captures",
     payload: { runId, artifacts: inspected.artifacts },
-  }, run, id => { const parent = deps.runReader?.read(id); return parent?.state === "present" ? parent.run : undefined; });
+  });
 }
