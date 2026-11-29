@@ -354,6 +354,10 @@ const timeline = {
     BEGIN UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1; END;
     CREATE TRIGGER activity_timing_delete AFTER DELETE ON timeline_events WHEN ${activityTimingPredicate("OLD")}
     BEGIN UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1; END;
+  `, `
+    ALTER TABLE log_position ADD COLUMN removal_revision INTEGER NOT NULL DEFAULT 0 CHECK(removal_revision>=0);
+    CREATE TRIGGER timeline_events_removal AFTER DELETE ON timeline_events
+    BEGIN UPDATE log_position SET removal_revision=removal_revision+1 WHERE id=1; END;
   `],
   bind: (record: TimelineEventRecord) => timelineEventColumns(record),
 };
@@ -458,12 +462,16 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
 }
 
 const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
+const LogRevisionSchema = z.strictObject({ revision: z.number().int().nonnegative() });
 
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
   const { db, ...reader } = openLogReader(root, binding, timeline, timeout);
   return { ...reader,
-    revision: () => reader.withReadSnapshot(() => readIntPragma(db, "data_version")),
-    activityTimingRevision: () => reader.withReadSnapshot(() => z.strictObject({ revision: z.number().int().nonnegative() })
+    revision: () => reader.withReadSnapshot(() => ({
+      dataVersion: readIntPragma(db, "data_version"),
+      removals: LogRevisionSchema.parse(db.prepare("SELECT removal_revision AS revision FROM log_position WHERE id=1").get()).revision,
+    })),
+    activityTimingRevision: () => reader.withReadSnapshot(() => LogRevisionSchema
       .parse(db.prepare("SELECT revision FROM activity_timing_revision WHERE id=1").get()).revision),
     runTimingRows: (runIds: readonly string[]) => reader.withReadSnapshot(() => db.prepare(`
       SELECT event.* FROM json_each(?) selection JOIN timeline_events event ON event.run_id=selection.value

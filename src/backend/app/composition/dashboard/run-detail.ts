@@ -106,8 +106,8 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, ({ native,
     update(next, through) {
       facts = next;
       const current = log.revision();
-      if (projection.position() > through || projection.health().state === "degraded"
-        || (projection.position() === through && revision !== current)) projection.rebuildFromTimeline();
+      if (projection.position() > through || projection.health().state === "degraded" || revision.removals !== current.removals
+        || (projection.position() === through && revision.dataVersion !== current.dataVersion)) projection.rebuildFromTimeline();
       else if (projection.position() < through) projection.ingestFromTimeline();
       revision = current;
       const health = projection.health();
