@@ -6,6 +6,7 @@ import { ConfirmedActionEventSchema } from "./confirmed-action.js";
 import { DiagnosticSafetyVersionSchema } from "../trust/failure.js";
 import { DataClassificationSchema, refineLocalEvidenceTransformPair } from "../../rules/redaction/redaction-policy.js";
 import { RunRecoveryModeSchema } from "../run/envelope.js";
+import { ProtectedInputBindingSchema, PublicProtectedInputMarkerSchema } from "../write-safety/protected-input.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -378,14 +379,7 @@ const ActionValueProducerWireSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("child-output"), entryId: SlugSchema, path: SpanFieldPathSchema, source: DeclaredActionIdentityWireSchema.optional(), result: OperationChildResultIdentitySchema.optional(), inputs: z.array(OperationInputLineageSchema).optional() }),
 ]);
 
-const ProtectedActionBindingWireSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("profile"), inputPath: z.literal("timekeeperName"), name: z.literal("timekeeperName"), profileId: UuidSchema, sessionEpoch: z.number().int().safe().positive() }),
-  z.strictObject({ kind: z.literal("protected-store"), inputPath: z.literal("timekeeperName"), name: z.literal("timekeeperName"), valueId: UuidSchema }),
-  z.strictObject({ kind: z.literal("test-data-local"), inputPath: z.enum(["documentNumber", "emplId"]),
-    name: z.enum(["separationsKualiFinalizationCanaryDocumentNumber", "personLookupCanaryEid"]), sourceId: UuidSchema }),
-  z.strictObject({ kind: z.literal("legacy-protected-input"), inputPath: z.enum(["timekeeperName", "documentNumber", "emplId"]),
-    name: z.enum(["timekeeperName", "separationsKualiFinalizationCanaryDocumentNumber", "personLookupCanaryEid"]) }),
-]);
+const ProtectedActionBindingWireSchema = z.union([ProtectedInputBindingSchema, PublicProtectedInputMarkerSchema]);
 
 const DeclaredActionOccurrenceWireSchema = DeclaredActionIdentityWireSchema.safeExtend({
   value: z.strictObject({

@@ -17,6 +17,9 @@ import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchRespon
 import { ActivityPopulationSelectionSchema } from "../../../../../src/models/dashboard/activity-population.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { CrmReadHireData } from "../../../../../src/models/systems/crm/read-hire-data.js";
+import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { ONBOARDING_INPUT_EXAMPLE } from "../../../../../src/models/workflows/onboarding/input.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { NOW, UUID_5 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -24,8 +27,8 @@ import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/pre
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
-import { failureRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
-import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { failureRecordOf, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { onboardingModule, personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase as SyntheticAuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { measureRunDetailReads } from "../../../../../scripts/bench/run-detail-lane.js";
@@ -92,6 +95,43 @@ it("serves run routes and the stream panel through the composed navigation lane"
     timeline.emit({ ...span, t: "span.ended", outcome: "done" });
   }
   assert.equal(RunDetailWireSchema.parse(JSON.parse(await get(""))).timeline.events.length, 12);
+
+  const { descriptor } = onboardingModule;
+  const { email, mode, roster } = ONBOARDING_INPUT_EXAMPLE;
+  const firstName = "Synthetic", lastName = "Canary";
+  const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
+  const facts = { ...fields, firstName, lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
+    workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
+  const onboardingSeed = runRecordOf({ seed: 62, workflow: descriptor.id, descriptor, dryRun: true, enqueuedAt: NOW });
+  const canary = RunRecordSchema.parse({
+    ...onboardingSeed,
+    envelope: { ...onboardingSeed.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId,
+      stepOmissions: [{ step: "crm-data", facts }],
+    },
+    input: { raw: { email, mode }, ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"), parsed: {
+      schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
+      value: { ...ONBOARDING_INPUT_EXAMPLE, roster: { ...roster, row: { ...roster.row,
+        references: { ...roster.row.references, legalName: `${firstName} ${lastName}` },
+      } } },
+      protectedBindings: [{ kind: "test-data-local", name: "onboardingCanaryRosterRow", inputPath: "email", sourceId: randomUUID() }],
+    } },
+  });
+  database.withAuthorityTransaction(({ runs }) => {
+    assert.equal(runs.enqueue(canary).state, "inserted");
+    timeline.emit(runQueuedSpanEvent({ run: canary, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
+  });
+  const canaryBody = await get("", `${origin}/api/v1/runs/${canary.envelope.runId}`);
+  const canaryDetail = RunDetailWireSchema.parse(JSON.parse(canaryBody));
+  const typedFields = canaryDetail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
+  assert.ok(typedFields);
+  assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
+    { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
+    { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
+  ]);
+  assert.deepEqual(typedFields.find(field => field.key === "city"),
+    { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
+  for (const name of [firstName, lastName]) assert.equal(canaryBody.includes(JSON.stringify(name)), false);
+
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   for (let index = 0; index < 201; index++) {
     notes.emitRunLog({ workflow, address: { runId, traceId, attempt, spanPath: traceId },
