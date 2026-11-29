@@ -101,3 +101,17 @@ export const SearchPersonOrg = defineTaskContract({
     },
   },
 });
+
+export const SearchPersonOrgAssignments = defineTaskContract({
+  id: taskId("ucpath/search-person-org-assignments"),
+  title: "Search employee assignments",
+  effect: "read",
+  input: SearchPersonOrgInputSchema.options[0],
+  output: SearchPersonOrgOutputSchema,
+  errorCodes: SearchPersonOrg.errorCodes,
+  subject: SearchPersonOrg.subject,
+  freshness: SearchPersonOrg.freshness,
+  provenance: SearchPersonOrg.provenance,
+  scenarios: ["ucpath-check/job-row"],
+  example: SearchPersonOrg.example,
+});

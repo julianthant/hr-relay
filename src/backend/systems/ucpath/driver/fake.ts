@@ -53,8 +53,9 @@ export function createDeterministicUcpathPersonOrgDriver(
       }
       return parsed;
     },
-    async searchPersonOrg(input) {
+    async searchPersonOrg(input, retainAssignments) {
       if (result !== undefined) return SearchPersonOrgOutputSchema.parse(result);
+      if (retainAssignments) throw new Error("deterministic UCPath driver requires explicit assignment results");
       if (input.kind !== "by-eid") {
         throw new Error("deterministic UCPath driver requires an explicit result for a by-name search");
       }

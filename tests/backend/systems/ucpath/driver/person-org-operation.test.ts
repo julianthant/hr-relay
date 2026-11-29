@@ -413,6 +413,22 @@ describe("strict UCPath Person Org operation", () => {
     assert.deepEqual(harness.calls, [`eid:${EID_A}`]);
   });
 
+  it.each(["detail", "grid"] as const)("retains two assignments for the same EID in %s mode only when requested", async kind => {
+    const first = detail(EID_A, "John Smith");
+    const observed = { ...first, cells: [...first.cells, [...assignmentDetailsToCells(assignment({
+      emplRecord: "1", hrStatus: "Inactive", jobCodeDescription: "Second assignment",
+    }))]] };
+    const rows = parsePersonOrgGridRows([[EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""]]);
+    const outcome: PersonOrgSearchPageOutcome = kind === "detail" ? { kind, detail: observed } : { kind, rows };
+    const makePage = () => pageHarness({ outcomes: [outcome], details: { 0: observed } });
+    const input = { kind: "by-eid", emplId: EID_A } as const;
+    const preferred = await searchPersonOrgWithPagePort(() => undefined, makePage().port, input);
+    const assignments = await searchPersonOrgWithPagePort(() => undefined, makePage().port, input, true);
+    assert.deepEqual(preferred.results.map(row => row.jobTitle), ["Dining Assistant"]);
+    assert.deepEqual(assignments.results.map(row => [row.emplId, row.jobTitle, row.employeeStatus]),
+      [[EID_A, "Dining Assistant", "active"], [EID_A, "Second assignment", "inactive"]]);
+  });
+
   it("never overwrites a mismatched observed EID with the query", async () => {
     const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_B, "Wrong Person") }] });
     await assert.rejects(

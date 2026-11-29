@@ -853,11 +853,12 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
     ...open(scope, "mode", "crmCheck", "keepNonHdh", "includeCrmDates"),
   ]),
 
-      /* `selection.selected` is declared twice: as the `null` of the ambiguous arm and as the object the resolved arm carries. */
-  ...population(SEARCH, "results", "selection.candidateEids"),
-  ...person(SEARCH, "selection.selected.emplId", "selection.selected.name", "selection.searchName"),
-  ...open(SEARCH, "selection.status", "selection.selected", "selection.selected.department",
-    "selection.selected.jobTitle", "selection.selected.employeeStatus", "selection.selected.hdh", "selection.selected.hrStatus", "selection.selected.startDate", "selection.selected.effectiveDate", "selection.selected.terminationDate", "selection.selected.terminationReason"),
+  ...[SEARCH, taskOutput("ucpath/search-person-org-assignments")].flatMap(scope => [
+    ...population(scope, "results", "selection.candidateEids"),
+    ...person(scope, "selection.selected.emplId", "selection.selected.name", "selection.searchName"),
+    ...open(scope, "selection.status", "selection.selected", "selection.selected.department",
+      "selection.selected.jobTitle", "selection.selected.employeeStatus", "selection.selected.hdh", "selection.selected.hrStatus", "selection.selected.startDate", "selection.selected.effectiveDate", "selection.selected.terminationDate", "selection.selected.terminationReason"),
+  ]),
 
   /* crm/read-onboarding-record */
   ...person(CRM_RECORD, "record.emplId", "record.fullName", "queriedEid"),

@@ -7,10 +7,11 @@ import { redactObservedDataPoints } from "../../../src/backend/logs/observed-dat
 import { createTaskProvenanceCollector } from "../../../src/backend/runs/provenance/task-provenance.js";
 import { projectObservedOperatorFields } from "../../../src/backend/runs/queries/run-logs.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
-import { searchPersonOrgTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
+import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { searchPersonOrgAssignmentsTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../src/models/events/data-observation-origin.js";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
-import { SearchPersonOrg, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
+import { SearchPersonOrgAssignments, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
 import { parseInputRunText, toRawSubmission } from "../../../src/models/workflow/ingress.js";
@@ -31,7 +32,7 @@ it("starts a job-row check from an employee ID using Person Lookup's read-only U
   assert.deepEqual(toRawSubmission(entry), { emplId: "10000001", checkKind: "job-row" });
   assert.throws(() => parseInputRunText(parser, "Example, Person"));
 
-  const read = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses.id === SearchPersonOrg.id);
+  const read = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses.id === SearchPersonOrgAssignments.id);
   assert.ok(read?.kind === "task");
   assert.ok(workflowProjections(descriptor).contracts.every(contract => contract.effect === "read"));
   assert.deepEqual(read.bind({ input: toRawSubmission(entry), outputs: {} }), { kind: "by-eid", emplId: "10000001" });
@@ -44,11 +45,11 @@ it("ucpath-check/job-row — classifies the recorded job status and termination 
   const clock = manualClock(new Date(at));
   const canonicalInput = UcpathCheckInput.parse({ emplId: "10000001", checkKind: "job-row" });
   const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222", attempt: 1, traceId: "uc-080000-2222" };
-  const searchExecution = { ...execution, nodeId: "search-person", taskId: SearchPersonOrg.id };
+  const searchExecution = { ...execution, nodeId: "search-person", taskId: SearchPersonOrgAssignments.id };
   const searchSpan = "uc-080000-2222/search-person#1.1";
   const searchCollector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution: searchExecution,
     observationSpanPath: searchSpan, upstreamEvidence: { checkpoints: [] }, clock, onRecord() {} });
-  const [exampleCandidate] = SearchPersonOrg.example.results;
+  const [exampleCandidate] = SearchPersonOrgAssignments.example.results;
   assert.ok(exampleCandidate);
   const candidate = { ...exampleCandidate, emplId: canonicalInput.emplId, employeeStatus: "terminated", hrStatus: "Terminated",
     terminationDate: "09/01/2026", terminationReason: "Fixture reason" };
@@ -56,7 +57,7 @@ it("ucpath-check/job-row — classifies the recorded job status and termination 
     selection: { status: "resolved", selected: candidate, candidateEids: [canonicalInput.emplId] } });
   const context = { signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
     fail(_code: string, message: string): never { throw new Error(message); } };
-  const search = SearchPersonOrg.output.parse(await searchPersonOrgTask.impl.run({
+  const search = SearchPersonOrgAssignments.output.parse(await searchPersonOrgAssignmentsTask.impl.run({
     input: { kind: "by-eid", emplId: canonicalInput.emplId },
     ctx: { ...context, recordData: searchCollector.recordData, captureScreenshot: async () => {},
       driver: createDeterministicUcpathPersonOrgDriver(source) },
@@ -65,7 +66,7 @@ it("ucpath-check/job-row — classifies the recorded job status and termination 
   const checkpoint = RunCheckpointRecordSchema.parse({
     workflowId: execution.workflowId, runId: execution.runId, attempt: execution.attempt, nodeId: searchExecution.nodeId,
     itemId: "33333333-3333-4333-8333-333333333333", claimGeneration: 1,
-    output: { schemaHash: deriveSchemaHash(SearchPersonOrg.output, "output"), value: search }, descriptorVersion: descriptor.version,
+    output: { schemaHash: deriveSchemaHash(SearchPersonOrgAssignments.output, "output"), value: search }, descriptorVersion: descriptor.version,
     contractFingerprint: descriptor.contractFingerprint, implFingerprint: "a".repeat(64), provenance: searchEvidence.provenance, writtenAt: at,
     observationOrigins: searchEvidence.points.flatMap(point => observationLeafPaths(point.value).map(path => ({
       path: [point.field, ...path], origin: resolveObservationOrigin({ ...searchExecution, spanPath: searchSpan }, point, path),
@@ -88,4 +89,34 @@ it("ucpath-check/job-row — classifies the recorded job status and termination 
   assert.ok(origin);
   assert.deepEqual(projectObservedOperatorFields(event, origin.operatorFields).map(field => [field.label, field.value]),
     [["Lookup result", "Found"], ["Job status", "Terminated"], ["Termination date", "09/01/2026"]]);
+});
+
+it("ends with multiple matches when one Person Org detail contains two assignments for the requested EID", async () => {
+  const { emplId } = UcpathCheckInput.parse({ emplId: "10000001", checkKind: "job-row" });
+  const driver = {
+    ...createDeterministicUcpathPersonOrgDriver(),
+    searchPersonOrg: (input: Parameters<typeof searchPersonOrgWithPagePort>[2], retainAssignments?: true) =>
+      searchPersonOrgWithPagePort(() => undefined, {
+        async search() {
+          return { kind: "detail", detail: {
+            observedEid: emplId, displayedName: "Example, Person", employmentInstances: "expanded",
+            cells: [
+              ["0", "08/01/2026", "Active", "SDCMP", "40000000", "000412", "Housing", "004921", "Dining Assistant", "", "0.50", "Student"],
+              ["1", "08/01/2026", "Inactive", "SDCMP", "40000001", "000413", "Housing", "004922", "Office Assistant", "", "0.50", "Student"],
+            ],
+            startDate: "", terminationDate: "", terminationReason: "",
+          } };
+        },
+        async drill() { throw new Error("direct detail expected"); },
+        async returnToResults() { throw new Error("direct detail expected"); },
+      }, input, retainAssignments),
+  };
+  const ctx = {
+    signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} }, recordData() {},
+    fail(_code: string, message: string): never { throw new Error(message); },
+  };
+  const search = SearchPersonOrgAssignments.output.parse(await searchPersonOrgAssignmentsTask.impl.run({
+    input: { kind: "by-eid", emplId }, ctx: { ...ctx, driver, captureScreenshot: async () => {} },
+  }));
+  assert.deepEqual(await readUcpathCheckJobRowTask.impl.run({ input: { emplId, search }, ctx }), { state: "multiple-matches" });
 });

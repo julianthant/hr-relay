@@ -1,4 +1,4 @@
-import { SearchPersonOrg } from "../../../../models/systems/ucpath/search-person-org.js";
+import { SearchPersonOrgAssignments } from "../../../../models/systems/ucpath/search-person-org.js";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../../models/workflows/person-lookup/input.js";
 import { ReadUcpathCheckJobRow, type UcpathCheckInput, type UcpathCheckInputValue } from "../../../../models/workflows/ucpath-check/read-job-row.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
@@ -51,7 +51,7 @@ const group = {
 } as const;
 
 function build(author: WorkflowAuthor<typeof UcpathCheckInput>) {
-  const search = reuseTask(group, { id: "search-person", contract: SearchPersonOrg, label: "Search for employee", replay: "always-rerun" },
+  const search = reuseTask(group, { id: "search-person", contract: SearchPersonOrgAssignments, label: "Search for employee", replay: "always-rerun" },
     (input: UcpathCheckInputValue) => ({ kind: "by-eid" as const, emplId: input.emplId }));
   const person = author.task(search.identity, [], search.bind);
   const row = author.task({ id: "job-row", step: group, contract: ReadUcpathCheckJobRow, replay: "always-rerun" },

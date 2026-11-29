@@ -75,6 +75,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/save-emergency-contact",
         "ucpath/search-person-match",
         "ucpath/search-person-org",
+        "ucpath/search-person-org-assignments",
         "ucpath/stage-emergency-contact",
         "ucpath/stage-hire",
         "ucpath/stage-paypath-work-study",
