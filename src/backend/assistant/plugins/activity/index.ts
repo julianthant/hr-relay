@@ -14,7 +14,7 @@ const output = z.strictObject({
 export function activityPlugin(read: ReturnType<typeof createAssistantActivityQuery>["readForModel"]): AssistantPlugin {
   return { domain: "activity", tools: [{
     kind: "read", tier: "read", name: "list_today_activity",
-    description: "List what the assistant did for the operator today in Pacific time, newest first, up to 20 rows per page. Start with a null offset and use nextOffset until it is null. Use each row's label for the action and its run reference only to refer to the run.",
+    description: "List what the assistant did today in Pacific time, newest first. Send null for offset, then nextOffset until null. Quote action labels and use references for runs.",
     parameters, output, privacy: [{ path: "rows[].label", origin: "repository-authored" }],
     async invoke(input, context) {
       const offset = parameters.parse(input).offset ?? 0;

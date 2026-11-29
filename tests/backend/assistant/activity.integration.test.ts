@@ -27,9 +27,8 @@ function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>
   return tool.invoke({ offset }, { signal: new AbortController().signal, references: createAssistantReferenceTable(1), conversationId,
     actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} });
 }
-/** One accepted operator turn in a new chat's first revision. */
-function accept(history: AssistantM1HistoryRepository, input: Readonly<{ conversationId: string; messageId: string; text: string; modelText: string; now: string }>) {
-  const accepted = history.accept({ ...input, expectedRevision: 1, subjectRef: null, attachments: [], proposalAnswer: null });
+function accept(history: AssistantM1HistoryRepository, input: Readonly<{ conversationId: string; messageId: string; text: string; modelText: string; now: string }>, expectedRevision = 1) {
+  const accepted = history.accept({ ...input, expectedRevision, subjectRef: null, attachments: [], proposalAnswer: null });
   if (accepted.state !== "accepted") assert.fail("turn not accepted");
   return accepted;
 }
@@ -88,9 +87,14 @@ it("serves recorded refusals by settlement time in the dashboard day, newest fir
 
 it("serves every Activity row across bounded model tool pages", async () => {
   const w = await world(), conversationId = randomUUID(), day = "2026-11-06";
+  w.history.apply({ operation: "create", conversationId, title: "Activity history" }, `${day}T10:00:00.000Z`);
+  let revision = 1;
   const rows = Array.from({ length: 21 }, (_, index) => {
     const at = `${day}T10:${String(index).padStart(2, "0")}:00.000Z`;
-    w.refuse(at, at);
+    const turn = accept(w.history, { conversationId, messageId: randomUUID(), text: "Private question", modelText: "Private model text", now: at }, revision);
+    const settled = w.history.settle(turn, { delivery: "refused", code: "ASSISTANT_LIMIT", usage: USAGE }, at);
+    assert.ok(settled !== undefined);
+    revision = settled;
     return { at, label: "Request refused", run: null };
   }).reverse();
   const first = await readActivityTool(w.query, conversationId);

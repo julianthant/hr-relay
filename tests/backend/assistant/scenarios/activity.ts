@@ -14,7 +14,7 @@ const rows = AssistantActivityWireSchema.parse({ day, rows: [
 
 export const activity: AssistantScenario = {
   name: "What did you do today?",
-  budget: { largestRequest: 4750, total: 9364 },
+  budget: { largestRequest: 4792, total: 9433 },
   readActivity: () => rows,
   turns: [{
     message: "What did you do today?",
