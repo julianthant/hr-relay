@@ -142,11 +142,11 @@ export function composeAssistant(options: Readonly<{
   service: Omit<AssistantM1ServiceOptions, 'history' | 'proposals' | 'tools'>;
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
-  workbooks?: Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
+  workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>) {
-  const { database, service, workbooks } = options, store = database.authority.assistantProposals;
+  const { database, service } = options, store = database.authority.assistantProposals;
   const browserMode = () => database.withAuthorityReadSnapshot(() => selectActiveRunSettings(database.authority)).config.browser.headless ? 'headless' as const : 'headed' as const;
   // Every assistant command reaches the kernel only with the attribution of the claim that owns it.
   const submit: AssistantTypedProposalPorts['submit'] = (command, attribution) => {
@@ -164,6 +164,7 @@ export function composeAssistant(options: Readonly<{
       return chat === undefined ? undefined : latestAssistantPdfBatch(chat.messages);
     },
     pdfRoster: descriptor => database.withAuthorityReadSnapshot(() => {
+      const workbooks = options.workbooks?.();
       if (workbooks === undefined) return undefined;
       const workflow = workbooks.compatibility([descriptor]).workflows.find(item => item.workflowId === descriptor.id);
       if (workflow?.selectionState !== 'available' || workflow.lastUsed === null) return undefined;

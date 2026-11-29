@@ -74,7 +74,7 @@ export interface AssistantScenario {
   }>[];
 }
 
-function scenarioRoster(at: string, saved: boolean): NonNullable<Parameters<typeof composeAssistant>[0]["workbooks"]> {
+function scenarioRoster(at: string, saved: boolean): ReturnType<NonNullable<Parameters<typeof composeAssistant>[0]["workbooks"]>> {
   const name = "Synthetic roster", libraryId = "scenario-roster", versionId = "scenario-version", sheet = { id: "people", name: "People" };
   const entry = WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: at, rowCount: 1, worksheets: [sheet],
     metadata: { typeId: OCR_ROSTER_TYPE_ID, sharePoint: null },
@@ -230,9 +230,10 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
+        const roster = scenario.pdfRoster === undefined ? undefined : scenarioRoster(at, scenario.pdfRoster === "saved");
         const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
           withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) : activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
-          ...(scenario.pdfRoster === undefined ? {} : { workbooks: scenarioRoster(at, scenario.pdfRoster === "saved") }),
+          ...(roster === undefined ? {} : { workbooks: () => roster }),
           readPlugins: () => activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
             : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },

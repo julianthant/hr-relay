@@ -333,7 +333,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     if (descriptor === undefined) throw new Error(`assistant-activity-workflow-missing:${workflowId}`);
     return descriptor.label;
   } });
-  const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: workbookLibrary, executeEditCommand: command => commands.execute(command),
+  const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: () => workbookLibrary, executeEditCommand: command => commands.execute(command),
     readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel, (input, signal) => readAssistantFailurePatterns(readLanes, input, signal)),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       guard: {

@@ -61,8 +61,11 @@ describe("query index migration 37", () => {
       assert.ok(conversationUpdate);
       assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)
         && !laterObjectChanges.has(object.name) && !laterTables.has(object.tbl_name)),
-        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object =>
-          object.name === "assistant_conversations_change_update" ? { ...object, sql: conversationUpdate } : object));
+        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object => {
+          if (object.name === "assistant_conversations_change_update") return { ...object, sql: conversationUpdate };
+          if (object.name === "assistant_attachments") return { ...object, sql: object.sql?.replace("BETWEEN 1 AND 4", "BETWEEN 1 AND 10") };
+          return object;
+        }));
       assert.deepEqual(after.filter(object => object.name in QUERY_INDEXES).map(object => [object.name, object.sql]).sort(),
         Object.entries(QUERY_INDEXES).map(([name, index]) => [name, `CREATE INDEX ${name} ON ${index.on}`]).sort());
       assert.deepEqual(rows(database), stored);

@@ -2,6 +2,7 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { COMMAND_ROW_STATE_MIGRATION, CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { ASSISTANT_CHAIN_OWNERS, CHANGE_LOG_OBJECTS, changeLogTriggers } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { ASSISTANT_HISTORY_MIGRATION, ASSISTANT_M1_HISTORY_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-history.js";
+import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/assistant-attachments.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -72,7 +73,21 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
   }
 }
 
+function restoreSchema50AssistantAttachments(database: DatabaseSync): void {
+  const [create, ...objects] = ASSISTANT_ATTACHMENTS_MIGRATION.statements;
+  assert.ok(create);
+  assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_attachments WHERE ordinal > 4").get()?.count, 0);
+  database.exec(`ALTER TABLE assistant_attachments RENAME TO assistant_attachments_current;
+    ${create}; INSERT INTO assistant_attachments SELECT * FROM assistant_attachments_current;
+    DROP TABLE assistant_attachments_current`);
+  for (const statement of [...objects, `CREATE INDEX attachments_conversation_idx ON ${LIST_INDEXES.attachments_conversation_idx.on}`,
+    ...changeLogTriggers("assistant_attachments")]) database.exec(statement);
+  database.exec("UPDATE database_states SET schema_version=50; PRAGMA user_version=50");
+}
+
 export function restoreSchema49AssistantChains(database: DatabaseSync): void {
+  if (database.prepare("PRAGMA user_version").get()?.user_version === ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION)
+    restoreSchema50AssistantAttachments(database);
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 50);
   for (const table of ["assistant_chain_steps", "assistant_chains"]) {
     assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0);
@@ -87,7 +102,7 @@ export function restoreSchema49AssistantChains(database: DatabaseSync): void {
 
 /** Removes the empty edit table to construct a populated schema-46 copy. */
 export function restoreSchema46AssistantEdits(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === 50) restoreSchema49AssistantChains(database);
+  if (Number(database.prepare("PRAGMA user_version").get()?.user_version) >= 50) restoreSchema49AssistantChains(database);
   if (database.prepare("PRAGMA user_version").get()?.user_version === 49) {
     database.exec("DROP INDEX write_intents_activity_confirmed_idx; UPDATE database_states SET schema_version=48; PRAGMA user_version=48");
   }
