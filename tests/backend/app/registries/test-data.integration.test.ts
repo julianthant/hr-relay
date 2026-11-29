@@ -548,6 +548,23 @@ afterEach(_afterEachFixture0);
     assert.deepEqual(local.report.file, { name: "private-scan", source: "local", state: "not-read" });
   });
 
+  it("reports gone and unknown subjects without reading private configuration", async () => {
+    const root = checkout();
+    const sharedPath = join_m0(root, TEST_DATA_CONFIG_PATH);
+    const shared = JSON.parse(readFileSync(sharedPath, "utf8")) as { subjects: { targets: { label: string; availability: { state: string } }[] } };
+    const gone = shared.subjects.targets.find(target => target.label === "work-study-canary");
+    assert.ok(gone);
+    gone.availability.state = "gone";
+    writeFileSync(sharedPath, JSON.stringify(shared));
+    writeFileSync(testDataLocalPath(root), "{malformed", { mode: 0o600 });
+    for (const [label, reason] of [[gone.label, /registry says gone/u], ["unknown-subject", /no such subject/u]] as const) {
+      const result = await run(root, ["check", "--json", "--subject", label]);
+      assert.equal(result.exitCode, 1);
+      assert.deepEqual(result.report.local, { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" });
+      assert.match(JSON.stringify(result.report.subjects), reason);
+    }
+  });
+
   const rosterRow = { libraryId: "fixture-library", versionId: "fixture-version", sheetId: "fixture-sheet", rowId: "fixture-row" };
   const cases = [
     { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },

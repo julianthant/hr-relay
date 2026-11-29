@@ -203,7 +203,9 @@ export async function composeTestDataCommand(
     files: shared.files.map((file) => ({ name: file.name, kind: file.kind, state: readPdfHead(file.path) })),
     samples: Object.fromEntries(Object.entries(shared.samples).map(([key, values]) => [key, values.length])),
   };
-  if (parsed.subject !== undefined && shared.subjects.targets.some(target => target.label === parsed.subject && target.availability.state === "pending")) {
+  const target = shared.subjects.targets.find(candidate => candidate.label === parsed.subject);
+  if (parsed.subject !== undefined && (target?.availability.state !== "available"
+    || (parsed.workflow !== undefined && !Object.hasOwn(target.workflows, parsed.workflow)))) {
     const subjects = subjectReports(shared, parsed.subject, parsed.workflow, absentTestDataInputSource());
     const file = parsed.file === undefined ? undefined : sharedReport.files.find(entry => entry.name === parsed.file);
     const defect = subjects.some(subject => subject.state === "defect") || sharedReport.files.some(entry => entry.state !== "readable");
