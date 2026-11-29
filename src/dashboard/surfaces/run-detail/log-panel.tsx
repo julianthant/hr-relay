@@ -13,6 +13,7 @@ import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
 import { runHeaderAction } from "./run-header-model.js";
 import type { LogTimelineStage } from "./logs/log-timeline-model.js";
+import { LogTimeline } from "./logs/log-timeline.js";
 
 const headerIcon = (label: string) => label === "Review" ? <ClipboardCheck aria-hidden className="size-4" /> : label === "View failure" ? <TriangleAlert aria-hidden className="size-4" /> : <CircleCheck aria-hidden className="size-4" />;
 /** One row: the title truncates, the actions stay on the line. When the row's contents overflow, text buttons collapse to icons first, then the actions take their own line under the title, so nothing is pushed past the edge. */
@@ -50,7 +51,7 @@ function LogHeader({ title, status, subtitle, searching, layoutKey, children }: 
 }
 
 /** The production log layout accepts presentation data and has no transport dependency. */
-export const LogPanel = memo(function LogPanel({ title, steps, timeline, toolbar, status, linkedRuns, onOpenLinkedRun, onDecision, onCancelRun, onReview, initialStepId, navigation, content, afterStep, trailingContent, headerActions, rerun, records, subtitle, searchNotes }: {
+export const LogPanel = memo(function LogPanel({ title, steps, timeline, toolbar, status, linkedRuns, onOpenLinkedRun, onDecision, onCancelRun, onReview, initialStepId, navigation, content, afterStep, timeNote, trailingContent, headerActions, rerun, records, subtitle, searchNotes }: {
   subtitle?: ReactNode;
   searchNotes?: SearchLogNotes;
   onDecision?: LogDecisionHandler;
@@ -58,7 +59,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, toolbar
   onReview?: () => void;
   linkedRuns?: readonly LinkedRunEntry[]; onOpenLinkedRun?: (target: LinkedRunWire) => void;
   title: string; status?: ReactNode; steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; toolbar?: ReactNode; initialStepId?: string;
-  headerActions?: ReactNode; rerun?: LogMenuRerun; records?: LogMenuRecords; navigation?: ReactNode; content?: ReactNode; afterStep?: (id: string) => ReactNode; trailingContent?: ReactNode;
+  headerActions?: ReactNode; rerun?: LogMenuRerun; records?: LogMenuRecords; navigation?: ReactNode; content?: ReactNode; afterStep?: (id: string) => ReactNode; timeNote?: (id: string) => ReactNode; trailingContent?: ReactNode;
 }) {
   const action = runHeaderAction(steps, timeline);
   const [searching, setSearching] = useState(false);
@@ -68,7 +69,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, toolbar
     <LogActionsMenu title={title} tools={tools} rerun={rerun} records={records} />
   </LogHeader>;
   return <section id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className="ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]">
-    {content ? <>{header()}{navigation}{content}</> : <LogFeed steps={steps} afterStep={afterStep} trailingContent={trailingContent} initialStepId={initialStepId} onDecision={onDecision} onCancelRun={onCancelRun} searchNotes={searchNotes}
-      navigation={(jump, tools) => <>{header(jump, tools)}{navigation}</>} />}
+    {content ? <>{header()}{navigation}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote} trailingContent={trailingContent} initialStepId={initialStepId} onDecision={onDecision} onCancelRun={onCancelRun} searchNotes={searchNotes}
+      navigation={(jump, tools) => <>{header(jump, tools)}<LogTimeline stages={timeline} onJump={stepId => jump(stepId)} />{navigation}</>} />}
   </section>;
 });
