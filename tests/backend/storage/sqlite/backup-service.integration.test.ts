@@ -10,8 +10,8 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storag
 import { afterEach,describe,it,vi } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
+import * as backupInspectionWorker from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
-import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
@@ -108,14 +108,12 @@ describe("DB-only authority backups", () => {
     const { manifest, manifestPath } = await takeBackup(world);
     const backupPath = join(world.backupDirectory, manifest.backupFileName);
     const registry = join(world.machine.stateRoot, "machine", "profiles.json"), lstat = fs.lstatSync;
-    const method: TypedPropertyDescriptor<RuntimeAdmission["assertReadOnlyAuthorityDatabase"]> | undefined =
-      Object.getOwnPropertyDescriptor(RuntimeAdmission.prototype, "assertReadOnlyAuthorityDatabase");
-    const admit = method?.value;
-    assert.ok(admit);
+    const inspect = backupInspectionWorker.inspectAuthorityBackupOffThread;
     let checkingBackup = false, checked = false;
-    const custody = vi.spyOn(RuntimeAdmission.prototype, "assertReadOnlyAuthorityDatabase").mockImplementation(function (this: RuntimeAdmission, path) {
-      checkingBackup = path === backupPath;
-      try { admit.call(this, path); checked ||= checkingBackup; } finally { checkingBackup = false; }
+    const custody = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread").mockImplementation((...args) => {
+      checkingBackup = args[1] === backupPath;
+      checked ||= checkingBackup;
+      try { return inspect(...args); } finally { checkingBackup = false; }
     });
     const witness = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
       if (checkingBackup) assert.notEqual(args[0], registry, "backup inspection admission must use the asynchronous registry proof");
