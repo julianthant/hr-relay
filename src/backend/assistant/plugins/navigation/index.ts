@@ -15,6 +15,13 @@ const parameters = z.strictObject({ target: z.union([
 ]) });
 
 const normalize = (value: string) => value.normalize("NFC").toLowerCase();
+const wordCharacter = String.raw`[\p{L}\p{M}\p{N}\p{Pc}]`;
+function nameOccurrences(text: string, name: string): number[] {
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const pattern = new RegExp(`(?<!${wordCharacter})(?=${literal}(?!${wordCharacter}))`, "gu");
+  return Array.from(text.matchAll(pattern), match => match.index);
+}
+
 const refused = () => new AssistantToolRefusal("ASSISTANT_RESPONSE_REFUSED");
 type NavigationDeps = Pick<AssistantPluginDeps, "navigationPerson" | "search" | "workbooks">;
 function destination({ target }: z.infer<typeof parameters>, context: AssistantToolContext, deps: NavigationDeps): Parameters<typeof setAssistantNavigation>[1] {
@@ -40,10 +47,20 @@ function destination({ target }: z.infer<typeof parameters>, context: AssistantT
     }
     case "workbook": {
       const name = normalize(target.name);
-      if (!operatorValueSpans(context.operatorText).some(span => normalize(span).includes(name))) throw refused();
-      const matches = deps.workbooks().catalog().filter(entry => !entry.state.removed && entry.state.origin.kind !== "unavailable" && normalize(entry.name) === name);
+      const mentions = operatorValueSpans(context.operatorText).map(normalize)
+        .map(text => ({ text, starts: nameOccurrences(text, name) })).filter(({ starts }) => starts.length > 0);
+      if (mentions.length === 0) throw refused();
+      const catalog = deps.workbooks().catalog().map(entry => ({ entry, name: normalize(entry.name) }));
+      const longerNames = new Set(catalog.map(book => book.name).filter(other => other.length > name.length && other.includes(name)));
+      const standalone = mentions.some(({ text, starts }) => {
+        const longerMentions = [...longerNames].flatMap(other => nameOccurrences(text, other)
+          .map(start => ({ start, end: start + other.length })));
+        return starts.some(start => !longerMentions.some(other => other.start <= start && start + name.length <= other.end));
+      });
+      if (!standalone) throw refused();
+      const matches = catalog.filter(book => book.name === name && !book.entry.state.removed && book.entry.state.origin.kind !== "unavailable");
       if (matches.length !== 1) throw refused();
-      return { kind: "workbook", libraryId: matches[0].libraryId };
+      return { kind: "workbook", libraryId: matches[0].entry.libraryId };
     }
   }
 }

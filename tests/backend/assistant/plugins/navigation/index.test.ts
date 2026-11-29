@@ -68,13 +68,17 @@ it("takes a run's exact identity and day from search without exposing them to th
   assert.deepEqual(assistantNavigation(context), { kind: "run", runId, day, section: "logs" });
 });
 
-it("opens exactly one available workbook matching a name supplied by the operator", async () => {
-  const libraryId = "synthetic-tracker", name = "Synthetic Tracker";
-  const entry = WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: "2026-11-08T12:00:00Z", rowCount: 1,
+function workbookEntry(libraryId: string, name: string) {
+  return WorkbookLibraryEntrySchema.parse({ libraryId, version: 1, name, updatedAt: "2026-11-08T12:00:00Z", rowCount: 1,
     metadata: { typeId: "tracker", sharePoint: null }, type: { id: "tracker", name: "Tracker", keyFieldId: "email", fields: ["email"], defaultWorkbookId: libraryId },
     worksheets: [{ id: "tracker", name: "Tracker" }],
     state: { libraryId, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
       versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: "2026-11-08T12:00:00Z", source: "operator" }] } });
+}
+
+it("opens exactly one available workbook matching a name supplied by the operator", async () => {
+  const libraryId = "synthetic-tracker", name = "Synthetic Tracker";
+  const entry = workbookEntry(libraryId, name);
   let entries = [entry];
   const deps = { workbooks: () => ({ catalog: () => entries, read: unused, types: unused }) };
   const exact = fixture("Open the synthetic tracker.", deps), different = fixture("Open a workbook.", deps);
@@ -84,4 +88,21 @@ it("opens exactly one available workbook matching a name supplied by the operato
   entries = [entry];
   assert.deepEqual(await exact.invoke({ kind: "workbook", name }), { status: "ready" });
   assert.deepEqual(assistantNavigation(exact.context), { kind: "workbook", libraryId });
+});
+
+it("requires a standalone mention when catalog workbook names overlap", async () => {
+  const shorter = workbookEntry("separations", "Separations"), longer = workbookEntry("separations-tracker", "Separations Tracker");
+  const deps = { workbooks: () => ({ catalog: () => [shorter, longer], read: unused, types: unused }) };
+  const tracker = fixture("Open the Separations Tracker.", deps);
+  await assert.rejects(tracker.invoke({ kind: "workbook", name: shorter.name }), AssistantToolRefusal);
+  assert.equal(assistantNavigation(tracker.context), undefined);
+  assert.deepEqual(await tracker.invoke({ kind: "workbook", name: longer.name }), { status: "ready" });
+  assert.deepEqual(assistantNavigation(tracker.context), { kind: "workbook", libraryId: longer.libraryId });
+
+  const standalone = fixture("Open Separations, the old copy of Separations Tracker.", deps);
+  assert.deepEqual(await standalone.invoke({ kind: "workbook", name: shorter.name }), { status: "ready" });
+  assert.deepEqual(assistantNavigation(standalone.context), { kind: "workbook", libraryId: shorter.libraryId });
+
+  const partialWord = fixture("Open SeparationsArchive.", deps);
+  await assert.rejects(partialWord.invoke({ kind: "workbook", name: shorter.name }), AssistantToolRefusal);
 });
