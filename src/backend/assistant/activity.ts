@@ -4,12 +4,13 @@ import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../models/dashboard/se
 import type { AssistantActionRecord } from "../../models/profiles/assistant-authorization.js";
 import type { RunRecord } from "../../models/run/record.js";
 import { COMMAND_ASSISTANT_METADATA } from "../../rules/commands/commands.js";
+import { LocalDateSchema } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import { z } from "zod";
 
 function runTarget(run: RunRecord): AssistantDataTarget {
-  return { kind: "run", runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: "logs" };
+  return { kind: "run", runId: run.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), section: "logs" };
 }
 
 export function createAssistantActivityQuery(options: Readonly<{
