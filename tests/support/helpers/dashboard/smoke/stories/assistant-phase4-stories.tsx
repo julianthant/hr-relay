@@ -46,7 +46,11 @@ const CROSSCHECK_CLEAN = {
   list: scene("List: a sentence and the counts", [say(plain("Checked 200 rows against UCPath:")), list([plain("200 match")], [plain("0 differ")])]),
 };
 const PDF_BATCH = {
-  list: scene("List: one bullet per PDF", [say(plain("Found "), bold("3 PDFs"), plain(". I'll start one run per PDF:")), list(...PDFS.map(pdfRow)), say(plain("Reply yes to start them."))]),
+  list: scene("Ten PDFs with page counts and one confirmation", [say(bold("Start Emergency Contact")),
+    list(...Array.from({ length: 10 }, (_, index) => [
+      { kind: "value", value: `scan-${String(index + 1)}.pdf` }, plain(` · ${String(index + 1)} ${index === 0 ? "page" : "pages"}`),
+    ])), say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Roster · Synthetic roster · People (Reviewed)")),
+    say(plain("Skip OnBase filing.")), say(plain("Runs for real and saves.")), say(plain("Reply yes to start all 10 runs."))]),
 };
 const PDF_REFUSED = {
   list: scene("List: the refused PDF is the last bullet", [say(plain("I can start "), bold("2 of the 3 PDFs"), plain(":")),
