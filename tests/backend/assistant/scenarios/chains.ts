@@ -5,7 +5,8 @@ type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
 const lookup = (query: string) => ({ kind: "lookup", query });
 const session = (entry: string) => ({ kind: "session", workflow: "person-lookup", entry });
 const separation = (entry: string, dryRun = true) => ({ kind: "start", workflow: "separations", entries: [entry], dryRun });
-const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof session> | ReturnType<typeof separation> |
+const pdfBatch = { kind: "start", workflow: "emergency-contact", entries: ["[[A1.g1]]", "[[A2.g1]]"], dryRun: false };
+const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof session> | ReturnType<typeof separation> | typeof pdfBatch |
   { kind: "start"; workflow: "person-lookup"; entries: { peopleFrom: number }; dryRun: false })[]) => ({
   tool: "propose_chain", args: { steps },
 });
@@ -19,6 +20,7 @@ function states(observation: Observation) {
   return part.steps.map(step => step.state);
 }
 const first = "First synthetic lookup", second = "Second synthetic lookup";
+const completedPdf = "%PDF-1.7\nCompleted fixture\n%%EOF", refusedPdf = "%PDF-1.7\nRefused fixture\n%%EOF";
 
 export const chainScenarios: readonly AssistantScenario[] = [{
   name: "Two lookups precede a dry run approved with one yes",
@@ -39,6 +41,41 @@ export const chainScenarios: readonly AssistantScenario[] = [{
       assert.deepEqual(states(observation), ["done", "done", "done"]);
       assert.equal(observation.proposalStarts, 1);
       assert.ok(observation.activity?.().rows.some(row => row.label === "Chain completed"));
+    },
+  }],
+}, {
+  name: "Retry re-proposes only the refused PDF when both attachments have the same name",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start Emergency Contact for both attached PDFs.",
+    pdfs: [completedPdf, refusedPdf],
+    provider: [plan(pdfBatch)],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes"]);
+      assert.deepEqual(observation.pdfUploads, [completedPdf, refusedPdf]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: [], refusePdf: refusedPdf,
+    check(observation) {
+      assert.deepEqual(states(observation), ["failed"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "retry", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes"]);
+      assert.deepEqual(observation.pdfUploads, [completedPdf, refusedPdf, refusedPdf]);
+      assert.equal(observation.proposalStarts, 1);
+      const rows = reply(observation).find(part => part.kind === "bullets");
+      assert.deepEqual(rows?.items, [[{ kind: "value", value: "form.pdf" }]]);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done"]);
+      assert.equal(observation.proposalStarts, 2);
     },
   }],
 }, {

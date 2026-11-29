@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
@@ -14,6 +14,7 @@ import { createChatGptCredentialRepository } from "../../../src/backend/storage/
 import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
+import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import type { JsonValue } from "../../../src/rules/validation/canonical-json.js";
@@ -43,6 +44,7 @@ interface TurnObservation {
   readonly activity: ReturnType<typeof createAssistantActivityQuery>["read"] | undefined;
   readonly proposalStarts: number;
   readonly chainLookups: readonly string[];
+  readonly pdfUploads: readonly string[];
   readonly sessionStarts: number;
   readonly sessionClaim: Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }> | undefined;
 }
@@ -70,6 +72,8 @@ export interface AssistantScenario {
     unknownStart?: boolean;
     advanceEpoch?: boolean;
     stopDryRun?: boolean;
+    pdfs?: readonly string[];
+    refusePdf?: string;
     check(observation: TurnObservation): void;
   }>[];
 }
@@ -171,8 +175,11 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
         };
         let revokeAtEffect = false, unknownStart = false, stopDryRun = false;
-        let failLookup: string | undefined;
+        let failLookup: string | undefined, refusedPdfDigest: string | undefined;
         const chainLookups: string[] = [];
+        const pdfUploads: string[] = [];
+        const hasPdfs = scenario.turns.some(turn => turn.pdfs !== undefined);
+        const pdfPlan = z.object({ submissions: z.array(z.object({ document: z.object({ sha256: z.string() }) })) });
         const personRun = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
         const personQuery = z.strictObject({ query: z.string().min(1) });
         const readPerson: AssistantReadTool = {
@@ -203,7 +210,23 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           runtimeConfig: settings?.database.authority.runtimeConfig ?? { get: () => ({ configSnapshotId: "scenario", configFingerprint: "scenario" }) },
           configSnapshots: settings?.database.authority.configSnapshots ?? { get: () => ({ fingerprint: "scenario", config: { browser: { headless: true } } }) } };
         const retainedRuns = new Map<string, z.infer<typeof RunRecordSchema>>();
-        const starts = { ...proposals.ports, runs: { read(id: string) {
+        const starts = { ...proposals.ports, ...(hasPdfs ? {
+          descriptors: { resolve(id: string) {
+            const descriptor = proposals.ports.descriptors.resolve(id);
+            return id === "emergency-contact" && descriptor !== undefined ? { ...descriptor, workbookReference: undefined } : descriptor;
+          } },
+          attachment: (conversationId: string, id: string) => store.history.attachment(conversationId, id, at),
+          ocrSources: () => ({ async upload({ bytes, fileName, mediaType }: Parameters<ReturnType<typeof proposals.ports.ocrSources>["upload"]>[0]) {
+            pdfUploads.push(new TextDecoder().decode(bytes));
+            return OcrSourceUploadSchema.parse({ artifact: { id: randomUUID(), sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.byteLength, mediaType },
+              fileName, uploadedAt: at, uploadedBy: "local-operator" });
+          } }),
+          plans: { plan: (...args: Parameters<typeof proposals.ports.plans.plan>) => {
+            if (refusedPdfDigest !== undefined && pdfPlan.safeParse(args[0]).data?.submissions.some(entry => entry.document.sha256 === refusedPdfDigest))
+              throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
+            return proposals.ports.plans.plan(...args);
+          } },
+        } : {}), runs: { read(id: string) {
           const completed = scenario.chain === true ? retainedRuns.get(id) : undefined;
           return completed === undefined ? proposals.ports.runs.read(id) : { state: "present" as const, run: completed, disposition: "live" as const };
         } }, submit(command: CommandRequest, attribution: unknown) {
@@ -231,7 +254,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
         const includesSeparations = settings !== undefined || scenario.guard !== undefined || scenario.failurePatterns !== undefined || scenario.chain === true;
-        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"));
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup"
+          || includesSeparations && descriptor.id === "separations" || hasPdfs && descriptor.id === "emergency-contact"));
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
@@ -258,7 +282,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const service = composed.assistant;
         const conversationId = randomUUID(), signal = new AbortController().signal;
         assert.equal(service.history({ operation: "create", conversationId, title: scenario.name }).state, "saved");
-        const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode">) =>
+        const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode" | "attachments">) =>
           service.respond({ ...request, conversationId }, signal);
         const privateValues = new Set<string>([SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.envelope.runId]);
 
@@ -290,10 +314,20 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           failLookup = turn.failLookup;
           unknownStart = turn.unknownStart === true;
           stopDryRun = turn.stopDryRun === true;
+          refusedPdfDigest = turn.refusePdf === undefined ? undefined : createHash("sha256").update(turn.refusePdf).digest("hex");
+          const attachmentIds: string[] = [];
+          for (const pdf of turn.pdfs ?? []) {
+            const staged = await service.stage({ conversationId, contentType: "application/pdf", name: "form.pdf",
+              read: () => Promise.resolve(new TextEncoder().encode(pdf)) }, signal);
+            assert.ok(staged.state === "staged");
+            attachmentIds.push(staged.attachment.id);
+            privateValues.add(staged.attachment.id);
+          }
           pending = [...turn.provider];
           const firstRequest = requests.length;
           const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond({
             expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,
+            ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }),
           }));
           if (transportError !== undefined) throw new Error("Synthetic provider transport failed", { cause: transportError });
           assert.equal(pending.length, 0, `${scenario.name} has unused provider answers for a turn`);
@@ -304,7 +338,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const lastSession = sessionCommands.at(-1);
           const turnRequests = requests.slice(firstRequest);
           turn.check({ envelope, requests: turnRequests.map(({ body }) => body), measurement: measure(turnRequests), activity: service.activity,
-            chainLookups: [...chainLookups],
+            chainLookups: [...chainLookups], pdfUploads: [...pdfUploads],
             proposalStarts: proposals.submitted.length - sessionCommands.length,
             sessionStarts: sessionCommands.length, sessionClaim: lastSession === undefined ? undefined : proposalStore.sessions.byCommand(lastSession.command.commandId) });
         }

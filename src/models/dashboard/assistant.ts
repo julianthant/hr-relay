@@ -442,7 +442,8 @@ const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, st
 const DuplicateReviewFields = { admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema, admittedDuplicates: AdmittedDuplicatesSchema };
 /** One reviewed row's closed operation; Relay issues its command only after typed yes. */
 export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema, ...DuplicateReviewFields }),
+  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema,
+    attachmentId: z.uuid().optional(), ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(),
     reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, action: z.enum(["pause", "resume", "cancel"]) }),

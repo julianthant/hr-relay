@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { createAssistantTypedProposals, type AssistantTypedProposalPorts, type AssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import type { RerunValuesResponse } from "../../../src/models/dashboard/rerun-values.js";
+import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
 import type { StartPlanWire } from "../../../src/models/dashboard/start-plan.js";
 import { RunRecordSchema, type RunLifecycleSchema, type RunRecord } from "../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
@@ -56,7 +57,8 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
       const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean; rerunSource?: unknown };
       const startPlanId = randomUUID(), capturedAt = clock.now().toISOString();
       inputs.set(startPlanId, { capturedAt, runs: request.submissions.map(rawInput => ({ rawInput, input: { schemaHash: hex("d"),
-        value: request.workflowId === "separations" ? rawInput : { rawInput, readAt: capturedAt } },
+        value: request.workflowId === "separations" ? rawInput : request.workflowId === "emergency-contact"
+          ? { ...EmergencyContactInputSchema.omit({ onbaseFiling: true }).parse(rawInput), onbaseFiling: "skip" } : { rawInput, readAt: capturedAt } },
         workbookReferences: [{ schemaHash: hex("c"), value: { version: knobs.workbookVersion } }] })) });
       return { wireVersion: 1, startPlanId, workflowId: request.workflowId, expectedVersion: 1, expiresAt: at, dryRun: request.dryRun, browserMode: request.browserMode,
         captureBrowserScreenshots: request.captureBrowserScreenshots, priority: "interactive", plannedBy: "local-operator", configSnapshotId: randomUUID(), refused: [],

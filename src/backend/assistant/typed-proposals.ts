@@ -164,7 +164,7 @@ const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>,
 const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
 type Rerun = Readonly<{ source: JsonValue; steps: readonly string[] }>;
-type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
+type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; attachmentId?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
 const duplicateReview = (run: RunRecord) => ({ runId: run.envelope.runId, status: duplicateStatus(run) });
 type DuplicateReview = ReturnType<typeof duplicateReview>;
 const unreviewedDuplicate = (matches: readonly RunRecord[], admitted: readonly DuplicateReview[]) => matches.find(run =>
@@ -206,19 +206,22 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       || descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint) refuse();
     return run;
   }
-  async function pdfEntry(entry: string, context: AssistantToolContext) {
-    const record = ports.attachment(context.conversationId, context.references.resolve(entry, ["A"]).target);
+  async function pdfEntry(attachmentId: string, context: AssistantToolContext) {
+    const record = ports.attachment(context.conversationId, attachmentId);
     if (record === undefined) throw new AssistantToolRefusal("ASSISTANT_ATTACHMENT_UNAVAILABLE");
     if (record.mediaType !== "application/pdf") throw new AssistantToolRefusal("ASSISTANT_ATTACHMENT_UNSUPPORTED");
     context.assertCurrent();
     const source = await ports.ocrSources().upload({ actorId: ports.actorId, fileName: record.name, mediaType: record.mediaType, bytes: record.bytes });
     context.assertCurrent();
-    return { submission: JsonValueSchema.parse({ document: source.artifact, fileName: record.name, readingId: randomUUID(), roster: null, reading: { kind: "subscription" } }), fileName: record.name };
+    return { submission: JsonValueSchema.parse({ document: source.artifact, fileName: record.name, readingId: randomUUID(), roster: null, reading: { kind: "subscription" } }),
+      fileName: record.name, attachmentId };
   }
-  async function entrySubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[], context: AssistantToolContext): Promise<readonly Readonly<{ submission: JsonValue; fileName?: string }>[]> {
+  async function entrySubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[], context: AssistantToolContext): Promise<readonly StartEntry[]> {
     if (PDF_START_WORKFLOWS.has(descriptor.id)) {
+      const attachmentIds = entries.map(entry => context.references.resolve(entry, ["A"]).target);
+      if (new Set(attachmentIds).size !== attachmentIds.length) refuse();
       const files: Awaited<ReturnType<typeof pdfEntry>>[] = [];
-      for (const entry of entries) files.push(await pdfEntry(entry, context));
+      for (const id of attachmentIds) files.push(await pdfEntry(id, context));
       return files;
     }
     const parser = descriptor.surfaces.inputRun?.parser;
@@ -327,7 +330,8 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       priorities.add(planned.priority);
       rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
         display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
-        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding, ...reviewFields }
+        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding,
+          ...(entry.attachmentId === undefined ? {} : { attachmentId: entry.attachmentId }), ...reviewFields }
           : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding, ...reviewFields } });
     }
     if (rows.length === 0) return { ...draft(), options: null, rows };

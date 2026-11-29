@@ -188,6 +188,11 @@ export function createAssistantChains(ports: Readonly<{
         if (mayRetryRun(record)) return false;
         throw new StepFailure(unknown, "The step outcome is unknown.");
       })));
+      const completedAttachments = new Set<string>();
+      for (const { row } of applied) {
+        if (row.operation.kind === "workflow-start" && row.operation.attachmentId !== undefined) completedAttachments.add(row.operation.attachmentId);
+        else if (row.display.kind === "file") throw new StepFailure(unknown, "An earlier attempt already started files in this step.");
+      }
       const name = operation.kind === "start" ? "propose_workflow_start" : operation.kind === "rerun" ? "propose_rerun" : "propose_run_action";
       const tool = ports.plugins().flatMap(plugin => plugin.tools).find(tool => tool.name === name);
       if (tool?.kind !== "proposal") throw refused();
@@ -195,8 +200,10 @@ export function createAssistantChains(ports: Readonly<{
       if (operation.kind === "start") {
         const source = Array.isArray(operation.entries) ? undefined : chain.steps[operation.entries.peopleFrom - 1];
         const completed = source === undefined ? undefined : notes(source, "done");
-        const entries = Array.isArray(operation.entries) ? operation.entries.map(entry => expand(entry, local.references))
+        const entries = Array.isArray(operation.entries) ? operation.entries.filter(entry => !entry.some(segment =>
+          typeof segment !== "string" && segment.kind === "A" && completedAttachments.has(segment.target))).map(entry => expand(entry, local.references))
           : completed?.phase === "done" ? completed.people?.map(entry => reference(entry, local.references)) : undefined;
+        if (entries?.length === 0 && completedAttachments.size > 0) return undefined;
         if (entries === undefined || entries.length === 0) throw new StepFailure("ASSISTANT_READ_UNAVAILABLE", "No people were found for this step.");
         if (completed?.phase === "done" && completed.people !== undefined) draftParts.push({
           kind: "bullets", items: completed.people.map(person => [{ kind: "value", value: person.display }]),
@@ -208,8 +215,6 @@ export function createAssistantChains(ports: Readonly<{
       }
       const draft = await tool.prepare(input, local);
       check();
-      if (applied.some(({ row }) => row.display.kind === "file") && draft.rows.some(row => row.display.kind === "file"))
-        throw new StepFailure(unknown, "An earlier attempt already started files in this step.");
       const saved = new Set(applied.map(({ row }) => rowKey(row)));
       return { ...draft, rows: draft.rows.filter(row => !saved.has(rowKey(row))) };
     };
@@ -218,9 +223,9 @@ export function createAssistantChains(ports: Readonly<{
       for (const step of steps) {
         current = step;
         const draft = await prepare(step);
-        draftParts.push(...assistantProposalParts(draft, false));
-        if (draft.failure !== undefined) throw new StepFailure("ASSISTANT_PROPOSAL_REFUSED", "Preflight failed.");
-        if (draft.rows.length === 0) {
+        if (draft !== undefined) draftParts.push(...assistantProposalParts(draft, false));
+        if (draft?.failure !== undefined) throw new StepFailure("ASSISTANT_PROPOSAL_REFUSED", "Preflight failed.");
+        if (draft === undefined || draft.rows.length === 0) {
           if (step.ordinal === chain.steps.find(candidate => candidate.state !== "done")?.ordinal) change("running", step, "done", { phase: "done" });
           else change("running", step, "pending", { phase: "done" });
         } else drafts.push({ stepId: step.id, draft });
