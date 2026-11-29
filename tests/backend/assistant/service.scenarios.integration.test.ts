@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { assertScenarioBudget, runAssistantScenario } from "../../support/helpers/assistant-scenario.js";
+import { activity, busyActivity } from "./scenarios/activity.js";
 import { personLookup, scenarios } from "./scenarios/conversations.js";
 import { fullAccess } from "./scenarios/full-access.js";
 import { navigation } from "./scenarios/navigation.js";
+import { failurePatterns } from "./scenarios/failure-patterns.js";
 
-it.each([...scenarios, fullAccess, navigation])("$name", async scenario => {
+it.each([...scenarios, fullAccess, activity, busyActivity, navigation, failurePatterns])("$name", async scenario => {
   const measured = await runAssistantScenario(scenario);
   console.info(`assistant-scenario | ${scenario.name} | ${measured.largestRequest} | ${measured.total}`);
   assertScenarioBudget(scenario.name, scenario.budget, measured);

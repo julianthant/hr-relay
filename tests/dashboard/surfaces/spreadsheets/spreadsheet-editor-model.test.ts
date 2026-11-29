@@ -48,7 +48,7 @@ describe_m1('XLSX / CSV editor round trips', () => {
     assert_m1.deepEqual(roster.rows.map(row => row.cells.map(cell => cell.value)), [
       ['Legal Name', 'Employee ID', 'Personal Email'],
       ['Jordan Lee', '10000001', 'jordan@example.com'],
-      ['Taylor Chen', '10000002', 'taylor@example.com'],
+      ['Gridrow Exampleperson', '10000002', 'taylor@example.com'],
     ]);
     assert_m1.equal(roster.rows[1].cells[1].background, '#ffff00');
     assert_m1.equal(roster.rows[2].cells[1].background, '#00ff00');

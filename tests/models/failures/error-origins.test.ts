@@ -11,10 +11,10 @@ const PRIVATE = /Quillan|Petra|private|fictional|record|CANARY/u;
 describe("closed error origins", () => {
   it("keeps only closed names, codes, reasons and build-relative frames from cyclic aggregate chains", () => {
     const cause = new TypeError("Quillan, Petra; fictional record contents");
-    cause.stack = "TypeError: fictional private message\n    at privateFunction (/Users/private/project/src/backend/runs/queries/run-detail.ts:42:7)\n    at /private/profiles/record.txt:1:2\nprivate continuation";
+    cause.stack = "TypeError: fictional private message\n    at privateFunction (/Users/example/project/src/backend/runs/queries/run-detail.ts:42:7)\n    at /private/profiles/record.txt:1:2\nprivate continuation";
     const error = new AggregateError([cause, cause], "fictional private aggregate", { cause });
     Object.defineProperty(cause, "cause", { value: error });
-    error.stack = "AggregateError: private\n    at handler (/Users/private/project/src/backend/transports/http/routes/api.ts:40:1)";
+    error.stack = "AggregateError: private\n    at handler (/Users/example/project/src/backend/transports/http/routes/api.ts:40:1)";
     const causes = serializeErrorCauses(error);
     assert.deepEqual(causes, [
       { name: "AggregateError", code: "INTERNAL_FAILURE", reason: "aggregate-cause", stack: "AggregateError\n    at src/backend/transports/http/routes/api.ts:40:1" },
@@ -92,7 +92,7 @@ describe("closed error origins", () => {
       { ...row, message: "PRIVATE_CANARY" },
       { ...row, message: "RuntimeCustodyUncertainError", code: "RUNTIME_CUSTODY_UNCERTAIN", reason: "custody-unproved" },
       { ...row, message: row.name, reason: "read-failed" },
-      { ...row, message: row.name, stack: `${row.name}\n    at private (/Users/private/record.txt:1:2)` },
+      { ...row, message: row.name, stack: `${row.name}\n    at private (/Users/example/record.txt:1:2)` },
       { ...row, message: row.name, stack: `${row.name}\n    at assets/../secret.js:1:2` },
       { ...row, message: row.name, stack: `${row.name}: PRIVATE_CANARY` },
     ]) assert.equal(clientCauseRowAccepted({ message: claim.message, code: claim.code, reason: claim.reason, stack: claim.stack }), false);

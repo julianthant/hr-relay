@@ -33,7 +33,9 @@ const laneStart = vi.hoisted((): { mode: "staggered" | "parallel" | undefined; h
 vi.mock("../../../../src/backend/storage/sqlite/dashboard-read-host.js", async importOriginal => {
   const original = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/dashboard-read-host.js")>();
   return { ...original, createDashboardReadHost: (input: Parameters<typeof original.createDashboardReadHost>[0]) => {
-    const host = original.createDashboardReadHost(laneStart.mode === undefined ? input : { ...input, start: laneStart.mode });
+    const host = original.createDashboardReadHost(laneStart.mode === undefined ? input : {
+      ...input, lanes: ["navigation", "search"], start: laneStart.mode,
+    });
     laneStart.hosts.push(host);
     return host;
   } };
@@ -49,7 +51,7 @@ async function fixture(phase: "admitted" | "cancelling" | "incomplete" = "cancel
     updatedAt: fields.at, entries: { ucpathUserId: { set: fields.email }, ucpathPassword: { set: fields.password } } })).state, "applied");
   await createChatGptCredentialRepository({ admission: f.admission, stateRoot: f.stateRoot }).withLock(async tx => tx.replace(ChatGptCredentialRecordSchema.parse({
     schemaVersion: 1, revision: 1, hostId: `urn:uuid:${randomUUID()}`, clientId: "oaiapp_synthetic",
-    registration: { subject: "synthetic", name: "Synthetic Operator", email: "synthetic@example.edu" },
+    registration: { subject: "synthetic", name: "Synthetic Operator", email: "synthetic@fixture-mail.example.org" },
     session: { accessToken: "synthetic-access", refreshToken: "synthetic-refresh", idToken: "synthetic-id", expiresAt: "2026-10-21T13:00:00.000Z",
       earliestRefreshAt: null, scopes: ["offline_access", "resource.invoke", "chatgpt.tokens.use.direct"], usePlan: true, usage: "available" },
   }), null));

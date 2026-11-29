@@ -80,7 +80,7 @@ const CONFIG_SNAPSHOT_ID = "44444444-4444-4444-8444-444444444444";
 
 const SELECTED_CANDIDATE = Object.freeze({
   emplId: EXIT_EID,
-  name: "Battistessa, Johnnie",
+  name: "Sampleworker, Casefixture",
   department: "Housing Dining Hospitality",
   jobTitle: "Dining Assistant",
   employeeStatus: "active",
@@ -290,7 +290,7 @@ export function seedPersonLookupExitRun(
 
   const canonical = PersonLookupInput.parse({ emplId: EXIT_EID });
   const searched = SearchPersonOrg.output.parse(SEARCH_OUTPUT);
-  const discovery = CrmSearchOnboardingRecords.output.parse({ state: "checked", records: [{ recordId: EXIT_CRM_RECORD_ID, recordUrl: "https://example.invalid/record", emplId: EXIT_EID, name: "Battistessa, Johnnie", department: "Housing Dining Hospitality", firstDayOfService: "07/15/2026", dateSigned: "" }] });
+  const discovery = CrmSearchOnboardingRecords.output.parse({ state: "checked", records: [{ recordId: EXIT_CRM_RECORD_ID, recordUrl: "https://example.invalid/record", emplId: EXIT_EID, name: "Sampleworker, Casefixture", department: "Housing Dining Hospitality", firstDayOfService: "07/15/2026", dateSigned: "" }] });
   const initialIdentity = resolvePersonLookupIdentity({ input: canonical, person: searched });
   const resolvedIdentity = resolvePersonLookupIdentity({ input: canonical, person: searched, crm: discovery });
   const identityCheckpointInputs = [

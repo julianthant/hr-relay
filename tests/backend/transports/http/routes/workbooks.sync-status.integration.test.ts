@@ -16,7 +16,7 @@ const databases: DatabaseSync[] = [];
 const directories: string[] = [];
 const at = '2026-11-17T10:00:00.000Z';
 const finished = '2026-11-17T10:01:00.000Z';
-const url = 'https://example.sharepoint.com/sites/hr/Linked.csv';
+const url = 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Linked.csv';
 const headers = { host: 'localhost', origin: 'http://localhost', 'content-type': 'application/json' };
 const bytes = () => new TextEncoder().encode('Label\nRemote\n').buffer;
 const unexpectedSync: WorkbookSyncDownload = { withDownload: () => { throw new Error('unexpected download'); } };
@@ -125,9 +125,9 @@ it('serves the last finished sync after the store reopens, and drops it once the
   reopened.clock.advanceWall(120_000);
   const relinked = await reopened.app.request(`/api/v1/workbooks/${f.linked}/library-actions`, { method: 'POST', headers,
     body: JSON.stringify({ operationId: 'relink', expectedVersion: reopened.service.read(f.linked).version, expectedRevision: reopened.repository.libraryState(f.linked).revision,
-      change: { kind: 'link', url: 'https://example.sharepoint.com/sites/hr/Other.csv' } }) });
+      change: { kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Other.csv' } }) });
   expect(relinked.status).toBe(200);
-  expect(reopened.service.metadata(f.linked).sharePoint?.url).toBe('https://example.sharepoint.com/sites/hr/Other.csv');
+  expect(reopened.service.metadata(f.linked).sharePoint?.url).toBe('https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Other.csv');
   expect((await reopened.catalog()).find(entry => entry.libraryId === f.linked)?.sync).toEqual({ state: 'idle' });
 });
 

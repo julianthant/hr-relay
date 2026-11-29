@@ -55,7 +55,7 @@ the `i9-check` person workflow remains a child. Its production source stays mock
 | Overlays | `Dialog`, `Drawer`, `Popover`, `ContextMenu`, `Tooltip`, their companion components, `TooltipProvider`, `ToastProvider`, `useToasts`, `Notice` |
 | Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
 
-`PathControl` shows the current path in small monospace, middle-truncated past 30 characters (`/Users/julian…uments/Codex`), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
+`PathControl` shows the current path in small monospace, middle-truncated past 30 characters (`/Users/example…uments/Codex`), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
 The ContextMenu primitive remains available, but Queue rows do not mount row context menus.
 `DatePicker` exports `DateInput` under another name. Date controls display `MM/DD/YYYY` while wire
 values remain ISO dates. Partial segments remain editor state.
@@ -251,6 +251,8 @@ The assistant mark is **Orbit**: a core, a thin orbit and one satellite (`surfac
 | needs you (a decision waits) | Amber core and a halo | A gentle halo pulse |
 | error | Red core, broken orbit, no satellite | None |
 
+A chain is drawn as in the #1164 pick: a numbered plan in the reply (a plan part, one line per step: its number, a 12px state glyph, then the words; pending hollow circle, running spinner, done green check, failed red cross, skipped muted ban, waiting for yes muted hourglass), a yes line beneath it, and chain progress as `Step 2 of 4 · <step>` in the session chip's meta line with its Stop pill. Steps wrap inside the 480px panel; the spinner stops with reduced motion or Animations off; Stop is the only button.
+
 The assistant operates the dashboard through the operator's own commands and checks; it never edits workflows or code. It writes like a person: the answer sentence comes first, and it never explains behaviour that Relay enforces.
 
 ### How the panel shows data
@@ -293,7 +295,7 @@ Dialogs use three widths: sm 520px, md 560px and lg 880px; Review records and th
 
 ## Sign-in
 
-Log in, sign-up, Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session actions are "Log in" and "Log out" everywhere.
+Log in, sign-up (Your details, UCPath login), Duo and ready share one 440px column whose left edge and title position never move; the stepper sits in the gutter left of the column. Fields carry no asterisk; an error is red text and a danger border; password reveal is the eye icon button everywhere. The Duo setup window is Relay's own (the Relay lockup and "Duo setup"), built from ds primitives, with one status per method (Not started, Waiting for Duo, Added) and one primary action per state. The Relay session actions are "Log in" and "Log out" everywhere.
 
 ## Data screens and notifications
 

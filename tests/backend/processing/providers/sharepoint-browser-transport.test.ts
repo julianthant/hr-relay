@@ -4,7 +4,7 @@ import { it } from "vitest";
 import { sharePointBrowserTransport } from "../../../../src/backend/processing/providers/sharepoint-browser-transport.js";
 import type { SharePointBrowserTransferInput, SharePointBrowserTransferResult } from "../../../../src/models/systems/sharepoint/workbook-download.js";
 
-const origin = "https://tenant.sharepoint.com";
+const origin = "https://relay-audit-fixture-two-1.sharepoint.com";
 
 function isTransferResult(value: unknown): value is SharePointBrowserTransferResult {
   return typeof value === "object" && value !== null && "chunks" in value && Array.isArray(value.chunks)

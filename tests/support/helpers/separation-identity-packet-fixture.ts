@@ -19,14 +19,14 @@ export function createSeparationIdentityPacketFixture() {
     ], 0)];
     return buildIdentityEvidencePacket({
       documentNumber: "4510",
-      documentName: "Battistessa, Johnnie",
+      documentName: "Sampleworker, Casefixture",
       documentEidText: "blank (the document supplied no EID)",
       emplIdSource: "name-resolved",
       documentEidConflicts: false,
       jobSummary: {
         pageStateId: "ucpath.workforce-job-summary.detail-ready",
         emplId: EID as never,
-        displayedName: "Battistessa, Johnnie",
+        displayedName: "Sampleworker, Casefixture",
         jobRows: rows,
         rowCount: rows.length,
         renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
@@ -36,7 +36,7 @@ export function createSeparationIdentityPacketFixture() {
         status: "resolved",
         selected: {
           emplId: EID as never,
-          name: "Battistessa, Johnnie",
+          name: "Sampleworker, Casefixture",
           department: "Housing Dining Hospitality",
           jobTitle: "STDT 2",
           employeeStatus: "active",

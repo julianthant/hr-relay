@@ -1,16 +1,18 @@
 import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { afterEach,describe,it } from "vitest";
+import { afterEach,describe,it,vi } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
+import * as backupInspectionWorker from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
-import { backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
@@ -99,6 +101,30 @@ describe("DB-only authority backups", () => {
       verifyBackupManifestAtPath(world.admission, manifestPath),
       /byte size does not match verified manifest/u,
     );
+  });
+
+  it("uses the asynchronous registry proof when admitting a backup to the inspection thread", async () => {
+    const world = await openCurrentWorld();
+    const { manifest, manifestPath } = await takeBackup(world);
+    const backupPath = join(world.backupDirectory, manifest.backupFileName);
+    const registry = join(world.machine.stateRoot, "machine", "profiles.json"), lstat = fs.lstatSync;
+    const inspect = backupInspectionWorker.inspectAuthorityBackupOffThread;
+    let checkingBackup = false, checked = false;
+    const custody = vi.spyOn(backupInspectionWorker, "inspectAuthorityBackupOffThread").mockImplementation((...args) => {
+      checkingBackup = args[1] === backupPath;
+      checked ||= checkingBackup;
+      try { return inspect(...args); } finally { checkingBackup = false; }
+    });
+    const witness = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
+      if (checkingBackup) assert.notEqual(args[0], registry, "backup inspection admission must use the asynchronous registry proof");
+      return Reflect.apply(lstat, fs, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const verified = await verifyBackupManifestOffThread(world.admission, manifestPath, {});
+      assert.equal(verified.manifest.sha256, manifest.sha256);
+      assert.ok(checked);
+    } finally { witness.mockRestore(); syncBuiltinESMExports(); custody.mockRestore(); }
   });
 
   it("checks the issued profile against both manifest and inspected copy", async () => {

@@ -434,7 +434,7 @@ describe("explain run", () => {
     const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock: manualClock(new Date("2026-08-04T00:11:13.500Z")), build: "fixture" });
     const runScope: TimelineAppend["scope"] = { kind: "run", runId: RunIdSchema.parse(EXIT_RUN_ID) };
     writer.emit({ category: "worker", phase: "failed", correlationId: "cause", area: "worker-loop", reason: "step-failed", code: "ECONNRESET",
-      message: "TypeError", stack: "TypeError: boom\n    at run (/Users/someone/Projects/hr-relay/src/x.ts:1:1)" }, runScope, WorkflowIdSchema.parse("person-lookup"));
+      message: "TypeError", stack: "TypeError: boom\n    at run (/Users/example/Projects/hr-relay/src/x.ts:1:1)" }, runScope, WorkflowIdSchema.parse("person-lookup"));
     writer.emit({ category: "worker", phase: "failed", correlationId: "free", message: "open https://example.test/p?eid=123" }, runScope, WorkflowIdSchema.parse("person-lookup"));
     const explained = JSON.stringify(explainRunFrom(database, EXIT_RUN_ID, runId => readExplainDebug(profile, runId)).debugEvents);
     const diagnostics = composeExplainRuntime({ admission: profile.machine, isolation: rebuildRuntimeIsolation, args: ["diagnostics", "--run", EXIT_RUN_ID, "--json"] });
@@ -448,7 +448,7 @@ describe("explain run", () => {
     const database = await seeded();
     const profile = heldProfiles.at(-1); assert.ok(profile);
     class BrowserLoginError extends Error { constructor(message: string) { super(message); this.name = "BrowserLoginError"; } }
-    const error = new Error("outer https://example.test/p?eid=123", { cause: new BrowserLoginError("at /Users/someone/Projects/x.ts eid 123") });
+    const error = new Error("outer https://example.test/p?eid=123", { cause: new BrowserLoginError("at /Users/example/Projects/x.ts eid 123") });
     const run = requireTrustRun(createTrustRunReader(database), EXIT_RUN_ID);
     const failure = FailureRecordSchema.parse({ diagnosticSafetyVersion: 1, failureId: randomUUID(), fingerprint: "f".repeat(64),
       runId: run.envelope.runId, traceId: run.envelope.traceId, attempt: run.envelope.attempt, workflowId: run.envelope.workflow,

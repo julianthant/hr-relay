@@ -57,10 +57,10 @@ describe("run-surface ingress", () => {
   });
 
   it("splits typed text into one entry per intended run and classifies each", () => {
-    const entries = parseInputRunText(PARSER, " 10873698 ; Battistessa, Johnnie\n10101010 ");
+    const entries = parseInputRunText(PARSER, " 10873698 ; Sampleworker, Casefixture\n10101010 ");
     assert.deepEqual(entries.map((entry) => entry.sourceText), [
       "10873698",
-      "Battistessa, Johnnie",
+      "Sampleworker, Casefixture",
       "10101010",
     ]);
     assert.deepEqual(entries.map((entry) => entry.fields[0].field), ["emplId", "name", "emplId"]);
@@ -77,7 +77,7 @@ describe("run-surface ingress", () => {
       rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "emplId" }],
     });
 
-    assert.throws(() => parseInputRunText(eidOnly, "10873698; Battistessa"), /matched no parser rule/);
+    assert.throws(() => parseInputRunText(eidOnly, "10873698; Sampleworker"), /matched no parser rule/);
   });
 
   it("hands the caller a raw submission the workflow's own schema then parses", () => {
@@ -99,8 +99,8 @@ describe("run-surface ingress", () => {
       rules: [{ when: { kind: "otherwise" }, emit: "name" }],
     });
     assert.deepEqual(
-      parseInputRunText(whole, "  Battistessa, Johnnie; and a note  ").map((entry) => entry.sourceText),
-      ["Battistessa, Johnnie; and a note"],
+      parseInputRunText(whole, "  Sampleworker, Casefixture; and a note  ").map((entry) => entry.sourceText),
+      ["Sampleworker, Casefixture; and a note"],
     );
   });
 

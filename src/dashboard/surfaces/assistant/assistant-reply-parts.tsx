@@ -1,6 +1,6 @@
 import { useId } from "react";
-import { Check } from "lucide-react";
-import type { AssistantDataTarget, AssistantInline, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
+import { Ban, Check, Circle, Hourglass, X } from "lucide-react";
+import type { AssistantDataTarget, AssistantInline, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
 import { replyBlocks, SESSION_CHIP_STATE, type SessionStop } from "./assistant-reply-parts-model.js";
@@ -27,6 +27,22 @@ function Runs({ runs, onOpen }: { runs: readonly AssistantInline[]; onOpen: Repl
   return <>{runs.map((run, index) => <Run key={index} run={run} onOpen={onOpen} />)}</>;
 }
 
+const STEP_STATE = {
+  pending: { icon: Circle, label: "Not started" }, running: { icon: null, label: "Running" }, done: { icon: Check, label: "Done" },
+  failed: { icon: X, label: "Failed" }, skipped: { icon: Ban, label: "Skipped" }, "waiting-for-yes": { icon: Hourglass, label: "Waiting for your yes" },
+} as const satisfies Record<AssistantPlanStepState, { icon: unknown; label: string }>;
+
+/** The step's number is the list's own; its state is a glyph with a text name for readers. */
+function PlanSteps({ part, onOpen }: { part: Extract<AssistantReplyPart, { kind: "plan" }>; onOpen: ReplyActions["onOpen"] }) {
+  return <ol className="reply-plan">{part.steps.map((step, index) => {
+    const { icon: Icon, label } = STEP_STATE[step.state];
+    return <li key={index} className="reply-step" data-state={step.state}>
+      {Icon ? <Icon className="reply-step-icon" aria-hidden /> : <span className="reply-spinner reply-step-icon" aria-hidden />}
+      <span className="sr-only">{label}: </span><span className="reply-step-text"><Runs runs={step.runs} onOpen={onOpen} /></span>
+    </li>;
+  })}</ol>;
+}
+
 /** Status, copy and Stop come from the served view; without one the chip claims no progress. */
 function SessionChip({ part, view, onStop }: { part: Extract<AssistantReplyPart, { kind: "session" }>; view: AssistantSessionView | undefined; onStop: ReplyActions["onStop"] }) {
   const id = useId();
@@ -46,6 +62,7 @@ export function AssistantReplyParts({ parts, sessions, onOpen, onStop }: ReplyAc
   return <>{replyBlocks(parts).map((block, index) => {
     if (Array.isArray(block)) return <AssistantReply key={index}>{block.map((part, at) => part.kind === "text"
       ? <p key={at} className="reply-text"><Runs runs={part.runs} onOpen={onOpen} /></p>
+      : part.kind === "plan" ? <PlanSteps key={at} part={part} onOpen={onOpen} />
       : <ul key={at} className="reply-bullets">{part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>)}</ul>)}</AssistantReply>;
     switch (block.kind) {
       case "session": return <AssistantReply key={index}><SessionChip part={block} view={sessions?.get(block.runId)} onStop={onStop} /></AssistantReply>;

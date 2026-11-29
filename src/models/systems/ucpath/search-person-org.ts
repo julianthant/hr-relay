@@ -79,7 +79,7 @@ export const SearchPersonOrg = defineTaskContract({
   example: {
     results: [{
       emplId: "10873698",
-      name: "Battistessa, Johnnie",
+      name: "Sampleworker, Casefixture",
       department: "Housing Dining Hospitality",
       jobTitle: "Dining Assistant",
       employeeStatus: "active",
@@ -90,7 +90,7 @@ export const SearchPersonOrg = defineTaskContract({
       status: "resolved",
       selected: {
         emplId: "10873698",
-        name: "Battistessa, Johnnie",
+        name: "Sampleworker, Casefixture",
         department: "Housing Dining Hospitality",
         jobTitle: "Dining Assistant",
         employeeStatus: "active",

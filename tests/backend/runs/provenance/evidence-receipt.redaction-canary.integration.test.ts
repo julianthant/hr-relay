@@ -37,7 +37,7 @@ describe("redaction surface scan — the canary sweep (ref clock-config-secrets 
 
     const database = await openDatabase();
     const seeded = seedPersonLookupExitRun(database);
-    const subjectName = "Battistessa, Johnnie";
+    const subjectName = "Sampleworker, Casefixture";
     assert.ok(
       canonicalJsonStringify(seeded.checkpoints).includes(subjectName),
       "the exit run's checkpoints must actually carry the subject name",
@@ -51,7 +51,7 @@ describe("redaction surface scan — the canary sweep (ref clock-config-secrets 
     }).receipt;
     const serialized = canonicalJsonStringify(receipt);
     assert.ok(serialized.includes(subjectName), "the receipt omitted the retained subject name");
-    assert.ok(serialized.includes("Battistessa"), "the receipt omitted the retained surname");
-    assert.ok(serialized.includes("nnie"), "the complete subject name must include its final characters");
+    assert.ok(serialized.includes("Sampleworker"), "the receipt omitted the retained surname");
+    assert.ok(serialized.includes("Casefixture"), "the complete subject name must include its final characters");
   });
 });

@@ -7,7 +7,7 @@ type EditScenario = Readonly<{ name: string; message: string; calls: readonly Ca
 
 const readSheet = { tool: "read_spreadsheets", args: { view: "list", sheet: null, limit: 5 } } as const;
 const readSetting = { tool: "read_settings", args: { key: "browser.headless" } } as const;
-const sharePointUrl = "https://example.sharepoint.com/sites/hr/Tracker.xlsx";
+const sharePointUrl = "https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Tracker.xlsx";
 const quotedName = 'Tracker "West" \\ Archive';
 
 // Budgets leave roughly ten percent above the served scenario measurements.

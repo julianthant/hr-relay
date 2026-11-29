@@ -91,7 +91,7 @@ describe("CI file selection", () => {
   });
 
   it("reads file durations from Vitest JSON reports", () => {
-    const report = { testResults: [{ name: "/home/runner/work/hr-relay/hr-relay/tests/x.test.ts", startTime: 1_000, endTime: 3_460 }] };
+    const report = { testResults: [{ name: "/home/example/work/hr-relay/hr-relay/tests/x.test.ts", startTime: 1_000, endTime: 3_460 }] };
     expect(durationsFromReports([report])).toEqual({ "tests/x.test.ts": 2.5 });
   });
 

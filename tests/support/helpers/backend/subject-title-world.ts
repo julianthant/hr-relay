@@ -45,7 +45,7 @@ export function createSubjectTitleTestWorld() {
 
   const RESOLVED = {
     status: "resolved",
-    selected: { emplId: "10873698", name: "Battistessa, Johnnie", hdh: true },
+    selected: { emplId: "10873698", name: "Sampleworker, Casefixture", hdh: true },
   } as const;
   return { descriptor, searchingCheckpoint, RESOLVED };
 }

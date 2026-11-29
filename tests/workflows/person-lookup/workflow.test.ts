@@ -175,7 +175,7 @@ describe("workflow definition public equivalence characterization", () => {
       { field: "includeCrmDates", label: "Read CRM dates", placement: "step", modes: ["search"], requires: ["crmCheck"] },
     ],
   },
-        "placeholder": "e.g. 10873698; Battistessa, Johnnie",
+        "placeholder": "e.g. 10873698; Sampleworker, Casefixture",
         "parser": {
           "split": {
             "kind": "delimited",
@@ -597,7 +597,7 @@ describe("workflow definition public equivalence characterization", () => {
 
     expect({
       inputSubjects: [
-        workflowPlanning(personLookupDescriptor).inputSubject({ mode: "search", crmCheck: true, name: "Battistessa, Johnnie", keepNonHdh: false, includeCrmDates: false }),
+        workflowPlanning(personLookupDescriptor).inputSubject({ mode: "search", crmCheck: true, name: "Sampleworker, Casefixture", keepNonHdh: false, includeCrmDates: false }),
         workflowPlanning(personLookupDescriptor).inputSubject({ mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false }),
       ],
       graph: personLookupDescriptor.nodes.map((node) => {
@@ -913,23 +913,23 @@ const EID = "10833507";
 describe("workflow durable match-key identity", () => {
   it("preserves the byte-exact natural keys that predate identifier redaction", () => {
     const personByEid = personLookupDescriptor.input.parse({ emplId: EID });
-    const personByName = personLookupDescriptor.input.parse({ name: "Hernandez, Jose Santos" });
+    const personByName = personLookupDescriptor.input.parse({ name: "Exampleperson, Identity Middle" });
     const identityCheck = separationsIdentityCheckDescriptor.input.parse({
       documentNumber: "4510",
-      employeeName: "Hernandez, Jose Santos",
+      employeeName: "Exampleperson, Identity Middle",
       emplId: EID,
       emplIdSource: "document-eid",
       documentEid: { state: "present", value: EID },
     });
     const timecard = separationsKronosTimecardDescriptor.input.parse({
       emplId: EID,
-      expectedName: "Hernandez, Jose Santos",
+      expectedName: "Exampleperson, Identity Middle",
       rangeStart: "06/01/2026",
       rangeEnd: "08/12/2026",
     });
     const termination = separationsUcpathTerminationDescriptor.input.parse({
       documentNumber: "4510",
-      employeeName: "Hernandez, Jose Santos",
+      employeeName: "Exampleperson, Identity Middle",
       emplId: EID,
       emplIdSource: "document-eid",
       documentEid: { state: "present", value: EID },
@@ -949,7 +949,7 @@ describe("workflow durable match-key identity", () => {
       separationsUcpathTerminationDescriptor.identity.matchKey(termination),
     ], [
       `eid:${EID}`,
-      "name:hernandez, jose santos",
+      "name:exampleperson, identity middle",
       `separations-identity:4510:${EID}`,
       `kronos-timecard:${EID}:06/01/2026:08/12/2026`,
       `separations-ucpath-termination:${EID}:06/11/2026`,

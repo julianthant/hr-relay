@@ -496,7 +496,7 @@ profile's UCPath login is saved separately in protected Settings.
 `POST /api/v1/profile/account/username` `{currentPassword, newUsername}` change it for the current
 session authenticated by `x-relay-session`. They return `{state: "changed"}`, `{state: "unknown", code}` or
 `{state: "refused", code}`. A wrong current password counts toward the sign-in lockout. A new
-username must be a plain `@ucsd.edu` address the sign-in form accepts, must change the verifier key
+username must be a plain institutional email address the sign-in form accepts, must change the verifier key
 and must not be taken; a new username or password longer than the form's 160 characters, or a
 password with a line break the form's single-line input would remove, is refused. Refusals leave the saved login unchanged.
 
@@ -564,7 +564,7 @@ window, including its initial opening and a replacement after proved closure. A 
 initialization is awaited to settlement during cleanup; its Unknown result and refusal fences remain.
 Explicit Open Duo reuses a successful opening within its context and retries a failed opening in
 the same tab. A direct HTTPS `duosecurity.com` landing acquires no credentials and establishes no
-enrollment proof. The starting `duo.ucsd.edu` URL does not settle the bounded sign-in wait.
+enrollment proof. The bounded sign-in wait requires the sign-in landing.
 
 Settings Preflight owns the OCR diagnostic presentation and request lifecycle in
 `surfaces/settings/preflight/preflight-ocr-model.ts`. The profile-scoped shell composes it with the

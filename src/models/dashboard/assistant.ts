@@ -105,7 +105,7 @@ export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.litera
     return value.type === "object" && strict(value);
   }),
 });
-export const ASSISTANT_MAX_TOOLS = 19;
+export const ASSISTANT_MAX_TOOLS = 21;
 export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal("namespace"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
@@ -294,11 +294,6 @@ export type AssistantHistoryView = z.infer<typeof AssistantHistoryViewSchema>;
 /** The served chat list and the open proposals waiting on the operator. */
 export const AssistantHistoryWireSchema = AssistantHistoryViewSchema.safeExtend({ needsYou: z.number().int().nonnegative() });
 export type AssistantHistoryWire = z.infer<typeof AssistantHistoryWireSchema>;
-export const AssistantActivityWireSchema = z.strictObject({
-  day: z.iso.date(),
-  rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime() })),
-});
-export type AssistantActivityWire = z.infer<typeof AssistantActivityWireSchema>;
 export const AssistantStoredMessageSchema = z.strictObject({
   id: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
   text: DisplayText, delivery: AssistantDeliverySchema, code: FailureCode.nullable(), actionId: z.uuid().nullable(),
@@ -355,6 +350,11 @@ export const AssistantDataTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("page"), page: AssistantDataPageSchema }),
 ]).refine(target => !/\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/u.test(JSON.stringify(target)), "reply-target-must-be-stable");
 export type AssistantDataTarget = z.infer<typeof AssistantDataTargetSchema>;
+export const AssistantActivityWireSchema = z.strictObject({
+  day: z.iso.date(),
+  rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime(), target: AssistantDataTargetSchema.optional() })),
+});
+export type AssistantActivityWire = z.infer<typeof AssistantActivityWireSchema>;
 export const AssistantValueSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("operator"), profileId: z.uuid(), conversationId: z.uuid(), messageId: z.uuid(), at: IsoInstantSchema, valueFingerprint: FingerprintSchema }),
   z.strictObject({ kind: z.literal("attachment"), attachmentId: z.uuid(), sha256: FingerprintSchema, page: PositiveIntSchema, valueFingerprint: FingerprintSchema }),
@@ -377,7 +377,10 @@ export const AssistantAcceptedTurnSchema = z.strictObject({
 });
 export type AssistantAcceptedTurn = z.infer<typeof AssistantAcceptedTurnSchema>;
 export const AssistantSessionPartSchema = z.strictObject({ kind: z.literal("session"), runId: RunIdSchema, label: ReplyLabelSchema, meta: z.string().min(1).max(500) });
+export const AssistantPlanStepStateSchema = z.enum(["pending", "running", "done", "failed", "skipped", "waiting-for-yes"]);
+export type AssistantPlanStepState = z.infer<typeof AssistantPlanStepStateSchema>;
 export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
   z.strictObject({ kind: z.literal("text"), runs: z.array(AssistantInlineSchema).min(1).max(500), editId: z.uuid().optional() }),
   z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20) }),
   AssistantSessionPartSchema,
@@ -389,7 +392,7 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
   let display = 0;
   for (const part of parts) {
     if (part.kind === "session") display += part.label.length + part.meta.length;
-    if (part.kind === "text" || part.kind === "bullets") for (const run of part.kind === "text" ? part.runs : part.items.flat())
+    if (part.kind === "text" || part.kind === "bullets" || part.kind === "plan") for (const run of part.kind === "text" ? part.runs : part.kind === "plan" ? part.steps.flatMap(step => step.runs) : part.items.flat())
       display += run.kind === "link" ? run.label.length : run.kind === "value" ? run.value.length + (run.previous?.length ?? 0) : run.text.length;
   }
   return display;
