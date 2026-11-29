@@ -169,6 +169,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     ...(settingsProcesses === undefined ? {} : { readProtectedSettings: () => settingsProcesses.read() }),
     runtimeStoragePair,
     resolveSettings: settings => { assertCurrent(); const result = context.resolveSettings(settings); assertCurrent(); return result; }, assertCurrent,
+    withReadProof: read => admission.withDashboardReadProof(read),
     assertBrowserRoot: path => { assertRetainedProfileBrowserRoot(context.admission, path); } });
 
   const now = clock.now().toISOString();
