@@ -14,6 +14,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/guides/` | Workflow authoring guide. |
 | `docs/guides/windows.md` | Windows launcher steps. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
+| `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started through `scripts/dev/relay-backend.ts` and stopped through its IPC stop receipt. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
 | `scripts/build/` | Source-tool preparation and independent checks. |
 | `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
