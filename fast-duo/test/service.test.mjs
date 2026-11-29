@@ -126,8 +126,8 @@ test('storage write failure cannot release a signature', async () => {
 
 test('failed registration reports the observed username', async () => {
   const w = await setup(); await w.service.run('ARM', arm);
-  await w.service.run('ENROLL', { ...enrollment, username: 'demouser@example.edu' }, sender);
-  assert.match(w.state().enrollment.error, /demouser@example.edu/);
+  await w.service.run('ENROLL', { ...enrollment, username: 'demouser@fixture-mail.example.org' }, sender);
+  assert.match(w.state().enrollment.error, /demouser@fixture-mail\.example\.org/);
 });
 
 test('primary and alternate logins use the same backend key counter', async () => {

@@ -53,20 +53,20 @@ describe("hire plan validation", () => {
   });
 
   it("takes the legal name from the roster cell and splits both names against the CRM record", () => {
-    const crm = { ...input.crm, recordFirstName: "Jon", fields: { ...input.crm.fields, firstName: "Jon" } };
+    const crm = { ...input.crm, recordFirstName: "Jon", fields: { ...input.crm.fields, firstName: "Jon", lastName: "Exampleperson" } };
     const startSnapshot = structuredClone(roster);
-    startSnapshot.references = { legalName: "Jonathan Hire", livedName: "Jon" };
+    startSnapshot.references = { legalName: "Legal Exampleperson", livedName: "Jon" };
     const result = readHirePlan({ ...input, crm, roster: startSnapshot });
     assert.deepEqual(result.roster, startSnapshot.binding);
-    assert.equal(result.employee.firstName, "Jonathan");
-    assert.equal(result.employee.lastName, "Hire");
+    assert.equal(result.employee.firstName, "Legal");
+    assert.equal(result.employee.lastName, "Exampleperson");
     assert.equal(result.employee.middleName, "");
     assert.equal(result.employee.preferredFirstName, "Jon");
-    assert.equal(result.employee.preferredLastName, "Hire");
+    assert.equal(result.employee.preferredLastName, "Exampleperson");
     assert.equal(result.employee.preferredMiddleName, "");
-    startSnapshot.references.legalName = "Later Edit";
+    startSnapshot.references.legalName = "Changed Applicant";
     startSnapshot.binding.referenceDigest = FingerprintSchema.parse("b".repeat(64));
-    assert.equal(result.employee.firstName, "Jonathan");
+    assert.equal(result.employee.firstName, "Legal");
     assert.equal(result.roster.referenceDigest, roster.binding.referenceDigest);
   });
 

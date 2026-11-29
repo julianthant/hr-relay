@@ -463,7 +463,7 @@ it('creates a named version from SharePoint only after its download settles', as
   assert.equal(downloads, 0);
 
   await client.workbookLibraryAction(saved.libraryId, { operationId: 'link', expectedVersion: 1, expectedRevision: 1,
-    change: { kind: 'link', url: 'https://example.sharepoint.com/sites/hr/Remote.csv' } });
+    change: { kind: 'link', url: 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Remote.csv' } });
   const [before] = await client.workbookCatalog();
   const request = { operationId: 'import-version', expectedVersion: before.version, expectedRevision: before.state.revision, change };
   const unsettled = await action(request);
@@ -542,7 +542,7 @@ it('dispatches a SharePoint import to the authenticated download boundary and se
       } } });
     const app: DashboardApp = new Hono();
     registerWorkbookRoutes(app, { workbooks: { library, workflows: [] } });
-    const url = 'https://example.sharepoint.com/sites/hr/Remote.csv';
+    const url = 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Remote.csv';
     const response = await app.request('/api/v1/workbooks/import', { method: 'POST', headers,
       body: JSON.stringify({ source: 'sharepoint', name: 'Remote', url, tags: ['Fall'] }) });
     expect(response.status).toBe(201);

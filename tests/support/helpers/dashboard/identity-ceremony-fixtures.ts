@@ -57,7 +57,7 @@ export function createIdentityCeremonyFixtures(
       jobSummary: {
         pageStateId: "ucpath.workforce-job-summary.detail-ready",
         emplId: CHECKED as never,
-        displayedName: "Hernandez, Jose Santos",
+        displayedName: "Exampleperson, Identity Middle",
         jobRows: rows,
         rowCount: rows.length,
         renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
@@ -67,7 +67,7 @@ export function createIdentityCeremonyFixtures(
         status: "resolved",
         selected: {
           emplId: input.searchResolvesEid as never,
-          name: input.searchResolvesEid === CHECKED ? "Hernandez, Jose Santos" : "Hernandez, Jose",
+          name: input.searchResolvesEid === CHECKED ? "Exampleperson, Identity Middle" : "Exampleperson, Identity",
           department: "Housing Dining Hospitality",
           jobTitle: "STDT 3",
           employeeStatus: "active",
@@ -80,9 +80,9 @@ hdh: true,
     });
   }
 
-  const ONE_CLICK = packetOf({ documentName: "Hernandez, Jose Santos", searchResolvesEid: CHECKED });
+  const ONE_CLICK = packetOf({ documentName: "Exampleperson, Identity Middle", searchResolvesEid: CHECKED });
 
-  const CHOOSE = packetOf({ documentName: "Hernandez, Jose Santos", searchResolvesEid: NAME_SEARCH });
+  const CHOOSE = packetOf({ documentName: "Exampleperson, Identity Middle", searchResolvesEid: NAME_SEARCH });
 
   const NAME_MISMATCH = packetOf({ documentName: "Okonkwo, Adaeze", searchResolvesEid: NAME_SEARCH });
 

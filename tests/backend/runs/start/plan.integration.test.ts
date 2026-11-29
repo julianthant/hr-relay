@@ -211,7 +211,7 @@ afterEach(_afterEachFixture0);
 const CLOCK = manualClock(new Date(NOW));
 const PLAN_TTL_MS = 10 * 60 * 1000;
 const PERSON_EID_MATCH_KEY = "eid:10873698";
-const PERSON_NAME_MATCH_KEY = "name:battistessa, johnnie";
+const PERSON_NAME_MATCH_KEY = "name:sampleworker, casefixture";
 const roots: string[] = [];
 const databases: AuthorityDatabase[] = [];
 const profiles: { close(): Promise<void> }[] = [];
@@ -268,7 +268,7 @@ afterEach(_afterEachFixture0);
     const database = await openDatabase();
     const plan = planStart(plannerDeps(database), baseRequest([
       { emplId: "10873698" },
-      { name: "Battistessa, Johnnie" },
+      { name: "Sampleworker, Casefixture" },
     ]));
     assert.equal(plan.planned.length, 2);
     assert.equal(plan.refused.length, 0);

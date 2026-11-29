@@ -59,7 +59,7 @@ const ControlInput = z.strictObject({
 const ControlCanonicalInput = defineCanonicalInput(
   ControlInput,
   z.strictObject({ name: z.string().min(1), route: z.enum(["left", "right"]) }),
-  [{ name: "Battistessa, Johnnie" }, { name: "Morrow, Bea", route: "right" }],
+  [{ name: "Sampleworker, Casefixture" }, { name: "Morrow, Bea", route: "right" }],
 );
 const GateResultSchema = z.strictObject({ approved: z.boolean() });
 
@@ -186,10 +186,10 @@ function controlQueuedRun(descriptor: AnyWorkflowDescriptor, route: "left" | "ri
       resolvedInstance: {},
     },
     input: {
-      raw: { name: "Battistessa, Johnnie", route },
+      raw: { name: "Sampleworker, Casefixture", route },
       parsed: { protectedBindings: [],
         schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
-        value: { name: "Battistessa, Johnnie", route },
+        value: { name: "Sampleworker, Casefixture", route },
       },
       ingressSchemaHash: HASH_A,
     },
@@ -423,11 +423,11 @@ describe("registered source gate settlement", () => {
         attempt: parkedRun.envelope.attempt,
         gateId: GateIdSchema.parse("children-complete"),
         expectedVersion: parkedRun.version,
-        event: { ticket: "Battistessa, Johnnie", terminal: "failed", complete: false },
+        event: { ticket: "Sampleworker, Casefixture", terminal: "failed", complete: false },
       };
       assert.equal((await deliver(event)).state, "refused");
       assert.deepEqual(database.authority.gateResults.listByRun(RUN_ID), []);
-      assert.equal((await deliver({ ...event, event: { ticket: "Battistessa, Johnnie", terminal: "done", complete: true } })).state, "settled");
+      assert.equal((await deliver({ ...event, event: { ticket: "Sampleworker, Casefixture", terminal: "done", complete: true } })).state, "settled");
       const [stored] = database.authority.gateResults.listByRun(RUN_ID);
       assert.ok(stored && "source" in stored);
       if (stored && "source" in stored) {
@@ -498,7 +498,7 @@ describe("registered source gate settlement", () => {
         attempt: parkedRun.envelope.attempt,
         gateId: GateIdSchema.parse("ticket-created"),
         expectedVersion: parkedRun.version,
-        event: { ticket: "Battistessa, Johnnie", created: true },
+        event: { ticket: "Sampleworker, Casefixture", created: true },
       };
       const invalid: GateSourceEnvelope[] = [
         { ...event, event: { ticket: "different", created: true } },
@@ -565,7 +565,7 @@ describe("registered source gate settlement", () => {
       } finally {
         await stopRestarted();
       }
-      assert.equal((await deliver({ ...event, event: { ticket: "Battistessa, Johnnie", created: false } })).state, "refused");
+      assert.equal((await deliver({ ...event, event: { ticket: "Sampleworker, Casefixture", created: false } })).state, "refused");
       assert.equal(sourceGateRows().length, 1);
       assert.equal(resolutions(), 1);
     } finally {

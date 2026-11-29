@@ -882,7 +882,7 @@ describe("draft Duo provider", () => {
     } finally { await w.cleanup(); }
   });
 
-  for (const code of ["UCSD_SSO_SCOPE", "UCSD_SSO_FIELDS", "UCSD_SSO_REDIRECT_TIMEOUT", "UCSD_SSO_FORM_TIMEOUT", "synthetic secret person@example.edu"] as const) {
+  for (const code of ["UCSD_SSO_SCOPE", "UCSD_SSO_FIELDS", "UCSD_SSO_REDIRECT_TIMEOUT", "UCSD_SSO_FORM_TIMEOUT", "synthetic secret staff@example.org"] as const) {
     it(`records only allowlisted portal causes (${code.startsWith("UCSD_") ? code : "unknown"}) and retains the original failure`, async () => {
       const w = world();
       const original = new TypeError(code);
@@ -901,7 +901,7 @@ describe("draft Duo provider", () => {
 
   it("gives a navigation timeout its closed code and preserves the original cause", async () => {
     const w = world();
-    const original = new Error("synthetic secret person@example.edu");
+    const original = new Error("synthetic secret staff@example.org");
     original.name = "TimeoutError";
     w.refusePortal(original);
     try {

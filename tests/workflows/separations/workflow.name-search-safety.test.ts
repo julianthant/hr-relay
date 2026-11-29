@@ -6,7 +6,7 @@ import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { separationsDescriptor, separationsIdentityCheckDescriptor, separationsUcpathTerminationDescriptor, separationsKualiFinalizationDescriptor } from "../../support/helpers/registered-workflows.js";
 
-const employeeName = "Quillan, Petra";
+const employeeName = "Exampleperson, Namesearch";
 const eid = EidSchema.parse("10873698");
 
 describe("Separations shared Person Org search safety", () => {
@@ -25,7 +25,7 @@ describe("Separations shared Person Org search safety", () => {
         ? { kind: "by-eid", emplId: eid }
         : { kind: "by-name", name: employeeName, keepNonHdh: true });
       for (const exact of [false, true]) {
-        const name = exact ? "Petra Quillan" : "Petral Quillanmore";
+        const name = exact ? "Namesearch Exampleperson" : "Other Fixtureperson";
         const returnedEid = searchesByEid && !exact ? "10401814" : eid;
         const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Quillan" : "Quillanmore", name];
         const rows = parsePersonOrgGridRows(searchesByEid && exact

@@ -7,9 +7,9 @@ describe("frontend presentation producers", () => {
     const row = FIXTURE_DAY_WIRE.queueSurfaces.find(item => item.runId === FIXTURE_IDS.runningRun);
     assert.ok(row);
     const running = selectedLogPresentation({ row, workflowLabel: "Person Lookup" });
-    assert.equal(running.title, "Battistessa, Johnnie");
+    assert.equal(running.title, "Sampleworker, Casefixture");
     assert.equal(running.status, "Running");
-    assert.match(JSON.stringify(running.steps), /Searching UCPath for Battistessa, Johnnie/u);
+    assert.match(JSON.stringify(running.steps), /Searching UCPath for Sampleworker, Casefixture/u);
     assert.doesNotMatch(JSON.stringify(running.steps), /Alex Morgan|screenshots|Save and Submit/u);
     assert.ok(running.timeline.every(stage => stage.durationLabel === undefined));
     const changed = selectedLogPresentation({ workflowLabel: "Person Lookup", row: {
@@ -29,7 +29,7 @@ describe("frontend presentation producers", () => {
     assert.ok(row);
     for (const [status, expected] of [["awaiting-approval", "review"], ["blocked", "parked"], ["failed", "failed"]] as const) {
       const sample = selectedLogSample({ row: { ...row, status }, workflowLabel: "Person Lookup" });
-      assert.equal(sample.subject, "Battistessa, Johnnie");
+      assert.equal(sample.subject, "Sampleworker, Casefixture");
       assert.ok(sample.steps.length > 1);
       assert.equal(sample.timeline[0].state, "completed");
       assert.ok(sample.timeline[0].durationLabel);

@@ -49,14 +49,14 @@ describe("gate resolution", () => {
     const submission = source === "name-resolved"
       ? {
         documentNumber: "4502",
-        employeeName: "Hernandez, Jose Santos",
+        employeeName: "Exampleperson, Identity Middle",
         emplId: "10401814",
         emplIdSource: "name-resolved" as const,
         documentEid: { state: "absent" as const, reason: "the separation document's EID field was blank" },
       }
       : {
         documentNumber: "4510",
-        employeeName: "Battistessa, Johnnie",
+        employeeName: "Sampleworker, Casefixture",
         emplId: "10873698",
         emplIdSource: "document-eid" as const,
         documentEid: { state: "present" as const, value: "10873698" },

@@ -849,8 +849,7 @@ clipboard failures, and ordinary folder controls without file effects.
 
 ### Duo sign-up presentation
 
-Sign-up presents the Security key as the one required verified enrollment at
-`duo.ucsd.edu`. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
+Sign-up presents the Security key as the one required verified enrollment via the institutional sign-in page. Finish stays unavailable until it is verified. Finishing and cancellation stay pending until their owners settle.
 The Duo footer shows live setup-window status immediately above its actions. Show window
 focuses the existing owned normal Chromium window. Closed or failed status offers Reopen, including after the
 key is confirmed. Reopen stops only the browser Relay started, proves exit and native

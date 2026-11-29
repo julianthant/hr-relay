@@ -376,7 +376,7 @@ describe("profile session", () => {
     const root = await temp();
     const session = createProfileSession({ machineRoot: root });
     const refused = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
-      firstName: "Émile", lastName: "Rivera", email: "emile@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
+      firstName: "Émile", lastName: "Rivera", email: "fixtureprofilealias@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
     })));
     assert.equal(refused.state, "refused");
     if (refused.state === "refused") assert.equal(refused.code, "PROFILE_NAME_REFUSED");
@@ -388,7 +388,7 @@ describe("profile session", () => {
     const session = createProfileSession({ machineRoot: root });
     for (const firstName of ["E\u0301mile", "ıvan", "ſmith", "\u212Aelvin"]) {
       const refused = await finishProfileOnboarding(session, session.signUp(withFixtureUcpath({
-        firstName, lastName: "Rivera", email: "emile@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
+        firstName, lastName: "Rivera", email: "fixtureprofilealias@ucsd.edu", password: "secret-one", createdAt: "2026-09-06T12:00:00.000Z",
       })));
       assert.equal(refused.state, "refused");
       if (refused.state === "refused") assert.equal(refused.code, "PROFILE_NAME_REFUSED");

@@ -76,7 +76,7 @@ WORKFLOW_ID: typeof FixtureIdentityTypes.WORKFLOW_ID;
           }
         ],
         inputRun: {
-          placeholder: "e.g. 10873698; Battistessa, Johnnie",
+          placeholder: "e.g. 10873698; Sampleworker, Casefixture",
           parser: {
             split: {
               kind: "delimited",
@@ -127,7 +127,7 @@ WORKFLOW_ID: typeof FixtureIdentityTypes.WORKFLOW_ID;
             {
               key: "eid-and-name",
               label: "An EID and a name",
-              text: "10873698; Battistessa, Johnnie",
+              text: "10873698; Sampleworker, Casefixture",
               note: "two runs from one box: the parser reads the first as an employee id and the second as a name, and the comma inside the name is not a separator"
             }
           ]

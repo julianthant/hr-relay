@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isCredentialPath } from "../test/pc-source.js";
@@ -11,14 +12,50 @@ const fixtureFiles = new Map(synthetic.fixtureFiles.map(({ path, sha256 }) => [p
 const sourcePaths = new Set(synthetic.sourcePaths);
 const publicConfigFiles = new Map<string, string>(synthetic.publicConfigFiles.map(({ path, sha256 }) => [path, sha256]));
 const credentialCanaries = new Map(synthetic.credentialCanaries.map(({ path, sha256 }) => [path, sha256]));
+const scopedExamples = new Set(synthetic.scopedExamples.flatMap(({ rule, sha256, paths }) =>
+  paths.map(path => `${rule}:${path}:${sha256}`)));
 const allowedTokens = {
   eid: new Set(synthetic.eid),
   ssn: new Set(synthetic.ssn),
+  "student-id": new Set(synthetic.studentId),
 };
 const valueRules = [
-  { rule: "eid", pattern: /\b(?:eid|employee[ _]?id|empl[ _]?id)["'\s:=]{0,12}(\d{8})\b|\b(10\d{6})\b/giu },
+  { rule: "eid", pattern: /\b(?:eid|employee[ _]?id|empl[ _]?id|person[ _-]?id)["'\s:=]{0,12}(\d{8})\b|\b(10\d{6})\b/giu },
   { rule: "ssn", pattern: /(?<!\d)(\d{3}-\d{2}-\d{4})(?!\d)|\b(?:ssn|social security(?: number)?)["'\s:=]{0,12}(\d{9})\b/giu },
+  { rule: "student-id", pattern: /\b(?:student[ _-]?(?:id|number)|campus[ _-]?id|pid)["'\s:=]{1,12}([a-z]\d{8}|\d{7,10})\b|\b(A\d{8})\b/giu },
+  { rule: "birth-date", pattern: /\b(?:dob|date[ _-]?of[ _-]?birth|birth[ _-]?date|birthday)["'\s:=]{1,14}(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})\b/giu },
+  { rule: "subject-name", pattern: /\b(?:[Ee]mployee|[Ss]tudent|[Ss]ubject|[Ll]egal|[Ff]ull|[Pp]referred)[ _-]?[Nn]ame["'\s:=]{1,12}([\p{Lu}][\p{Ll}'’-]+(?:[ ,]+[\p{Lu}][\p{Ll}'’-]+){1,3})\b/gu },
 ] as const;
+const accountEmail = /(?<![\w.@])[a-z0-9][a-z0-9._%+-]*@([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?![\w@.-])/giu;
+const publicEmailDomain = /(?:^|\.)example\.(?:com|net|org)$|^(?:users\.)?noreply\.github\.com$|\.(?:example|test|invalid)$/iu;
+const deploymentRules = [
+  { rule: "internal-host", pattern: /(?<![\w.@-])(?:[a-z\d][a-z\d-]*\.)+(?:edu|internal|corp|lan|ts\.net)\b|\b(?:https?|ssh):\/\/(?:[a-z\d][a-z\d-]*\.)+local\b/giu },
+  { rule: "institution-tenant", pattern: /(?<![\w.@-])(?:[a-z\d][a-z\d-]*\.)+(?:sharepoint\.com|service-now\.com|my\.site\.com|hylandcloud\.com|kualibuild\.com|mykronos\.com|kronos\.net)\b/giu },
+  { rule: "private-network", pattern: /(?<![\w.])(?:10\.\d{1,3}|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\w|\.[\w.])|(?<![\w:])(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+(?:\.\d{1,3}){0,3}(?![\w:]|\.[\w.])/giu },
+  { rule: "local-user-path", pattern: /(?:^|[\s="'(":\x60])(?:[a-z]:[\\/]+Users[\\/]+|\/(?:mnt\/[a-z]\/Users|Users|home)\/)(?!example(?![\w.-]))[a-z][\w.-]*|\/private\/var\/folders\/[\w.-]+/giu },
+  { rule: "terminal-handle", pattern: /\b(?:term_|orca_session_id:|session:)[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\b/giu },
+] as const;
+const credentialPattern = /-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|sk-(?:proj-)?[A-Za-z0-9_-]{32,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{20,})\b/gu;
+
+function isScopedExample(rule: string, path: string | undefined, value: string): boolean {
+  if (path === undefined || (rule === "account-email" && !path.startsWith("tests/"))) return false;
+  const digest = createHash("sha256").update(value.toUpperCase()).digest("hex");
+  return scopedExamples.has(`${rule}:${path}:${digest}`);
+}
+
+function inspectDeploymentText(text: string, rules: Set<string>, path?: string): void {
+  for (const [address, domain] of text.matchAll(accountEmail)) {
+    if (!publicEmailDomain.test(domain) && !isScopedExample("account-email", path, address)) rules.add("account-email");
+  }
+  for (const { rule, pattern } of deploymentRules) {
+    for (const [match] of text.matchAll(pattern)) {
+      if (rule === "private-network" && !isIP(match)) continue;
+      if ((rule === "institution-tenant" || rule === "internal-host") && isScopedExample(rule, path, match)) continue;
+      rules.add(rule);
+      break;
+    }
+  }
+}
 
 function decodeText(content: Buffer): string[] {
   const encodings = ["utf-8"];
@@ -46,33 +83,45 @@ function decodeText(content: Buffer): string[] {
 
 export function inspectTrackedFile(path: string, content: Buffer): PrivacyFinding[] {
   const rules = new Set<string>();
+  inspectDeploymentText(path, rules);
+  for (const { rule, pattern } of valueRules) {
+    if (path.search(pattern) !== -1) rules.add(rule);
+  }
+  if (path.search(credentialPattern) !== -1) rules.add("credential-value");
+  const reportedPath = rules.size ? "[redacted tracked path]" : path;
+  if (rules.size) rules.add("sensitive-filename");
   const digest = createHash("sha256").update(content).digest("hex");
+  const reviewedFixture = fixtureFiles.get(path) === digest;
   if (/(?:^|\/)\.local-private(?:\/|$)/u.test(path)) rules.add("private-directory");
   if (/(?:^|\/)\.env(?:\.[^/]*)?$/iu.test(path)) rules.add("environment-file");
-  if (/\.(?:xlsx?|csv|tsv|pdf)$/iu.test(path) && fixtureFiles.get(path) !== digest) rules.add("private-document");
+  if (/\.(?:xlsx?|csv|tsv|pdf)$/iu.test(path) && !reviewedFixture) rules.add("private-document");
   if (isCredentialPath(path) && publicConfigFiles.get(path) !== digest) rules.add("credential-file");
   const binaryImage = (/\.png$/iu.test(path) && content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])))
     || (/\.webp$/iu.test(path) && content.subarray(0, 4).equals(Buffer.from("RIFF")) && content.subarray(8, 12).equals(Buffer.from("WEBP")));
-  const texts = fixtureFiles.get(path) === digest ? []
-    : binaryImage ? [content.toString("utf8").replaceAll("\0", "")] : decodeText(content);
-  if (!binaryImage && fixtureFiles.get(path) !== digest && !texts.length) rules.add("unsupported-text-encoding");
+  if (binaryImage && !reviewedFixture) rules.add("unreviewed-raster");
+  const texts = binaryImage ? [content.toString("utf8").replaceAll("\0", "")]
+    : reviewedFixture ? [] : decodeText(content);
+  if (!binaryImage && !reviewedFixture && !texts.length) rules.add("unsupported-text-encoding");
   for (const text of texts) {
-    const credentialPattern = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]+?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,}|sk-(?:proj-)?[A-Za-z0-9_-]{32,}|AKIA[A-Z0-9]{16})\b/gu;
     for (const [value] of text.matchAll(credentialPattern)) {
       if (credentialCanaries.get(path) !== createHash("sha256").update(value).digest("hex")) rules.add("credential-value");
     }
     const syntheticPath = path.startsWith("tests/") || sourcePaths.has(path);
-    for (const { rule, pattern } of valueRules) {
-      for (const valueText of new Set([text, text.replace(/<[^>]*>/gu, " ")])) {
+    for (const valueText of new Set([text, text.replace(/<[^>]*>/gu, " ")])) {
+      inspectDeploymentText(valueText, rules, path);
+      for (const { rule, pattern } of valueRules) {
         for (const match of valueText.matchAll(pattern)) {
-          const value = (match[1] ?? match[2]).replaceAll("-", "");
+          const value = (match[1] ?? match[2]).replaceAll("-", "").toUpperCase();
           const digest = createHash("sha256").update(value).digest("hex");
-          if (!syntheticPath || !allowedTokens[rule].has(digest)) rules.add(rule);
+          const approved = rule === "birth-date" || rule === "subject-name"
+            ? scopedExamples.has(`${rule}:${path}:${digest}`)
+            : syntheticPath && allowedTokens[rule].has(digest);
+          if (!approved) rules.add(rule);
         }
       }
     }
   }
-  return [...rules].sort().map((rule) => ({ path, rule }));
+  return [...rules].sort().map((rule) => ({ path: reportedPath, rule }));
 }
 
 export function scanTrackedFiles(cwd: string): PrivacyFinding[] {

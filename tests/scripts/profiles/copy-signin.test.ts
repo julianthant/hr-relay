@@ -13,7 +13,7 @@ import { runtimeProfiles } from "../../../src/models/config/define-runtime-isola
 const credentials = {
   RELAY_EMAIL: "synthetic-copy@example.test",
   RELAY_PASSWORD: "relay # sentinel",
-  UCPATH_USERNAME: "ucpath-username-sentinel@ucsd.edu",
+  UCPATH_USERNAME: "fixturecopysigninalias@ucsd.edu",
   UCPATH_PASSWORD: "ucpath-password-sentinel",
 };
 const envBody = Object.entries(credentials).map(([name, value]) => `${name}="${value}"`).join("\n");

@@ -51,7 +51,7 @@ FIXTURE_IDS: typeof FixtureQueueTypes.FIXTURE_IDS;
       { level: "info", minute: 55, message: "Run queued at interactive priority" },
     ]],
     [FIXTURE_IDS.runningRun, 2, [
-      { level: "info", minute: 52, message: "Searching UCPath directory for Battistessa, Johnnie" },
+      { level: "info", minute: 52, message: "Searching UCPath directory for Sampleworker, Casefixture" },
       { level: "info", minute: 53, message: "2 candidates returned from person search" },
       { level: "info", minute: 54, message: "Selecting the exact name match" },
     ]],

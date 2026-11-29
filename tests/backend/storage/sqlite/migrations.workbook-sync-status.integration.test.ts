@@ -9,7 +9,7 @@ import { removeSchema36WorkbookSyncStatus, withCurrentWorkbookLayout } from '../
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach(database => database.close()));
 const at = IsoInstantSchema.parse('2026-11-17T00:00:00.000Z');
-const url = 'https://example.sharepoint.com/sites/hr/Roster.csv';
+const url = 'https://relay-audit-fixture-one-1.sharepoint.com/sites/hr/Roster.csv';
 
 /** A schema-35 store holding one SharePoint-linked spreadsheet that has synced once, in the shape schema 35 wrote. */
 function schema35Store() {

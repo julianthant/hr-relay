@@ -1,6 +1,86 @@
 {
   "fixtureFiles": [
     {
+      "path": "docs/images/relay-dashboard.png",
+      "sha256": "b3d875aaa203d3845deba41657f3979c54c55e6419ff69172b31013461602f00"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-1.webp",
+      "sha256": "e0ac417da13e0ed535317408fae168f044bbdbbe20feb402a9c54afc9c6fa891"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-2.webp",
+      "sha256": "becdd730084e584a0d36cf6bb864f3b01325bd16079974a13e77bad6941ddf05"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-3.webp",
+      "sha256": "2a5ce375dcbc53c14b442551196f5f082c708e69680f5317a7f270dacb1b5da6"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-4.webp",
+      "sha256": "78d5cd5ad3368d5e7ee14bcd18186515336a7a4ab9487e7f75cf766b332dc087"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-5.webp",
+      "sha256": "abc2ce543a5f6320802c631049b0977c639e3ee50cb8b52f92565c673e791d4a"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-6.webp",
+      "sha256": "43384a965b291be59ae5e13816f0ce77d61c9eab065c9265e3e9c3d3d71700c2"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/detect-test-7.webp",
+      "sha256": "0f11cfb782abf87e196952997ccef939649be88fa74331ff80c2963feb5fb4ea"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/emergency-contacts-1.webp",
+      "sha256": "e0ac417da13e0ed535317408fae168f044bbdbbe20feb402a9c54afc9c6fa891"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/emergency-contacts-2.webp",
+      "sha256": "d61bee67ac775774768cc6cdcd544e08f049dec2c721622a4c9e3c6293035daf"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/emergency-contacts-3.webp",
+      "sha256": "cdd0c7023512e163370cbd47a17208e2344b608d1e3a51ce202e8509d3d74dd0"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/i9-1.webp",
+      "sha256": "7b73aa0c5e28902f07f4efac163da357f6a959efed94136187eb338b78eac744"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/i9-2.webp",
+      "sha256": "b2e8e85e41ad1f77afb8fa931bf6e7ec6b191c8ac1e506119edab9f7bdb31263"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/i9-3.webp",
+      "sha256": "1f89fa4b42be4968e44a0e62c396b995b32def0bef94d5d529cbcdaa8746dff7"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/i9-4.webp",
+      "sha256": "b6a52b5f93c83c0090f1691791dcb6c9737afcc0fd312f7e872d0499b86bec92"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/multiple-oath-1.webp",
+      "sha256": "2c53847155bc5a63fc1b710d9be9d47e76dc69ac7603b1852562c2abb09460a8"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/multiple-oath-2.webp",
+      "sha256": "f8f3683df4abe4a72f29fe5970bfc875245fda8d072f137fc105109c6ab1e0f8"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/multiple-oath-3.webp",
+      "sha256": "37f7239ddd9cd97ef9085fac1b98e46181837103ca288543120f62db9e1a0a86"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/multiple-oath-4.webp",
+      "sha256": "bc57a33212f0269ba839abe6fc155b3c3faa9880f8df1b400e97ee07b1171b97"
+    },
+    {
+      "path": "src/dashboard/assets/ocr/single-oath-1.webp",
+      "sha256": "d03f8e503870565735cefa6ebcd76b42fa3861e11e61d70603e40221628e7ed5"
+    },
+    {
       "path": "tests/support/fixtures/documents/synthetic-sample.pdf",
       "sha256": "e1b051ce61d6164f44a8cf16b65c3fb14e3786446e785c9b9d299a680e9c5e23"
     },
@@ -191,6 +271,1304 @@
     {
       "path": "tests/rules/redaction/redaction.test.ts",
       "sha256": "2a3397080c0586f4d0363b6cac072bf5e90580df68454426d52a0de4a56eb7ec"
+    }
+  ],
+  "studentId": [
+    "8161a4690248b729b704f25f0cc5d9f471fcee0a2841554765ad3893f2b02184"
+  ],
+  "scopedExamples": [
+    {
+      "rule": "account-email",
+      "sha256": "03ab6d2a649b6fc0bd87c52b9023e20825b9127b458032851dd99f90e8e23040",
+      "paths": [
+        "tests/dashboard/surfaces/shell/onboarding-model.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "0962cb164945ab936d7348566ac6f2f9f1650f4c74762810a1f62481b7032f97",
+      "paths": [
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "0ec730019cbbe6cb49cabaf6e695a158caf4666eabb9436d4fe8ab1d7e6ca683",
+      "paths": [
+        "tests/backend/profiles/profile-session.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "1795d46513980a06db84e8481f16d7c1776588c907dfa0aac1fcd23d3ff89001",
+      "paths": [
+        "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "1c32b0e9c72a727b23f60325aa6071e209a9863878237b16fa40a0b7a98ca5fa",
+      "paths": [
+        "tests/backend/profiles/profile-session.duo-reenrol.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "1dedf477071772a2aff609c8ca818a4edb7e7f5cb3cf8e3464bb9ed74ccf43f6",
+      "paths": [
+        "tests/backend/app/composition/dashboard/compose.assistant.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.chatgpt-account.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.ctrl-c-mid-run.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.logout-during-worker.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.loopback-authority-startup.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.ocr-review-wiring.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.ocr.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.profile-context.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.recovery-wiring.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.run-history.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.shutdown-and-orphan-custody.integration.test.ts",
+        "tests/backend/app/composition/dashboard/compose.startup-upgrade.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.duo-reenrol.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.duo-reenrol.macos-native.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.first-run.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.login-change.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.preflight.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.restart.integration.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.cold-logout.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.crash-orphans.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.environment-leaf.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.fixed-layout.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.logout-drain.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.profile-runtime.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.startup-repair.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.stop-custody-reads.integration.test.ts",
+        "tests/backend/app/config/resolve.integration.test.ts",
+        "tests/backend/logs/diagnostics/diagnostic-retention.integration.test.ts",
+        "tests/backend/logs/loop-delay.integration.test.ts",
+        "tests/backend/profiles/profile-onboarding.test.ts",
+        "tests/backend/profiles/profile-session.file-identities.integration.test.ts",
+        "tests/backend/profiles/profile-session.integration.test.ts",
+        "tests/backend/profiles/profile-session.logout-continuation.integration.test.ts",
+        "tests/backend/runs/commands/settings-service.integration.test.ts",
+        "tests/backend/storage/admission/admission.pending-logout-inventory.integration.test.ts",
+        "tests/backend/storage/admission/bootstrap-admission.integration.test.ts",
+        "tests/backend/storage/configuration/duo-signing.integration.test.ts",
+        "tests/backend/storage/maintenance/account-deletion.browser-roots.integration.test.ts",
+        "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
+        "tests/backend/storage/maintenance/custody-availability.integration.test.ts",
+        "tests/backend/storage/maintenance/evidence-schema-upgrade.integration.test.ts",
+        "tests/backend/storage/maintenance/evidence-schema-upgrade.retired-generation.integration.test.ts",
+        "tests/backend/storage/maintenance/isolated-history-import.integration.test.ts",
+        "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
+        "tests/backend/storage/sqlite/offline-restore.profile-continuity.integration.test.ts",
+        "tests/backend/storage/sqlite/storage-doctor.integration.test.ts",
+        "tests/dashboard/app/dashboard-app.test.ts",
+        "tests/dashboard/client/index.profile-session-client.test.ts",
+        "tests/dashboard/client/index.profile-session-stale.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding-model.account-deletion.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding-model.restart.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding-model.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding.test.ts",
+        "tests/scripts/profiles/seed-copy.integration.test.ts",
+        "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
+        "tests/support/helpers/admission-fixture.ts",
+        "tests/support/helpers/backend/dashboard-port-world.ts",
+        "tests/support/helpers/backend/public-profile-shell.ts",
+        "tests/support/helpers/backend/start-admission-world.ts",
+        "tests/support/processes/credential-source-retention-worker.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "22b402809880e828a370b8c51720e7e4b25662032920bbd5bbe87ccc155e856f",
+      "paths": [
+        "tests/backend/profiles/profile-session.login-change.integration.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding-model.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "25a66a96f5b198919b16e00b96e7de1be531e9c280b393f866074abd10f23869",
+      "paths": [
+        "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts",
+        "tests/backend/storage/admission/bootstrap-admission.flat-start-clean.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "2e5820ba9ce115ac18b47f8f67013fe3823c86969728af5f61fad94282e6325a",
+      "paths": [
+        "tests/support/processes/onboarding-closure-hold-worker.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "2f9ca3a2acd7717cd538dd595f7556f8ef4803a473c62c04d2e3c36d4d592df9",
+      "paths": [
+        "tests/backend/app/composition/dashboard/compose.run-history.integration.test.ts",
+        "tests/backend/app/composition/explain-compose.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.crash-orphans.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.startup-repair.integration.test.ts",
+        "tests/backend/transports/cli/person-stores.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "3721af5146c8a0fa271271f902c16436b7be710b057bdfd64d0d38a829dd7d66",
+      "paths": [
+        "tests/dashboard/surfaces/settings/settings.editor-surface.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "3a2f19ca3d9a877c5c763b20fa14507898fb5b71af1c4ed1b956623eb85253af",
+      "paths": [
+        "tests/dashboard/surfaces/shell/onboarding-model.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "3c5f3f82d622503ce5ac3b4358c11e40dc5b7399663e6c64693424d913b0f299",
+      "paths": [
+        "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "48cf2208f189dc273d141f41c0ec5a416469978c9ef782283895475b4bb157e3",
+      "paths": [
+        "tests/dashboard/surfaces/settings/account/account-settings.login-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "4f52e5da67bdaa925501b0912b34e0547b756bff0fdd954ba58260c1d238b8c3",
+      "paths": [
+        "tests/dashboard/client/index.profile-session-client.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "4f9cfce6d3d972767e6643ea69c62cd4fc9d9fb48d4f11fc2104dcdae1e102b3",
+      "paths": [
+        "tests/backend/profiles/profile-session.abandoned-credentials.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "52a60cd1ea7108ee226b043c2c03aeac7014db8a641609ab373ee31802b5d3b4",
+      "paths": [
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "55d5dca030c70b548a7a4ae0b872e7b351a7314dca8ce9e9a47ac2d3786736a7",
+      "paths": [
+        "tests/models/trust/failure.test.ts",
+        "tests/support/fixtures/sign-in-refusal-probes.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "61a5c91ebd540f1c8e5b50d8fa5881821a2256b1494dc2b9c63eea363a16a0e2",
+      "paths": [
+        "tests/dashboard/surfaces/settings/account/account-settings.login-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "627d214cef64b5fce5b679fc2c87b1c149798fa6b0a6db2d21517d930bbb8ea7",
+      "paths": [
+        "tests/backend/systems/sharepoint/driver/interpreter.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "631bd8bb063d4d70ea8f92da4a8751c8c0cebb6da3249040ed2ed95f1ad41153",
+      "paths": [
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "652515e125f0a97e65f240cec6e50c6eaaf3867db82d888f49d0258df6ae99f6",
+      "paths": [
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "66327c76b4d8291f19dc8a575588e6638bc618d85c816a1bfa99399b0b51f7ba",
+      "paths": [
+        "tests/backend/app/composition/storage-compose.duo-reenrol.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "6cfc06345f16b474b6090db89acb767f477423d2d58d07837af965be02a9b2a1",
+      "paths": [
+        "tests/support/fixtures/storage/historical-flat-profile-fixture.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "732c7a8b1686440b3eb2a6a8c4a280d0581b72abfe7aa7fe467aefafd4115f34",
+      "paths": [
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "75718cdb664a0dcbb2c1654a6713ca7a40717b76f9744fd729f7a70356e3f396",
+      "paths": [
+        "tests/dashboard/surfaces/settings/account/account-settings.login-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "7b91f9e8a9bfe4753f140e6945ff88f319e9f0668d60a783a78ce4e9e3770c50",
+      "paths": [
+        "tests/backend/runtime/execution/run-failure.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "7da16de34cfc3f49e188af1d66bdb5c710eff791a098896ed4e99fbd24504f2c",
+      "paths": [
+        "tests/smoke/dashboard-queue-layout.smoke.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "7f5001aff3a047e7e72eac5e5b1ad38af26b4d2a45518b95105e6f8f2f2b4827",
+      "paths": [
+        "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "8a82f6e7bb7579aa199eff419c8dad21ffc2cbe15bbeceb94cf4ad1ff2aa5253",
+      "paths": [
+        "tests/dashboard/surfaces/settings/account/account-settings.details-rows.test.ts",
+        "tests/dashboard/surfaces/settings/account/account-settings.duo-row.test.ts",
+        "tests/dashboard/surfaces/settings/account/account-settings.login-rows.test.ts",
+        "tests/support/helpers/dashboard/smoke/stories/settings-story-host.tsx"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "93a29b947102d7b8a2537bd3d7cf5c56e3e4da1291c9a9e54da8b8fcc3c90e35",
+      "paths": [
+        "tests/backend/runs/commands/settings-service.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "97927b3b96f7b9d82d39cfeca342d5c088fd3fa27195f93074ad4ffc58f051d2",
+      "paths": [
+        "tests/backend/systems/sharepoint/driver/interpreter.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "9c8bfc7e0950eb85746a3452a18b124439c6e00747bf2b4392e194b437bda0b2",
+      "paths": [
+        "tests/backend/profiles/profile-onboarding.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "a3499a4875c58bb8f4563c7d740b8103e8f3864f86cc7b059cb91923b98fa0e4",
+      "paths": [
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "a370b071c3b1269c8aa8ba8de24cbbf0bea830fcc61d0c368e5c009490f478d6",
+      "paths": [
+        "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "a7861fa702792ca99eb6ddc72b22d39dbec47ae50426fbc29d1e0df9f486b381",
+      "paths": [
+        "tests/backend/profiles/profile-session.logout-continuation.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "a7ef59f4206fbf119d6f88e44df5fbdfe8e43b492416f16611134ed45ea1d209",
+      "paths": [
+        "tests/dashboard/surfaces/shell/onboarding.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "af38004d1691e0cad9ccea005d7d9a794e1fcba1630ae81a76d3c1616ab22a7f",
+      "paths": [
+        "tests/support/helpers/dashboard/smoke/stories/settings-stories.tsx"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "b5ca3594594cd2ab59a22651cbb4edcc134648c6586b5470542e6f1aa641762b",
+      "paths": [
+        "tests/backend/app/composition/storage-compose.profile-runtime.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "b62d7da604e3b5136c22d0e163ba766a4bc8e6a8b3c2cc500c3fdfbb15e0e93f",
+      "paths": [
+        "tests/backend/app/composition/dashboard/profile-session-routes.restart.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "bb3bc347894a3c018b4cf23c2ea70db1702f2f95a269d37a88ac226a9af9b355",
+      "paths": [
+        "tests/backend/app/composition/dashboard/profile-session-routes.restart.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.cold-logout.integration.test.ts",
+        "tests/backend/app/composition/storage-compose.logout-drain.integration.test.ts",
+        "tests/backend/storage/maintenance/account-deletion.browser-roots.integration.test.ts",
+        "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
+        "tests/backend/storage/maintenance/custody-availability.integration.test.ts",
+        "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
+        "tests/dashboard/surfaces/shell/onboarding.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "bcc69aa63eb2fe3e81c08fce7b76bc3887b4d7784f69f79ad01800409e1119f4",
+      "paths": [
+        "tests/backend/storage/admission/admission.duo-reenrol.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "bd5711e9d67509b5ca0ed774aeaa283b01873fd91023a3a2aad0246ba9d12a50",
+      "paths": [
+        "tests/backend/profiles/profile-session.onboarding-native-recovery.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "be91887a61e48964628a14b0783f3729af2fad695edcf0fd7d339b7870b76ee9",
+      "paths": [
+        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "c607a54f70e6e1bf11f1655be846b982f0a86dc762a9df7b099054633bb5cc76",
+      "paths": [
+        "tests/scripts/profiles/copy-signin.integration.test.ts",
+        "tests/scripts/profiles/copy-signin.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "c75b203aa0177606ab656cee3e7d5c53b27a68e5d82a045261724e9a59071342",
+      "paths": [
+        "tests/dashboard/surfaces/settings/account/account-settings.login-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "c879083532fe05d2db546440fe19e8c56503e3179536c7aa905abbc3987df4c0",
+      "paths": [
+        "tests/backend/app/composition/dashboard/profile-session-routes.login-change.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "cbb7718f6d5b016767af1fbd50931910a12bad46b4ea1a2c232d91622a4b665b",
+      "paths": [
+        "tests/dashboard/surfaces/shell/onboarding.signup-served.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "cbd02650bb505c28542abaf53466a94682235da605e823f1f5839d0273f2debf",
+      "paths": [
+        "tests/backend/assistant/references.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "da09332413c6fac6a25e19d9a39c091578a694ee791378d6f8d8c4dd3c89495e",
+      "paths": [
+        "tests/backend/profiles/profile-session.duo-reenrol.integration.test.ts",
+        "tests/backend/profiles/profile-session.integration.test.ts",
+        "tests/backend/profiles/profile-session.login-change.integration.test.ts",
+        "tests/backend/profiles/profile-session.profile-edit.integration.test.ts",
+        "tests/backend/runtime/browser/fast-duo-extension.integration.test.ts",
+        "tests/backend/runtime/browser/workflow-duo-provider.test.ts",
+        "tests/backend/runtime/settings/settings-runtime.profile-identity.integration.test.ts",
+        "tests/backend/storage/admission/admission.profile-storage.integration.test.ts",
+        "tests/backend/storage/admission/installation.registry-initials-upgrade.integration.test.ts",
+        "tests/backend/storage/admission/installation.security-key-only-upgrade.integration.test.ts",
+        "tests/backend/storage/sqlite/profile-local-databases.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "dc0211d369bbbae1fe6fd2d366302e278f44211f2a483fc01ace3537d4d55709",
+      "paths": [
+        "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "e8fb2f1f376e3573d15f95afa4ef12cd5371a486e7df6d5e6abb293dbe2bc9ce",
+      "paths": [
+        "tests/backend/profiles/profile-session.login-change.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "eed5bd66c9566e5372541115188e1a8f082798954a1262b73e8695fa299200bb",
+      "paths": [
+        "tests/backend/app/composition/storage-compose.duo-reenrol.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "efae4723657ab7b13e6dd285b73abd43742502e828b8f107e68651d04d7741a8",
+      "paths": [
+        "tests/backend/profiles/profile-session.duo-reenrol.integration.test.ts",
+        "tests/backend/profiles/profile-session.integration.test.ts",
+        "tests/backend/profiles/profile-session.login-change.integration.test.ts",
+        "tests/backend/profiles/profile-session.profile-edit.integration.test.ts",
+        "tests/backend/storage/admission/admission.profile-storage.integration.test.ts",
+        "tests/backend/storage/admission/installation.registry-initials-upgrade.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "f031c013419c6ce5715fada855a442d18bdae37030c912e3c340c0d95d2d381c",
+      "paths": [
+        "tests/backend/storage/configuration/credential-store.entry-writers.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "f1b64fca5b4a78113304999987b0a38a7a171514d38b55179a7789215ded8c33",
+      "paths": [
+        "tests/support/helpers/dashboard/served-fixtures/seeded-signed-out.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "f542836e788a86c7a8e3f64efbdbb4daf5b0ea4e799fea273c3aa1618d0e67c7",
+      "paths": [
+        "tests/support/fixtures/dashboard/sign-in-story-fixtures.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "f6d514bb2856a2dbc3eaf09100dccf43c2f8410864c84b7da54082d9e618eece",
+      "paths": [
+        "tests/dashboard/surfaces/settings/settings.editor-surface.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "fa0eaf6da78610fc963377eed7fcccaa19d9e4696ef6c7d07cdbb034be658d83",
+      "paths": [
+        "tests/backend/profiles/profile-session.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "account-email",
+      "sha256": "fab51b25ed46c22d57be03ffb7396ff40a2fa09aad1a41174f39e912a42ee8a0",
+      "paths": [
+        "tests/backend/systems/i9/login.test.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "21f3c2b9db29aac37e7fda9ca73c65503817432e61b1c8171cd6b03c9435260e",
+      "paths": [
+        "src/backend/systems/onbase/driver/interpreter.ts",
+        "src/backend/systems/onbase/login.ts",
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json",
+        "tests/support/helpers/browser/fake-onbase-page.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "3a5c52db4b6933abe4dab432f5ed11fa3c0d76e0e1c4e0334891784be76d69a0",
+      "paths": [
+        "src/backend/systems/crm/driver/hire-operation.ts",
+        "src/backend/systems/crm/driver/idocs-operation.ts",
+        "src/backend/systems/crm/driver/interpreter.ts",
+        "src/backend/systems/crm/session.ts",
+        "src/models/config/schema.ts",
+        "src/models/systems/crm/read-hire-data.ts",
+        "src/models/trust/failure.ts",
+        "src/workflows/onboarding/steps/crm-data/step.ts",
+        "tests/backend/logs/diagnostics/run-diagnostic-capture.integration.test.ts",
+        "tests/backend/runtime/execution/run-failure.test.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
+        "tests/backend/systems/crm/driver/hire-operation.integration.test.ts",
+        "tests/backend/systems/crm/driver/hire-operation.test.ts",
+        "tests/backend/systems/crm/driver/idocs-operation.integration.test.ts",
+        "tests/backend/systems/crm/driver/interpreter.current.test.ts",
+        "tests/backend/systems/crm/driver/interpreter.integration.test.ts",
+        "tests/backend/systems/crm/driver/interpreter.test.ts",
+        "tests/backend/systems/crm/session.test.ts",
+        "tests/backend/systems/crm/tasks/read-hire-data.test.ts",
+        "tests/backend/systems/crm/tasks/read-onboarding-results.test.ts",
+        "tests/backend/systems/crm/tasks/search-onboarding-records.test.ts",
+        "tests/models/trust/failure.test.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json",
+        "tests/support/helpers/backend/person-lookup-reference-world.ts",
+        "tests/support/helpers/browser/crm-hire-page.ts",
+        "tests/support/helpers/browser/crm-idocs-page.ts",
+        "tests/support/helpers/dashboard/served-fixtures/scripted-workflows.ts",
+        "tests/support/helpers/phase1f-executor-harness.ts",
+        "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts",
+        "tests/workflows/person-lookup/workflow.screenshots.test.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "541c9429e2d764aebb9d432b759f18a048407e4df091bd04118eb9c92ceb7857",
+      "paths": [
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
+        "tests/backend/workbooks/sharepoint-sync.test.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "a4871cde20af81ba35169b70ed8994fc8775c7835ba9343beccb5149ab173f03",
+      "paths": [
+        "src/backend/systems/new-kronos/session.ts",
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
+        "tests/backend/systems/new-kronos/driver/interpreter.test.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "ab7544b3f77dd152a0e6a956d0561260265776eff8a8fc889c76d429b104722a",
+      "paths": [
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "f41e752925e9f6c20127ba4805aba05fb528cc4716bba968397c72f8f5961aaf",
+      "paths": [
+        "src/backend/systems/kuali/driver/fake.ts",
+        "src/backend/systems/kuali/driver/interpreter.ts",
+        "src/backend/systems/kuali/session.ts",
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.test.ts",
+        "tests/backend/systems/kuali/driver/interpreter.finalization-safety.integration.test.ts",
+        "tests/models/config/instance.test.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "3ddd61713c0487ae2caaf02bee23434236d3cd078f8e477f5b6dcd75fa10121e",
+      "paths": [
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/ucpath/session.test.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "5be2fe577aaba3f39ad6b34ff17b7f83fd376c8118ae7b110d4d985420650472",
+      "paths": [
+        "src/backend/runtime/browser/onboarding-duo-provider.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "5ea45e248495cfce78bfe492a18762dacc0878b22de26e39bece8bd4cc5ad9ad",
+      "paths": [
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "67fbe27c06e1412c03d9c60e31cff7f3ab7b811825c0a70eb4a6587122ec32f2",
+      "paths": [
+        "src/backend/profiles/profile-onboarding.ts",
+        "src/backend/runtime/browser/onboarding-duo-provider.ts",
+        "src/backend/storage/sqlite/profile-local-databases.ts",
+        "src/backend/systems/browser-shared/ucsd-sso.ts",
+        "src/backend/systems/sharepoint/driver/interpreter.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "7bc72e6a609e6fc16a56e8a9574ca2f24c8fa7385df36bd6247dd9c23e4f4f51",
+      "paths": [
+        "src/backend/systems/ucpath/session.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.test.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "936533cb01356d2df955c5603f7f822e2cf952fba1e70692dee774400e8c0342",
+      "paths": [
+        "src/backend/systems/browser-shared/login-contract.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/login-contract.test.ts",
+        "tests/backend/systems/ucpath/session.test.ts",
+        "tests/models/trust/failure.test.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "95943ebea2e5f3ec219697b504a53d9a240a3a82fe0a4ad144c8c464e6a47aa1",
+      "paths": [
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "9c44d5c79d05365f64fd89aaa3d0f2d787f337af2b03bac01192c93c5b737f1d",
+      "paths": [
+        "src/backend/systems/ucpath/driver/contact-page.ts",
+        "src/backend/systems/ucpath/driver/hire-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/paypath-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/person-match-operation.ts",
+        "src/backend/systems/ucpath/driver/person-org-operation.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-operation.ts",
+        "src/backend/systems/ucpath/driver/transaction-findings-operation.ts",
+        "src/backend/systems/ucpath/driver/workforce-job-summary-ui-registry.ts",
+        "src/backend/systems/ucpath/session.ts",
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/runs/explain/explain-run.integration.test.ts",
+        "tests/backend/runtime/browser/browser-session-factory.integration.test.ts",
+        "tests/backend/runtime/execution/run-failure.test.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.test.ts",
+        "tests/backend/systems/browser-shared/login-contract.test.ts",
+        "tests/backend/systems/ucpath/driver/contact-page.integration.test.ts",
+        "tests/backend/systems/ucpath/session.test.ts",
+        "tests/models/trust/failure.test.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json",
+        "tests/support/fixtures/sign-in-refusal-probes.ts",
+        "tests/support/helpers/browser/fake-ucpath-hire-page.ts",
+        "tests/support/helpers/browser/fake-ucpath-paypath-page.ts",
+        "tests/support/helpers/browser/session-factory-fixtures.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "a2e9f7de2d51c1b6675388650a6d1fa0146752e9a2aa0eb95336c47cbd348424",
+      "paths": [
+        "src/backend/systems/crm/session.ts",
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/architecture/logs/redaction-surface-scan.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
+        "tests/backend/systems/crm/session.test.ts",
+        "tests/support/fixtures/advisory-prompt-fixtures.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "b828a7c6a3d0f0dec0fd6be2724a1642807ce21986ed7adeab2d598e6b1c452c",
+      "paths": [
+        "src/models/config/schema.ts",
+        "src/models/trust/failure.ts",
+        "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/settings-story-document.json"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "cab68f1ad36c821651469b6ce45474b4e42896f3d00b5387c673cd02d961f08f",
+      "paths": [
+        "src/backend/systems/crm/driver/idocs-operation.ts",
+        "tests/backend/systems/crm/driver/idocs-operation.integration.test.ts",
+        "tests/backend/systems/crm/driver/idocs-operation.test.ts",
+        "tests/support/helpers/browser/crm-idocs-page.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "d5442863700f488d7d5e732168216b0b674733b1ac49d86ba033975b28fa8532",
+      "paths": [
+        "src/backend/runtime/browser/onboarding-duo-provider.ts",
+        "src/backend/systems/browser-shared/ucsd-sso-guard.ts",
+        "src/backend/systems/browser-shared/ucsd-sso.ts",
+        "src/backend/systems/crm/session.ts",
+        "src/backend/systems/i9/login.ts",
+        "src/backend/systems/sharepoint/driver/interpreter.ts",
+        "src/backend/systems/ucpath/session.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/runs/explain/explain-run.integration.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.integration.test.ts",
+        "tests/backend/runtime/browser/onboarding-duo-provider.test.ts",
+        "tests/backend/runtime/execution/run-failure.test.ts",
+        "tests/backend/storage/events/note-timeline-writer.run-executor.integration.test.ts",
+        "tests/backend/systems/browser-shared/login-contract.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.current.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts",
+        "tests/backend/systems/browser-shared/ucsd-sso.test.ts",
+        "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
+        "tests/models/trust/failure.test.ts",
+        "tests/support/fixtures/sign-in-refusal-probes.ts",
+        "tests/support/helpers/backend/system-session-world.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "fa64564669f552e25e131964109d968a08782c85e2c1bf3a32601dc7b55d0eff",
+      "paths": [
+        "src/backend/systems/ucpath/session.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/browser-shared/authenticated-application.test.ts",
+        "tests/backend/systems/browser-shared/login-contract.test.ts",
+        "tests/backend/systems/ucpath/session.test.ts",
+        "tests/models/trust/failure.test.ts"
+      ]
+    },
+    {
+      "rule": "internal-host",
+      "sha256": "fcab117a8b2acb94fcddd49874d227b8fc8120a108fcb210ca2a68ef1d6f15b8",
+      "paths": [
+        "src/backend/systems/i9/login.ts",
+        "src/models/trust/failure.ts",
+        "tests/backend/systems/i9/login.test.ts",
+        "tests/models/trust/failure.test.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "7f7750862054905c1987bccdfbb0e86e84c2c9351de54e30fb2ce14ee7a84daa",
+      "paths": [
+        "tests/backend/assistant/scenarios/applied-edits.ts",
+        "tests/backend/storage/sqlite/migrations.workbook-payloads.integration.test.ts",
+        "tests/backend/storage/sqlite/migrations.workbook-sync-status.integration.test.ts",
+        "tests/backend/storage/sqlite/workbook-library-repository.integration.test.ts",
+        "tests/backend/transports/http/routes/workbooks.integration.test.ts",
+        "tests/backend/transports/http/routes/workbooks.sync-status.integration.test.ts",
+        "tests/backend/workbooks/workbook-library-service.catalog.integration.test.ts",
+        "tests/backend/workbooks/workbook-library-service.import.integration.test.ts",
+        "tests/support/helpers/dashboard/mock-world/status-mock/status-mock-sheets.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "28a967a44e92def8361245d92b846dcae5e4b3d8160beb5d6c0e00e5e5e836e5",
+      "paths": [
+        "tests/backend/processing/providers/sharepoint-browser-transport.test.ts",
+        "tests/backend/transports/http/routes/failure-status.test.ts",
+        "tests/backend/workbooks/workbook-library-service.sync.integration.test.ts",
+        "tests/support/fixtures/dashboard/spreadsheets-story-fixtures.ts",
+        "tests/support/helpers/dashboard/smoke/stories/spreadsheets-stories.tsx"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "d16591b41df119484d31ead2ce47f89e072972aa645428b27db2233ac19c2cf6",
+      "paths": [
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "41a3412f3f4bee607ea7426fc6c0b944b453a3741cfbeb2b9599fac3c329bbe9",
+      "paths": [
+        "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "7ae98a821ed3e443763604e7e51daaf8716b344ac72162174686471dc915f7a1",
+      "paths": [
+        "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
+        "tests/backend/workbooks/sharepoint-sync.test.ts"
+      ]
+    },
+    {
+      "rule": "institution-tenant",
+      "sha256": "d051f051f6f4d931524726ca9cf07ba86c96fb7590a3555203a16c8eb836c8a3",
+      "paths": [
+        "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.menus-and-dialogs.integration.test.ts",
+        "tests/dashboard/surfaces/spreadsheets/design/sheets-v2.states.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "b640280f74037b71eaa027b1d65e721196c6c5aa0e7aa30974a588a2d9d29858",
+      "paths": [
+        "tests/backend/systems/crm/driver/interpreter.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "f2d0ccd82658f7cfe4988c596a832bb4570f0ca4a9cc9197ce1075cc0c00d6ac",
+      "paths": [
+        "tests/rules/onboarding/roster-name.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "19e8c5078178482ce979206e38a597581604c9b8934a9ace626250205a42fa22",
+      "paths": [
+        "src/models/systems/crm/read-onboarding-record.ts",
+        "src/workflows/separations/steps/identity-check/step.ts",
+        "src/workflows/separations/steps/kuali-finalization/step.ts",
+        "src/workflows/separations/steps/ucpath-transaction/step.ts",
+        "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
+        "tests/backend/runs/provenance/evidence-receipt.redaction-canary.integration.test.ts",
+        "tests/backend/runs/provenance/task-provenance.binding-collection.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "e8ca6d4adf279f74235e9325f85c07a69bb90198ffe0f23b2182da6e5ba122ef",
+      "paths": [
+        "src/workflows/separations/steps/identity-check/step.ts",
+        "tests/backend/runs/commands/command-kernel.gate-resolution.integration.test.ts",
+        "tests/workflows/person-lookup/workflow.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "39feecc837076b4718a7c0db2d045193d0c787c1833e6bf7f4751f55b12bb958",
+      "paths": [
+        "tests/rules/onboarding/roster.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "c07ac54305ddf6a98773c31ee02928dd96700062fb43ba6d0d2f4b197bc7e14f",
+      "paths": [
+        "tests/rules/onboarding/roster.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "1c4750a493e97870840638d70ba520925258145afc51d163b3c1bad893cd2ceb",
+      "paths": [
+        "tests/rules/onboarding/roster.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "1f1bb17371d491a778262cb110e3ac3ee8992360d1c73894effeb17558ef6f61",
+      "paths": [
+        "tests/workflows/separations/workflow.name-search-safety.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "426eef0b48b8a84ede1bc62083aa04b38dd4799982d39241d2b2a47afa391add",
+      "paths": [
+        "tests/models/workflow/step-omission.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "e97dc6c99cf25bfe8620d814f8bb0b208e13bb5047a7852b1b4dbc5d5b821d59",
+      "paths": [
+        "tests/backend/runs/workbooks.onboarding.integration.test.ts",
+        "tests/support/helpers/backend/onboarding-run-world.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "918ca6ef04041908a28c2f49c34e8b02f70724076b14a2cb2febbf25aedaece9",
+      "paths": [
+        "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "69bec07f86f0a3835397ce98e328484587a4b0a5f524af3cc2d446e9f94bd315",
+      "paths": [
+        "src/models/workflows/separations/read-separation-plan.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "27d8921a3207f01957ba719903f1741b6b70dcefe71119c9f46af13a7fb7f142",
+      "paths": [
+        "tests/rules/onboarding/read-hire-plan.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "5b13fda620857a76c04e96deb8dfc769956de4c1ac50b6bc7d05e2240a50382d",
+      "paths": [
+        "tests/rules/onboarding/read-hire-plan.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "0b2b38ba316ff6916f4ab28c464681ba7858f0bf7934f38bc1531e6f2b776786",
+      "paths": [
+        "tests/workflows/person-lookup/workflow.screenshots.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "137d6d5c7ad8cd47a671ce4e7c59d1933e9515742bf0f82d9162d27c18521e12",
+      "paths": [
+        "src/models/systems/crm/read-hire-data.ts",
+        "tests/backend/systems/crm/driver/hire-operation.test.ts",
+        "tests/backend/systems/ucpath/driver/hire-operation.test.ts",
+        "tests/support/helpers/browser/fake-i9-creation-page.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "21ec42ea6710aaea996d07dbaa9cb01151551b3e12efc6b67dedd3c3883f2056",
+      "paths": [
+        "tests/architecture/logs/helpers/redaction-surface-audit.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "295c9df720d07a8da2f771a791b5ef41750b2045beea14e0813799fa1d8b4698",
+      "paths": [
+        "src/models/workflows/person-lookup/input.ts",
+        "tests/backend/assistant/plugins/registry.integration.test.ts",
+        "tests/backend/runs/start/rerun-values.integration.test.ts",
+        "tests/backend/systems/ucpath/driver/person-match-operation.test.ts",
+        "tests/dashboard/surfaces/run-start/run-start-model.test.ts",
+        "tests/dashboard/surfaces/run-start/run-start.input-editing.test.ts",
+        "tests/dashboard/surfaces/run-start/run-start.person-lookup.integration.test.ts",
+        "tests/models/workflows/person-lookup/input.test.ts",
+        "tests/rules/i9-check/batch.test.ts",
+        "tests/support/helpers/backend/i9-check-start-world.ts",
+        "tests/support/helpers/dashboard/served-fixtures/scripted-workflows.ts",
+        "tests/workflows/i9-check/workflow.manual-entry.integration.test.ts",
+        "tests/workflows/person-lookup/workflow.manual-entry.integration.test.ts",
+        "tests/workflows/person-lookup/workflow.reference-check.integration.test.ts",
+        "tests/workflows/person-lookup/workflow.scenarios.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "2f2109f91748ebd1d570a598e1bfc3ac6e5ab7d088a20c4563755f4b4b1cd793",
+      "paths": [
+        "tests/models/workflows/i9-check/input.test.ts",
+        "tests/rules/i9-check/batch.test.ts",
+        "tests/rules/i9-check/retention.test.ts",
+        "tests/rules/ucpath/hire-verdict.test.ts",
+        "tests/workflows/i9-check/workflow.integration.test.ts",
+        "tests/workflows/i9-check/workflow.manual-entry.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "4542a4b8d791337f7304dd6f0ebec5bbb071653c5599e5d4deb3ab258400632c",
+      "paths": [
+        "tests/workflows/onboarding/workflow.hire-writes.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "73768c34acae53620334d76ff294022612cf6bfb7a624ffc9b4903f63320f3b5",
+      "paths": [
+        "src/models/ui/i9-creation.ts",
+        "src/models/ui/ucpath-hire.ts",
+        "src/models/workflows/onboarding/read-hire-plan.ts",
+        "src/models/workflows/onboarding/read-i9-profile-plan.ts",
+        "tests/workflow-kit/workflow-definition.branches.test.ts",
+        "tests/workflows/onboarding/workflow.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "af7b8ec3ff69d02cdb67fc9bfe6a46d8b83367270000d80c04275ed864e9e07c",
+      "paths": [
+        "tests/backend/runs/projections/run-queue-projection.presentation-details.integration.test.ts",
+        "tests/backend/runs/projections/run-queue-projection.presentation-title.integration.test.ts",
+        "tests/backend/runs/queries/run-logs.presentation.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "c336bba4bd08e62fd6dbd35d0f9abb050e4dee87b053a48273284068bc2e8148",
+      "paths": [
+        "tests/rules/onboarding/read-hire-plan.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "e1598c98c75bd15a5ff82e219616c6a336a56793ca0e611b83a2735252d93d0a",
+      "paths": [
+        "tests/rules/i9-check/batch.test.ts"
+      ]
+    },
+    {
+      "rule": "birth-date",
+      "sha256": "e52309434e28d7e70ab5785190205d04dad8a5177442aa5fc7deb1297d75e23f",
+      "paths": [
+        "tests/models/workflows/person-lookup/input.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "04f2a2f97a042c2fcbf0fd4330dc88c59607b35e75dac62f1f8768ae5770d68c",
+      "paths": [
+        "src/models/workflows/onboarding/input.ts",
+        "tests/backend/runs/workbooks.onboarding.integration.test.ts",
+        "tests/models/workflows/onboarding/roster.test.ts",
+        "tests/rules/onboarding/read-hire-plan.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "05999f1919d78105517908ea783682d9d65dd58285c24c0f2b36fca31cfc45ba",
+      "paths": [
+        "src/workflows/separations/steps/reference-check/step.ts",
+        "tests/workflows/separations/workflow.reference-check.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "183eca84aa1f6381cf41ac6d9611f9ad36a4576ddf3dd385e663355f21c561c4",
+      "paths": [
+        "tests/rules/onboarding/read-hire-plan.test.ts",
+        "tests/workflows/onboarding/workflow.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "1af0c4f9af51a34934f6b74591dca2d8b3be0f6196b01003685e52d176988503",
+      "paths": [
+        "tests/backend/transports/cli/ocr.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "243b73d3d42fa7307883044d8ac0dcab51c420b5e85f80f019511e9453dbd928",
+      "paths": [
+        "src/dashboard/public/logs-preview/kuali-request.svg"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "27e4b9bab0a58a8d998df234e6dbb0785e6cdd26712b0e26c85b8ca122a618fd",
+      "paths": [
+        "tests/backend/app/registries/test-target-registry.parsing-and-public-input.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "2d052cabd6817f4139225326c1670982df4c5ca1d1d7f7bdb40cd7bad3f5b2dd",
+      "paths": [
+        "tests/backend/storage/sqlite/workbook-library-repository.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "3bea6cf420fd75cfb575c193ff4ec3e8dd891c25241be15eef4eea9165e5a86d",
+      "paths": [
+        "tests/backend/storage/sqlite/workbook-library-repository.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "49b9c73981ab7c7b68c3a1c1fc1430441708e90144089875954a84d27b817743",
+      "paths": [
+        "src/dashboard/public/logs-preview/ucpath-person-search.svg",
+        "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "49c036005b09775887d57b3f3492977162dc99d7c73fc0cf56f15edefe7e1b38",
+      "paths": [
+        "tests/support/fixtures/dashboard/spreadsheet-mock-data.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "4b33f3a68da10a1c6bfd6a6810bde09105adbfde2118f202346aaba0cd4f16f5",
+      "paths": [
+        "tests/backend/transports/cli/ocr.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "5124c7c5a92e4b28ae1b7e90d52912d6246207b4eeb5c9482bb635ede7d72fec",
+      "paths": [
+        "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts",
+        "tests/models/ocr/stack.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "58e9d7ef752b19ad25d9a7d5ada9222bbbb35ab23bb33c94c60b6f17e6f7e0a5",
+      "paths": [
+        "tests/backend/runs/queries/run-detail.hire-review-dropped-matches.integration.test.ts",
+        "tests/workflows/onboarding/workflow.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "61d9dfc0bf9c0b59ed361d850ecd864b8cf8d2b86b3580c710a48b003ba6011c",
+      "paths": [
+        "tests/backend/transports/cli/ocr.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "66866c9796958f9e82c56378ac66934084d21bd6b0488450b444a3fa23ab358d",
+      "paths": [
+        "tests/backend/transports/cli/ocr.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "71767db5869d9d6fa490c415af51e547be0ab46402ee9994ae23f3981072b3d4",
+      "paths": [
+        "tests/backend/runs/start/rerun-values.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "71fb26816dfeaf9ea1d8648988659f01ca5c39c842b448a5fd48b4096a658cb2",
+      "paths": [
+        "tests/backend/storage/sqlite/workbook-library-repository.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "7321023954da06333845d2393f7339bb7eb9622f2d9cd0ea84ecca87f8d71458",
+      "paths": [
+        "tests/backend/systems/ucpath/driver/person-org-operation.integration.test.ts",
+        "tests/rules/separations/separation-dates.integration.test.ts",
+        "tests/support/helpers/kuali-finalization-fixtures.ts",
+        "tests/workflows/separations/tasks/read-separation-dates.test.ts",
+        "tests/workflows/separations/workflow.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "7dbc32c92e654934f998b0ab48f457ba405ef7efad51eb558d9667f76b5bffdf",
+      "paths": [
+        "tests/backend/transports/cli/ocr.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "9119d2c6adef286357ad7221652d62abee33f98bcd3aceb773a72d9f7754c4fa",
+      "paths": [
+        "src/models/workflows/i9-check/read-retention-row.ts",
+        "tests/backend/workbooks/workbook-library-service.catalog.integration.test.ts",
+        "tests/workflows/i9-check/workflow.manual-entry.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "967f7b20e8adbb7d24fa8be6a64b455de428ef1508eb9ff85b5e6e92927777e6",
+      "paths": [
+        "tests/models/workflows/onboarding/roster.test.ts",
+        "tests/workflows/onboarding/workflow.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "9d412528cded12f0ace7e392d9a4ed635bf9af7c54e88760cfcf255d8284cd7e",
+      "paths": [
+        "tests/architecture/workflow-kit/boundary-schema-fixtures.ts",
+        "tests/backend/systems/crm/driver/interpreter.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "b7e70aa62262917bf63e2bc0afd4e2f5b1b5e8707f66ee9356d96040bbd032b6",
+      "paths": [
+        "tests/backend/storage/sqlite/workbook-library-repository.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "c4d2686a9253c099f80c1ed1b9bd2a3507e9ad0b0e4442c3115ddcb0f2d966c2",
+      "paths": [
+        "tests/support/helpers/phase1f-executor-harness.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "c891e4b43cd503147141371782ff44a7f2b583d96e74b3d8aea49d583cedcea1",
+      "paths": [
+        "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "cb96fd2a0cd07d7231f7aa2ccd1a3caeebfb73b113a2feb6501da60831f2cb09",
+      "paths": [
+        "tests/models/workflows/onboarding/roster.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "e3cc39c6912734448a20c76942c0605e9367d916ec3d9f6802e552729c779ad8",
+      "paths": [
+        "tests/backend/systems/crm/driver/interpreter.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "f08dad68a3f5f9b3d7fe6f0f43893ea693f630a260587dd091ef5d928ee57549",
+      "paths": [
+        "tests/backend/processing/providers/ocr-approved-snapshot-adapter.integration.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "f7f62d60d57826e030a88ce09794dabbb48b05338eff358e8282211f3eba3c9e",
+      "paths": [
+        "src/workflows/separations/steps/identity-check/step.ts"
+      ]
     }
   ]
 }

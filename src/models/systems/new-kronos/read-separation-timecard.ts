@@ -87,7 +87,7 @@ export const NewKronosReadSeparationTimecard = defineTaskContract({
       observationId: "new-kronos.timecard.displayed-eid",
       expectedEid: "10776990",
       observedEmployeeId: "10776990",
-      observedDisplayName: "Kou, Nathan",
+      observedDisplayName: "Exampleperson, Timecard",
       matches: true,
     },
     range: {

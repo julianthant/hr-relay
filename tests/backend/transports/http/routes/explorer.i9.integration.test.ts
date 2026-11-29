@@ -284,7 +284,7 @@ it("keeps operator prose and samples free of task names, failure codes and Socia
                 : block.target)]),
       Object.values(spec.sources).map(source => [source.origin, source.detail, source.reads.map(read => [read.page, read.field])]),
     ]);
-    assert.doesNotMatch(text, /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|Battistessa|Johnnie|workflow:|read-people|read-requests|match-outcome|lookup-source/u);
+    assert.doesNotMatch(text, /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|Sampleworker|Casefixture|workflow:|read-people|read-requests|match-outcome|lookup-source/u);
     for (const node of workflow.nodes) for (const task of node.tasks) {
       assert.ok(!text.includes(task.taskId), task.taskId);
       for (const code of task.errorCodes) assert.ok(!text.includes(code), code);
