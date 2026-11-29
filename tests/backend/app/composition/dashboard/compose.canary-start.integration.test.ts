@@ -87,15 +87,16 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       const plan = StartPlanWireSchema.parse(JSON.parse(body));
       assert.deepEqual(plan.refused, []);
       assert.equal(plan.planned.length, 1);
-      assert.equal(plan.planned[0].title, "Protected test subject");
+      const uploaded = expectedField === "document" || expectedField === "documents";
+      assert.equal(plan.planned[0].title, uploaded ? `${label}.pdf` : "Protected test subject");
       assert.equal(plan.planned[0].outputs, undefined);
       for (const privateValue of [workStudyEid, email, contactPath, packetPath, referenceWorkbookPath, roster.libraryId, rowId])
         assert.equal(body.includes(privateValue), false, "Start exposed a private input");
       const entry = db.authority.startPlans.get(plan.startPlanId)?.planned[0];
       assert.ok(entry);
-      assert.equal(entry.input.protectedBindings?.[0]?.inputPath, expectedField);
+      assert.equal(entry.input.protectedBindings?.[0]?.inputPath, uploaded ? undefined : expectedField);
       assert.ok(Object.hasOwn(entry.input.value as object, expectedField));
-      if (expectedField === "document" || expectedField === "documents") {
+      if (uploaded) {
         const input = entry.input.value as { document?: { id: string }; documents?: { document: { id: string } }[] };
         const artifact = input.document ?? input.documents?.[0]?.document;
         assert.ok(artifact);

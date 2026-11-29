@@ -10,9 +10,9 @@ export const ProtectedInputDeclarationSchema = z.strictObject({
   inputPath: z.literal("timekeeperName"),
   name: z.literal("timekeeperName"),
 });
-const TestDataProtectedPathSchema = z.enum(["documentNumber", "emplId", "email", "document", "documents"]);
+const TestDataProtectedPathSchema = z.enum(["documentNumber", "emplId", "email"]);
 const TestDataProtectedNameSchema = z.enum(["separationsKualiFinalizationCanaryDocumentNumber", "personLookupCanaryEid",
-  "workStudyCanaryEid", "onboardingCanaryRosterRow", "emergencyContactCanaryPdf", "i9CheckCanaryPdf"]);
+  "workStudyCanaryEid", "onboardingCanaryRosterRow"]);
 /** Where a protected input's VALUE came from; no member ever carries a value or a value-derived surrogate. */
 export const EvidenceProtectedInputBindingSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("protected-store"), inputPath: z.literal("timekeeperName"),
@@ -24,7 +24,6 @@ export const EvidenceProtectedInputBindingSchema = z.discriminatedUnion("kind", 
   const expected: Record<z.infer<typeof TestDataProtectedPathSchema>, readonly z.infer<typeof TestDataProtectedNameSchema>[]> = {
     documentNumber: ["separationsKualiFinalizationCanaryDocumentNumber"], emplId: ["personLookupCanaryEid", "workStudyCanaryEid"],
     email: ["onboardingCanaryRosterRow"],
-    document: ["emergencyContactCanaryPdf"], documents: ["i9CheckCanaryPdf"],
   };
   if (!expected[binding.inputPath].includes(binding.name)) ctx.addIssue({ code: "custom", message: "protected input path/name mismatch" });
 });

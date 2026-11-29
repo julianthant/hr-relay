@@ -561,11 +561,11 @@ describe("test-data ownership", () => {
     const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: string | Record<string, string> }>; files: Record<string, string> };
     for (const [name, entry] of Object.entries(example.inputs)) {
       if (name === "onboardingCanaryRosterRow") {
-        assert.equal(typeof entry.value, "object");
+        assert.ok(typeof entry.value === "object");
         assert.deepEqual(Object.keys(entry.value).sort(), ["libraryId", "rowId", "sheetId", "versionId"]);
         for (const value of Object.values(entry.value)) assert.match(value, /^<[^<>]+>$/u);
       } else {
-        assert.equal(typeof entry.value, "string");
+        assert.ok(typeof entry.value === "string");
         assert.match(entry.value, /^<[^<>]+>$/u, `example input ${name} must be a <placeholder>`);
       }
     }

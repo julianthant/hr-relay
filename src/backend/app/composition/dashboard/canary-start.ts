@@ -68,9 +68,9 @@ export function createCanaryStartAdmission(deps: Readonly<{
     }
     if (canary.state === "blocked") return refuse(canary.reason);
     const choices = ingress.submissions[0];
-    const admitted = (submission: unknown, inputPath: string, name: string, workbookReferences = ingress.workbookReferences) => ({
+    const admitted = (submission: unknown, binding?: { inputPath: string; name: string }, workbookReferences = ingress.workbookReferences) => ({
       ingress: { ...ingress, submissions: [JsonValueSchema.parse(submission)], ...(workbookReferences === undefined ? {} : { workbookReferences }) },
-      bindings: [ProtectedInputBindingSchema.parse({ kind: "test-data-local", inputPath, name, sourceId: canary.sourceId })],
+      bindings: binding === undefined ? [] : [ProtectedInputBindingSchema.parse({ kind: "test-data-local", ...binding, sourceId: canary.sourceId })],
     });
     const fileBytes = (path: string, limit: number) => readCanaryFile(resolve(dirname(localPath), path), limit, signal);
     const upload = async (path: string) => {
@@ -88,7 +88,7 @@ export function createCanaryStartAdmission(deps: Readonly<{
     switch (canary.kind) {
       case "paypath-employee": {
         const date = DateChoices.parse(choices);
-        return admitted({ ...date, ...canary.startInput }, "emplId", "workStudyCanaryEid");
+        return admitted({ ...date, ...canary.startInput }, { inputPath: "emplId", name: "workStudyCanaryEid" });
       }
       case "document-search-by-eid":
         return refuse(`Dry-run Start is unavailable for ${label}.`);
@@ -103,7 +103,7 @@ export function createCanaryStartAdmission(deps: Readonly<{
           const emailColumns = sheet?.columnBindings?.flatMap(({ fieldId }, index) => fieldId === "email" ? [index] : []) ?? [];
           const email = emailColumns.length === 1 ? OnboardingInput.shape.email.safeParse(row?.cells[emailColumns[0]]?.value).data : undefined;
           const version = deps.workbooks.catalog().find(entry => entry.libraryId === libraryId && !entry.state.removed)?.version;
-          if (email !== undefined && version !== undefined) return admitted({ ...hire, email }, "email", "onboardingCanaryRosterRow",
+          if (email !== undefined && version !== undefined) return admitted({ ...hire, email }, { inputPath: "email", name: "onboardingCanaryRosterRow" },
             [{ entry: 1, libraryId, versionId, sheetId, selectedRow: { sheetId, rowId }, expectedVersion: version }]);
         } catch {
           return refuse(`The saved roster row for ${label} could not be admitted.`);
@@ -113,7 +113,7 @@ export function createCanaryStartAdmission(deps: Readonly<{
       case "scanned-form": {
         const contact = ContactChoices.parse(choices);
         const document = await upload(canary.startInput.documentPath);
-        return admitted({ ...contact, ...document, roster: null }, "document", "emergencyContactCanaryPdf");
+        return admitted({ ...contact, ...document, roster: null });
       }
       case "packet-and-action-history": {
         const check = I9Choices.parse(choices);
@@ -136,7 +136,7 @@ export function createCanaryStartAdmission(deps: Readonly<{
           return refuse(`The Action History source for ${label} could not be admitted.`);
         }
         const document = await upload(canary.startInput.documentPath);
-        return admitted({ ...check, documents: [document] }, "documents", "i9CheckCanaryPdf");
+        return admitted({ ...check, documents: [document] });
       }
     }
   };
