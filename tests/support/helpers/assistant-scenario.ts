@@ -191,7 +191,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           ] }));
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
-        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations"));
+        const includesSeparations = settings !== undefined || scenario.failurePatterns !== undefined;
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"));
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });

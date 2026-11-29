@@ -15,11 +15,12 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 const descriptor = personLookupDescriptor;
 const laneEntry = new URL("../../../../support/helpers/backend/failure-pattern-lane-observer.js", import.meta.url);
 const runsInMonth = 3_000;
+const runNumberOf = (seed: number) => runsInMonth - seed + 21;
 const samplesSchema = z.strictObject({ outcome: z.enum(["completed", "failed"]), durations: z.array(z.number().nonnegative()).nonempty() });
 
 function seedFailure(database: DashboardWorld["database"], workerId: string, seed: number, at: string, schemaHash: Fingerprint) {
   const runId = uuidOf(seed), failureId = uuidOf(seed + runsInMonth);
-  const seeded = runRecordOf({ seed, runNumber: seed + 20, descriptor, enqueuedAt: at });
+  const seeded = runRecordOf({ seed, runNumber: runNumberOf(seed), descriptor, enqueuedAt: at });
   const record = { ...seeded, input: { ...seeded.input, parsed: { ...seeded.input.parsed, schemaHash } } };
   database.authority.runs.enqueue(record);
   const claimed = database.authority.runs.claimNext({ workflow: descriptor.id, workerId, now: at });
@@ -59,22 +60,23 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
     try {
       const before = database.changeKey();
       const signal = new AbortController().signal;
-      const today = await readAssistantFailurePatterns(lanes, { workflow: descriptor.id, range: "today" }, signal);
-      const example = { runId: latest.envelope.runId, day: "2026-08-03", number: 21, version: latest.version };
+      const example = { runId: latest.envelope.runId, day: "2026-08-03", number: runNumberOf(1), version: latest.version };
       const group = { workflow: descriptor.id, workflowLabel: descriptor.label, step: "Step unavailable",
         code: "UNEXPECTED_PAGE_STATE", count: 1, dryRun: false, runs: [example] };
-      assert.deepEqual(today, { groups: [group], live: 1, dry: 0, more: false });
       for (let trial = 0; trial < 5; trial++) {
         const month = await readAssistantFailurePatterns(lanes, { workflow: null, range: 30 }, signal);
         assert.deepEqual(month, { groups: [{ ...group, count: runsInMonth,
-          runs: [example, ...[2, 3].map(seed => ({ runId: uuidOf(seed), day: "2026-08-02", number: seed + 20, version: latest.version }))] }],
+          runs: [example, ...[2, 3].map(seed => ({ runId: uuidOf(seed), day: "2026-08-02", number: runNumberOf(seed), version: latest.version }))] }],
         live: runsInMonth, dry: 0, more: false });
       }
+      const today = await readAssistantFailurePatterns(lanes, { workflow: descriptor.id, range: "today" }, signal);
+      assert.deepEqual(today, { groups: [group], live: 1, dry: 0, more: false });
       assert.deepEqual(database.changeKey(), before);
     } finally { await lanes.close(); }
-    const samples = readFileSync(`${profile.path}.failure-pattern-slices`, "utf8").trim().split("\n")
-      .map(line => samplesSchema.parse(JSON.parse(line))).slice(1);
-    assert.equal(samples.length, 5);
+    const observations = readFileSync(`${profile.path}.failure-pattern-slices`, "utf8").trim().split("\n")
+      .map(line => samplesSchema.parse(JSON.parse(line)));
+    assert.equal(observations.length, 6);
+    const samples = observations.slice(0, 5);
     assert.ok(samples.every(({ outcome, durations }) => outcome === "completed" && durations.length > 1));
     const peaks = samples.map(({ durations }) => Math.max(...durations));
     console.info(`assistant failure patterns | ${String(runsInMonth)} runs in 30 days | served slice counts ${samples.map(({ durations }) => durations.length).join(", ")} | peak slice ms ${peaks.map(ms => ms.toFixed(2)).join(", ")}`);
