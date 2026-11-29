@@ -73,6 +73,7 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.equal(detail.gate.decision.options.length, 1);
     const [row] = existing.input.table.rows;
     assert.ok(row);
+    assert.equal(row.name, "Candidate 1");
     const answer = resolveGateArmAnswer(deps, GateArmAnswerRequestSchema.parse({
       commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "gate", type: "answer-gate-arm",

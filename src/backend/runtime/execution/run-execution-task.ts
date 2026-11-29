@@ -262,7 +262,7 @@ export function createTaskExecution(
           nodeId: String(node.id),
           taskId: contract.id,
           observedAt: recordedAt,
-          points: redactObservedDataPoints(contract.id, points, initial.input),
+          points: redactObservedDataPoints(contract.id, points, { runInput: initial.input, spanPath }),
         });
       },
       observationSpanPath: spanPath,
