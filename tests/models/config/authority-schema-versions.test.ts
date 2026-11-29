@@ -97,11 +97,13 @@ describe("authority schema version lists", () => {
     assert.equal(AuthorityUpgradeRecordSchema.safeParse(baseline).success, true);
     assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 44 }).success, true);
     assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 0 }).success, false);
-    assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 51 }).success, false);
-    const report = { state: "planned" as const, fromSchemaVersion: 0, toSchemaVersion: 50, credentials: "unchanged" as const };
+    assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 51 }).success, true);
+    assert.equal(AuthorityUpgradeRecordSchema.safeParse({ ...baseline, toSchemaVersion: 52 }).success, false);
+    const report = { state: "planned" as const, fromSchemaVersion: 0, toSchemaVersion: 51, credentials: "unchanged" as const };
     assert.equal(StorageUpgradeReportSchema.safeParse(report).success, true);
     assert.equal(StorageUpgradeReportSchema.safeParse({ ...report, fromSchemaVersion: 39 }).success, true);
-    assert.equal(StorageUpgradeReportSchema.safeParse({ ...report, state: "already-upgraded", fromSchemaVersion: 50 }).success, true);
+    assert.equal(StorageUpgradeReportSchema.safeParse({ ...report, fromSchemaVersion: 50 }).success, true);
+    assert.equal(StorageUpgradeReportSchema.safeParse({ ...report, state: "already-upgraded", fromSchemaVersion: 51 }).success, true);
     assert.equal(StorageUpgradeReportSchema.safeParse({ ...report, fromSchemaVersion: 51 }).success, false);
     assert.equal(StorageUpgradeReportSchema.safeParse({ ...report, toSchemaVersion: 39 }).success, false);
   });
