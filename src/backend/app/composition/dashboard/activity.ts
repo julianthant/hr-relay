@@ -59,7 +59,7 @@ export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
   tables: ["runs", "deleted_runs", "run_delegations", "delegation_dependencies", "run_checkpoints", "gate_results", "commands", "command_audits",
     "run_results", "run_receipts", "run_failures", "run_search", "write_intents",
     "assistant_messages", "assistant_conversations", "assistant_actions", "assistant_chats"],
-  args: z.strictObject({ signingKey: FingerprintSchema, request: ActivityLaneRequestSchema, readLogTiming: z.boolean().default(false) }),
+  args: z.strictObject({ signingKey: FingerprintSchema, request: ActivityLaneRequestSchema, readLogTiming: z.boolean().optional() }),
   *chunks({ history, nowMs, start, logs }, { signingKey, request, readLogTiming }): Generator<void, string, void> {
     const timing = readLogTiming ? logs.timeline() : undefined;
     const logRevision = timing?.revision();
