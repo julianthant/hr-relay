@@ -233,8 +233,8 @@ export function createAssistantChains(ports: Readonly<{
         let remove: (() => void) | undefined;
         let abort: (() => void) | undefined;
         try {
-          await new Promise<void>((resolve, reject) => {
-            abort = () => reject(signal.reason);
+          await new Promise<void>(resolve => {
+            abort = () => resolve();
             remove = observe(runId, resolve);
             signal.addEventListener("abort", abort, { once: true });
             if (signal.aborted) abort();
