@@ -22,7 +22,7 @@ import { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import { ProfileSessionRefusedError } from "./profile-errors.js";
 
 import { operatorFailureSentence,type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { assertFinishedProfileOnboarding,deriveProfileNames,DuoReenrolOperationSchema,LogoutOperationSchema,ProfileAuthoritySnapshotSchema,ProfileNameValidationError,ProfileOperationSchema,profileDetailsPatch,type DuoReenrolOperation,type LogoutOperation,type ProfileDetailsChange,type ProfileRegistryRow,type ProfileAuthoritySnapshot,type ProfileOperation,type SignUpOperation } from "../../models/profiles/profile.js";
+import { assertFinishedProfileOnboarding,deriveProfileNames,DuoReenrolOperationSchema,LogoutOperationSchema,ProfileAuthoritySnapshotSchema,ProfileNameValidationError,profileDetailsPatch,type DuoReenrolOperation,type LogoutOperation,type ProfileDetailsChange,type ProfileRegistryRow,type ProfileAuthoritySnapshot,type ProfileOperation,type SignUpOperation } from "../../models/profiles/profile.js";
 import type { ProfileOnboardingMethod } from "../../models/profiles/public-profile.js";
 import { DuoReenrolStateSchema,ProfileOnboardingStateSchema,profileAccount,type DuoReenrolState,type ProfileAccount,type ProfileOnboardingState } from "../../models/profiles/public-profile.js";
 import type { DuoKeyChange, DuoReenrolCommitIntent } from "../../models/config/duo-credential-store.js";
@@ -157,25 +157,9 @@ export function createProfileSession(input: {
     admission.publishProfileOperation(operation);
   }
 
-  function readOperations(): ProfileOperation[] {
+  function readOperations(): readonly ProfileOperation[] {
     registry.read();
-    return readAdmittedOperationFiles();
-  }
-
-  function readAdmittedOperationFiles(): ProfileOperation[] {
-    const directory = join(machineRoot, "machine", "operations");
-    if (!existsSync(directory)) return [];
-    const operations: ProfileOperation[] = [];
-    for (const name of readdirSync(directory)) {
-      if (!name.endsWith(".json")) continue;
-      const path = join(directory, name);
-      const info = fileStatus(path);
-      if (!info.isFile() || info.isSymbolicLink()) throw new Error("profile operation is malformed");
-      const parsed = ProfileOperationSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
-      if (!parsed.success) throw new Error("profile operation is malformed");
-      operations.push(parsed.data);
-    }
-    return operations;
+    return admission.readProfileOperations();
   }
 
   function deleteOperation(operationId: string): void {
@@ -243,7 +227,7 @@ export function createProfileSession(input: {
     if (current.activeProfileId !== session.profileId || current.sessionGeneration !== session.epoch
       || row?.lifecycle !== "ready" || row.relayEmail === undefined || row.credentialState !== "saved" || row.registration.onboardingCompletion === undefined
       || commitHolds.has(session.profileId)
-      || readAdmittedOperationFiles().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
+      || admission.readProfileOperations().some(operation => operation.kind === "logout" ? operation.phase !== "complete"
         : operation.profileId === session.profileId && (operation.kind === "sign-up" || operation.commit !== undefined))) {
       sessions.delete(token);
       return refusal("PROFILE_SESSION_STALE");

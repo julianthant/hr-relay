@@ -251,7 +251,7 @@ describe("explain run", () => {
     const { database, runId, failure } = await failedRun(module.descriptor);
     const view = explainRunFrom(database, runId);
     assert.equal(view.workflowId, "i9-lookup");
-    assert.deepEqual(view.timeline.map(entry => entry.nodeId), ["lookup-source", "lookup"]);
+    assert.deepEqual(view.timeline.map(entry => entry.nodeId), ["reference-fields-start", "reference-field-review-start", "lookup-source", "lookup"]);
     assert.ok(view.timeline.every(entry => entry.disposition === "no-record"));
     assert.deepEqual(view.outcome, { state: "present", value: "failed" });
     assert.equal(view.failure.state, "present");
