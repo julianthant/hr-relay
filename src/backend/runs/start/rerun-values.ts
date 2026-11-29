@@ -456,7 +456,9 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
       if (sourceInput.state === "available" && descriptor.surfaces.uploadRun?.pdfInput !== undefined
         && !(acceptsExactly(descriptor.canonicalInput, run.input.parsed.value) && acceptsExactly(descriptor.input, sourceInput.value)))
         sourceInput = { state: "unavailable", reason: "incompatible" };
-      const spreadsheets = (run.input.workbookReferences ?? []).flatMap((bound) => {
+      // The binding covers the selected roster row as well as its resolved email.
+      const references = bindings.some(binding => binding.name === "onboardingCanaryRosterRow") ? [] : run.input.workbookReferences ?? [];
+      const spreadsheets = references.flatMap((bound) => {
         const { request: picked, snapshot } = parseRunWorkbookReference(bound);
         return "versionId" in snapshot && snapshot.versionId !== undefined ? snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId,
           libraryId: snapshot.libraryId, versionId: snapshot.versionId, sheetId,

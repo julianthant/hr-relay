@@ -7,6 +7,9 @@ import { startAdmissionFixture } from "../../../../support/helpers/backend/start
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
+import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
+import { parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
+import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
 
@@ -103,7 +106,38 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.equal(db.authority.ocrReviews.source(artifact.id)?.artifact.id, artifact.id);
       }
       assert.deepEqual(db.authority.runs.listByWorkflow(workflow), []);
+      if (workflow === "onboarding") {
+        const command = { commandId: randomUUID(), family: "start", type: "start-run", source: "run-start",
+          requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+          target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
+        const started = CommandResultSchema.parse(await (await f.post("commands", command)).json());
+        assert.equal(started.state, "applied");
+        const [run] = db.authority.runs.listByWorkflow(workflow);
+        assert.ok(run?.input.workbookReferences?.[0]);
+        const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
+        assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
+        assert.equal(held.snapshot.libraryId, roster.libraryId);
+        assert.equal("versionId" in held.snapshot ? held.snapshot.versionId : undefined, roster.versionId);
+        await vi.waitFor(() => assert.equal(f.spawns(), 1));
+        const cancelled = CommandResultSchema.parse(await (await f.post("commands", {
+          commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+          requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version },
+        })).json());
+        assert.equal(cancelled.state, "applied");
+        const settled = db.authority.runs.get(run.envelope.runId);
+        assert.ok(settled);
+        const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
+        const rerun = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}/rerun-values?expectedVersion=${String(settled.version)}`, { headers: { origin } });
+        assert.equal(rerun.status, 200);
+        const rerunBody = await rerun.text();
+        const result = RerunValuesResponseSchema.parse(JSON.parse(rerunBody));
+        assert.equal(result.state, "available");
+        assert.deepEqual(result.snapshot.sourceInput, { state: "unavailable", reason: "protected" });
+        assert.equal(result.snapshot.spreadsheets, undefined);
+        for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId])
+          assert.equal(rerunBody.includes(JSON.stringify(privateValue)), false, "Rerun exposed a private input");
+      }
     }
-    assert.equal(f.spawns(), 0);
+    assert.equal(f.spawns(), 1);
   } finally { await f.close(); }
 });
