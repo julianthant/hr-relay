@@ -10,7 +10,6 @@ import { registerAssistantRoutes } from "../../../src/backend/transports/http/ro
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { CommandRequestSchema, NotificationCommandRequestSchema, StartCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
-import { RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 import { runRecordOf } from "../../support/helpers/backend/dashboard-harness.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
@@ -85,7 +84,7 @@ it("serves recorded refusals by settlement time in the dashboard day, newest fir
   ] });
 });
 
-it("serves every Activity row across bounded model tool pages", async () => {
+it("counts the whole Activity day on the first page and keeps follow-up pages small", async () => {
   const w = await world(), conversationId = randomUUID(), day = "2026-11-06";
   w.history.apply({ operation: "create", conversationId, title: "Activity history" }, `${day}T10:00:00.000Z`);
   let revision = 1;
@@ -98,9 +97,9 @@ it("serves every Activity row across bounded model tool pages", async () => {
     return { at, label: "Request refused", run: null };
   }).reverse();
   const first = await readActivityTool(w.query, conversationId);
-  assert.deepEqual(first, { day, total: 21, nextOffset: 20, rows: rows.slice(0, 20) });
+  assert.deepEqual(first, { day, total: 21, counts: [{ action: "request", status: "refused", count: 21 }], nextOffset: 20, rows: rows.slice(0, 20) });
   const second = await readActivityTool(w.query, conversationId, 20);
-  assert.deepEqual(second, { day, total: 21, nextOffset: null, rows: rows.slice(20) });
+  assert.deepEqual(second, { day, total: 21, counts: null, nextOffset: null, rows: rows.slice(20) });
 });
 
 it("opens a started read-only session for its owning profile on the Pacific day it was enqueued", async () => {
@@ -129,7 +128,7 @@ it("opens a started read-only session for its owning profile on the Pacific day 
   assert.equal(rows[0]?.label, "Started Person Lookup");
   assert.equal(rows[0]?.at, enqueuedAt);
   assert.deepEqual(rows[0]?.target, { kind: "run", runId: run.envelope.runId, day: "2026-11-06", section: "logs" });
-  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, nextOffset: null,
+  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, counts: [{ action: "start-run", status: "started", count: 1 }], nextOffset: null,
     rows: [{ label: "Started Person Lookup", at: enqueuedAt, run: "[[R1.g1]]" }] });
   const foreign = await world();
   assert.notEqual(foreign.database.getMeta().profileId, w.database.getMeta().profileId);
@@ -187,7 +186,7 @@ it("keeps the stored edit name local and gives the model only its repository-aut
     details: { kind: "spreadsheets", libraryId: randomUUID(), command: "rename", location: { kind: "workbook" },
       ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: "Private next name" } });
   assert.deepEqual(w.query.read().rows, [{ id, label, at }]);
-  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, nextOffset: null,
+  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, counts: [{ action: "edit-spreadsheets", status: "applied", count: 1 }], nextOffset: null,
     rows: [{ label: "Changed a spreadsheet", at, run: null }] });
 });
 
@@ -205,6 +204,11 @@ it("names an old card's canonical proposal from its action metadata, whatever th
   const w = await world(), profileId = w.database.getMeta().profileId;
   const at = "2026-11-06T12:00:00.000Z", expiresAt = "2026-11-07T12:00:00.000Z";
   const authorization = w.database.authority.assistantAuthorization;
+  const run = runRecordOf({ seed: 73, enqueuedAt: at });
+  seedSyntheticRuntimeConfig(w.database);
+  w.database.authority.configSnapshots.insert(CONFIG_SNAPSHOT);
+  testWorkerPorts(w.database, w.clock, { path: w.path, descriptor: personLookupDescriptor, poolIndex: 1 });
+  w.database.authority.runs.enqueue(run);
   for (const outcome of ["applied", "cancelled", "rejected", "unknown"] as const) {
     const conversationId = randomUUID(), messageId = randomUUID(), proposalId = randomUUID(), actionId = randomUUID(), chatId = randomUUID();
     const fingerprint = "a".repeat(64);
@@ -225,11 +229,19 @@ it("names an old card's canonical proposal from its action metadata, whatever th
       authorization.transition(actionId, 1, "approved"); authorization.transition(actionId, 2, "claimed");
       if (outcome === "unknown") authorization.transition(actionId, 3, "unknown");
       else authorization.transition(actionId, 3, "settled", outcome === "applied"
-        ? { state: "applied", commandId: command.commandId, affectedTargets: [{ family: "run", runId: RunIdSchema.parse(randomUUID()) }] }
+        ? { state: "applied", commandId: command.commandId, affectedTargets: [{ family: "start", ...command.target }, { family: "run", runId: run.envelope.runId }] }
         : { state: "rejected", commandId: command.commandId, code: "policy-refused", message: "Private refusal detail" });
     }
     const rows = w.query.read().rows;
     assert.deepEqual(rows.find(row => row.id === proposalId), { id: proposalId, label: "Proposed: Start Person Lookup", at });
+    if (outcome === "applied") {
+      const id = randomUUID(), revision = w.history.conversation(conversationId, at)?.revision;
+      assert.ok(revision !== undefined);
+      w.history.settle(accept(w.history, { conversationId, messageId: randomUUID(), text: "Private answer", modelText: "Private replay", now: at }, revision),
+        { delivery: "answered", usage: USAGE, reply: { id, kind: "decision", actionId, parts: words("Private decision"), modelText: "Private reply" } }, at);
+      assert.deepEqual(w.query.read().rows.find(row => row.id === id), { id, label: "Approved: Start Person Lookup", at,
+        target: { kind: "run", runId: run.envelope.runId, day: "2026-11-06", section: "logs" } });
+    }
   }
 });
 

@@ -1,12 +1,14 @@
 import { z } from "zod";
-import type { createAssistantActivityQuery } from "../../activity.js";
+import { AssistantActivityCountsSchema, type createAssistantActivityQuery } from "../../activity.js";
 import { referenceSchema, type AssistantPlugin } from "../plugin.js";
 
 const MAX_ROWS = 20;
-const parameters = z.strictObject({ offset: z.number().int().nonnegative().nullable() });
+const LAST_OFFSET = MAX_ROWS * 2;
+const parameters = z.strictObject({ offset: z.literal([MAX_ROWS, LAST_OFFSET]).nullable() });
 const output = z.strictObject({
   day: z.iso.date(),
   total: z.number().int().nonnegative(),
+  counts: AssistantActivityCountsSchema.nullable(),
   nextOffset: z.number().int().nonnegative().nullable(),
   rows: z.array(z.strictObject({ label: z.string().min(1).max(160), at: z.iso.datetime(), run: referenceSchema("R").nullable() })).max(MAX_ROWS),
 });
@@ -14,14 +16,22 @@ const output = z.strictObject({
 export function activityPlugin(read: ReturnType<typeof createAssistantActivityQuery>["readForModel"]): AssistantPlugin {
   return { domain: "activity", tools: [{
     kind: "read", tier: "read", name: "list_today_activity",
-    description: "List what the assistant did today in Pacific time, newest first. Send null for offset, then nextOffset until null. Quote action labels and use references for runs.",
+    description: "Summarize today's Pacific-time Activity. Send null for full-day counts and newest rows. For more detail, follow nextOffset at most twice, then answer from counts and available rows. Use run references.",
     parameters, output, privacy: [{ path: "rows[].label", origin: "repository-authored" }],
     async invoke(input, context) {
       const offset = parameters.parse(input).offset ?? 0;
       const { day, rows } = read();
       context.assertCurrent();
       const end = offset + MAX_ROWS;
-      return output.parse({ day, total: rows.length, nextOffset: end < rows.length ? end : null, rows: rows.slice(offset, end).map(({ label, at, target }) => ({
+      const counts = new Map<string, { action: typeof rows[number]["action"]; status: typeof rows[number]["status"]; count: number }>();
+      if (offset === 0) for (const { action, status } of rows) {
+        const key = `${action}:${status}`;
+        const entry = counts.get(key);
+        if (entry === undefined) counts.set(key, { action, status, count: 1 });
+        else entry.count++;
+      }
+      return output.parse({ day, total: rows.length, counts: offset === 0 ? [...counts.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value) : null,
+        nextOffset: end < rows.length && offset < LAST_OFFSET ? end : null, rows: rows.slice(offset, end).map(({ label, at, target }) => ({
         label, at, run: target?.kind === "run" ? context.references.issue("R", target.runId, `Run on ${target.day}`, target.runId) : null,
       })) });
     },

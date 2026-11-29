@@ -1,38 +1,86 @@
 import assert from "node:assert/strict";
-import { AssistantActivityWireSchema } from "../../../../src/models/dashboard/assistant.js";
-import type { AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
+import { SCENARIO_PERSON, assertScenarioBudget, type AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
 
-const day = "2026-10-12", runId = "11111111-1111-4111-8111-111111111111";
-const pausedAt = `${day}T11:58:00.000Z`, startedAt = `${day}T11:52:00.000Z`;
-const pauseLabel = "Approved: Pause Person Lookup", startLabel = "Started Person Lookup";
+const day = "2026-10-12", at = `${day}T12:00:00.000Z`;
+const proposed = "Proposed: Start Person Lookup", approved = "Approved: Start Person Lookup";
 const run = "[[R1.g1]]";
-const target = { kind: "run", runId, day, section: "logs" };
-const rows = AssistantActivityWireSchema.parse({ day, rows: [
-  { id: "22222222-2222-4222-8222-222222222222", label: pauseLabel, at: pausedAt, target },
-  { id: runId, label: startLabel, at: startedAt, target },
-] });
+const prepare: AssistantScenario["turns"][number] = {
+  message: `Prepare a Lookup for ${SCENARIO_PERSON.eid}.`,
+  provider: [{ tool: "propose_workflow_start", args: { workflow: "person-lookup", entries: ["[[E1.g1]]"], dryRun: false } }, "Lookup is ready for review."],
+  check({ envelope, activity, proposalStarts }) {
+    assert.ok(envelope.kind === "result" && envelope.result.state === "answered");
+    assert.ok(envelope.result.reply.parts.some(part => part.kind === "bullets"));
+    assert.equal(proposalStarts, 0);
+    assert.deepEqual(activity?.().rows.filter(row => row.label.startsWith("Proposed:")).map(({ label, at }) => ({ label, at })), [{ label: proposed, at }]);
+  },
+};
+const confirm: AssistantScenario["turns"][number] = {
+  message: "Yes",
+  provider: [],
+  check({ envelope, activity, proposalStarts }) {
+    assert.ok(envelope.kind === "result" && envelope.result.state === "answered");
+    const session = envelope.result.reply.parts.find(part => part.kind === "session");
+    assert.ok(session);
+    assert.equal(proposalStarts, 1);
+    const row = activity?.().rows.find(row => row.label === approved);
+    assert.equal(row?.at, at);
+    assert.deepEqual(row?.target, { kind: "run", runId: session.runId, day, section: "logs" });
+  },
+};
+const list = (offset: number | null) => ({ tool: "list_today_activity", args: { offset } });
+const activityRows = [{ label: approved, at, run }, { label: proposed, at, run: null }];
+const counts = [{ action: "start-run", status: "approved", count: 1 }, { action: "start-run", status: "proposed", count: 1 }];
+
+function outputAt(requests: Parameters<AssistantScenario["turns"][number]["check"]>[0]["requests"], index: number) {
+  const result = requests[index]?.input.at(-1);
+  assert.ok(result && "type" in result && result.type === "function_call_output");
+  return JSON.parse(result.output);
+}
 
 export const activity: AssistantScenario = {
   name: "What did you do today?",
-  budget: { largestRequest: 4792, total: 9433 },
-  readActivity: () => rows,
-  turns: [{
+  budget: { largestRequest: 4792, total: 19000 },
+  activity: { earlierRefusals: 0 },
+  turns: [prepare, confirm, {
     message: "What did you do today?",
-    provider: [{ tool: "list_today_activity", args: { offset: null } }, `${pauseLabel} (${run}). ${startLabel} (${run}).`],
-    check({ envelope, requests, proposalStarts, sessionStarts }) {
+    provider: [list(null), `${proposed}. ${approved} (${run}).`],
+    check({ envelope, requests, measurement, proposalStarts, sessionStarts }) {
       assert.ok(envelope.kind === "result" && envelope.result.state === "answered");
       assert.equal(requests[0]?.tools[0]?.tools.length, 19);
       assert.deepEqual(envelope.result.reply.parts, [{ kind: "text", runs: [
-        { kind: "plain", text: `${pauseLabel} (` }, { kind: "value", value: `Run on ${day}` },
-        { kind: "plain", text: `). ${startLabel} (` }, { kind: "value", value: `Run on ${day}` }, { kind: "plain", text: ")." },
+        { kind: "plain", text: `${proposed}. ${approved} (` }, { kind: "value", value: `Run on ${day}` }, { kind: "plain", text: ")." },
       ] }]);
-      const result = requests[1]?.input.at(-1);
-      assert.ok(result && "type" in result && result.type === "function_call_output");
-      assert.deepEqual(JSON.parse(result.output), { day, total: 2, nextOffset: null, rows: [
-        { label: pauseLabel, at: pausedAt, run },
-        { label: startLabel, at: startedAt, run },
-      ] });
-      assert.equal(proposalStarts + sessionStarts, 0);
+      const output = outputAt(requests, 1);
+      assert.deepEqual({ ...output, rows: output.rows.sort((a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label)) },
+        { day, total: 2, nextOffset: null, counts, rows: activityRows });
+      assert.equal(proposalStarts, 1);
+      assert.equal(sessionStarts, 0);
+      assertScenarioBudget("Activity question and answer", { largestRequest: 4792, total: 9433 }, measurement);
+    },
+  }],
+};
+
+export const busyActivity: AssistantScenario = {
+  name: "Activity summarizes a 141-row Pacific day and leaves room to answer",
+  budget: { largestRequest: 6800, total: 34000 },
+  activity: { earlierRefusals: 139 },
+  turns: [prepare, confirm, {
+    message: "What did you do today? Show me more of the latest actions too.",
+    provider: [list(null), list(20), list(40), `One Lookup start was proposed and approved (${run}), and 139 requests were refused.`],
+    check({ envelope, requests }) {
+      assert.ok(envelope.kind === "result" && envelope.result.state === "answered");
+      assert.equal(envelope.result.reply.usage.callCount, 4);
+      const first = outputAt(requests, 1), second = outputAt(requests, 2), third = outputAt(requests, 3);
+      assert.equal(first.total, 141);
+      assert.deepEqual(first.counts, [{ action: "request", status: "refused", count: 139 }, ...counts]);
+      assert.equal(first.nextOffset, 20);
+      assert.equal(second.nextOffset, 40);
+      assert.equal(third.nextOffset, null);
+      assert.equal(second.counts, null);
+      assert.equal(third.counts, null);
+      assert.deepEqual([first.rows.length, second.rows.length, third.rows.length], [20, 20, 20]);
+      assert.deepEqual([first.rows[2]?.at, second.rows[0]?.at, third.rows[0]?.at],
+        [`${day}T11:52:18.000Z`, `${day}T11:52:00.000Z`, `${day}T11:51:40.000Z`]);
     },
   }],
 };

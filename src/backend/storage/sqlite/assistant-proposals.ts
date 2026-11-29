@@ -165,6 +165,18 @@ export function createAssistantProposalRepository(ports: Ports) {
       });
     },
     read: (id: string) => ports.read(() => find(id)),
+    forActivity(since: string, now: string) {
+      const row = ProposalRowSchema.extend({ answered_at: z.iso.datetime().nullable() });
+      const lowerBound = z.iso.datetime().parse(since);
+      return ports.read(() => database.prepare(`SELECT p.*, a.updated_at AS answered_at FROM assistant_proposals p
+        JOIN assistant_conversations c ON c.id=p.conversation_id
+        LEFT JOIN assistant_messages a ON a.id=p.answer_message_id
+        WHERE c.profile_id=? AND c.expires_at>? AND (p.created_at>=? OR a.updated_at>=?)`)
+        .all(ports.profileId(), z.iso.datetime().parse(now), lowerBound, lowerBound).map(raw => {
+          const { answered_at, ...proposal } = row.parse(raw);
+          return { ...record(proposal), answeredAt: answered_at };
+        }));
+    },
     /** The chat's open proposal: the only one the next operator message can answer. */
     open(conversationId: string) {
       return ports.read(() => {
