@@ -94,7 +94,7 @@ import { type createReadonlyAuthoritySnapshot, readonlyAuthorityImage, withAutho
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
-import { createRunSearchIndex } from "./run-search-index.js";
+import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
 import { continuationDelegationGroups } from "./run-continuation-delegation.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
@@ -2431,6 +2431,14 @@ export class AuthorityDatabase implements Disposable {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
       return this.#getRunSummaries().query(this.getMeta().authorityGeneration, query);
+    });
+  }
+
+  readFailurePatternPage(through: string, after?: Parameters<typeof readFailurePatternPage>[3]) {
+    return this.withAuthorityReadSnapshot(() => {
+      this.#validateExternalQuerySources();
+      if (readSingletonImage(this.#database).search_state !== "ready") throw new Error("run-search-index-rebuild-required");
+      return readFailurePatternPage(this.#database, this.#historyOwner !== undefined, through, after);
     });
   }
 
