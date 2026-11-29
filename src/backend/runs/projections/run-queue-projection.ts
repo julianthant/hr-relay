@@ -14,6 +14,7 @@ import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { serveRunProjection } from "./served-run-projection.js";
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -1465,13 +1466,19 @@ export class RunQueueProjection {
     return { runs: new Map(runs.map(run => [run.envelope.runId, run])), parents, links: new Map(), receipts: new Map(), titles: new Map() };
   }
 
-  #readRun(context: QueueReadContext, runId: string): RunRecord {
+  #projectionRun(context: QueueReadContext, runId: string): RunRecord | undefined {
     const known = context.runs.get(runId);
     if (known !== undefined) return known;
     const existence = this.#deps.reader.read(runId);
-    if (existence.state !== "present" || existence.disposition !== "live") throw new ProjectionDegradedError("run-summary-source-missing");
+    if (existence.state !== "present" || existence.disposition !== "live") return undefined;
     context.runs.set(runId, existence.run);
     return existence.run;
+  }
+
+  #readRun(context: QueueReadContext, runId: string): RunRecord {
+    const run = this.#projectionRun(context, runId);
+    if (run === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
+    return run;
   }
 
   #parentFact(context: QueueReadContext, run: RunRecord): QueueParent | null {
@@ -1514,8 +1521,9 @@ export class RunQueueProjection {
     const known = context.titles.get(run.envelope.runId);
     if (known !== undefined) return known;
     const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    const title = (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId;
+    const title = serveRunProjection(z.string(), (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
+      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId,
+      run, id => this.#projectionRun(context, id));
     context.titles.set(run.envelope.runId, title);
     return title;
   }
@@ -1673,6 +1681,7 @@ export class RunQueueProjection {
     const claim = runClaim(authority);
     const interrupt = claim === undefined ? undefined : stepInterruptOf(authority, this.#deps.authority.writeInFlight?.(queued.runId) === true);
     const notStarting = this.#notStarting(queued.workflow, status);
+    const serve = (value: unknown) => serveRunProjection(QueueSurfaceWireSchema, value, authority, id => this.#projectionRun(context, id));
     const base = {
       runId: queued.runId,
       itemId: queued.itemId,
@@ -1755,7 +1764,7 @@ export class RunQueueProjection {
     if (operation) {
       return {
         warningVerdict,
-        surface: QueueSurfaceWireSchema.parse({
+        surface: serve({
           ...base,
           surfaceKind: "operation",
           memberRunIds: memberChildIds,
@@ -1771,7 +1780,7 @@ export class RunQueueProjection {
     }
     return {
       warningVerdict,
-      surface: QueueSurfaceWireSchema.parse({ ...base, surfaceKind: surfaceKindOf(shape) }),
+      surface: serve({ ...base, surfaceKind: surfaceKindOf(shape) }),
     };
   }
 

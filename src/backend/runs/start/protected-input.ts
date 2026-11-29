@@ -39,10 +39,14 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
   const privateNameWords = new Set<string>();
   let privateEmail: string | undefined;
   for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
-    if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow") continue;
+    if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow" && name !== "onboardingCanaryI9Name") continue;
     const input = runInput?.parsed.value;
     const value: unknown = input !== null && typeof input === "object" ? Reflect.get(input, inputPath) : undefined;
     if (typeof value !== "string" || value.length === 0) throw new Error(`protected input ${name} is absent`);
+    if (name === "onboardingCanaryI9Name") {
+      for (const word of nameWords(value)) privateNameWords.add(word);
+      continue;
+    }
     if (name === "workStudyCanaryEid") {
       privateValues.push(value);
       continue;
@@ -68,7 +72,7 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
   }
   return field => {
     const names = field.classification === "safe-diagnostic" ? undefined : privateNameWords;
-    return privateValues.length > 0 && (containsPrivateValue(field.rawValue, privateValues, privateEmail, names)
+    return (privateValues.length > 0 || privateNameWords.size > 0) && (containsPrivateValue(field.rawValue, privateValues, privateEmail, names)
       || ("value" in field && containsPrivateValue(field.value, privateValues, privateEmail, names)))
       ? { key: field.key, ...redactValue("direct-identifier", "drop", null) }
       : field;

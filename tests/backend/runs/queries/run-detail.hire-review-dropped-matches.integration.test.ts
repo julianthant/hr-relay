@@ -15,8 +15,10 @@ import { SearchPersonMatchOutputSchema } from "../../../../src/models/systems/uc
 import { CrmReadHireData } from "../../../../src/models/systems/crm/read-hire-data.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
+import { childWorkflowModuleOf } from "../../../support/helpers/registered-workflows.js";
 
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 
@@ -24,6 +26,50 @@ describe("the run-detail route at Onboarding's hire review", () => {
   const runWorld = createOnboardingRunWorld();
   afterAll(runWorld.close);
   afterEach(runWorld.cleanup);
+
+  it.each([true, false])("serves a delegated I-9 Lookup with canary protection %s", async protectedRun => {
+    const firstName = "Saffrin", lastName = "Zinnel";
+    const f = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, dryRun: true,
+      legalName: `${firstName} ${lastName}`, ...(protectedRun ? { protectedSubmissionBindings: [
+        { kind: "test-data-local", inputPath: "email", name: "onboardingCanaryRosterRow", sourceId: randomUUID() },
+      ] } : {}) });
+    const root = f.start();
+    const parked = await f.rawExecution.execute(root, new AbortController().signal);
+    assert.ok(parked.run?.lifecycle.state === "parked-gate" && parked.run.lifecycle.gateId === "hire-review");
+    const [child] = f.database.authority.runs.listChildren(root.envelope.runId);
+    assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
+    assert.equal(child.envelope.workflow, "i9-lookup");
+    assert.deepEqual(f.calls.filter(({ system }) => system === "i9"), [{ system: "i9", input: { firstName, lastName } }]);
+    const runId = child.envelope.runId;
+    const note = `Lookup checked ${firstName} ${lastName}`;
+    createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, pid: 999 }).emitNote({
+      workflow: child.envelope.workflow, level: "step", message: note,
+      address: { runId, traceId: child.envelope.traceId, spanPath: child.envelope.traceId, attempt: child.envelope.attempt },
+    });
+    const lookup = childWorkflowModuleOf("onboarding", "i9-lookup").descriptor;
+    const descriptors = { resolve: (id: string) => [descriptor, lookup].find(candidate => candidate.id === id) };
+    const reader = testRunService(f.database, f.clock);
+    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+      descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
+    projection.ingestFromTimeline();
+    const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+      canonical: { database: f.database, reader, descriptors } });
+    const [queued] = readTimelineRecords(f.database.authority.timelineEvents, 0, runId).records.flatMap(({ payload }) =>
+      payload.kind === "span" && payload.event.t === "run.queued" ? [payload.event] : []);
+    const title = protectedRun ? "Protected test subject" : `${lastName}, ${firstName}`;
+    assert.equal(queued?.title, title);
+    assert.equal(projection.queueSurface(runId)?.title, title);
+    const detail = await readRunDetail(deps, runId);
+    assert.equal(detail.header.title, title);
+    const rerun = readRerunValues({ database: f.database, reader, descriptors }, { runId, expectedVersion: child.version });
+    assert.ok(rerun.state === "available");
+    assert.deepEqual(rerun.snapshot.sourceInput, protectedRun ? { state: "unavailable", reason: "protected" }
+      : { state: "available", value: { firstName, lastName } });
+    const logs = await readRunSection(deps, runId, "logs");
+    assert.ok(logs.section === "logs" && logs.payload.rows?.some(row => row.kind === "note"
+      && row.note.message === (protectedRun ? "Protected test subject" : note)));
+    if (protectedRun) assert.doesNotMatch(JSON.stringify({ detail, rerun, logs }), /saffrin|zinnel/iu);
+  });
 
   it("serves a new hire whose every UCPath hit is dropped under another name with its decision packet and name parts", async () => {
     const dropped = ["10800001", "10800002", "10800003"].map(emplId => ({ emplId, name: "Other, Person" }));

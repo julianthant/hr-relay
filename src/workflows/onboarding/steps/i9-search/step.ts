@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { I9LookupInputSchema, I9SignerOutputSchema } from "../../../../models/systems/i9/read-section2-signer.js";
-import { I9LookupWorkflowInputSchema } from "../../../../models/workflows/i9-lookup/input.js";
+import { I9LookupWorkflowInputSchema, onboardingI9CanaryMatchKey, onboardingI9CanaryNames } from "../../../../models/workflows/i9-lookup/input.js";
+import type { ProtectedInputBinding } from "../../../../models/write-safety/protected-input.js";
 import { OnboardingInput } from "../../../../models/workflows/onboarding/input.js";
 import { OnboardingReadI9Lookup } from "../../../../models/workflows/onboarding/read-i9-lookup.js";
 import type { HirePlanSchema } from "../../../../models/workflows/onboarding/read-hire-plan.js";
@@ -71,8 +72,9 @@ export function i9LookupInput(plan: z.output<typeof HirePlanSchema>): z.input<ty
   return { firstName: plan.employee.firstName, lastName: plan.employee.lastName,
     ...(plan.employee.ssn === null ? {} : { ssn: plan.employee.ssn }) };
 }
-export function i9LookupItemId(input: z.output<typeof I9LookupInputSchema>) {
-  return ItemIdSchema.parse(deriveItemId(i9LookupWorkflow.id, i9LookupWorkflow.identity.matchKey(input)));
+export function i9LookupItemId(input: z.output<typeof I9LookupInputSchema>, parentBindings?: readonly ProtectedInputBinding[]) {
+  const key = onboardingI9CanaryMatchKey(onboardingI9CanaryNames(parentBindings)) ?? i9LookupWorkflow.identity.matchKey(input);
+  return ItemIdSchema.parse(deriveItemId(i9LookupWorkflow.id, key));
 }
 
 export function buildI9Search(author: WorkflowAuthor<typeof OnboardingInput>, crm: ReturnType<typeof buildCrmData>, ucpath: ReturnType<typeof buildUcpathSearch>) {
@@ -83,10 +85,10 @@ export function buildI9Search(author: WorkflowAuthor<typeof OnboardingInput>, cr
   }, [crm.plan, ucpath.matches, ucpath.subject], {
     // Look up the I-9 profile whenever the operator may still choose a new hire.
     bind: ({ input, outputs }) => hireReviewChoices(input.mode, outputs["ucpath-source"], outputs["hire-plan"].employee).newHire ? [i9LookupInput(outputs["hire-plan"])] : [],
-    deriveChildItemId: input => i9LookupItemId(input),
+    deriveChildItemId: (_input, { canonicalItemId }) => canonicalItemId,
   });
-  const lookup = author.task(entries.task("i9-lookup", OnboardingReadI9Lookup, { replay: "checkpoint" }), [crm.plan, ucpath.subject, child], ({ outputs }) => ({
-    subject: outputs["hire-subject"], expectedItemId: i9LookupItemId(i9LookupInput(outputs["hire-plan"])),
+  const lookup = author.task(entries.task("i9-lookup", OnboardingReadI9Lookup, { replay: "checkpoint" }), [crm.plan, ucpath.subject, child], ({ outputs, protectedInputBindings }) => ({
+    subject: outputs["hire-subject"], expectedItemId: i9LookupItemId(i9LookupInput(outputs["hire-plan"]), protectedInputBindings),
     outcomes: [...outputs["i9-lookup-child"]],
   }));
   return { child, lookup, steps: [[group, [child, lookup]]] as const,

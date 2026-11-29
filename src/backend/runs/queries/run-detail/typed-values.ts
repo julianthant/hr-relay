@@ -11,7 +11,6 @@ import {
 } from "../../../../models/dashboard/run-detail.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
-import { createCanaryEvidenceRedactor } from "../../start/protected-input.js";
 
 export interface TypedStepView {
   readonly typedValues?: TimelineTypedValuesWire;
@@ -97,7 +96,6 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
     throw new ProjectionDegradedError(`run ${run.envelope.runId} was started with typed values, but workflow "${run.envelope.workflow}" has no descriptor to read them against`);
   }
   const protectedValues = protectedValuesOf(run);
-  const protect = createCanaryEvidenceRedactor(run.input);
   const nodes = new Map(descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node]));
   for (const entry of entries) {
     if (descriptor.stepOmissions.some(spec => spec.step === entry.step && spec.stop !== undefined)) continue;
@@ -113,8 +111,7 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
           const value = displayTypedValue(entry, key, entry.facts[key]);
           const fact = JsonValueSchema.parse(entry.facts[key]);
           const withheld = fields.some(field => field.key === key && field.withheld === true)
-            || containsProtected(fact, protectedValues)
-            || protect({ key, state: "allowed", classification: "sensitive-hr", transform: "allow", value: fact }).state === "redacted";
+            || containsProtected(fact, protectedValues);
           const shown = withheld ? { withheld: true as const } : { value };
           return { key, label: labelOf(entry, fields, key), ...shown, mark: markOf(copied, key) };
         }),

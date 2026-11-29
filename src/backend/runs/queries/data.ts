@@ -12,6 +12,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView } from "./run-detail-types.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 import { runDataObservationsForRun } from "./run-logs.js";
 import { TargetNotFoundError } from "../commands/refusals.js";
 import { typedMarkOf } from "./run-detail/typed-values.js";
@@ -231,9 +232,9 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
   const observations = runDataObservationsForRun(deps, run, runId);
   const exactDescriptor = deps.canonical?.descriptors.resolve(run.envelope.workflow);
   if (descriptor === undefined || exactDescriptor === undefined) {
-    return ContextDataSectionSchema.parse({
+    return serveRunProjection(ContextDataSectionSchema, {
       runId, state: "unavailable", reason: "descriptor-unavailable", entries: [], observations,
-    });
+    }, run, id => deps.authority.getRun(id));
   }
   const archived = exactDescriptor.version !== run.envelope.descriptorVersion
     || exactDescriptor.contractFingerprint !== run.envelope.contractFingerprint;
@@ -242,9 +243,9 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
     : [];
   const database = deps.canonical?.database;
   if (database === undefined) {
-    return ContextDataSectionSchema.parse({
+    return serveRunProjection(ContextDataSectionSchema, {
       runId, state: "unavailable", reason: "checkpoint-reader-unavailable", entries: [], observations,
-    });
+    }, run, id => deps.authority.getRun(id));
   }
   const entries = database.withAuthorityReadSnapshot(() => {
     const rowsByNode = new Map<string, readonly RunCheckpointRecord[]>();
@@ -266,9 +267,9 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
   if (archived && entries.length === 0 && observations.length === 0) {
     return ContextDataSectionSchema.parse({ runId, state: "unavailable", reason: "descriptor-mismatch", entries, observations });
   }
-  return ContextDataSectionSchema.parse({
+  return serveRunProjection(ContextDataSectionSchema, {
     runId, state: archived ? "archived" : "available", entries, observations,
-  });
+  }, run, id => deps.authority.getRun(id));
 }
 
 export function buildDataSection(

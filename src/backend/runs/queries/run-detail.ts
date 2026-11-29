@@ -14,6 +14,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
 import { availableSections } from "./run-detail/availability.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -445,7 +446,7 @@ export function buildRunDetail(
   const surface = deps.projection.queueSurface(runId);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
-  return RunDetailWireSchema.parse({
+  return serveRunProjection(RunDetailWireSchema, {
     runId,
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
@@ -509,7 +510,7 @@ export function buildRunDetail(
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
     availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
-  });
+  }, authority, id => deps.authority.getRun(id));
 }
 
 /** The run-level decision: a failed member's own retry (D9), a cancel that has not settled (D16), a paused run (D13) or an interrupted one (D14); run controls send the queue row's own descriptors. */

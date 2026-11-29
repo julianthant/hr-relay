@@ -333,6 +333,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
       const projected = Object.fromEntries(Object.entries(parent.envelope.requestedInstance ?? {}).filter(([system]) => workflowProjections(target).systems.includes(system)));
       for (const [index, entry] of manifest.children.entries()) {
         const planned = plan.children[index], child = repositories.runs.get(entry.childRunId), dependency = repositories.dependencies.get(entry.dependencyId);
+        const bindings = planned === undefined ? undefined : canonicalDelegationChild(context, target, planned.input, schemaReader).bindings;
         if (planned === undefined
           || entry.dependencyId !== DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId, index }))
           || entry.childItemId !== planned.childItemId || entry.canonicalInputFingerprint !== planned.canonicalInputFingerprint
@@ -343,8 +344,7 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
           || child.envelope.dryRun !== parent.envelope.dryRun || child.envelope.configSnapshotId !== parent.envelope.configSnapshotId
           || child.envelope.configFingerprint !== parent.envelope.configFingerprint || child.input.ingressSchemaHash !== invocation.target.inputSchemaHash
           || canonicalJsonStringify(child.envelope.requestedInstance ?? {}) !== canonicalJsonStringify(projected)
-          || canonicalJsonStringify(child.input.parsed.protectedBindings) !== canonicalJsonStringify(retainedRunProtectedBindings(parent).filter(binding => planned.input !== null
-            && typeof planned.input === "object" && Object.hasOwn(planned.input, binding.inputPath)))
+          || canonicalJsonStringify(child.input.parsed.protectedBindings) !== canonicalJsonStringify(bindings)
           || canonicalJsonStringify(child.envelope.resolvedInstance) !== canonicalJsonStringify(resolveInstances(target, projected))
           || canonicalJsonStringify(parseCanonicalInputSnapshot(target.canonicalInput, child.input.parsed, { owner: { kind: "run-input", id: child.envelope.runId }, source: child.input, schemaReader })) !== canonicalJsonStringify(planned.input)) throw new Error("delegation-child-binding-mismatch");
         if (dependency === undefined || dependency.manifestId !== manifestId || dependency.parentRunId !== parent.envelope.runId

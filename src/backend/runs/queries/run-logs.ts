@@ -31,7 +31,7 @@ import { resolveObservationOrigin } from "../../../models/events/data-observatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
-import { createCanaryEvidenceRedactor } from "../start/protected-input.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
@@ -228,7 +228,6 @@ function logLinesForRun(
 ): readonly RunLogScanEntry[] {
   const scan = (): readonly RunLogScanEntry[] => {
     const matches: RunLogScanEntry[] = [];
-    const protect = createCanaryEvidenceRedactor(authority.input);
 
     for (const record of readTimelineRecords(deps.timeline, 0, runId).records) {
       if (record.payload.kind !== "note") continue;
@@ -273,7 +272,7 @@ function logLinesForRun(
         assertScopedSpanWorkflow(event, line);
         assertRunLogIdentity("span", event, line, runId, row, authority);
         const producer = producerOf(descriptor, event, line, historical);
-        const entry = { kind: "observed" as const, line, event: retainedObservation(event, protect), producer, historical };
+        const entry = { kind: "observed" as const, line, event: retainedObservation(event), producer, historical };
         if (observedFieldsForLogs(entry).length > 0) matches.push(entry);
         continue;
       }
@@ -287,10 +286,9 @@ function logLinesForRun(
 }
 
 /** Reapply current privacy rules when serving retained observations. */
-function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>,
-  protect: ReturnType<typeof createCanaryEvidenceRedactor>): Extract<SpanEventWire, { t: "data.observed" }> {
+function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>): Extract<SpanEventWire, { t: "data.observed" }> {
   return { ...event, points: event.points.map((point) => ({ ...point,
-    values: point.values.map((value) => protect(maskObservedOcrSsn(RedactedFieldSchema.parse(value)))),
+    values: point.values.map((value) => maskObservedOcrSsn(RedactedFieldSchema.parse(value))),
   })) };
 }
 
@@ -304,12 +302,11 @@ export function runDataObservationsForRun(
   const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
   const historical = hasRunDescriptorDrift(authority, descriptor);
   const observed: RunLogScanEntry[] = [];
-  const protect = createCanaryEvidenceRedactor(authority.input);
   for (const { line, event } of deps.projection.runLogSnapshot(runId).entries) {
     if (event.t !== "data.observed") continue;
     assertScopedSpanWorkflow(event, line);
     assertRunLogIdentity("span", event, line, runId, row, authority);
-    observed.push({ kind: "observed", line, event: retainedObservation(event, protect), producer: producerOf(descriptor, event, line, historical) });
+    observed.push({ kind: "observed", line, event: retainedObservation(event), producer: producerOf(descriptor, event, line, historical) });
   }
   // The projection already holds SQLite ingestion order. Stable sort keeps that
   // order for equal observation clocks, including across different day files.
@@ -588,7 +585,7 @@ function logsPage(
   )));
   return {
     section: "logs",
-    payload: NotePageSchema.parse({
+    payload: serveRunProjection(NotePageSchema, {
       runId,
       ...(authority.envelope.dryRun ? { dryRunPreview: dryRunPreviewForLogs(deps, authority, row) } : {}),
       rows,
@@ -596,6 +593,6 @@ function logsPage(
       nextCursor: offset + size < all.length
         ? { state: "present", value: `lc:${snapshot.id}:${String(offset + size)}` }
         : { state: "absent", reason: "end-of-page" },
-    }),
+    }, authority, id => deps.authority.getRun(id)),
   };
 }

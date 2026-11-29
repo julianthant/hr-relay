@@ -59,7 +59,7 @@ import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dash
 import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, PARKED_WRITE_RECORDS, withdrawnFileAgainLabel, REFERENCE_CHECK_REVIEW_TEXT, parkedWriteRecordId, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
 import { projectDecision, rowActionOption, type ServedOption } from "../../decisions/project-decision.js";
 import { decisionAnswerer, type DecisionAnswerer } from "../../decisions/decision-answer.js";
-import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../../start/protected-input.js";
+import { hasProtectedWorkbookReference } from "../../start/protected-input.js";
 
 
 function settledGateWire(
@@ -137,14 +137,9 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
   const comparison = referenceComparisonForGate(gateId);
   if (comparison !== undefined && arms !== undefined) {
     const check = hireReviewCheckpoint(deps, authority, comparison, CompareReferenceFields.output, true);
-    const protect = createCanaryEvidenceRedactor(authority.input);
-    const show = (value: string, withheld: string) =>
-      protect({ key: "referenceDifference", state: "allowed", classification: "sensitive-hr", transform: "allow", value }).state === "redacted"
-        ? withheld : value;
-    const lines = check?.mismatches.map(item => show(
-      `${item.sheet}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${item.expected}”, workflow “${item.actual}”`,
-      `${spreadsheetField(item.field).label}: protected values differ`)) ?? [];
-    for (const sheet of check?.missingRows ?? []) lines.push(show(`Not in ${sheet}`, "Missing from a selected spreadsheet"));
+    const lines = check?.mismatches.map(item =>
+      `${item.sheet}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${item.expected}”, workflow “${item.actual}”`) ?? [];
+    for (const sheet of check?.missingRows ?? []) lines.push(`Not in ${sheet}`);
     if (check?.missingKey !== undefined) {
       lines.push(`${spreadsheetField(check.missingKey).label} is unavailable. The selected worksheets could not be checked.`);
     }

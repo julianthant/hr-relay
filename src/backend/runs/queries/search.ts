@@ -17,6 +17,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { ReadLaneReadError } from "../../storage/sqlite/dashboard-read-host.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -592,15 +593,17 @@ export function createAuthorityCrossDateSearchService(input: {
         : exportGeneration ??= database.getMeta().authorityGeneration,
       searchRuns: searchInput => database.authority.runs.search(searchInput),
       displayTitle: run => {
-        if (run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0) return run.displayName;
         const { runId, workflow, itemId, shape } = run.envelope;
         const descriptor = descriptors.resolve(workflow);
-        const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
-          && runResultCurrent(run) && run.lifecycle.outcome === "done" ? database.authority.evidenceReceipts.findByRun(runId) : undefined;
-        return (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt))
-          ?? resolveSubjectTitle(descriptor?.subjectProjection, { workflowId: workflow, itemId },
-            { latestCheckpoint: (workflowId, item, node) => database.authority.runCheckpoints.latest(workflowId, item, node) })
-          ?? queuedTitle(runId) ?? runId;
+        const title = run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0 ? run.displayName : (() => {
+          const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
+            && runResultCurrent(run) && run.lifecycle.outcome === "done" ? database.authority.evidenceReceipts.findByRun(runId) : undefined;
+          return (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt))
+            ?? resolveSubjectTitle(descriptor?.subjectProjection, { workflowId: workflow, itemId },
+              { latestCheckpoint: (workflowId, item, node) => database.authority.runCheckpoints.latest(workflowId, item, node) })
+            ?? queuedTitle(runId) ?? runId;
+        })();
+        return serveRunProjection(z.string(), title, run, id => database.authority.runs.get(id));
       },
     })) },
   }, exportPageSize);

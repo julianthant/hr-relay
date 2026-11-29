@@ -1,5 +1,6 @@
 import { decisionAnswerer } from "../decisions/decision-answer.js";
 import {
+  RunDetailSectionResponseSchema,
   type RunDetailSectionResponse,
 } from "../../../models/dashboard/run-detail.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
@@ -16,6 +17,7 @@ import { buildReceiptFailureSection } from "./run-detail/receipts-failures.js";
 import type { RunNoteScanCache } from "./run-logs.js";
 import { buildOcrReviewSection } from "./ocr-review.js";
 import { buildRunWorkbookSection } from "../workbooks.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 
 export async function readRunSection(
   deps: RunDetailQueryDeps,
@@ -38,6 +40,8 @@ export function buildRunSection(
   noteScanCache?: RunNoteScanCache,
 ): RunDetailSectionResponse {
   const section = SectionNameSchema.parse(sectionInput);
+  const serve = (value: RunDetailSectionResponse) => serveRunProjection(RunDetailSectionResponseSchema, value,
+    requireTrustRun(deps.runReader, runId), id => deps.authority.getRun(id));
   switch (section) {
     case "workbook-writes": {
       const canonical = deps.canonical;
@@ -56,10 +60,10 @@ export function buildRunSection(
       return buildLogsSection(deps, runId, cursorInput, noteScanCache);
     case "receipt":
     case "failure":
-      return buildReceiptFailureSection(deps, runId, section);
+      return serve(buildReceiptFailureSection(deps, runId, section));
     case "parked-write":
     case "identity-gate":
-      return buildGateParkSection(deps, runId, section);
+      return serve(buildGateParkSection(deps, runId, section));
     case "captures":
     case "people":
     case "context-evidence": {
@@ -69,6 +73,6 @@ export function buildRunSection(
         `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,
       );
     }
-    case "review": return buildOcrReviewSection(deps, runId);
+    case "review": return serve(buildOcrReviewSection(deps, runId));
   }
 }

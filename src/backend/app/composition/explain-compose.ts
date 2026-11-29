@@ -239,5 +239,5 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string): Retu
         highWaterMark: through, hasMore: nextCursor < through, after: 0 };
     }),
   };
-  return buildExplainRunView(evidence);
+  return buildExplainRunView(evidence, id => authority.runs.get(id));
 }
