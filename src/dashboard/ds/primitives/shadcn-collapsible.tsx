@@ -1,16 +1,13 @@
-/** Adapted from shadcn/ui Collapsible (MIT)
- * https://github.com/shadcn-ui/ui/blob/main/apps/v4/registry/bases/radix/ui/collapsible.tsx */
-import * as CollapsiblePrimitive from "@radix-ui/react-collapsible";
-import type { ComponentProps } from "react";
+import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
 
-export function Collapsible(props: ComponentProps<typeof CollapsiblePrimitive.Root>) {
+export function Collapsible(props: CollapsiblePrimitive.Root.Props) {
   return <CollapsiblePrimitive.Root data-slot="collapsible" {...props} />;
 }
 
-export function CollapsibleTrigger(props: ComponentProps<typeof CollapsiblePrimitive.Trigger>) {
+export function CollapsibleTrigger(props: CollapsiblePrimitive.Trigger.Props) {
   return <CollapsiblePrimitive.Trigger data-slot="collapsible-trigger" {...props} />;
 }
 
-export function CollapsibleContent(props: ComponentProps<typeof CollapsiblePrimitive.Content>) {
-  return <CollapsiblePrimitive.Content data-slot="collapsible-content" {...props} />;
+export function CollapsibleContent(props: CollapsiblePrimitive.Panel.Props) {
+  return <CollapsiblePrimitive.Panel data-slot="collapsible-content" {...props} />;
 }

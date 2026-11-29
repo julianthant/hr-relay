@@ -7,7 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import { Button as HeroButton, Chip as HeroChip, Kbd as HeroKbd, Separator as HeroSeparator, Spinner as HeroSpinner } from "@heroui/react";
-import { Root as RadixVisuallyHidden } from "@radix-ui/react-visually-hidden";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2, X } from "lucide-react";
 import { cn } from "../../lib/utils.js";
@@ -161,13 +160,11 @@ export const ButtonLink = forwardRef<HTMLAnchorElement, DsButtonLinkProps>(
     ref,
   ) {
     return (
-      <ShadcnButton asChild className={cn(buttonVariants({ variant, size, block }), className)}>
-        <a ref={ref} {...props}>
-          {icon}
-          {children}
-          {iconAfter}
-        </a>
-      </ShadcnButton>
+      <a ref={ref} data-slot="button" className={cn("min-h-6 min-w-6", buttonVariants({ variant, size, block }), className)} {...props}>
+        {icon}
+        {children}
+        {iconAfter}
+      </a>
     );
   },
 );
@@ -525,5 +522,5 @@ export function Separator({
 
 /** Text for screen readers only — the accessible name for an icon-only region. */
 export function VisuallyHidden({ children }: { children: ReactNode }) {
-  return <RadixVisuallyHidden>{children}</RadixVisuallyHidden>;
+  return <span className="sr-only">{children}</span>;
 }

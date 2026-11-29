@@ -69,7 +69,7 @@ describe("typed Settings catalog controls", () => {
     assert.equal(host.querySelectorAll('.settings-performance-page .ds-body-section-meta').length, 0);
     assert.equal(host.querySelectorAll('.settings-performance-disclosure').length, 4);
     assert.equal(host.querySelectorAll('.settings-performance-disclosure .ds-disclosure-body-meta').length, 0);
-    assert.equal(host.querySelectorAll('.settings-performance-disclosure[data-state="closed"]').length, 4);
+    assert.equal(host.querySelectorAll('.settings-performance-disclosure[data-closed]').length, 4);
     const navigation = host.querySelector('[data-settings-path="timeouts.navigationMs"]'); assert.ok(navigation);
     assert.match(navigation.textContent ?? "", /Standard navigation/u);
     assert.match(navigation.textContent ?? "", /Maximum wait for a regular page change/u);
@@ -106,7 +106,7 @@ describe("typed Settings catalog controls", () => {
     await mounted.render("performance");
     const ocr = [...mounted.host.querySelectorAll(".settings-performance-disclosure")].find(group => group.textContent?.includes("OCR processing"));
     assert.ok(ocr);
-    assert.equal(ocr.getAttribute("data-state"), "open");
+    assert.ok(ocr.hasAttribute("data-open"));
     assert.match(ocr.textContent ?? "", /Enter a whole number of at least 0/u);
   });
   it("does not expose host observation as a served authority page", async () => {

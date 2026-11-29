@@ -804,7 +804,7 @@ function ContainersSection() {
 /* ----------------------------------------------------------------- Forms */
 
 function FormsSection() {
-  const [checked, setChecked] = useState<boolean | "indeterminate">("indeterminate");
+  const [checked, setChecked] = useState(false);
   const [mode, setMode] = useState<"dry" | "live">("dry");
   const [notify, setNotify] = useState(false);
   const [search, setSearch] = useState("");

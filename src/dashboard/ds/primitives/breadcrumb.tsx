@@ -1,5 +1,4 @@
 import type { ComponentProps } from "react";
-import { Slot } from "@radix-ui/react-slot";
 import { ChevronRight, MoreHorizontal } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 
@@ -12,9 +11,8 @@ export function BreadcrumbList({ className, ...props }: ComponentProps<"ol">) {
 export function BreadcrumbItem({ className, ...props }: ComponentProps<"li">) {
   return <li data-slot="breadcrumb-item" className={cn("inline-flex min-w-0 items-center gap-1.5", className)} {...props} />;
 }
-export function BreadcrumbLink({ asChild, className, ...props }: ComponentProps<"a"> & { asChild?: boolean }) {
-  const Component = asChild ? Slot : "a";
-  return <Component data-slot="breadcrumb-link" className={cn("inline-flex min-h-6 min-w-6 items-center rounded-sm transition-colors hover:text-ui-primary focus-visible:outline-2 focus-visible:outline-ui-info", className)} {...props} />;
+export function BreadcrumbLink({ className, ...props }: ComponentProps<"button">) {
+  return <button type="button" data-slot="breadcrumb-link" className={cn("inline-flex min-h-6 min-w-6 items-center rounded-sm transition-colors hover:text-ui-primary focus-visible:outline-2 focus-visible:outline-ui-info", className)} {...props} />;
 }
 export function BreadcrumbPage({ className, ...props }: ComponentProps<"span">) {
   return <span data-slot="breadcrumb-page" aria-current="page" className={cn("font-normal text-ui-primary", className)} {...props} />;

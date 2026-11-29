@@ -9,7 +9,6 @@ import {
 } from "react";
 import { CircleAlert, Info, ShieldAlert, TriangleAlert, CheckCircle2, ChevronRight } from "lucide-react";
 import { cn } from "../../lib/utils.js";
-import { ShadcnCard, ShadcnCardContent, ShadcnCardFooter, ShadcnCardHeader } from "./shadcn-card.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
 import { ShadcnTabs, ShadcnTabsContent, ShadcnTabsList, ShadcnTabsTrigger } from "./shadcn-tabs.js";
 import { useTabIndicator } from "./tab-indicator-model.js";
@@ -24,7 +23,7 @@ export function ActionBarRow({ children, label, className }: { children: ReactNo
   return <div role={label ? "group" : undefined} aria-label={label} className={cn("flex min-w-0 items-center", dsSize.hBar, "gap-[var(--ds-space-snug)] px-[var(--ds-space-cozy)]", className)}>{children}</div>;
 }
 
-/** A compact disclosure composed from shadcn's Radix Collapsible parts. */
+/** A compact disclosure composed from shadcn's Base UI Collapsible parts. */
 export function Disclosure({
   summary,
   description,
@@ -64,7 +63,7 @@ export function Disclosure({
     title={title}
   >
     <CollapsibleTrigger className={cn("ds-disclosure-trigger flex w-full cursor-pointer items-center gap-[var(--ds-space-tight)] text-left", dsFocus, summaryClassName)}>
-      <ChevronRight aria-hidden className={cn(dsIcon.sm, "shrink-0 text-[color:var(--ds-fg-muted)] transition-transform group-data-[state=open]:rotate-90")} />
+      <ChevronRight aria-hidden className={cn(dsIcon.sm, "shrink-0 text-[color:var(--ds-fg-muted)] transition-transform group-data-[open]:rotate-90")} />
       {bodyVariant ? (
         <span className="ds-disclosure-body-copy min-w-0 flex-1">
           <span className="ds-disclosure-body-title">{summary}</span>
@@ -236,7 +235,8 @@ export function Panel({
   ...props
 }: HTMLAttributes<HTMLElement> & { children: ReactNode }) {
   return (
-    <ShadcnCard asChild
+    <section
+      data-slot="card"
       className={cn(
         "flex min-h-0 min-w-0 flex-col overflow-hidden border",
         "border-[color:var(--ds-border)] bg-[var(--ds-surface-1)]",
@@ -245,8 +245,8 @@ export function Panel({
       )}
       {...props}
     >
-      <section>{children}</section>
-    </ShadcnCard>
+      {children}
+    </section>
   );
 }
 
@@ -271,7 +271,8 @@ export function PanelHeader({
   const Title = headingLevel === undefined ? "span" : PANEL_HEADING_TAG[headingLevel];
 
   return (
-    <ShadcnCardHeader asChild
+    <header
+      data-slot="card-header"
       className={cn(
         "flex shrink-0 items-center gap-[var(--ds-space-base)] border-b px-[var(--ds-space-cozy)]",
         "min-h-[var(--ds-h-bar)] border-[color:var(--ds-border)]",
@@ -279,7 +280,6 @@ export function PanelHeader({
         className,
       )}
     >
-      <header>
       {icon && <span className="shrink-0 text-[color:var(--ds-fg-muted)]">{icon}</span>}
       <span className={cn("flex min-w-0 flex-col", subtitle && "gap-[var(--ds-space-hair)]")}>
         <Title className={cn(subtitle ? dsText.section : dsText.title, dsText.flush, "truncate font-semibold text-[color:var(--ds-fg)]")}>
@@ -301,8 +301,7 @@ export function PanelHeader({
           {actions}
         </span>
       )}
-      </header>
-    </ShadcnCardHeader>
+    </header>
   );
 }
 
@@ -320,7 +319,8 @@ export function PanelToolbar({
   children: ReactNode;
 }) {
   return (
-    <ShadcnCardContent asChild
+    <div
+      data-slot="card-content"
       role="group"
       aria-label={label}
       className={cn(
@@ -330,19 +330,20 @@ export function PanelToolbar({
         className,
       )}
     >
-      <div>{children}</div>
-    </ShadcnCardContent>
+      {children}
+    </div>
   );
 }
 
 /** The scrolling region of a Panel. Exactly one per Panel. */
 export function PanelBody({ className, children }: { className?: string; children: ReactNode }) {
-  return <ShadcnCardContent className={cn("min-h-0 flex-1 overflow-y-auto", className)}>{children}</ShadcnCardContent>;
+  return <div data-slot="card-content" className={cn("min-h-0 flex-1 overflow-y-auto", className)}>{children}</div>;
 }
 
 export function PanelFooter({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <ShadcnCardFooter asChild
+    <footer
+      data-slot="card-footer"
       className={cn(
         "flex shrink-0 items-center gap-[var(--ds-space-base)] border-t px-[var(--ds-space-cozy)] py-[var(--ds-space-base)]",
         // The recessed plane, the same solid band the queue row's own footer
@@ -351,8 +352,8 @@ export function PanelFooter({ className, children }: { className?: string; child
         className,
       )}
     >
-      <footer>{children}</footer>
-    </ShadcnCardFooter>
+      {children}
+    </footer>
   );
 }
 
@@ -853,7 +854,6 @@ export function Tabs({
 }) {
   return (
     <ShadcnTabs
-      activationMode="manual"
       value={value}
       onValueChange={onValueChange}
       className={cn("flex min-h-0 min-w-0 flex-col", className)}
@@ -924,7 +924,7 @@ export function Tab({
         "active:translate-y-px",
         "border-b-2 border-transparent -mb-px",
         "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
-        "data-[state=active]:font-semibold data-[state=active]:text-[color:var(--ds-fg)]",
+        "data-[active]:font-semibold data-[active]:text-[color:var(--ds-fg)]",
         "disabled:cursor-not-allowed disabled:opacity-45",
         className,
       )}

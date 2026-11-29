@@ -1,21 +1,17 @@
-/** Adapted from shadcn/ui Tabs (MIT)
- * https://github.com/shadcn-ui/ui/blob/main/apps/v4/registry/bases/radix/ui/tabs.tsx */
-import * as TabsPrimitive from "@radix-ui/react-tabs";
-import type { ComponentProps } from "react";
-import { cn } from "../../lib/utils.js";
+import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 
-export function ShadcnTabs({ className, ...props }: ComponentProps<typeof TabsPrimitive.Root>) {
-  return <TabsPrimitive.Root data-slot="tabs" className={cn("flex flex-col", className)} {...props} />;
+export function ShadcnTabs(props: TabsPrimitive.Root.Props) {
+  return <TabsPrimitive.Root data-slot="tabs" {...props} />;
 }
 
-export function ShadcnTabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.List>) {
-  return <TabsPrimitive.List data-slot="tabs-list" className={className} {...props} />;
+export function ShadcnTabsList(props: TabsPrimitive.List.Props) {
+  return <TabsPrimitive.List data-slot="tabs-list" {...props} />;
 }
 
-export function ShadcnTabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
-  return <TabsPrimitive.Trigger data-slot="tabs-trigger" className={className} {...props} />;
+export function ShadcnTabsTrigger(props: TabsPrimitive.Tab.Props) {
+  return <TabsPrimitive.Tab data-slot="tabs-trigger" {...props} />;
 }
 
-export function ShadcnTabsContent({ className, ...props }: ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content data-slot="tabs-content" className={className} {...props} />;
+export function ShadcnTabsContent(props: TabsPrimitive.Panel.Props) {
+  return <TabsPrimitive.Panel data-slot="tabs-content" {...props} />;
 }

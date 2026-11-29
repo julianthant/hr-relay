@@ -180,12 +180,12 @@ describe("shared body interactions", () => {
     mount(createElement(DisclosureHarness));
     const trigger = host?.querySelector<HTMLButtonElement>(".ds-disclosure-trigger");
     assert.ok(trigger);
-    assert.equal(trigger.getAttribute("data-state"), "closed");
+    assert.equal(trigger.hasAttribute("data-panel-open"), false);
     await act(async () => trigger.click());
-    assert.equal(trigger.getAttribute("data-state"), "open");
+    assert.equal(trigger.hasAttribute("data-panel-open"), true);
     assert.match(host?.textContent ?? "", /Backup key/u);
     await act(async () => trigger.click());
-    assert.equal(trigger.getAttribute("data-state"), "closed");
+    assert.equal(trigger.hasAttribute("data-panel-open"), false);
   });
 
   it("hides a revealed value as soon as its identity or externally supplied value changes", async () => {
