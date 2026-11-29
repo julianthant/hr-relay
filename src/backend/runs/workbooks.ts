@@ -27,7 +27,7 @@ import { WorkbookLibraryError } from "../workbooks/workbook-library-error.js";
 import { snapshotRetainedWorkbookReference, writeRecordedRunWorkbook, readRetainedWorkbookReference, verifyRetainedNamedWorkbookReference } from "../workbooks/workbook-library-service.js";
 import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { WorkbookReferenceReadRequestSchema, WorkbookReferenceReadSchema } from "../../models/processing/workbooks/read-reference.js";
-import { ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema } from "../../models/processing/workbooks/reference-fields.js";
+import { CompareReferenceFields, REFERENCE_CHECK_ID, ReadReferenceFieldsRequestSchema, ReadReferenceFieldsResultSchema, ReferenceReviewSchema, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
 import { OnboardingCanonicalInput, OnboardingCanonicalValueSchema, OnboardingInput } from "../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_GATE_ID, ONBOARDING_ROSTER_TYPE_ID, OnboardingRosterChoiceSchema } from "../../models/workflows/onboarding/roster.js";
 import { bindOnboardingRosterSources, onboardingRosterRow } from "../../rules/onboarding/roster.js";
@@ -36,6 +36,7 @@ import { readRunCheckpoint, readContinuationGate, validateRunContinuation } from
 import { rejectCommandRequest } from "./commands/command-refusal.js";
 import { OcrCanonicalInput } from "../../models/workflows/ocr/input.js";
 import { EmergencyContactCanonicalInput } from "../../models/workflows/emergency-contact/input.js";
+import { EmergencyContactMemberInputSchema } from "../../models/workflows/emergency-contact-member/input.js";
 import { bindOcrRoster } from "../../models/workflows/ocr/roster.js";
 import { CrmDocDownloadCanonicalInput } from "../../models/workflows/crm-doc-download/input.js";
 import { ReadCrmDocumentRows, CrmDocumentRowCandidateSchema, CrmDocumentRowChoiceSchema, CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../../models/workflows/crm-doc-download/read-document-rows.js";
@@ -121,6 +122,53 @@ function referencesFor(run: RunRecord, typeId: string) {
   const found = references(run).filter(reference => reference.value.request.typeId === typeId);
   if (found.length === 0 || found.some(reference => "mode" in reference.value.request)) throw new WorkbookLibraryError("WORKBOOK_INVALID");
   return found;
+}
+
+function onbaseParentReferenceReview(repositories: AuthorityRepositories, run: RunRecord,
+  command: z.output<typeof ReadReferenceFieldsRequestSchema>, selection: ReturnType<typeof referencesFor>) {
+  const edge = run.envelope.parent;
+  if (run.envelope.workflow !== "onbase" || edge?.edgeId !== "onbase-filing") return undefined;
+  const parent = repositories.runs.get(edge.runId);
+  if (parent?.envelope.workflow !== "emergency-contact-member" || repositories.deletedRuns.get(edge.runId) !== undefined) return undefined;
+  if (repositories.dependencies.edgeForChild(edge.runId, run.envelope.runId).edgeId !== edge.edgeId) return undefined;
+  const input = EmergencyContactMemberInputSchema.safeParse(parent.input.parsed.value);
+  if (!input.success || input.data.record.assertedEid !== command.key) return undefined;
+  const parentSelection = references(parent).filter(reference => reference.value.request.typeId === command.typeId);
+  if (canonicalJsonStringify(parentSelection.map(reference => reference.digest).sort())
+    !== canonicalJsonStringify(selection.map(reference => reference.digest).sort())) return undefined;
+
+  const envelope = parent.envelope;
+  const comparisonAt = (nodeId: string, through: string) => {
+    const checkpoint = repositories.runCheckpoints.listByAttempt(envelope.workflow, envelope.itemId, nodeId, envelope.attempt)
+      .filter(row => row.runId === envelope.runId && row.writtenAt <= through).at(-1);
+    if (checkpoint === undefined || checkpoint.descriptorVersion !== envelope.descriptorVersion || checkpoint.contractFingerprint !== envelope.contractFingerprint
+      || checkpoint.output.schemaHash !== deriveSchemaHash(CompareReferenceFields.output, "output")) return undefined;
+    return { output: CompareReferenceFields.output.parse(checkpoint.output.value), assertion: checkpoint.assertion };
+  };
+  const reviews = repositories.gateResults.listByRun(edge.runId).map(gate => {
+    const nodeId = referenceComparisonForGate(gate.gateId);
+    if (nodeId === undefined || !("commandId" in gate) || gate.runId !== edge.runId || String(gate.nodeId) !== String(gate.gateId)
+      || gate.result.schemaHash !== deriveSchemaHash(ReferenceReviewSchema, "output")
+      || !ReferenceReviewSchema.safeParse(gate.result.value).success
+      || gate.checkpointFingerprint !== deriveGateResultCheckpointFingerprint(gate.result)) return undefined;
+    const comparison = comparisonAt(nodeId, gate.resolvedAt);
+    if (comparison?.output.review !== true) return undefined;
+    if (comparison.assertion !== undefined) {
+      const result = envelope.stepOmissions?.find(entry => entry.workflow === undefined && entry.step === REFERENCE_CHECK_ID)?.facts.referenceResult;
+      return comparison.assertion.step === REFERENCE_CHECK_ID && comparison.output.captured === null
+        && (result === "Unconfirmed" || result === "Not checked") ? "manual" as const : undefined;
+    }
+    const start = comparisonAt("reference-fields-start", gate.resolvedAt);
+    const captured = start?.assertion === undefined ? start?.output.captured ?? [] : [];
+    return { mismatches: comparison.output.mismatches,
+      missingSources: captured.filter(sheet => sheet.rows.length === 0).map(sheet => sheet.source) };
+  });
+  if (reviews.includes("manual")) return "manual" as const;
+  const compared = reviews.filter(review => review !== undefined && review !== "manual");
+  return compared.length === 0 ? undefined : {
+    mismatches: compared.flatMap(review => review.mismatches),
+    missingSources: [...new Set(compared.flatMap(review => review.missingSources))],
+  };
 }
 
 function referenceOfOperation(run: RunRecord, entry: WorkbookOperationRecord) {
@@ -766,11 +814,11 @@ export function createRunWorkbookService(deps: Readonly<{ database: AuthorityDat
       return deps.database.withAuthorityReadSnapshot(() => {
         const repositories = deps.database.authority;
         const run = claimedRun(repositories, captured);
-        const sheets = referencesFor(run, command.typeId).flatMap(({ value: reference, digest }) => {
-          const keyField = reference.snapshot.type.keyFieldId;
-          if (keyField === null) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+        const selection = referencesFor(run, command.typeId);
+        const sheets = selection.flatMap(({ value: reference, digest }) => {
+          const keyField = command.keyField ?? reference.snapshot.type.keyFieldId;
           const { matchesFor } = verifyRetainedNamedWorkbookReference(repositories.workbooks, reference, "retained",
-            keyField === "email" ? key => key.trim().toLowerCase() : key => key.trim());
+            keyField === "email" ? key => key.trim().toLowerCase() : key => key.trim(), command.keyField);
           const matches = matchesFor(command.key);
           return reference.snapshot.worksheets.map(worksheet => ({
             source: `${digest}/${worksheet.sheetId}`, sheet: worksheet.name,
@@ -789,7 +837,8 @@ export function createRunWorkbookService(deps: Readonly<{ database: AuthorityDat
             })),
           }));
         });
-        return ReadReferenceFieldsResultSchema.parse({ state: "read-fields", sheets });
+        const parentReview = onbaseParentReferenceReview(repositories, run, command, selection);
+        return ReadReferenceFieldsResultSchema.parse({ state: "read-fields", sheets, ...(parentReview === undefined ? {} : { parentReview }) });
       });
     },
     resolveReference(repositories: AuthorityRepositories, command: ReferenceCommand, capturedAt: string) {

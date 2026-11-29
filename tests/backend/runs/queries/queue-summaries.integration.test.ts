@@ -662,11 +662,19 @@ it("keeps unrelated source facts unchanged, rolls nested mutations back and page
     assert.deepEqual(semanticRows(f.db.readRunSummaries().filter(row=>row.runId===before[0].runId)),semanticRows(before));
     const read=f.db.readRunSummaries.bind(f.db);f.db.readRunSummaries=()=>{throw new Error("whole-reader-forbidden");};
     try {
-      const first=f.db.queryRunSummaries({workflow:"person-lookup",limit:1});
+      const query = { workflow: "person-lookup", limit: 1 };
+      const first=f.db.queryRunSummaries(query);
       assert.equal(first.items.length,1);assert.ok(first.next);
-      const second=f.db.queryRunSummaries({workflow:"person-lookup",limit:1,after:first.next});
+      const nextQuery = { ...query, after: first.next };
+      const second=f.db.queryRunSummaries(nextQuery);
       assert.equal(second.items.length,1);assert.equal(second.next,null);
       assert.notEqual(first.items[0].runId,second.items[0].runId);
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      try {
+        assert.deepEqual(f.db.queryRunSummaries(query), first);
+        assert.deepEqual(f.db.queryRunSummaries(nextQuery), second);
+        assert.ok(prepare.mock.calls.every(([sql]) => !sql.includes("runs_workflow_day_idx")));
+      } finally { prepare.mockRestore(); }
       assert.deepEqual(f.db.summaryWorkflows(),["person-lookup"]);
     }finally{f.db.readRunSummaries=read;}
   }finally{await f.dispose();}

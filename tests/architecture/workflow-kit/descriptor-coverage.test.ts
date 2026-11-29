@@ -82,7 +82,7 @@ function valueImportSpecifiers(path: string, content: string): readonly string[]
   return specifiers;
 }
 
-function bundleViolations(entry: string, root = REPO_ROOT): readonly string[] {
+function bundleViolations(entry: string, root = REPO_ROOT, importsByHash = new Map<string, readonly string[]>()): readonly string[] {
   const violations: string[] = [];
   for (const source of collectSourceClosure(root, join(root, entry))) {
     const isEntry = source.path === entry;
@@ -90,10 +90,12 @@ function bundleViolations(entry: string, root = REPO_ROOT): readonly string[] {
     if (!isEntry && !inBundleRoot) {
       violations.push(`${entry}: reaches ${source.path}, which is outside the bundle-safe roots`);
     }
-    for (const specifier of valueImportSpecifiers(
-      source.path,
-      readFileSync(join(root, source.path), "utf8"),
-    )) {
+    let specifiers = importsByHash.get(source.sha256);
+    if (specifiers === undefined) {
+      specifiers = valueImportSpecifiers(source.path, readFileSync(join(root, source.path), "utf8"));
+      importsByHash.set(source.sha256, specifiers);
+    }
+    for (const specifier of specifiers) {
       if (specifier.startsWith(".") || specifier === "zod") continue;
       violations.push(`${source.path}: value-imports "${specifier}" outside zod`);
     }
@@ -334,13 +336,14 @@ describe("descriptor coverage", () => {
   });
 
   it("keeps every descriptor module's value-import closure bundle-safe", () => {
+    const importsByHash = new Map<string, readonly string[]>();
     for (const module of [...WORKFLOW_MODULES, ...CHILD_ONLY_WORKFLOW_MODULES, ...STEP_PROOF_MODULES]) {
 
       const entry = workflowSourcePath(String(module.descriptor.id), module.role);
-      assert.deepEqual(bundleViolations(entry), [], entry);
+      assert.deepEqual(bundleViolations(entry, REPO_ROOT, importsByHash), [], entry);
     }
     // The rule is only meaningful because the executable arm catches a breach.
-    const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts");
+    const breach = bundleViolations("src/backend/app/registries/workflow-registry.ts", REPO_ROOT, importsByHash);
     assert.ok(breach.length > 0, "a module reaching outside the bundle-safe roots must be caught");
   });
 

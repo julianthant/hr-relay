@@ -8,7 +8,7 @@ import { ASSISTANT_EFFORT_SCALE_MIGRATION } from "./assistant-effort-migration.j
 import { FAILURE_NOTE_REMOVAL_MIGRATION } from "./failure-note-removal-migration.js";
 import { ASSISTANT_ATTACHMENTS_MIGRATION } from "./assistant-attachments.js";
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
-import { CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
+import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
@@ -17,7 +17,8 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { CapturedWorkbookWriteSourceSchema, RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../models/dashboard/workbooks.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
-import { ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
+import { ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
+import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
   OPENABLE_AUTHORITY_SCHEMA_VERSIONS as openableAuthoritySchemaVersions,
@@ -1221,6 +1222,11 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   ] },
   WORKBOOK_VERSION_NAMES_MIGRATION,
   { version: 49, statements: [`CREATE INDEX write_intents_activity_confirmed_idx ON write_intents(status,${ACTIVITY_CONFIRMATION_TIME_SQL})`] },
+  { version: ASSISTANT_CHAIN_SCHEMA_VERSION, statements: [
+    ...ASSISTANT_CHAIN_STATEMENTS,
+    ...ASSISTANT_CHAIN_TABLES.flatMap(changeLogTriggers),
+    ...ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS,
+  ] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1243,6 +1249,7 @@ export function migrationTableNames(version: number): readonly (AuthorityTableNa
     && (version >= 28 || name !== "assistant_attachments")
     && (version >= ASSISTANT_PHASE_ONE_SCHEMA_VERSION || !ASSISTANT_PHASE_ONE_TABLES.some(table => table === name))
     && (version >= ASSISTANT_APPLIED_EDITS_SCHEMA_VERSION || name !== ASSISTANT_APPLIED_EDITS_TABLE)
+    && (version >= ASSISTANT_CHAIN_SCHEMA_VERSION || !ASSISTANT_CHAIN_TABLES.some(table => table === name))
     && (version >= 14 || name !== "exclusive_session_leases")
     && (version >= 17 || !name.startsWith("ocr_"))
     && (version >= 25 || name !== "workflow_workbook_selections")

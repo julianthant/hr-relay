@@ -182,6 +182,9 @@ describe("redaction surface scan — the declaration audit", () => {
     const origins = SURFACE_LEAF_ORIGINS.filter(entry => ids.includes(entry.surface));
     const expectedOrigins = [
       "request/assistant|message|operator-authored",
+      "wire/assistant|result.reply.navigation.libraryId|repository-authored",
+      "wire/assistant|result.reply.navigation.query.facets.subject|captured-hr-value",
+      "wire/assistant|result.reply.navigation.query.q|repository-authored",
       ...ASSISTANT_PART_LEAF_ORIGINS.flatMap(([path, origin]) => [`wire/assistant|result.reply.parts[].${path}|${origin}`, `wire/assistant-conversation|messages[].payload.parts[].${path}|${origin}`]),
       "wire/assistant-conversation|messages[].payload.parts[]|repository-authored",
       "wire/assistant-conversation|sessions[].label|captured-hr-value",
