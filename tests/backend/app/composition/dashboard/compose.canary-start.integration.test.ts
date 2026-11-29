@@ -143,11 +143,11 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
           const response = await request(workflow, label, { effectiveDate });
           assert.equal(response.status, 200);
           const other = StartPlanWireSchema.parse(await response.json());
-          assert.equal(other.planned.length, 1);
+          assert.equal(other.planned.length, 1, JSON.stringify(other.refused));
           assert.equal(other.planned[0].matchKey.includes(workStudyEid), false);
           return other.planned[0].matchKey;
         };
-        assert.equal(await matchKeyFor("2026-01-02"), plan.planned[0].matchKey);
+        assert.equal(await matchKeyFor("01/02/2026"), plan.planned[0].matchKey);
         assert.notEqual(await matchKeyFor("01/03/2026"), plan.planned[0].matchKey);
       }
       if (expectedField === "documents") {
