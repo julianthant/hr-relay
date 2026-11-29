@@ -65,7 +65,7 @@ const NOTHING_FOUND: Found = { ranges: [], stepIds: new Set() };
 const AT_END_SLACK = 48;
 
 /** Shared presentation for the operator stream and the isolated design preview. */
-export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = false, beforeContent, afterStep, trailingContent, navigation, onDecision, initialStepId, loading = false }: {
+export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = false, beforeContent, afterStep, timeNote, trailingContent, navigation, onDecision, initialStepId, loading = false }: {
   steps: readonly LogStep[];
   onDecision?: LogDecisionHandler;
   onCancelRun?: (entryId: string) => void;
@@ -75,6 +75,8 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
   initialStepId?: string;
   beforeContent?: ReactNode;
   afterStep?: (id: string) => ReactNode;
+  /** Lines under a step's time in the left column (a wait). */
+  timeNote?: (id: string) => ReactNode;
   trailingContent?: ReactNode;
   navigation?: (jump: (stepId: string, entryId?: string) => void, tools: LogTools) => ReactNode;
 }) {
@@ -173,7 +175,7 @@ export function LogFeed({ onCancelRun, steps, label = "Run logs", embedded = fal
     return () => { CSS.highlights.delete("log-match"); CSS.highlights.delete("log-match-current"); };
   }, [found, position]);
   const dimming = needle !== "" && found.ranges.length > 0;
-  const stepNode = (step: LogStep, index: number) => <StepFrame key={step.id} leading={step.time} title={step.title} system={step.system} titleId={`${id}-${step.id}`} headerHidden={step.header === false}
+  const stepNode = (step: LogStep, index: number) => <StepFrame key={step.id} leading={<>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system} titleId={`${id}-${step.id}`} headerHidden={step.header === false}
     titleRef={node => { if (node) headings.current.set(step.id, node); else headings.current.delete(step.id); }}
     className={cn(index < visual.length - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimming && !found.stepIds.has(step.id) && "opacity-45")}
     after={afterStep?.(step.id)}>
