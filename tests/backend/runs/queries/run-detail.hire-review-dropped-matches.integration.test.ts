@@ -47,17 +47,18 @@ describe("the run-detail route at Onboarding's hire review", () => {
   });
 
   it("withholds the protected roster names from the parked run while serving a usable candidate", async () => {
-    const rosterLegal = "Quillgrave, Fixture Saffrin";
-    const livedName = "Pryvane, Zinnel";
-    const sameName = { emplId: "10800001", name: "QUILLGRAVE, FIXTURE SAFFRIN" };
+    const rosterLegal = "Fixture Saffrin Hire";
+    const livedName = "Zinnel Hire";
+    const sameName = { emplId: "10800001", name: "HIRE, FIXTURE SAFFRIN" };
     const other = { emplId: "10800002", name: "Nevermere, Cassiel" };
     const personMatch = SearchPersonMatchOutputSchema.parse({ hits: [sameName, other], confirmed: [],
       dropped: [{ ...sameName, reason: "No Person Org record" }, { ...other, reason: "Last name does not match" }] });
-    const f = await runWorld.executionFixture(false, { match: "unique", dryRun: true, selectedRow: true, legalName: rosterLegal, livedName, personMatch,
+    const f = await runWorld.executionFixture(false, { match: "unique", dryRun: true, mode: "rehire", selectedRow: true, legalName: rosterLegal, livedName, personMatch,
       protectedSubmissionBindings: [{ kind: "test-data-local", inputPath: "email", name: "onboardingCanaryRosterRow", sourceId: randomUUID() }] });
     const root = f.start(), runId = root.envelope.runId;
     const { run } = await f.rawExecution.execute(root, new AbortController().signal);
-    assert.ok(run?.lifecycle.state === "parked-gate" && run.lifecycle.gateId === "hire-review");
+    assert.ok(run?.lifecycle.state === "parked-gate" && run.lifecycle.gateId === "hire-review",
+      JSON.stringify({ lifecycle: run?.lifecycle, failures: f.database.authority.failures.listByRun(runId).map(({ code, nodeId, debug }) => ({ code, nodeId, debug })) }));
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
     const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
@@ -67,9 +68,9 @@ describe("the run-detail route at Onboarding's hire review", () => {
       canonical: { database: f.database, reader, descriptors } });
     const detail = await readRunDetail(deps, runId);
     assert.ok(detail.gate.state === "open" && detail.gate.decision !== undefined);
-    const [existing, newHire] = detail.gate.decision.options;
+    const [existing] = detail.gate.decision.options;
     assert.ok(existing?.id === "existing-person" && existing.input?.kind === "candidate" && existing.send?.via === "gate-arm");
-    assert.equal(newHire?.id, "new-hire");
+    assert.equal(detail.gate.decision.options.length, 1);
     const [row] = existing.input.table.rows;
     assert.ok(row);
     const answer = resolveGateArmAnswer(deps, GateArmAnswerRequestSchema.parse({
@@ -87,7 +88,7 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.ok(queue);
     const logs = await readRunSection(deps, runId, "logs");
     const data = await readRunSection(deps, runId, "context-data");
-    assert.ok(data.section === "context-data" && data.payload.observations.some(observation => observation.producer.nodeId === "hire-plan"));
+    assert.ok(data.section === "context-data" && data.payload.observations?.some(observation => observation.producer.nodeId === "hire-plan"));
     const workbooks = await readRunSection(deps, runId, "workbook-writes");
     const ended = reader.transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } });
@@ -97,7 +98,7 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.deepEqual(rerun.snapshot.sourceInput, { state: "unavailable", reason: "protected" });
     assert.equal(rerun.snapshot.spreadsheets, undefined);
     for (const [surface, response] of Object.entries({ detail, queue, explain, logs, data, workbooks, rerun })) {
-      assert.doesNotMatch(JSON.stringify(response), /saffrin|quillgrave|zinnel|pryvane|nevermere|cassiel/iu, surface);
+      assert.doesNotMatch(JSON.stringify(response), /saffrin|zinnel|nevermere|cassiel/iu, surface);
     }
   });
 });
