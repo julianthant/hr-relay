@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { scaledMs } from "../support/time-scale.js";
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
-const fixture = fileURLToPath(new URL("../support/helpers/electron-backend-fixture.mjs", import.meta.url));
+const fixture = new URL("../support/helpers/electron-backend-fixture.mjs", import.meta.url);
 const ORIGIN = /^http:\/\/127\.0\.0\.1:3941\//u;
 
 let root: string;
@@ -18,8 +18,9 @@ let opened: ElectronApplication[];
 
 function environment(): Record<string, string> {
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-  return { ...env, RELAY_RUNTIME_PROFILE: "staging", RELAY_TEST_ELECTRON_WORKSPACE: join(root, "Relay-staging"),
-    NODE_OPTIONS: `--import ${fixture}`, npm_node_execpath: process.execPath };
+  const bound = new URL(fixture);
+  bound.searchParams.set("workspace", join(root, "Relay-staging"));
+  return { ...env, RELAY_RUNTIME_PROFILE: "staging", NODE_OPTIONS: `--import ${bound.href}` };
 }
 
 async function launch(): Promise<ElectronApplication> {

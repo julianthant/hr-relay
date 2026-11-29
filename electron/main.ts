@@ -41,19 +41,16 @@ function showFailure(reason: string): void {
 
 function sidecar(): { node: string; root: string } {
   if (app.isPackaged) return { node: join(process.resourcesPath, "node", "bin", "node"), root: join(process.resourcesPath, "relay") };
-  const node = process.env.npm_node_execpath;
-  if (node === undefined) throw new Error("Start Relay with npm run app so it can find Node 26.");
-  return { node, root: join(import.meta.dirname, "..") };
+  // The backend's runtime preflight refuses a node on PATH older than 26.
+  return { node: "node", root: join(import.meta.dirname, "..") };
 }
 
 function startBackend(): void {
   const { node, root } = sidecar();
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(node, ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")],
-    { cwd: root, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   backend = child;
   child.stderr?.pipe(log, { end: false });
   let address: string | undefined;
