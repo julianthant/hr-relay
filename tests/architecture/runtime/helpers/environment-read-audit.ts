@@ -399,6 +399,8 @@ function scanDestructure(
 
 /** Lexically scoped, per-occurrence environment access inventory. */
 export function inventoryEnvironmentAccesses(path: string, content: string): readonly EnvironmentAccessOccurrence[] {
+  // Environment aliases originate from these globals or a process import. Escapes can spell either.
+  if (!content.includes("process") && !content.includes("globalThis") && !content.includes("\\")) return [];
   const source = ts.createSourceFile(
     path,
     content,
