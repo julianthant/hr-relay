@@ -1,0 +1,3 @@
+type CommandRepositories = Parameters<typeof import("../../backend/runs/commands/run-command-context.js").requireRun>[0];
+declare const aliases: { finish: CommandRepositories["runs"][`res${"ume"}`] };
+export const forbidden = () => aliases.finish({});
