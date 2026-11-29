@@ -1956,10 +1956,6 @@ export class AuthorityDatabase implements Disposable {
       if (typeof previous === "number") return through === previous ? { through, kind: "unchanged" }
         : { through, kind: "full", retryConfigFingerprint: undefined };
       if (through === previous.through) return { through, kind: "unchanged" };
-      const retained = z.object({ count: z.number().int().nonnegative() }).parse(
-        this.#database.prepare(`SELECT count(*) AS count FROM ${CHANGE_LOG_TABLE} WHERE seq > ?`).get(previous.through));
-      if (retained.count !== through - previous.through) return full();
-
       // Ordinary preferences can advance Settings and append a snapshot while leaving Retry eligibility unchanged.
       const settingsChange = this.#database.prepare(`SELECT op, table_name FROM ${CHANGE_LOG_TABLE}
         WHERE seq > ? AND table_name IN ('settings','settings_snapshots')
@@ -1970,7 +1966,11 @@ export class AuthorityDatabase implements Disposable {
           || settingsChange.table_name === "settings_snapshots" && settingsChange.op !== "insert") {
           return { through, kind: "full", retryConfigFingerprint: fingerprint };
         }
+        if (calendarChangeIntervalClear(this.#database, previous.through, through)) return { through, kind: "unchanged" };
       }
+      const retained = z.object({ count: z.number().int().nonnegative() }).parse(
+        this.#database.prepare(`SELECT count(*) AS count FROM ${CHANGE_LOG_TABLE} WHERE seq > ?`).get(previous.through));
+      if (retained.count !== through - previous.through) return full();
 
       const sharedChange = this.#database.prepare(`WITH changed_runs(id) AS (
           SELECT DISTINCT json_extract(row_key,'$[0]') FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND table_name = 'runs'

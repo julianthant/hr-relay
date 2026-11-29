@@ -195,7 +195,7 @@ export function readRetainedWorkbookReference(repository: WorkbookLibraryReposit
 
 export function verifyRetainedNamedWorkbookReference(repository: WorkbookLibraryRepository,
   reference: z.infer<typeof RunWorkbookSnapshotReferenceSchema>, mode: "current" | "retained" = "current",
-  normalizeKey = (key: string) => key) {
+  normalizeKey = (key: string) => key, lookupKeyField?: string) {
   const { request, snapshot } = reference;
   if ("mode" in request || !("versionId" in snapshot) || snapshot.versionId === undefined
     || snapshot.type.keyFieldId === null) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
@@ -223,7 +223,7 @@ export function verifyRetainedNamedWorkbookReference(repository: WorkbookLibrary
       if (indexes === undefined) columns.set(fieldId, [index]);
       else indexes.push(index);
     });
-    const keyColumns = columns.get(keyField) ?? [];
+    const keyColumns = columns.get(lookupKeyField ?? keyField) ?? [];
     for (let index = sheet.headerRow ?? 1; index < sheet.rows.length; index++) {
       const row = sheet.rows[index], match = { sheet, row, rowNumber: index + 1 };
       byId.set(row.id, match);

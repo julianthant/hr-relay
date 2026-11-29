@@ -71,7 +71,7 @@ export function visualLogSteps(steps: readonly LogStep[]): readonly LogStep[] {
       const fields = entry.fields.filter(field => field.kind !== "compute");
       return fields.length ? [{ ...entry, fields }] : [];
     });
-    return entries.length ? [{ ...step, entries }] : [];
+    return entries.length || step.entries.length === 0 ? [{ ...step, entries }] : [];
   });
 }
 
