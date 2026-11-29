@@ -192,7 +192,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(runEvents.includes("sign-in"), false);
     if (testCase.state === "failed") {
       assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, testCase.code?.toUpperCase().replaceAll("-", "_"));
-      assert.deepEqual(tasks.map(event => event.t === "span.ended" ? event.outcome : ""), ["failed"]);
+      assert.deepEqual(tasks.map(event => event.t === "span.ended" ? event.outcome : ""), ["skipped", "skipped", "failed"]);
       assert.equal(database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId).length, 0);
       const actions = database.authority.timelineEvents.page({}).flatMap(event => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action.targetId] : []);
       assert.deepEqual(actions, ["ucpath.person-org.summary", "ucpath.person-org.criteria", "ucpath.person-org.search-button"]);
@@ -368,7 +368,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.ok(events.length > 0);
     assert.equal(JSON.stringify(database.authority.timelineEvents.page({}).filter(event => event.payload.kind === "note")).includes(".login"), false);
     assert.ok(events.some(event => typeof event === "object" && event !== null && "reason" in event && event.reason === "login-failed"));
-    assert.deepEqual(stepStatuses(harness), system === "crm" ? ["completed", "failed", "not-started", "not-started", "not-started"] : ["failed", "not-started", "not-started", "not-started", "not-started"]);
+    assert.deepEqual(stepStatuses(harness), system === "crm" ? ["skipped", "completed", "failed", "not-started", "not-started"] : ["skipped", "failed", "not-started", "not-started", "not-started"]);
     if (system !== "crm") assert.equal(database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, queued.envelope.itemId).length, 0);
     }
   });
@@ -394,7 +394,7 @@ describe("approved Person Lookup scenarios", () => {
     const checkpoints = running.harness.authority.database.authority.runCheckpoints.listByItem(personLookupDescriptor.id, midClaim.run.envelope.itemId);
     assert.ok(checkpoints.some(checkpoint => checkpoint.nodeId === "searching"));
     assert.equal(checkpoints.some(checkpoint => checkpoint.nodeId === "active-status"), false);
-    assert.deepEqual(stepStatuses(running.harness), ["completed", "completed", "not-started", "not-started", "not-started"]);
+    assert.deepEqual(stepStatuses(running.harness), ["skipped", "completed", "completed", "not-started", "not-started"]);
     const cancelled = running.harness.authority.database.authority.runs.get(midClaim.run.envelope.runId); assert.ok(cancelled);
     assert.ok(cancelled.lifecycle.state === "terminal"); assert.equal(cancelled.lifecycle.outcome, "cancelled");
 
