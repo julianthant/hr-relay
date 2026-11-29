@@ -186,7 +186,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(result.state, testCase.state === "failed" ? "failed" : "done", database.authority.failures.listByRun(queued.envelope.runId).map((failure) => failure.summary).join("; "));
     const events = harness.emitter.events();
     const tasks = events.filter((event) => event.t === "span.ended" && event.kind === "task");
-    assert.deepEqual(personLookupDescriptor.timeline.map((step) => step.label), ["Search for person", "Cross-check identity", "Read employment status", "Read CRM dates", "Check reference spreadsheets"]);
+    assert.deepEqual(personLookupDescriptor.timeline.map((step) => step.label), ["Reference spreadsheets", "Search for person", "Cross-check identity", "Read employment status", "Read CRM dates"]);
     const runEvents = JSON.stringify(database.authority.timelineEvents.page({}));
     assert.equal(runEvents.includes("123456789"), false);
     assert.equal(runEvents.includes("sign-in"), false);
@@ -255,7 +255,7 @@ describe("approved Person Lookup scenarios", () => {
     const order = personLookupDescriptor.nodes.map((node) => String(node.id));
     assert.deepEqual(endedIds, [...endedIds].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
     const statuses = stepStatuses(harness);
-    assert.deepEqual(statuses, ["completed", input.crmCheck && (!matchMode || testCase.state === "found") ? "completed" : "skipped", matchMode ? "skipped" : "completed", testCase.dates ? "completed" : "skipped", "skipped"]);
+    assert.deepEqual(statuses, ["skipped", "completed", input.crmCheck && (!matchMode || testCase.state === "found") ? "completed" : "skipped", matchMode ? "skipped" : "completed", testCase.dates ? "completed" : "skipped"]);
     const actions = database.authority.timelineEvents.page({}).flatMap((event) => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action] : []);
     const searchActions = ["ucpath.person-org.summary", "ucpath.person-org.criteria", "ucpath.person-org.search-button"];
     const byName = input.mode === "search" && !("emplId" in input);
