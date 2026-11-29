@@ -32,7 +32,8 @@ import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-deta
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { ASSISTANT_FAILURES, AssistantInferenceRequestSchema } from "../../../../../src/models/dashboard/assistant.js";
-import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
+import { derivePersistedSettingsFingerprint, deriveSettingsPatchFingerprint, mergeSettingsPatch, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
+import { CommandResultSchema, deriveSettingsCommandFingerprint, SettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { chatGptFixture } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
@@ -46,7 +47,7 @@ import { searchPartitionDay } from "../../../../../src/models/dashboard/search-c
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
-import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
 import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
@@ -511,7 +512,10 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
   }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
 });
 
-it('runs a typed-yes proposal row only under the attribution of the yes that answered it', async () => {
+it.each([
+  { workflow: "person-lookup", entry: EXECUTOR_EID, message: `Prepare a Lookup for ${EXECUTOR_EID}.` },
+  { workflow: "separations", entry: "4502", message: "Start Separations for 4502." },
+])('runs a $workflow proposal row only under the attribution of the yes that answered it', async ({ workflow, entry, message }) => {
   await withServedAssistant(async ({ context, transport, origin }) => {
     const client = createDashboardClient({ baseUrl: origin });
     let turns = 0;
@@ -519,13 +523,13 @@ it('runs a typed-yes proposal row only under the attribution of the yes that ans
       if (typeof init.body !== 'string') throw Error('synthetic request body required');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       turns++;
-      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'propose_workflow_start', call_id: 'propose', arguments: JSON.stringify({ workflow: 'person-lookup', entries: [EXECUTOR_EID], dryRun: false }), status: 'completed' }]
-        : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Lookup is ready for review.' }] }];
+      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'propose_workflow_start', call_id: 'propose', arguments: JSON.stringify({ workflow, entries: [entry], dryRun: false }), status: 'completed' }]
+        : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'The plan is ready for review.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
     const conversationId = randomUUID();
     assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
-    const proposed = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message: `Prepare a Lookup for ${EXECUTOR_EID}.` }));
+    const proposed = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message }));
     assert.ok(proposed.kind === 'result' && proposed.result.state === 'answered' && proposed.receipt !== undefined, JSON.stringify(proposed));
     const store = context.database.authority.assistantProposals, open = store.open(conversationId); assert.ok(open);
 
@@ -548,6 +552,115 @@ it('runs a typed-yes proposal row only under the attribution of the yes that ans
     assert.deepEqual(starts.map(start => start.id), [row.result.commandId]);
     assert.ok(answered.result.reply.parts.some(part => part.kind === 'session'));
   }, { spawn: request => new ScriptedWorkerChild(7002, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+});
+
+it("shows the Start run readiness failure and opens no assistant proposal", async () => {
+  const reason = "Chromium executable is unavailable.";
+  await withServedAssistant(async ({ context, transport, origin }) => {
+    transport.setResponse(init => {
+      assert.ok(typeof init.body === "string");
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+      const output = [{ type: "function_call", namespace: "relay", name: "propose_workflow_start", call_id: "propose", status: "completed",
+        arguments: JSON.stringify({ workflow: "separations", entries: ["4502"], dryRun: false }) }];
+      return new Response(completedResponseStream(output, request.model, "resp_preflight"), { headers: { "Content-Type": "text/event-stream" } });
+    });
+    const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID();
+    assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: "create", conversationId, title: "Chat" })).state, "saved");
+    const response = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({
+      conversationId, expectedRevision: 1, messageId: randomUUID(), message: "Start Separations for 4502.",
+    }));
+    assert.ok(response.kind === "result" && response.result.state === "answered");
+    const text = replyText(response.result.reply.parts);
+    assert.ok(text.includes(reason));
+    assert.doesNotMatch(text, /Reply yes/u);
+    assert.equal(context.database.authority.assistantProposals.open(conversationId), undefined);
+    const readiness = await client.readPreflight({ workflowId: WorkflowIdSchema.parse("separations") });
+    assert.ok(readiness.state === "present");
+    assert.equal(readiness.report.results.find(row => row.status === "fail")?.summary, reason);
+  }, undefined, input => healthyRuntimePreflightRunners(input).map(runner => runner.check !== "browser.assets" ? runner : {
+    ...runner, run: () => Promise.resolve({ check: runner.check, state: "unhealthy", summary: reason, impact: "The browser cannot start." }),
+  }));
+});
+
+it.each([
+  { condition: "worker setup", code: "DUO_READY_CREDENTIAL_REQUIRED", text: "Duo isn't set up. Set it up in Settings." },
+  { condition: "Settings restart", code: "PREFLIGHT_SETTINGS_RESTART_REQUIRED", text: "Restart Relay before checking again." },
+])("refuses confirmation and new proposals after a $condition failure", async ({ condition, code, text }) => {
+  const workflowId = "separations";
+  await withServedAssistant(async ({ context, transport, origin, clock }) => {
+    const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), authority = context.database.authority;
+    const store = authority.assistantProposals;
+    assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: "create", conversationId, title: "Chat" })).state, "saved");
+    let revision = 1;
+    const respond = async (message: string) => {
+      const response = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({ conversationId, expectedRevision: revision, messageId: randomUUID(), message }));
+      assert.ok(response.kind === "result" && response.result.state === "answered" && response.receipt !== undefined, JSON.stringify(response));
+      revision = response.receipt.revision;
+      return response.result.reply.parts;
+    };
+    const propose = async () => {
+      let calls = 0;
+      transport.setResponse(init => {
+        assert.ok(typeof init.body === "string");
+        const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+        const output = calls++ === 0 ? [{ type: "function_call", namespace: "relay", name: "propose_workflow_start", call_id: "propose", status: "completed",
+          arguments: JSON.stringify({ workflow: workflowId, entries: ["4502", "4503"], dryRun: false }) }]
+          : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "The plan is ready for review." }] }];
+        return new Response(completedResponseStream(output, request.model, `resp_readiness_${String(calls)}`), { headers: { "Content-Type": "text/event-stream" } });
+      });
+      return respond("Start Separations for 4502 and 4503.");
+    };
+    assert.match(replyText(await propose()), /Reply yes/u);
+    const opened = store.open(conversationId); assert.ok(opened);
+    const envelope = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID };
+    if (condition === "worker setup") {
+      const planned = await client.executeCommand({ ...envelope, source: "dashboard", family: "worker-browser",
+        type: "plan-worker-count", target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
+      assert.equal(planned.state, "applied");
+      await vi.waitFor(async () => {
+        const day = await client.dashboardDay(searchPartitionDay(clock.now()));
+        const card = day.workerCards.find(worker => worker.workflowId === workflowId);
+        assert.ok(card);
+        assert.equal(card.stopReason, "setup-refused");
+        assert.equal(card.failureCode, code);
+      });
+    } else {
+      // Seed the supported saved-but-inactive Settings record. Current saves activate immediately.
+      const patch = { "browser.headless": { set: false } };
+      const current = context.settings.read().record, revision = current.revision + 1;
+      const settings = mergeSettingsPatch(current.settings, patch), settingsFingerprint = derivePersistedSettingsFingerprint(settings);
+      const command = SettingsCommandRequestSchema.parse({ ...envelope, source: "settings-surface", family: "settings", type: "apply-settings",
+        target: { expectedRevision: current.revision }, payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } });
+      const target = { family: "settings", revision }, auditId = randomUUID();
+      const { commandId, requestedAt } = command;
+      context.database.withAuthorityTransaction(repositories => {
+        repositories.commands.assertIdentity(command);
+        repositories.commands.insert(command);
+        repositories.commandAudits.insert({ auditId, request: command, completedAt: requestedAt,
+          result: { state: "applied", commandId, restartRequired: true, settingsRevision: revision, settingsFingerprint, affectedTargets: [target] },
+          versionChanges: [{ target, before: current.revision, after: revision }], affectedDependencyIds: [] });
+        repositories.settingsCurrent.advance({ revision, settings, settingsFingerprint, commandId, auditId,
+          commandFingerprint: deriveSettingsCommandFingerprint(command), committedAt: requestedAt });
+      });
+      assert.equal(context.settings.read().runtimeStatus.state, "restart-required");
+    }
+
+    const failure = { kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${text}` }] };
+    transport.setResponse(() => { throw new Error("Typed yes must not call the model"); });
+    assert.deepEqual(await respond("yes"), [failure]);
+    const answered = store.read(opened.snapshot.id); assert.ok(answered);
+    assert.equal(answered.lifecycle.state, "answered");
+    assert.deepEqual(answered.rows.map(row => row.result), Array.from({ length: 2 }, () => ({ state: "refused", code, commandId: null })));
+    const blocked = await propose();
+    assert.deepEqual(blocked.at(-1), failure);
+    assert.doesNotMatch(replyText(blocked), /Reply yes/u);
+    assert.equal(store.open(conversationId), undefined);
+    assert.deepEqual(authority.runs.listByWorkflow(workflowId), []);
+  }, { spawn: request => {
+    const child = new ScriptedWorkerChild(7003, request, { ready: false, exitOnStop: true, reply: () => ({ state: "done", result: null }) });
+    setImmediate(() => { child.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" }); child.exit(1, null); });
+    return child;
+  } });
 });
 
 it("applies spreadsheet and settings edits in the accepted turn, keeps values local and refuses unsafe or stale edits", async () => {

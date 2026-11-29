@@ -50,6 +50,100 @@ it("recognises only the closed typed-yes list, ignoring case, spacing and . , !"
   for (const text of ["yes, but use the dry run", "yes please", "yes?", "ok", "sure", "no", "y", "do it now", "approved"]) assert.equal(isTypedYes(text), false, text);
 });
 
+it("lists a filed document beside the rows covered by yes", async () => {
+  const w = world();
+  const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" });
+  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
+  const reply = JSON.stringify(assistantProposalParts(draft));
+  assert.match(reply, /Skipped: /u);
+  assert.match(reply, /already filed 10\/12/u);
+  assert.ok(reply.includes(earlier.envelope.runId));
+  assert.equal(record.snapshot.rows.length, 1);
+  await w.answer(w.yes(record));
+  assert.equal(w.f.submitted.length, 1);
+});
+
+it("links the earlier run and excludes its document from yes when its receipt arrives during preflight", async () => {
+  const w = world();
+  const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }, false, null);
+  w.f.knobs.beforePreflight = () => Promise.resolve().then(() => w.f.publishSeparationReceipt(earlier));
+  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503", "4504"], dryRun: false });
+  assert.deepEqual(record.snapshot.rows.map(row => row.title), ["4503", "4504"]);
+  const parts = assistantProposalParts(draft);
+  assert.ok(parts.some(part => part.kind === "bullets" && part.items.some(row => row[0]?.kind === "value" && row[0].value === "4502"
+    && row.some(inline => inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === earlier.envelope.runId
+      && inline.label === "already filed 10/12"))));
+  assert.match(JSON.stringify(parts), /Reply yes to save all 2/u);
+});
+
+it("keeps terminal documents eligible without a verified-done receipt", async () => {
+  const w = world();
+  const terminal = { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" } as const;
+  const unverified = [
+    w.f.separation("4502", terminal, false, "partial"),
+    w.f.separation("4503", terminal, false, "done-with-warnings"),
+    w.f.separation("4504", terminal, false, null),
+  ];
+  const entries = ["4502", "4503", "4504"];
+  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries, dryRun: false });
+  assert.equal(draft.skipped, undefined);
+  assert.deepEqual(record.snapshot.rows.map(row => row.title), entries);
+  for (const run of unverified) assert.ok(!JSON.stringify(assistantProposalParts(draft)).includes(run.envelope.runId));
+  await w.answer(w.yes(record));
+  assert.equal(w.f.submitted.length, 3);
+});
+
+it("skips a matching run found at yes and sends no command for that row", async () => {
+  const w = world();
+  const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
+  const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" });
+  const reply = await w.answer(w.yes(record));
+  assert.ok(JSON.stringify(reply.parts).includes(earlier.envelope.runId));
+  assert.deepEqual(w.states(record.snapshot.id), ["refused", "applied"]);
+  assert.equal(w.f.submitted.length, 1);
+});
+
+it("leaves dry-run and read-only proposal rows outside the duplicate guard", async () => {
+  const w = world();
+  w.f.separation("4502", { state: "queued" });
+  const dry = await w.tool("propose_workflow_start").prepare({ workflow: "separations", entries: ["4502"], dryRun: true }, w.context());
+  w.f.run();
+  const read = await w.tool("propose_workflow_start").prepare({ workflow: "person-lookup", entries: [entries(1)[0]], dryRun: false }, w.context());
+  assert.equal(dry.rows.length, 1);
+  assert.equal(read.rows.length, 1);
+  assert.equal(w.f.knobs.guardReads, 0);
+});
+
+it("skips waiting and queued real runs while leaving a dry-run match eligible", async () => {
+  const w = world();
+  for (const [document, lifecycle] of [
+    ["4502", { state: "parked-gate", gateId: "approval", resumeAt: "approval", parkedAt: "2026-10-12T12:00:00.000Z" }],
+    ["4503", { state: "queued" }],
+  ] as const) w.f.separation(document, lifecycle);
+  w.f.separation("4504", { state: "queued" }, true);
+  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503", "4504"], dryRun: false });
+  assert.equal(record.snapshot.rows.length, 1);
+  const rendered = JSON.stringify(assistantProposalParts(draft));
+  assert.match(rendered, /already waiting/u);
+  assert.match(rendered, /already queued/u);
+  await w.answer(w.yes(record));
+  assert.equal(w.f.submitted.length, 1);
+});
+
+it("blocks every row if preflight fails after the proposal and consumes that yes", async () => {
+  const w = world();
+  const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
+  w.f.knobs.failure = { code: "RUN_START_READINESS_BLOCKED", text: "Chromium executable is unavailable." };
+  const attempt = w.yes(record);
+  const reply = await w.answer(attempt);
+  assert.match(JSON.stringify(reply.parts), /Chromium executable is unavailable\./u);
+  assert.equal(w.f.owner.open(w.chat), undefined);
+  assert.deepEqual(w.states(record.snapshot.id), ["refused", "refused"]);
+  assert.equal(w.f.submitted.length, 0);
+  delete w.f.knobs.failure;
+  await assert.rejects(w.answer(attempt), /ASSISTANT_PROPOSAL_REFUSED/u);
+});
+
 it("proposes 1 to 20 rows from per-row fresh plans with the reviewed options and refuses 21 or a repeated entry", async () => {
   const w = world();
   for (const n of [1, 20]) {

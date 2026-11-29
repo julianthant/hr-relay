@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AssistantAcceptedTurn, AssistantFailureCode, AssistantReplyPart, AssistantProposalOptions, AssistantProposalRow, AssistantToolTier } from "../../../models/dashboard/assistant.js";
+import type { AssistantAcceptedTurn, AssistantFailureCode, AssistantInline, AssistantReplyPart, AssistantProposalOptions, AssistantProposalRow, AssistantToolTier } from "../../../models/dashboard/assistant.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { AssistantReferenceKind, AssistantReferenceTable } from "../references.js";
 
@@ -39,7 +39,12 @@ export interface AssistantSessionTool extends Omit<AssistantReadTool, "kind" | "
 /** What one typed-yes proposal will do, from fresh plans; Relay renders it and only the operator's typed yes runs it. */
 export type AssistantProposalDraft = Readonly<{ label: string; dryRun: boolean; options: AssistantProposalOptions | null; rows: readonly Omit<AssistantProposalRow, "id" | "ordinal">[];
   /** What the run does and, for a dry run, the step it stops before; shown in the proposal, never stored. */
-  effect: string }>;
+  effect: string;
+  skipped?: readonly (readonly AssistantInline[])[];
+  preview?: readonly (readonly AssistantInline[])[];
+  failure?: AssistantReplyPart;
+  include?(signal: AbortSignal, assertCurrent: () => void): Promise<AssistantProposalDraft>;
+}>;
 /** Prepares one typed-yes proposal; its output (status and row count) returns to the model and the turn continues. */
 export interface AssistantProposalTool extends Omit<AssistantReadTool, "kind" | "invoke"> {
   readonly kind: "proposal";
