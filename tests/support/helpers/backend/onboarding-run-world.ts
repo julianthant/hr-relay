@@ -52,7 +52,7 @@ export function createOnboardingRunWorld() {
   const managers: Awaited<ReturnType<typeof sessionManagerFor>>[] = [];
   const fixtureProfiles = createProfileFixtureSet();
   const world = createCommandKernelTestWorld(fixtureProfiles.create);
-  async function fixture(match: "unique" | "missing" | "duplicate" = "duplicate", options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean; second?: "same" | "other"; general?: boolean; legalName?: string; livedName?: string; protectedSubmissionBindings?: readonly ProtectedInputBinding[] } = {}) {
+  async function fixture(match: "unique" | "missing" | "duplicate" = "duplicate", options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean; second?: "same" | "other"; general?: boolean; legalName?: string; livedName?: string; rosterEmail?: string; protectedSubmissionBindings?: readonly ProtectedInputBinding[] } = {}) {
     const h = await world.createHarness(undefined, { descriptors: [descriptor], publishQueued: (run, publication) => {
       assert.ok(publication);
       createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
@@ -61,7 +61,7 @@ export function createOnboardingRunWorld() {
     const profilePath = profile.path;
     const repository = h.database.authority.workbooks;
     const library = createWorkbookLibraryService({ repository, clock: h.clock, sync: unexpectedWorkbookSync });
-    const key = "hire@example.test";
+    const key = options.rosterEmail ?? "hire@example.test";
     function sheet(id: string, email: string) {
       return { id, name: id, width: ONBOARDING_ROSTER_FIELDS.length, hidden: [], headerRow: 1,
         columnBindings: ONBOARDING_ROSTER_FIELDS.map((fieldId, index) => ({ id: `${id}-${index}`, sourceColumn: index,
@@ -157,6 +157,7 @@ export function createOnboardingRunWorld() {
 
   async function executionFixture(corruptAssertedSubject = false, options: {
     match?: "unique" | "missing" | "duplicate"; dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean; second?: "same" | "other"; legalName?: string; livedName?: string; crmReadFails?: boolean;
+    rosterEmail?: string; crmEmail?: string;
     protectedSubmissionBindings?: readonly ProtectedInputBinding[];
     personMatch?: z.output<typeof SearchPersonMatchOutputSchema>; ssn?: string;
     /** The operator cancels when the library patch starts after filing, so the run ends cancelled with its receipts committed. */
@@ -173,8 +174,10 @@ export function createOnboardingRunWorld() {
       crm: () => ({ ...healthyCrmDriver(), readHireData: async (input: { email: string }) => {
         calls.push({ system: "crm", input });
         if (options.crmReadFails === true) throw new Error("synthetic CRM read failure");
-        return options.ssn === undefined ? CrmReadHireData.example
-          : { ...CrmReadHireData.example, fields: { ...CrmReadHireData.example.fields, ssn: options.ssn } };
+        const crm = CrmReadHireData.example;
+        const email = options.crmEmail;
+        return { ...crm, requestedEmail: input.email, ...(email === undefined ? {} : { personalEmail: email }),
+          fields: { ...crm.fields, ...(email === undefined ? {} : { email }), ...(options.ssn === undefined ? {} : { ssn: options.ssn }) } };
       } }),
       ucpath: () => {
         const base = healthyUcpathDriver();

@@ -12,6 +12,9 @@ import { createOperatorProjection, createOperatorRunDetail } from "../../../../s
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { SearchPersonMatchOutputSchema } from "../../../../src/models/systems/ucpath/search-person-match.js";
+import { CrmReadHireData } from "../../../../src/models/systems/crm/read-hire-data.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
+import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
 
@@ -53,18 +56,28 @@ describe("the run-detail route at Onboarding's hire review", () => {
     const other = { emplId: "10800002", name: "Nevermere, Cassiel" };
     const personMatch = SearchPersonMatchOutputSchema.parse({ hits: [sameName, other], confirmed: [],
       dropped: [{ ...sameName, reason: "No Person Org record" }, { ...other, reason: "Last name does not match" }] });
+    const rosterEmail = "rehearsalbox@example.test";
+    const crmEmail = "RehearsalBox@EXAMPLE.test";
     const f = await runWorld.executionFixture(false, { match: "unique", dryRun: true, mode: "rehire", selectedRow: true, legalName: rosterLegal, livedName, personMatch,
+      rosterEmail, crmEmail,
       protectedSubmissionBindings: [{ kind: "test-data-local", inputPath: "email", name: "onboardingCanaryRosterRow", sourceId: randomUUID() }] });
     const root = f.start(), runId = root.envelope.runId;
     const { run } = await f.rawExecution.execute(root, new AbortController().signal);
     assert.ok(run?.lifecycle.state === "parked-gate" && run.lifecycle.gateId === "hire-review",
       JSON.stringify({ lifecycle: run?.lifecycle, failures: f.database.authority.failures.listByRun(runId).map(({ code, nodeId, debug }) => ({ code, nodeId, debug })) }));
+    const crmSource = f.database.authority.runCheckpoints.latest(descriptor.id, run.envelope.itemId, "crm-source");
+    assert.equal(CrmReadHireData.output.parse(crmSource?.output.value).personalEmail, crmEmail);
+    const observed = readTimelineRecords(f.database.authority.timelineEvents, 0, runId).records.flatMap(({ payload }) =>
+      payload.kind === "span" && payload.event.t === "data.observed" && payload.event.nodeId === "crm-source"
+        ? payload.event.points.flatMap(point => point.values) : []);
+    assert.ok(observed.some(value => value.key === "personalEmail" && value.state === "redacted"));
     const reader = testRunService(f.database, f.clock);
     const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
     const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
       descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
     projection.ingestFromTimeline();
-    const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+    const trust = createReceiptService({ database: f.database, runReader: reader, descriptors: [descriptor] });
+    const deps = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader, trust,
       canonical: { database: f.database, reader, descriptors } });
     const detail = await readRunDetail(deps, runId);
     assert.ok(detail.gate.state === "open" && detail.gate.decision !== undefined);
@@ -91,15 +104,20 @@ describe("the run-detail route at Onboarding's hire review", () => {
     const data = await readRunSection(deps, runId, "context-data");
     assert.ok(data.section === "context-data" && data.payload.observations?.some(observation => observation.producer.nodeId === "hire-plan"));
     const workbooks = await readRunSection(deps, runId, "workbook-writes");
-    const ended = reader.transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
-      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } });
-    assert.ok(ended.state === "applied");
+    const cancelled = f.rawExecution.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
+      requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId, expectedVersion: run.version } });
+    assert.equal(cancelled.state, "applied");
+    const ended = reader.read(runId);
+    assert.ok(ended.state === "present" && ended.run.lifecycle.state === "terminal" && ended.run.lifecycle.outcome === "cancelled");
+    const receipt = await readRunSection(deps, runId, "receipt");
+    assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");
+    assert.ok(receipt.payload.value.observations.some(fact => fact.field === "personalEmail" && fact.state === "satisfied" && fact.value.state === "redacted"));
     const rerun = readRerunValues({ database: f.database, reader, descriptors }, { runId, expectedVersion: ended.run.version });
     assert.ok(rerun.state === "available");
     assert.deepEqual(rerun.snapshot.sourceInput, { state: "unavailable", reason: "protected" });
     assert.equal(rerun.snapshot.spreadsheets, undefined);
-    for (const [surface, response] of Object.entries({ detail, queue, explain, logs, data, workbooks, rerun })) {
-      assert.doesNotMatch(JSON.stringify(response), /saffrin|zinnel|nevermere|cassiel/iu, surface);
+    for (const [surface, response] of Object.entries({ detail, queue, explain, logs, data, workbooks, observed, receipt, rerun })) {
+      assert.doesNotMatch(JSON.stringify(response), /saffrin|zinnel|nevermere|cassiel|rehearsalbox@example\.test/iu, surface);
     }
   });
 });
