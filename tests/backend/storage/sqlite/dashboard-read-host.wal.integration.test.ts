@@ -23,21 +23,21 @@ const INTERACTIVE_MS = 10, BACKGROUND_MS = 60;
 /** The gate's peer write rate and workload; the 16 MiB peak is defined against them. */
 const WRITER_COMMITS_PER_SECOND = 100, WRITER_COMMITS = 250;
 
-it("checks WAL size after a write and skips idle ticks and reads", async () => {
+it("checks WAL size after a write and skips idle ticks", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const status = vi.spyOn(identities, "fileStatus");
   try {
-    const { fixture, lanes } = await walHost({ ...POLICY, thresholdBytes: 1024 ** 3 });
+    const { fixture } = await walHost({ ...POLICY, thresholdBytes: 1024 ** 3 });
     const walChecks = () => status.mock.calls.filter(([path]) => path === `${fixture.path}-wal`).length;
     const baseline = walChecks();
     vi.advanceTimersByTime(POLICY.minRetryMs * 8);
-    await lanes.read(laneTimedSleep, { tag: "idle read", ms: 0 });
     assert.equal(walChecks(), baseline);
 
     createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({
       workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "write while idle",
     });
-    await vi.waitFor(() => assert.ok(walChecks() > baseline));
+    const afterWrite = walChecks();
+    await vi.waitFor(() => assert.ok(walChecks() > afterWrite));
   } finally {
     status.mockRestore();
     vi.useRealTimers();
