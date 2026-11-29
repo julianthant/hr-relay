@@ -6,6 +6,7 @@ import { it, vi } from "vitest";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
+import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
@@ -87,6 +88,17 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     assert.equal(extraHistory.status, 409);
     assert.match(await extraHistory.text(), /Select the saved Action History worksheet/u);
 
+    const start = async (plan: ReturnType<typeof StartPlanWireSchema.parse>) => {
+      const command = { commandId: randomUUID(), family: "start", type: "start-run", source: "run-start",
+        requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+        target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
+      const result = CommandResultSchema.parse(await (await f.post("commands", command)).json());
+      assert.equal(result.state, "applied");
+      const [run] = db.authority.runs.listByWorkflow(plan.workflowId);
+      assert.ok(run);
+      return run;
+    };
+    let expectedSpawns = 0;
     for (const [workflow, label, submission, refs, expectedField] of [
       ["work-study", "work-study-canary", { effectiveDate: "01/02/2026" }, [], "emplId"],
       ["onboarding", "onboarding-canary", { mode: "new-hire" }, [], "email"],
@@ -94,6 +106,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       ["i9-check-start", "i9-check-canary", i9Choices, [history], "documents"],
       ["i9-check-start", "i9-check-canary", i9Choices, [{ ...activeHistory, typeId: I9_CHECK_REFERENCE.typeId }], "documents"],
     ] as const) {
+      const previousRuns = db.authority.runs.listByWorkflow(workflow);
       const response = await request(workflow, label, submission, { workbookReferences: refs });
       const body = await response.text();
       assert.equal(response.status, 200, body);
@@ -122,20 +135,40 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.ok(artifact);
         assert.equal(db.authority.ocrReviews.source(artifact.id)?.artifact.id, artifact.id);
       }
-      assert.deepEqual(db.authority.runs.listByWorkflow(workflow), []);
+      assert.deepEqual(db.authority.runs.listByWorkflow(workflow), previousRuns);
+      if (uploaded && previousRuns.length === 0) {
+        const run = await start(plan);
+        expectedSpawns += 1;
+        await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
+        const cancellation = await f.post("commands", { commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
+          requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
+        assert.equal(CommandResultSchema.parse(await cancellation.json()).state, "applied");
+        const cancelled = db.authority.runs.get(run.envelope.runId);
+        assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+        const module = workflowModuleOf(workflow);
+        assert.ok(module);
+        const selectedStepKeys = module.descriptor.timeline.map(step => step.key);
+        const rerunRequest = { workflowId: workflow, submissions: [cancelled.input.raw], workbookReferences: refs, selectedStepKeys,
+          rerunSource: { runId: cancelled.envelope.runId, expectedVersion: cancelled.version, intent: "rerun", selectedStepKeys } };
+        const live = await f.post("start-plans", { ...rerunRequest, dryRun: false });
+        assert.equal(live.status, 409);
+        assert.match(await live.text(), /test subject can only be rerun as a dry run/u);
+        const dry = await f.post("start-plans", { ...rerunRequest, dryRun: true });
+        const dryBody = await dry.text();
+        assert.equal(dry.status, 200, dryBody);
+        const replan = StartPlanWireSchema.parse(JSON.parse(dryBody));
+        assert.equal(replan.planned.length, 1);
+        assert.equal(db.authority.startPlans.get(replan.startPlanId)?.testSubject, label);
+      }
       if (workflow === "onboarding") {
-        const command = { commandId: randomUUID(), family: "start", type: "start-run", source: "run-start",
-          requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
-          target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
-        const started = CommandResultSchema.parse(await (await f.post("commands", command)).json());
-        assert.equal(started.state, "applied");
-        const [run] = db.authority.runs.listByWorkflow(workflow);
-        assert.ok(run?.input.workbookReferences?.[0]);
+        const run = await start(plan);
+        assert.ok(run.input.workbookReferences?.[0]);
         const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
         assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
         assert.equal(held.snapshot.libraryId, roster.libraryId);
         assert.equal("versionId" in held.snapshot ? held.snapshot.versionId : undefined, roster.versionId);
-        await vi.waitFor(() => assert.equal(f.startupFaults().length, 1));
+        expectedSpawns += 1;
+        await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
         const [slot] = db.authority.workerSlots.active(workflow);
         assert.ok(slot);
         const endedAt = f.clock.now().toISOString();
@@ -173,6 +206,6 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         }
       }
     }
-    assert.equal(f.spawns(), 1);
+    assert.equal(f.spawns(), 3);
   } finally { await f.close(); }
 });

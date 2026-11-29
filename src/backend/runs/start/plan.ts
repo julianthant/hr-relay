@@ -64,6 +64,7 @@ export interface StartPlanRequest {
   readonly submissions: readonly unknown[];
   readonly requestedInstance?: InstanceSelection;
   readonly dryRun: boolean;
+  readonly testSubject?: string;
   // Dashboard starts require explicit choices; retained non-dashboard callers may omit them.
   readonly browserMode?: BrowserPresentationMode;
   /** Omission retains the pre-capture behavior (no browser screenshot). */
@@ -358,12 +359,13 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest): St
     configSnapshotId: request.configSnapshotId,
     ingressSchemaHash,
     canonicalInputSchemaHash: canonicalSchemaHash,
-    inputFingerprint: derivePlannedInputFingerprint(planned, ingressSchemaHash, canonicalSchemaHash, request.rerun, request.stepOmissions),
+    inputFingerprint: derivePlannedInputFingerprint(planned, ingressSchemaHash, canonicalSchemaHash, request.rerun, request.stepOmissions, request.testSubject),
     ...(request.requestedInstance === undefined ? {} : { requestedInstance: request.requestedInstance }),
     resolvedInstance,
     shape: request.shape,
     priority: request.priority,
     dryRun: request.dryRun,
+    ...(request.testSubject === undefined ? {} : { testSubject: request.testSubject }),
     ...(request.browserMode === undefined ? {} : { browserMode: request.browserMode }),
     captureBrowserScreenshots: request.captureBrowserScreenshots ?? false,
     ...(request.stepOmissions === undefined ? {} : { stepOmissions: request.stepOmissions }),

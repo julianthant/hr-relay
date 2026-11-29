@@ -8,7 +8,7 @@ export class RerunRefusedError extends Error {
   }
 }
 
-export function validateRerunSourcePlan(repositories: AuthorityRepositories, run: RunRecord): void {
+export function validateRerunSourcePlan(repositories: AuthorityRepositories, run: RunRecord) {
   if (run.sessionId === undefined) return;
   const session = repositories.runSessions.get(run.sessionId);
   if (session === undefined || session.workflow !== run.envelope.workflow) {
@@ -23,4 +23,5 @@ export function validateRerunSourcePlan(repositories: AuthorityRepositories, run
     || !plan.planned.some(entry => entry.itemId === run.envelope.itemId)) {
     throw new RerunRefusedError("schema-mismatch", "Rerun source start plan is missing or mismatched");
   }
+  return plan;
 }

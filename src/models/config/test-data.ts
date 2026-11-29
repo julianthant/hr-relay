@@ -10,6 +10,7 @@ export const TEST_DATA_LOCAL_CONFIG_PATH = "config/test-data.local.json";
 export const TEST_DATA_LOCAL_EXAMPLE_PATH = "config/test-data.local.example.json";
 /** A private file larger than this is a defect, not a bigger configuration. */
 export const TEST_DATA_LOCAL_MAXIMUM_BYTES = 64_000;
+export const StartTestSubjectSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(64);
 
 export const TestDataDocumentNumberReferenceSchema = z.strictObject({
   name: z.literal("separationsKualiFinalizationCanaryDocumentNumber"),
