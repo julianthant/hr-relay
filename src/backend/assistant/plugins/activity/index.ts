@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { WorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { AssistantActivityCountsSchema, type createAssistantActivityQuery } from "../../activity.js";
 import { referenceSchema, type AssistantPlugin } from "../plugin.js";
 
@@ -15,19 +14,16 @@ export const AssistantActivityToolOutputSchema = z.strictObject({
     run: referenceSchema("R").nullable(), sheet: referenceSchema("S").optional() })).max(MAX_ROWS),
 });
 
-export function activityPlugin(read: ReturnType<typeof createAssistantActivityQuery>["readForModel"], catalog: WorkbookLibraryService["catalog"]): AssistantPlugin {
+export function activityPlugin(read: ReturnType<typeof createAssistantActivityQuery>["readForModel"]): AssistantPlugin {
   return { domain: "activity", tools: [{
     kind: "read", tier: "read", name: "list_today_activity",
     description: "Summarize today's Pacific-time Activity. Send null for full-day counts and newest rows. For more detail, follow nextOffset at most twice, then answer from counts and available rows. Use run or sheet references.",
     parameters, output: AssistantActivityToolOutputSchema, privacy: [{ path: "rows[].label", origin: "repository-authored" }],
     async invoke(input, context) {
       const offset = parameters.parse(input).offset ?? 0;
-      const { day, rows } = read();
+      const { day, rows, workbookNames } = read();
       const end = offset + MAX_ROWS;
       const page = rows.slice(offset, end);
-      const workbookNames = new Map(page.some(row => row.target?.kind === "workbook")
-        ? catalog().filter(entry => !entry.state.removed).map(entry => [entry.libraryId, entry.name] as const)
-        : []);
       context.assertCurrent();
       const counts = new Map<string, { action: typeof rows[number]["action"]; status: typeof rows[number]["status"]; count: number }>();
       if (offset === 0) for (const { action, status } of rows) {

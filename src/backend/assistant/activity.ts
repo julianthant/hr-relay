@@ -44,7 +44,7 @@ export function createAssistantActivityQuery(options: Readonly<{
     options.assertCurrent();
     const now = options.clock.now().toISOString(), day = dayOf(now);
     const result = options.database.withAuthorityReadSnapshot(() => {
-      const { assistantHistory, assistantAuthorization, assistantProposals, assistantAppliedEdits, runs } = options.database.authority;
+      const { assistantHistory, assistantAuthorization, assistantProposals, assistantAppliedEdits, runs, workbooks } = options.database.authority;
       const rows = assistantHistory.activityMetadata(now).flatMap<ActivityRow>(message => {
         const at = message.kind === "turn" ? message.updatedAt : message.createdAt;
         if (dayOf(at) !== day) return [];
@@ -121,17 +121,22 @@ export function createAssistantActivityQuery(options: Readonly<{
           if (dayOf(at) === day) rows.push({ id: runId, label, at, action: "start-run", status: "started", ...(run === undefined ? {} : { target: runTarget(run) }) });
         }
       }
-      for (const edit of assistantAppliedEdits.list(since)) {
-        if (dayOf(edit.committedAt) !== day) continue;
+      const edits = assistantAppliedEdits.list(since).filter(edit => dayOf(edit.committedAt) === day);
+      const workbookNames = new Map(edits.some(edit => edit.details.kind === "spreadsheets")
+        ? workbooks.catalog().filter(entry => !entry.state.removed && entry.state.origin.kind !== "unavailable")
+          .map(entry => [entry.libraryId, entry.name] as const)
+        : []);
+      for (const edit of edits) {
         const { details } = edit;
         const label = audience === "dashboard" ? edit.label.slice(0, 160)
           : { settings: "Changed a setting", notifications: "Changed a notification", spreadsheets: "Changed a spreadsheet" }[details.kind];
         rows.push({ id: edit.id, label, at: edit.committedAt, action: `edit-${details.kind}`, status: "applied",
-          ...(details.kind === "spreadsheets" ? { target: { kind: "workbook" as const, libraryId: details.libraryId } } : {}) });
+          ...(details.kind === "spreadsheets" && workbookNames.has(details.libraryId)
+            ? { target: { kind: "workbook" as const, libraryId: details.libraryId } } : {}) });
       }
       const filtered = rows.filter(row => row.label.toLowerCase().includes(needle))
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
-      return { day, rows: filtered };
+      return { day, rows: filtered, workbookNames };
     });
     options.assertCurrent();
     return result;

@@ -34,7 +34,7 @@ function activityContext(conversationId: string) {
     actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} };
 }
 function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null) {
-  const [tool] = activityPlugin(query.readForModel, () => []).tools;
+  const [tool] = activityPlugin(query.readForModel).tools;
   assert.ok(tool?.kind === "read");
   return tool.invoke({ offset }, activityContext(conversationId));
 }
@@ -245,15 +245,10 @@ it("searches the name line case-insensitively, ignores private chat content, and
   assert.deepEqual(w.query.read(), { day: "2026-11-07", rows: [] });
 });
 
-it("links spreadsheet edits and preserves both catalog names for a later spreadsheet list in the same conversation", async () => {
+it("keeps names for available workbook references and shows other retained edits as text", async () => {
   const w = await world(), conversationId = randomUUID();
   const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository: w.database.authority.workbooks, clock: w.clock });
-  const books = [
-    { name: "Private Alpha Workbook", at: "2026-11-06T11:00:00.000Z" },
-    { name: "Private Beta Workbook", at: "2026-11-06T10:00:00.000Z" },
-  ].map(({ name, at }) => {
-    const { libraryId } = library.create({ name, themes: [], hasFormulas: false,
-      sheets: [{ id: randomUUID(), name: "Sheet", width: 1, hidden: [], headerRow: 1, rows: [{ id: randomUUID(), cells: [{ value: "Header" }] }] }] });
+  const recordEdit = (libraryId: string, name: string, at: string) => {
     const id = randomUUID(), editChat = randomUUID();
     const label = `Renamed ${name}`;
     w.history.apply({ operation: "create", conversationId: editChat, title: "Private title" }, at);
@@ -262,6 +257,14 @@ it("links spreadsheet edits and preserves both catalog names for a later spreads
       details: { kind: "spreadsheets", libraryId, command: "rename", location: { kind: "workbook" },
         ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: name } });
     return { id, label, at, libraryId, name };
+  };
+  const books = [
+    { name: "Private Alpha Workbook", at: "2026-11-06T11:00:00.000Z" },
+    { name: "Private Beta Workbook", at: "2026-11-06T10:00:00.000Z" },
+  ].map(({ name, at }) => {
+    const { libraryId } = library.create({ name, themes: [], hasFormulas: false,
+      sheets: [{ id: randomUUID(), name: "Sheet", width: 1, hidden: [], headerRow: 1, rows: [{ id: randomUUID(), cells: [{ value: "Header" }] }] }] });
+    return recordEdit(libraryId, name, at);
   });
   assert.deepEqual(w.query.read().rows, books.map(({ id, label, at, libraryId }) => ({ id, label, at, target: { kind: "workbook", libraryId } })));
 
@@ -284,6 +287,30 @@ it("links spreadsheet edits and preserves both catalog names for a later spreads
   }
   const serialized = JSON.stringify(listed);
   for (const { libraryId, name } of books) assert.ok(!serialized.includes(libraryId) && !serialized.includes(name));
+
+  const [removed, retained] = books;
+  assert.ok(removed && retained);
+  library.localLibraryAction(removed.libraryId, { operationId: randomUUID(), expectedRevision: 1, expectedVersion: 1,
+    change: { kind: "remove" } }, w.clock.now().toISOString());
+  const unavailableId = randomUUID(), unavailableName = "Private Unavailable Workbook";
+  const record = library.read(retained.libraryId);
+  w.database.authority.workbooks.create({ ...record, libraryId: unavailableId,
+    workbook: { ...record.workbook, libraryId: unavailableId, name: unavailableName } },
+    { kind: "unavailable", code: "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE" });
+  const unavailable = recordEdit(unavailableId, unavailableName, "2026-11-06T09:00:00.000Z");
+
+  assert.deepEqual(w.query.read().rows, [
+    { id: removed.id, label: removed.label, at: removed.at },
+    { id: retained.id, label: retained.label, at: retained.at, target: { kind: "workbook", libraryId: retained.libraryId } },
+    { id: unavailable.id, label: unavailable.label, at: unavailable.at },
+  ]);
+  assert.deepEqual(await activity.invoke({ offset: null }, context), { day: "2026-11-06", total: 3,
+    counts: [{ action: "edit-spreadsheets", status: "applied", count: 3 }], nextOffset: null,
+    rows: [
+      { label: "Changed a spreadsheet", at: removed.at, run: null },
+      { label: "Changed a spreadsheet", at: retained.at, run: null, sheet: sheets[1] },
+      { label: "Changed a spreadsheet", at: unavailable.at, run: null },
+    ] });
 });
 
 it("serves an old proposal's metadata without guessing a spreadsheet action from its caption", async () => {
