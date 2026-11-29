@@ -11,6 +11,19 @@ import { Onboarding } from "../../../../src/dashboard/surfaces/shell/onboarding.
 import { createServedOnboardingPort, signInProblems, usePublicProfileSession, validateOnboarding, type ServedOnboardingPort, type OnboardingStep } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+/** Types the details, presses Continue, then types the UCPath login: sign-up spans two steps. */
+async function typeSignup(host: HTMLElement, fields: string[][]) {
+  for (const [name, value] of fields) {
+    if (name === "ucpathUsername") await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    await act(async () => {
+      const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`); assert.ok(input, name);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+}
+
+
 it("explains an existing profile on duplicate sign-up and offers Log in", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json({ state: "refused", code: "PROFILE_OTHER_EMAIL" }) });
@@ -21,13 +34,7 @@ it("explains an existing profile on duplicate sign-up and offers Log in", async 
   }
   try {
     await act(async () => root.render(createElement(Probe)));
-    for (const [name, value] of [["firstName", "Fixture"], ["lastName", "Operator"], ["email", "fixture@ucsd.edu"], ["password", "disposable-fixture-password"], ["ucpathUsername", "ucpath-sso"], ["ucpathPassword", "ucpath-fixture-password"]]) {
-      await act(async () => {
-        const field = host.querySelector<HTMLInputElement>(`input[name="${name}"]`); assert.ok(field);
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    }
+    await typeSignup(host, [["firstName", "Fixture"], ["lastName", "Operator"], ["email", "fixture@ucsd.edu"], ["password", "disposable-fixture-password"], ["ucpathUsername", "ucpath-sso"], ["ucpathPassword", "ucpath-fixture-password"]]);
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "This email already has a profile here. Log in to continue.");
     const login = [...host.querySelectorAll("a")].find(link => link.textContent === "Log in"); assert.ok(login);
@@ -171,7 +178,7 @@ it("returning to Details requires confirmed draft cancellation", async () => {
     async cancel() { cancelled++; return allow ? { state: "signed-out" } : { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }; } };
   const transitions: OnboardingStep[] = [];
   const props = { port, step: "duo" as const, onStep(step: OnboardingStep) { transitions.push(step); }, onDashboard() { throw new Error("early dashboard"); } };
-  const details = () => { const buttons = host.querySelectorAll<HTMLButtonElement>("ol button"); assert.equal(buttons.length, 3); return buttons[0]; };
+  const details = () => { const buttons = host.querySelectorAll<HTMLButtonElement>("ol button"); assert.equal(buttons.length, 4); return buttons[0]; };
   try {
     await act(async () => root.render(createElement(Onboarding, props)));
     await act(async () => details().click());
@@ -297,13 +304,7 @@ it.each(["refusal", "transport"] as const)("shows the served catalog refusal and
   try {
     await act(async () => root.render(createElement(Onboarding, { step: "signup", onStep() {}, onDashboard() {}, port })));
     assert.doesNotMatch(host.textContent ?? "", /Claim existing data|Reopen profile|Return to your profile/);
-    for (const [name, value] of [["firstName", "Fresh"], ["lastName", "Fixture"], ["email", "fresh@ucsd.edu"], ["password", "disposable-password"], ["ucpathUsername", "ucpath-sso"], ["ucpathPassword", "ucpath-password"]]) {
-      await act(async () => {
-        const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`); assert.ok(input);
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    }
+    await typeSignup(host, [["firstName", "Fresh"], ["lastName", "Fixture"], ["email", "fresh@ucsd.edu"], ["password", "disposable-password"], ["ucpathUsername", "ucpath-sso"], ["ucpathPassword", "ucpath-password"]]);
     await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     assert.equal(host.querySelector(".form-error")?.textContent, operatorFailureSentence(failure === "refusal" ? "PROFILE_TRANSITION_BLOCKED" : "PROFILE_CONNECTION_FAILED"));
     assert.doesNotMatch(host.textContent ?? "", /private server cause/);
@@ -404,13 +405,7 @@ for (const kind of ["network", "schema", "protocol"] as const) it(`describes a s
     async submit() { throw new DashboardClientError({ kind, message: "private transport detail" }); } };
   try {
     await act(async () => root.render(createElement(Onboarding, { step: "signup", port, onStep() {}, onDashboard() {} })));
-    for (const [name, value] of [["firstName", "Alex"], ["lastName", "Rivera"], ["email", "fixture@ucsd.edu"], ["password", "synthetic-password"], ["ucpathUsername", "ucpath-sso"], ["ucpathPassword", "ucpath-synthetic"]]) {
-      await act(async () => {
-        const field = host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      });
-    }
+    await typeSignup(host, [["firstName", "Alex"], ["lastName", "Rivera"], ["email", "fixture@ucsd.edu"], ["password", "synthetic-password"], ["ucpathUsername", "ucpath-sso"], ["ucpathPassword", "ucpath-synthetic"]]);
     await act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     assert.equal(host.querySelector('[role="alert"]')?.textContent,
       operatorFailureSentence(kind === "network" ? "PROFILE_CONNECTION_FAILED" : "PROFILE_AUTHORITY_UNAVAILABLE"));
