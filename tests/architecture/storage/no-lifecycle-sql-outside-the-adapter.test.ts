@@ -91,7 +91,7 @@ function nativeDeletionSqlFixture(path: string, functionName: string, sql: strin
 }
 function collectAudit(): readonly string[] {
   const roots = gitVisibleFiles(["src"]).filter((path) => /\.tsx?$/u.test(path));
-  const extras = new Map(["sql", "mutator", "view"].map((kind) => [resolve(REPO_ROOT, `src/core/guard-fixtures/${kind}.ts`),
+  const extras = new Map(["sql", "mutator", "view", "transitive"].map((kind) => [resolve(REPO_ROOT, `src/core/guard-fixtures/${kind}.ts`),
     readFileSync(resolve(REPO_ROOT, `tests/architecture/storage/fixtures/lifecycle/${kind}.txt`), "utf8")]));
   const options: ts.CompilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext, jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true };
@@ -225,19 +225,31 @@ describe("no-lifecycle-sql-outside-the-adapter", () => {
     assert.equal(check("src/backend/storage/sqlite/completion-conversion.ts","convertRunCompletions","DELETE FROM workflow_runs"),false);
   });
   it("limits lifecycle writes to the service/adapter and remaining exact stopped conversions", () => { assert.deepEqual(audit(), []); }, scaledMs(45_000));
-  it("detects checked-in SQL, aliased mutator and runs_view reader violations", () => {
-    const found = audit(true);
-    for (const arm of ["sql", "mutator", "view"]) assert.ok(found.some((entry) => entry.startsWith(`src/core/guard-fixtures/${arm}.ts:`)), arm);
-    assert.ok(found.some((entry) => entry.includes("UPDATE workflow_runs")), "renamed run table remains protected");
-    assert.ok(found.some((entry) => entry.includes("UPDATE archived_runs")), "archive body remains protected");
-    assert.ok(found.some((entry) => entry.includes("UPDATE tasks")), "historical run table remains protected");
-    assert.ok(found.some((entry) => entry.includes("UPDATE workflow_workers")), "renamed worker table remains protected");
-    assert.ok(found.some((entry) => entry.includes("mutate({})")), "destructured mutator is still resolved");
-    assert.ok(found.some((entry) => entry.includes("mutatorFactory(repositories)({})")), "factory-returned mutator is still resolved");
-    assert.ok(found.some((entry) => entry.endsWith(":mutator:repositories.runs.resume")), "bare mutator reference remains protected");
-    assert.ok(!found.some((entry) => entry.includes('overloaded("safe")')), "safe selected overload remains allowed");
-    for (const call of ["facade.move({})", 'indexed["continue"]({})', "overloaded({})", "optional?.({})", "generic({})", "union({})"]) {
-      assert.ok(found.some((entry) => entry.includes(call)), `indirect mutator remains protected: ${call}`);
-    }
+  it("reports the exact SQL, mutator and runs_view fixture violations", () => {
+    const expected = {
+      sql: [
+        "sql:`UPDATE tasks SET record_json = '{}' WHERE record_key = ?`",
+        "sql:`UPDATE workflow_runs SET record_json = '{}' WHERE record_key = ?`",
+        "sql:`UPDATE workflow_workers SET state = 'idle' WHERE record_key = ?`",
+        "sql:`UPDATE archived_runs SET record_json = '{}' WHERE record_key = ?`",
+      ],
+      mutator: [
+        "repositories.runs.resume",
+        "mutate({})",
+        "repositories.archivedRuns.insert",
+        "insert({})",
+        "mutatorFactory(repositories)({})",
+        "facade.move({})",
+        'indexed["continue"]({})',
+        "overloaded({})",
+        "optional?.({})",
+        "generic({})",
+        "union({})",
+      ].map(expression => `mutator:${expression}`),
+      view: ["runs-view:view.get"],
+      transitive: ["mutator:aliases.finish({})"],
+    };
+    assert.deepEqual(audit(true), Object.entries(expected).flatMap(([fixture, entries]) =>
+      entries.map(entry => `src/core/guard-fixtures/${fixture}.ts:${entry}`)));
   });
 });
