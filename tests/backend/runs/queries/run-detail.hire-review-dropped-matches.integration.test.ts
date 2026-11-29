@@ -18,7 +18,7 @@ import { readTimelineRecords } from "../../../../src/backend/storage/events/time
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
-import { childWorkflowModuleOf } from "../../../support/helpers/registered-workflows.js";
+import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 
@@ -29,13 +29,17 @@ describe("the run-detail route at Onboarding's hire review", () => {
 
   it.each([true, false])("serves a delegated I-9 Lookup with canary protection %s", async protectedRun => {
     const firstName = "Saffrin", lastName = "Zinnel";
-    const f = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, dryRun: true,
+    const hit = { emplId: "10800001", name: "Other, Person" };
+    const personMatch = SearchPersonMatchOutputSchema.parse({ hits: [hit], confirmed: [], dropped: [{ ...hit, reason: "Last name does not match" }] });
+    const f = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, dryRun: true, personMatch,
       legalName: `${firstName} ${lastName}`, ...(protectedRun ? { protectedSubmissionBindings: [
         { kind: "test-data-local", inputPath: "email", name: "onboardingCanaryRosterRow", sourceId: randomUUID() },
       ] } : {}) });
     const root = f.start();
     const parked = await f.rawExecution.execute(root, new AbortController().signal);
-    assert.ok(parked.run?.lifecycle.state === "parked-gate" && parked.run.lifecycle.gateId === "hire-review");
+    assert.ok(parked.run?.lifecycle.state === "parked-gate" && parked.run.lifecycle.gateId === "hire-review",
+      JSON.stringify({ lifecycle: parked.run?.lifecycle, failures: f.database.authority.failures.listByRun(root.envelope.runId)
+        .map(({ code, nodeId }) => ({ code, nodeId })) }));
     const [child] = f.database.authority.runs.listChildren(root.envelope.runId);
     assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "done");
     assert.equal(child.envelope.workflow, "i9-lookup");

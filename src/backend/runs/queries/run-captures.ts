@@ -202,5 +202,5 @@ export async function readRunCaptureSection(deps:RunCaptureQueryDeps,runId:strin
   return serveRunProjection(RunDetailSectionResponseSchema, {
     section: "captures",
     payload: { runId, artifacts: inspected.artifacts },
-  }, run, id => { const parent = deps.runReader.read(id); return parent.state === "present" ? parent.run : undefined; });
+  }, run, id => { const parent = deps.runReader?.read(id); return parent?.state === "present" ? parent.run : undefined; });
 }

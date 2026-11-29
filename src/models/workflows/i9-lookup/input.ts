@@ -7,9 +7,15 @@ export const I9LookupWorkflowInputSchema = I9LookupInputSchema.extend({
   verifiedEid: EidSchema.optional(),
 });
 
+export const ONBOARDING_I9_LOOKUP_EDGE_ID = "onboarding-i9-lookup";
+
+export function isOnboardingI9LookupDelegation(parentWorkflow: string, edgeId: string, childWorkflow: string): boolean {
+  return parentWorkflow === "onboarding" && edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID && childWorkflow === "i9-lookup";
+}
+
 export function onboardingI9CanaryNames(bindings: readonly ProtectedInputBinding[] = []) {
   const source = bindings.find(binding => binding.name === "onboardingCanaryRosterRow");
-  if (source === undefined) return [];
+  if (source?.kind !== "test-data-local") return [];
   return (["firstName", "lastName"] as const).map(inputPath => ({
     kind: "test-data-local" as const, name: "onboardingCanaryI9Name" as const, sourceId: source.sourceId, inputPath,
   }));

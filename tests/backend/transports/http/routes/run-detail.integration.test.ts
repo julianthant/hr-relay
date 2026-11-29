@@ -97,7 +97,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
 
   const { descriptor } = onboardingModule;
   const { email, mode, roster } = ONBOARDING_INPUT_EXAMPLE;
-  const firstName = "Synthetic", lastName = "Canary";
+  const firstName = "Saffrin", lastName = "Zinnel";
   const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
   const facts = { ...fields, firstName, lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
     workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
@@ -129,7 +129,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   ]);
   assert.deepEqual(typedFields.find(field => field.key === "city"),
     { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
-  for (const name of [firstName, lastName]) assert.equal(canaryBody.includes(JSON.stringify(name)), false);
+  for (const name of [firstName, lastName]) assert.equal(canaryBody.toLowerCase().includes(name.toLowerCase()), false);
 
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   for (let index = 0; index < 201; index++) {

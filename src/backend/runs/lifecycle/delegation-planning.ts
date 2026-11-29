@@ -3,7 +3,7 @@ import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-
 import { planDelegationFanOut } from "../../../models/workflow/delegation.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
-import { onboardingI9CanaryMatchKey, onboardingI9CanaryNames } from "../../../models/workflows/i9-lookup/input.js";
+import { isOnboardingI9LookupDelegation, onboardingI9CanaryMatchKey, onboardingI9CanaryNames } from "../../../models/workflows/i9-lookup/input.js";
 import { deriveItemId } from "../../../rules/identity/identifiers.js";
 import { ItemIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -28,7 +28,7 @@ export function canonicalDelegationChild(context: ChildRunContext, target: AnyWo
       throw new Error("delegation-protected-input-mismatch");
     }
   }
-  if (context.descriptor.id === "onboarding" && context.node.edgeId === "onboarding-i9-lookup" && target.id === "i9-lookup") {
+  if (isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)) {
     bindings.push(...onboardingI9CanaryNames(retainedBindings));
   }
   const matchKey = onboardingI9CanaryMatchKey(bindings)

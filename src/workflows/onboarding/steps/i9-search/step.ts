@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { I9LookupInputSchema, I9SignerOutputSchema } from "../../../../models/systems/i9/read-section2-signer.js";
-import { I9LookupWorkflowInputSchema, onboardingI9CanaryMatchKey, onboardingI9CanaryNames } from "../../../../models/workflows/i9-lookup/input.js";
+import { I9LookupWorkflowInputSchema, ONBOARDING_I9_LOOKUP_EDGE_ID, onboardingI9CanaryMatchKey, onboardingI9CanaryNames } from "../../../../models/workflows/i9-lookup/input.js";
 import type { ProtectedInputBinding } from "../../../../models/write-safety/protected-input.js";
 import { OnboardingInput } from "../../../../models/workflows/onboarding/input.js";
 import { OnboardingReadI9Lookup } from "../../../../models/workflows/onboarding/read-i9-lookup.js";
@@ -79,7 +79,7 @@ export function i9LookupItemId(input: z.output<typeof I9LookupInputSchema>, pare
 
 export function buildI9Search(author: WorkflowAuthor<typeof OnboardingInput>, crm: ReturnType<typeof buildCrmData>, ucpath: ReturnType<typeof buildUcpathSearch>) {
   const child = author.delegate({
-    step: group, id: "i9-lookup-child", target, edgeId: "onboarding-i9-lookup",
+    step: group, id: "i9-lookup-child", target, edgeId: ONBOARDING_I9_LOOKUP_EDGE_ID,
     cardinality: "many", await: "terminal", join: "all-settled",
     policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
   }, [crm.plan, ucpath.matches, ucpath.subject], {

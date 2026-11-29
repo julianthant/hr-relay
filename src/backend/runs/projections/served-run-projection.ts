@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
 import { RunWorkbookWritesWireSchema } from "../../../models/dashboard/run-detail.js";
+import { isOnboardingI9LookupDelegation, ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../models/workflows/i9-lookup/input.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../start/protected-input.js";
@@ -10,9 +11,10 @@ const WITHHELD = "Protected test subject";
 const CONTROL_FIELDS = new Set([
   "state", "kind", "status", "type", "phase", "section", "outcome", "disposition", "direction", "tone", "level", "code", "mark",
   "runId", "parentRunId", "itemId", "traceId", "workflowId", "workflow", "nodeId", "taskId", "gateId", "spanPath", "fieldPath",
-  "surfaceKind", "panelKind", "command", "classification", "transform", "key", "field", "fieldId", "via", "arm", "id", "stepKey",
+  "surfaceKind", "panelKind", "command", "classification", "transform", "key", "field", "fieldId", "via", "arm", "id", "stepKey", "categoryKey",
   "system", "instance", "intent", "icon", "placement", "availableSections", "result", "writeState", "priority", "approvalShape",
   "cancelledBy", "requestedBy", "originKind", "sourceKind", "mode", "coverage", "i9Status", "declaration", "reasonCode",
+  "dir", "assertedStep", "typedMark", "valueState", "override",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -22,9 +24,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Apply the retained run's canary policy at the operator wire boundary. */
 export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord,
   getRun?: (id: string) => RunRecord | undefined): z.output<S> {
-  const parent = run.envelope.parent?.edgeId === "onboarding-i9-lookup" && run.envelope.workflow === "i9-lookup"
-    ? getRun?.(run.envelope.parent.runId) : undefined;
-  const inputs = [run.input, ...(parent?.envelope.workflow === "onboarding" ? [parent.input] : [])]
+  const edge = run.envelope.parent;
+  const parent = edge?.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID ? getRun?.(edge.runId) : undefined;
+  const inputs = [run.input, ...(parent !== undefined && edge !== undefined
+    && isOnboardingI9LookupDelegation(parent.envelope.workflow, edge.edgeId, run.envelope.workflow) ? [parent.input] : [])]
     .filter(input => input.parsed.protectedBindings.some(binding => binding.kind === "test-data-local"));
   if (inputs.length === 0) return schema.parse(value);
 
@@ -46,6 +49,9 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
     if (input.mark === "Typed by hand" || input.mark === "From the earlier run") {
       const { value: typed, ...display } = input;
       if (typeof typed === "string" && privateValue(typed)) return project({ ...display, withheld: true });
+    }
+    if (input.valueState === "present" && typeof input.valueRedacted === "string" && privateValue(input.valueRedacted)) {
+      return project({ ...input, valueState: "redacted", valueRedacted: WITHHELD });
     }
     return Object.fromEntries(Object.entries(input).map(([key, entry]) => [key, project(entry, key)]));
   };
