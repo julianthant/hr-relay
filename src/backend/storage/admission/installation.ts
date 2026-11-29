@@ -1228,7 +1228,8 @@ async function asyncRegistryWitness(control: string, locator: RuntimeLocator, ca
     return [reason];
   });
   if (errors.length !== 0) throw new AggregateError(errors, "profile-registry-observation-failed");
-  return { metadata: parts.map(part => part.metadata).join("|"), security: parts.map(part => part.security).join("|") };
+  return { metadata: parts.map(part => part.metadata).join("|"),
+    security: capture.nativePaths === undefined ? "" : parts.map(part => part.security).join("|") };
 }
 function provenProfileRegistry(control: string, locator: RuntimeLocator): ProfileRegistryDocument | undefined {
   const proof = outermostOperationProof()?.witnesses.get(profileRegistryProofKey(control, locator));
