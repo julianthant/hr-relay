@@ -39,26 +39,26 @@ const workflow = z.string().min(1).max(80);
 const action = z.enum(["pause", "resume", "cancel"]);
 export const AssistantChainOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("lookup"), query: AssistantChainTextSchema }),
-  z.strictObject({ kind: z.literal("session"), workflow, entries }),
+  z.strictObject({ kind: z.literal("session"), workflow, entries: entries.max(1) }),
   z.strictObject({ kind: z.literal("start"), workflow, entries: z.union([entries, z.strictObject({ peopleFrom: PositiveIntSchema.max(MAX_STEPS) })]), dryRun: z.boolean() }),
   z.strictObject({ kind: z.literal("rerun"), run: ChainReferenceSchema.safeExtend({ kind: z.literal("R") }), dryRun: z.boolean() }),
   z.strictObject({ kind: z.literal("action"), run: ChainReferenceSchema.safeExtend({ kind: z.literal("R") }), action }),
 ]);
 export type AssistantChainOperation = z.infer<typeof AssistantChainOperationSchema>;
-export const assistantChainStepKind = (operation: AssistantChainOperation) =>
+export const assistantChainStepKind = (operation: AssistantChainOperation): "read-only" | "saving" =>
   operation.kind === "lookup" || operation.kind === "session" ? "read-only" : "saving";
 const EventSchema = z.discriminatedUnion("phase", [
-  z.strictObject({ phase: z.literal("started") }),
-  z.strictObject({ phase: z.literal("stopped") }),
-  z.strictObject({ phase: z.literal("failed") }),
-  z.strictObject({ phase: z.literal("unknown") }),
-  z.strictObject({ phase: z.literal("proposal"), proposalId: z.uuid() }),
-  z.strictObject({ phase: z.literal("session"), sessionClaimId: z.uuid() }),
-  z.strictObject({ phase: z.literal("runs"), runIds: z.array(RunIdSchema).min(1).max(20) }),
-  z.strictObject({ phase: z.literal("done"), people: z.array(ChainReferenceSchema.safeExtend({ kind: z.literal("P") })).max(20).optional() }),
+  z.strictObject({ phase: z.literal("started"), at: IsoInstantSchema.optional() }),
+  z.strictObject({ phase: z.literal("stopped"), at: IsoInstantSchema.optional() }),
+  z.strictObject({ phase: z.literal("failed"), at: IsoInstantSchema.optional() }),
+  z.strictObject({ phase: z.literal("unknown"), at: IsoInstantSchema.optional() }),
+  z.strictObject({ phase: z.literal("proposal"), at: IsoInstantSchema.optional(), proposalId: z.uuid() }),
+  z.strictObject({ phase: z.literal("session"), at: IsoInstantSchema.optional(), sessionClaimId: z.uuid() }),
+  z.strictObject({ phase: z.literal("runs"), at: IsoInstantSchema.optional(), runIds: z.array(RunIdSchema).min(1).max(20) }),
+  z.strictObject({ phase: z.literal("done"), at: IsoInstantSchema.optional(), people: z.array(ChainReferenceSchema.safeExtend({ kind: z.literal("P") })).max(20).optional() }),
 ]);
-export type AssistantChainEvent = z.infer<typeof EventSchema>;
-const EventsSchema = z.array(z.looseObject({ at: IsoInstantSchema }).transform(({ at, ...event }) => ({ ...EventSchema.parse(event), at })));
+export type AssistantChainEvent = z.input<typeof EventSchema>;
+const EventsSchema = z.array(EventSchema).refine(events => events.every(event => event.at !== undefined), "assistant-chain-event-time-missing");
 const decode = <T extends z.ZodType>(schema: T) => z.string().transform((raw): unknown => JSON.parse(raw)).pipe(schema);
 
 export const ASSISTANT_CHAIN_STATEMENTS = Object.freeze([
@@ -224,12 +224,15 @@ export function createAssistantChainRepository(ports: Ports) {
       const { id, expectedRevision, state, step, at } = ChainProgressSchema.parse(input);
       return ports.mutate("assistant_chains", () => {
         const prior = requireChain(id);
+        if (prior.state === "done" && state !== "done") throw new Error("assistant-chain-already-done");
         const advanced = database.prepare("UPDATE assistant_chains SET state=?,revision=revision+1,updated_at=coalesce(?,updated_at) WHERE id=? AND revision=?")
           .run(state, at ?? null, id, expectedRevision);
         if (advanced.changes !== 1) throw new Error("assistant-chain-revision-conflict");
         if (step !== undefined) {
           const current = prior.steps.find(candidate => candidate.id === step.id);
           if (current === undefined) throw new Error("assistant-chain-step-not-owned");
+          if (current.state === "done" && step.state !== "done" || current.events.at(-1)?.phase === "unknown")
+            throw new Error("assistant-chain-step-final");
           if ((current.proposalId !== null || current.sessionClaimId !== null)
             && ((step.proposalId !== undefined && step.proposalId !== current.proposalId)
               || (step.sessionClaimId !== undefined && step.sessionClaimId !== current.sessionClaimId))) {
