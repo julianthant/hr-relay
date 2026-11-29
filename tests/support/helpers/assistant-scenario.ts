@@ -52,10 +52,15 @@ export interface AssistantScenario {
   readonly activity?: { readonly earlierRefusals: number };
   readonly failurePatterns?: Parameters<typeof failurePatternsPlugin>[0];
   readonly plugins?: readonly AssistantPlugin[];
+  readonly guard?: Readonly<{
+    previous?: readonly Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>[];
+    failure?: ReturnType<typeof typedProposalFixture>["knobs"]["failure"];
+  }>;
   readonly turns: readonly Readonly<{
     message: string;
     provider: readonly ProviderStep[];
     changePlan?: boolean;
+    separationBeforeTurn?: Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>;
     approvalMode?: AssistantM1Request["approvalMode"];
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
@@ -148,6 +153,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         assert.ok(store);
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
         const proposals = typedProposalFixture(store, at), proposalStore = store.proposals();
+        for (const earlier of scenario.guard?.previous ?? []) proposals.separation(...earlier);
+        if (scenario.guard?.failure !== undefined) proposals.knobs.failure = scenario.guard.failure;
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
         const saveFullAccess = (enabled: boolean) => {
           assert.ok(settings);
@@ -191,7 +198,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           ] }));
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
-        const includesSeparations = settings !== undefined || scenario.failurePatterns !== undefined;
+        const includesSeparations = settings !== undefined || scenario.guard !== undefined || scenario.failurePatterns !== undefined;
         const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"));
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
@@ -234,6 +241,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const view = service.conversation(conversationId);
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
+          if (turn.separationBeforeTurn !== undefined) proposals.separation(...turn.separationBeforeTurn);
           if (turn.fullAccess !== undefined) saveFullAccess(turn.fullAccess);
           revokeAtEffect = turn.revokeAtEffect ?? false;
           pending = [...turn.provider];
