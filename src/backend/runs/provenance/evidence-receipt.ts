@@ -84,6 +84,7 @@ workflowTerminalResultExecution,
 type AnyWorkflowDescriptor,
 } from "../../../workflow-kit/workflow.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
+import { createCanaryEvidenceRedactor } from "../start/protected-input.js";
 import {
 assertRetainedReceiptDependencies,
 evaluateReceiptDerivationBinding,
@@ -378,6 +379,7 @@ function deriveReceipt(
   const { descriptor } = input;
   const run = RunRecordSchema.parse(input.run);
   const { envelope, lifecycle } = run;
+  const protect = createCanaryEvidenceRedactor(run.input);
   if (lifecycle.state !== "terminal") {
     throw new Error(
       `run ${envelope.runId} is ${lifecycle.state}; a receipt states a settled verdict and a `
@@ -534,14 +536,14 @@ function deriveReceipt(
       mandatory: true,
       source: { kind: "input", inputFingerprint },
       state: "satisfied",
-      value: retainSsnDigest ? { key: leaf.path, ...redactValue("direct-identifier", "digest", leaf.value) } : value,
+      value: protect(retainSsnDigest ? { key: leaf.path, ...redactValue("direct-identifier", "digest", leaf.value) } : value),
     });
   }
 
   const omittedSteps = [...new Set((envelope.stepOmissions ?? []).map((entry) => String(entry.step)))].sort();
   if (binding.state === "incompatible" && retained !== undefined) {
     assertRetainedReceiptDependencies(bindingInput, result);
-    checkHistoricalReceipt({ receipt: retained, run, result, receiptId, inputFacts, checkpoints,
+    checkHistoricalReceipt({ receipt: retained, run, result, receiptId, inputFacts, checkpoints, protect,
       gates: admittedGateResults, writes, failure, omittedSteps, readConfirmedWrite: input.readConfirmedWrite });
     return { receipt: retained, checks: binding.checks };
   }
@@ -967,11 +969,11 @@ function deriveReceipt(
       ? { state: "present", value: failure.failureId }
       : { state: "absent" },
     input: inputFacts,
-    observations,
+    observations: observations.map(fact => protectReceiptFact(fact, protect)),
     decisions,
-    actions,
+    actions: actions.map(action => protectReceiptAction(action, protect)),
     verification,
-    output: outputs,
+    output: outputs.map(fact => protectReceiptFact(fact, protect)),
     reuse,
     warnings,
     confidence,
@@ -1161,6 +1163,16 @@ function settlementWarnings(entryId: GateEvidenceInput["entryId"], failure: Fail
   return warnings;
 }
 
+type ProtectReceiptField = ReturnType<typeof createCanaryEvidenceRedactor>;
+
+function protectReceiptFact(fact: Fact, protect: ProtectReceiptField): Fact {
+  return fact.state === "satisfied" ? { ...fact, value: protect(fact.value) } : fact;
+}
+
+function protectReceiptAction(action: Action, protect: ProtectReceiptField): Action {
+  return action.proved === undefined ? action : { ...action, proved: { ...action.proved, values: action.proved.values.map(protect) } };
+}
+
 function checkHistoricalReceipt(input: {
   readConfirmedWrite: ReadConfirmedWrite | undefined;
   receipt: RunEvidenceReceipt;
@@ -1168,13 +1180,14 @@ function checkHistoricalReceipt(input: {
   result: RunResultRecord;
   receiptId: RunEvidenceReceipt["receiptId"];
   inputFacts: Fact[];
+  protect: ProtectReceiptField;
   omittedSteps: readonly string[];
   checkpoints: readonly RunCheckpointRecord[];
   gates: readonly GateResultRecord[];
   writes: readonly ReceiptWriteEvidence[];
   failure?: FailureRecord;
 }): void {
-  const { receipt, run, result, receiptId, checkpoints, gates, writes } = input;
+  const { receipt, run, result, receiptId, checkpoints, gates, writes, protect } = input;
   const { envelope, lifecycle } = run;
   const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
   if (lifecycle.state !== "terminal" || receipt.receiptId !== receiptId || receipt.runId !== envelope.runId
@@ -1213,7 +1226,7 @@ function checkHistoricalReceipt(input: {
     const fact = receipt.output.find(row => row.id === id("output", leaf.path));
     if (fact?.state !== "satisfied" || fact.field !== leaf.field || fact.source.kind !== "derived"
       || !same(fact.source.evidence, outputRefs.length ? outputRefs : [evidenceEntryRef(id("verification", "completion.terminal-result"))])
-      || !same(fact.value, redactEvidenceLeaf({ kind: "workflow-result", workflowId: envelope.workflow }, leaf))) {
+      || !same(fact.value, protect(redactEvidenceLeaf({ kind: "workflow-result", workflowId: envelope.workflow }, leaf)))) {
       throw new Error("receipt-output-conflict");
     }
   }
@@ -1223,7 +1236,7 @@ function checkHistoricalReceipt(input: {
   const checkObservation = (nodeId: string, leaf: EvidenceLeaf, scope: EvidenceValueScope, source: Fact["source"]) => {
     const factId = id("observation", `${nodeId}.${leaf.path}`), fact = observations.get(factId);
     if (fact?.state !== "satisfied" || fact.field !== leaf.field || !same(fact.source, source)
-      || !same(fact.value, redactEvidenceLeaf(scope, leaf))) throw new Error(`receipt-observation-conflict: ${nodeId}`);
+      || !same(fact.value, protect(redactEvidenceLeaf(scope, leaf)))) throw new Error(`receipt-observation-conflict: ${nodeId}`);
     observations.delete(factId);
   };
   const gateDecisions = new Map(receipt.decisions.filter(row => row.kind === "gate").map(row => [String(row.id), row]));
@@ -1244,7 +1257,7 @@ function checkHistoricalReceipt(input: {
     }
     for (const expected of facts) {
       const recorded = observations.get(expected.id);
-      if (recorded === undefined || !same(recorded, { ...expected, mandatory: recorded.mandatory })) throw new Error("receipt-gate-fact-conflict");
+      if (recorded === undefined || !same(recorded, protectReceiptFact({ ...expected, mandatory: recorded.mandatory }, protect))) throw new Error("receipt-gate-fact-conflict");
       observations.delete(expected.id);
     }
   }
@@ -1316,7 +1329,7 @@ function checkHistoricalReceipt(input: {
         replayed,
         checkpointFingerprint: deriveCheckpointOutputDigest(record.output), writtenAt: record.writtenAt, upstream: declaredUpstream ?? [],
         mandatory: fact.mandatory, supersededFacts: superseded });
-      if (!same(fact, expected)) throw new Error(`receipt-checkpoint-fact-conflict: ${nodeId}`);
+      if (!same(fact, protectReceiptFact(expected, protect))) throw new Error(`receipt-checkpoint-fact-conflict: ${nodeId}`);
       observations.delete(factId);
       for (const old of superseded) {
         if (!same(old, observations.get(old.id))) throw new Error("receipt-superseded-fact-conflict");
@@ -1337,7 +1350,7 @@ function checkHistoricalReceipt(input: {
       const { intent } = write;
       const expected = commitActionOf({ id: commit.id, taskId: intent.taskId, occurredAt: record.writtenAt, write });
       expected.proved = retainedWriteProof({ intent, outcome, record, envelope, readConfirmedWrite: input.readConfirmedWrite });
-      if (!same(commit, expected)) throw new Error("receipt-write-proof-conflict");
+      if (!same(commit, protectReceiptAction(expected, protect))) throw new Error("receipt-write-proof-conflict");
       for (const decision of transactionDecisions(id, nodeId, commit.id, outcome, intent)) {
         const recorded = receipt.decisions.find(row => row.id === decision.id);
         if (recorded === undefined || !same(recorded, decision)) throw new Error("receipt-write-decision-conflict");

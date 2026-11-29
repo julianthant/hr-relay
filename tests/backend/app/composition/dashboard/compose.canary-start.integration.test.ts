@@ -5,10 +5,12 @@ import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
+import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
+import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
@@ -57,9 +59,10 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         sheetId: sheet, expectedVersion: workbooks.read(record.libraryId).version };
     };
     const workStudyEid = "10000002", email = "canary-roster@example.test";
+    const rosterName = "Synthetic Canary";
     const rosterFields = [...ONBOARDING_ROSTER_FIELDS];
     const roster = makeReference(ONBOARDING_ROSTER_TYPE_ID, rosterFields, "email", "private-roster",
-      rosterFields.map(field => field === "email" ? email : field === "fullName" ? "Synthetic Canary" : ""));
+      rosterFields.map(field => field === "email" ? email : field === "fullName" ? rosterName : ""));
     const contact = makeReference("ocr-roster", ["eid", "fullName"], "eid", "private-contact", ["10000001", "Synthetic Contact"]);
     const historyFields = [...I9_CHECK_REFERENCE.fields], historyValues = ["10000001", "000012345", "2026-01-01", "TER"];
     const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues);
@@ -94,9 +97,17 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
       const result = CommandResultSchema.parse(await (await f.post("commands", command)).json());
       assert.equal(result.state, "applied");
-      const [run] = db.authority.runs.listByWorkflow(plan.workflowId);
+      const run = db.authority.runs.get(singleAppliedRunId(result));
       assert.ok(run);
       return run;
+    };
+    const cancel = async (run: Awaited<ReturnType<typeof start>>) => {
+      const cancellation = await f.post("commands", { commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
+        requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
+      assert.equal(CommandResultSchema.parse(await cancellation.json()).state, "applied");
+      const cancelled = db.authority.runs.get(run.envelope.runId);
+      assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+      return cancelled;
     };
     let expectedSpawns = 0;
     for (const [workflow, label, submission, refs, expectedField] of [
@@ -140,11 +151,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         const run = await start(plan);
         expectedSpawns += 1;
         await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
-        const cancellation = await f.post("commands", { commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
-          requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
-        assert.equal(CommandResultSchema.parse(await cancellation.json()).state, "applied");
-        const cancelled = db.authority.runs.get(run.envelope.runId);
-        assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+        const cancelled = await cancel(run);
         const module = workflowModuleOf(workflow);
         assert.ok(module);
         const selectedStepKeys = module.descriptor.timeline.map(step => step.key);
@@ -204,8 +211,23 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
           assert.equal(rerunBody.includes(JSON.stringify(privateValue)), false, "Rerun exposed a private input");
           assert.equal(replanBody.includes(JSON.stringify(privateValue)), false, "Interrupted replan exposed a private input");
         }
+        const continued = await start(replan);
+        expectedSpawns += 1;
+        await vi.waitFor(() => assert.equal(f.startupFaults().length, expectedSpawns));
+        const cancelled = await cancel(continued);
+        const receiptResponse = await fetch(`${origin}/api/v1/runs/${cancelled.envelope.runId}/receipt`, { headers: { origin } });
+        const receiptBody = await receiptResponse.text();
+        assert.equal(receiptResponse.status, 200, receiptBody);
+        const receipt = RunDetailSectionResponseSchema.parse(JSON.parse(receiptBody));
+        assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");
+        for (const field of ["email", "workbookId", "sheetId", "rowId", "legalName"]) {
+          assert.ok(receipt.payload.value.input.some(fact => fact.field === field && fact.state === "satisfied" && fact.value.state === "redacted"));
+        }
+        for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId, rosterName]) {
+          assert.equal(receiptBody.includes(privateValue), false, "Receipt exposed a private roster value");
+        }
       }
     }
-    assert.equal(f.spawns(), 3);
+    assert.equal(f.spawns(), 4);
   } finally { await f.close(); }
 });

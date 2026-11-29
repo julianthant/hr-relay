@@ -9,6 +9,48 @@ import { projectFailureDisplay } from "../../../models/dashboard/failure-display
 import { ErrorCodeSchema } from "../../../rules/identity/ids.js";
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
 import { ProfileInitialsSchema } from "../../../models/profiles/profile.js";
+import type { RunInputStorage } from "../../../models/run/record.js";
+import { OnboardingCanonicalValueSchema } from "../../../models/workflows/onboarding/input.js";
+import { ONBOARDING_ROSTER_TYPE_ID } from "../../../models/workflows/onboarding/roster.js";
+import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
+import { redactValue, type RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
+import type { z } from "zod";
+
+function containsPrivateValue(value: JsonValue, privateValues: readonly string[]): boolean {
+  if (typeof value === "string") return privateValues.some(secret => value.includes(secret));
+  return value !== null && typeof value === "object" && Object.values(value).some(child => containsPrivateValue(child, privateValues));
+}
+
+export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field: z.output<typeof RedactedFieldSchema>) => z.output<typeof RedactedFieldSchema> {
+  const privateValues: string[] = [];
+  for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
+    if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow") continue;
+    const input = runInput?.parsed.value;
+    const value: unknown = input !== null && typeof input === "object" ? Reflect.get(input, inputPath) : undefined;
+    if (typeof value !== "string" || value.length === 0) throw new Error(`protected input ${name} is absent`);
+    privateValues.push(value);
+    if (name !== "onboardingCanaryRosterRow") continue;
+
+    const { roster } = OnboardingCanonicalValueSchema.parse(input);
+    const binding = roster.state === "resolved" ? roster.row.binding : roster.binding;
+    privateValues.push(binding.workbookId, binding.referenceDigest);
+    if (roster.state === "resolved") {
+      const { sheetId, rowId } = roster.row.binding;
+      const { legalName, livedName } = roster.row.references;
+      privateValues.push(sheetId, rowId, legalName);
+      if (livedName !== null) privateValues.push(livedName);
+    }
+    for (const reference of runInput?.workbookReferences ?? []) {
+      const { request, snapshot } = parseRunWorkbookReference(reference);
+      if (request.typeId !== ONBOARDING_ROSTER_TYPE_ID || snapshot.libraryId !== binding.workbookId) continue;
+      if ("versionId" in snapshot && snapshot.versionId !== undefined) privateValues.push(snapshot.versionId);
+      if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
+    }
+  }
+  return field => privateValues.length > 0 && field.state !== "redacted" && containsPrivateValue(field.value, privateValues)
+    ? { key: field.key, ...redactValue("direct-identifier", "drop", field.value) }
+    : field;
+}
 
 
 export function hasProtectedSubject(bindings: readonly ProtectedInputBinding[]): boolean {

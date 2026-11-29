@@ -27,6 +27,8 @@ import { createOperatorProjection } from "../../../../src/backend/app/compositio
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
+import { buildRunSection } from "../../../../src/backend/runs/queries/run-sections.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
@@ -36,7 +38,7 @@ afterEach(world.cleanup);
 const referenceWorld = createReferenceCheckWriteWorld();
 afterEach(referenceWorld.cleanup);
 
-it("withholds the bound Work-Study employee ID in executed observations and served Logs", async () => {
+it("withholds the bound Work-Study employee ID in executed observations, served Logs and the receipt", async () => {
   const input = { emplId: "10000002", effectiveDate: "08/03/2026" };
   const paypath = deterministicPayPathOperations({ read: UcpathPayPathReadSchema.parse({
     pageStateId: "ucpath.paypath.position-data-ready", observedAt: "2026-08-01T12:00:00.000Z",
@@ -63,10 +65,17 @@ it("withholds the bound Work-Study employee ID in executed observations and serv
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0", ledger: createTransactionHistory(database.authority),
     descriptorSetHash: descriptorSetHash([descriptor.contractFingerprint]), descriptors: { resolve: () => descriptor } });
   projection.ingestFromTimeline();
-  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader });
+  const trust = createReceiptService({ database, runReader: reader, descriptors: [descriptor] });
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, trust });
   const logs = buildRunLogsSection(deps, run.envelope.runId, projection.runFold(run.envelope.runId), run);
   assert.ok(logs.section === "logs" && logs.payload.rows?.some(row => row.kind === "observed" && row.producer.nodeId === "paypath-position"));
   assert.equal(JSON.stringify(logs.payload).includes(input.emplId), false);
+  const receipt = buildRunSection(deps, run.envelope.runId, "receipt");
+  assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");
+  assert.ok(receipt.payload.value.input.some(fact => fact.field === "emplId" && fact.state === "satisfied" && fact.value.state === "redacted"));
+  assert.ok(receipt.payload.value.observations.some(fact => fact.field === "emplId" && fact.state === "satisfied" && fact.value.state === "redacted"));
+  assert.equal(JSON.stringify(receipt.payload).includes(input.emplId), false);
+  assert.deepEqual(buildRunSection(deps, run.envelope.runId, "receipt"), receipt, "the retained receipt can be re-derived");
 });
 
 it.each(["changed", "equal"] as const)("checks a plain Work-Study Start against its %s reference selection", async selection => {
