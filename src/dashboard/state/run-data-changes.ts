@@ -37,7 +37,8 @@ function queueRunsChanged(before: QueueRows, next: QueueRows): boolean {
 export function noteRunData(client: object, frame: DashboardDayWire, previous?: DashboardDayWire): void {
   const state = stateFor(client);
   const touched = new Set<string>();
-  if (previous !== undefined && queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
+  // A kept Activity report can outlive its Queue frame, so a missing frame cannot establish freshness.
+  if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
   const counts = new Map<string, number>(frame.monthCounts.map(row => [row.day, row.count]));
   if (state.counts !== undefined) for (const day of new Set([...state.counts.keys(), ...counts.keys()])) if (state.counts.get(day) !== counts.get(day)) touched.add(day);
   state.counts = counts;

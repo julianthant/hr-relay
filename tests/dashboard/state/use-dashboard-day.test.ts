@@ -394,7 +394,7 @@ describe("useDashboardDay — the last known day first", () => {
     assert.equal(newest?.state.day.state === "loading" ? newest.state.day.kept?.at : undefined, "pc:2");
   });
 
-  it("only compares Queue changes against days whose frames are still kept", async () => {
+  it("compares kept Queue frames and invalidates an evicted day's run data on return", async () => {
     const h = await mountDays();
     const days = Array.from({ length: KEPT_DAYS_LIMIT + 1 }, (_, index) => `2026-07-${String(index + 1).padStart(2, "0")}`);
     const [first, second] = FIXTURE_DAY_WIRE.queueSurfaces; assert.ok(first && second);
@@ -412,12 +412,15 @@ describe("useDashboardDay — the last known day first", () => {
     await h.show(next);
     await h.serve(KEPT_DAYS_LIMIT + 1, original(next));
     await h.show(retained);
+    const retainedVersion = runDataVersion(h.client, retained, retained);
     await h.serve(KEPT_DAYS_LIMIT + 2, { ...original(retained), queueSurfaces: [second, first] });
-    assert.equal(runDataVersion(h.client, retained, retained), 0);
+    assert.equal(runDataVersion(h.client, retained, retained), retainedVersion);
     await h.serve(KEPT_DAYS_LIMIT + 2, changed(retained));
-    assert.ok(runDataVersion(h.client, retained, retained) > 0);
+    assert.ok(runDataVersion(h.client, retained, retained) > retainedVersion);
+    const evictedVersion = runDataVersion(h.client, evicted, evicted);
     await h.show(evicted);
+    assert.deepEqual(h.latest().day, { state: "loading" });
     await h.serve(KEPT_DAYS_LIMIT + 3, changed(evicted));
-    assert.equal(runDataVersion(h.client, evicted, evicted), 0);
+    assert.ok(runDataVersion(h.client, evicted, evicted) > evictedVersion);
   });
 });
