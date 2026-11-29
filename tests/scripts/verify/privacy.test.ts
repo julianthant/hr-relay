@@ -237,6 +237,19 @@ describe("public repository privacy check", () => {
     assert.ok(inspectTrackedFile(path, text(seeded)).some(({ rule }) => rule === "removed-subject-name"));
   });
 
+  it("detects uppercase removed names under employee labels and in surname-first display names", () => {
+    const first = removedNameFirst.toUpperCase();
+    const last = removedNameLast.toUpperCase();
+    const path = "notes.txt";
+    for (const input of [
+      `Employee name: ${first} ${last}`,
+      `EMPLOYEE NAME: ${last}, ${first}`,
+      `displayName: "${last}, ${first}"`,
+    ]) {
+      assert.deepEqual(inspectTrackedFile(path, text(input)), [{ path, rule: "removed-subject-name" }]);
+    }
+  });
+
   it("detects unlabeled first-last and full names with case and whitespace differences", () => {
     const path = "notes.txt";
     for (const input of [
