@@ -41,9 +41,11 @@ it("signs up through the real form with both pairs, stores the UCPath pair and s
       const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`); assert.ok(input, name);
       await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
     };
-    assert.match(host.querySelector("fieldset legend")?.textContent ?? "", /UCPath/u);
+    assert.equal(host.querySelector('input[name="ucpathUsername"]'), null, "UCPath fields wait for step 2");
     const relay = { email: "fixture@ucsd.edu", password: "relay-fixture-password" }, ucpath = { username: "ucpath-sso@ucsd.edu", password: "ucpath-fixture-password" };
     await type("firstName", "Fixture"); await type("lastName", "Operator"); await type("email", relay.email); await type("password", relay.password);
+    await act(async () => { host.querySelector<HTMLFormElement>("form")?.requestSubmit(); });
+    assert.equal(host.querySelector("h1")?.textContent, "UCPath login");
     await act(async () => { host.querySelector<HTMLFormElement>("form")?.requestSubmit(); });
     assert.deepEqual(steps, [], "UCPath fields are required");
     assert.ok(host.querySelector('input[name="ucpathUsername"][aria-invalid="true"]') ?? host.textContent?.includes("Enter your UCPath username."));
