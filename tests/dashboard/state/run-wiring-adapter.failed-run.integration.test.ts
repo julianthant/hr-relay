@@ -25,7 +25,7 @@ import { personLookupModule } from "../../support/helpers/registered-workflows.j
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-// The first browser step throws and its page cannot be captured: the run stops before any step finishes.
+// The first browser step throws and its page cannot be captured.
 const throwing = defineTask(ucpathDriver, SearchPersonOrg, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   async run() { throw Object.assign(new Error("Timeout 30000ms exceeded."), { name: "TimeoutError" }); },
@@ -71,10 +71,15 @@ async function serveFailedRun(refusal: Refusal, screenshotCapture?: Readonly<{ c
   return { logs, failure };
 }
 
-it("serves a run that failed in its first step with its planned steps and the failure card", async () => {
+it("serves a run that failed in its first browser step with its planned steps and the failure card", async () => {
   const { logs, failure } = await serveFailedRun({ reason: "page-closed" });
-  assert.deepEqual(logs.timeline.map(stage => stage.state), ["failed", ...logs.timeline.slice(1).map(() => "pending")]);
-  assert.ok(logs.timeline.length > 1, "every planned step is listed");
+  assert.deepEqual(logs.timeline.map(stage => [stage.label, stage.state]), [
+    ["Reference spreadsheets", "pending"],
+    ["Search for person", "failed"],
+    ["Cross-check identity", "pending"],
+    ["Read employment status", "pending"],
+    ["Read CRM dates", "pending"],
+  ]);
   assert.ok(failure.kind === "decision");
   assert.equal(failure.decision.footer, "No changes were made.");
   assert.doesNotMatch(failure.decision.title, /^[A-Z_]+$/u, "the card is titled in words, not a code");
@@ -83,7 +88,7 @@ it("serves a run that failed in its first step with its planned steps and the fa
   assert.deepEqual(failure.decision.served?.options.map(option => option.label), ["Retry step"], "the card offers the served retry");
   // No capture service is wired here, so the browser refuses the screenshot with an Error.
   assert.equal(failure.decision.unavailableCapture, "No screenshot: the browser could not take it.");
-  assert.equal(logs.timeline[0]?.stepId !== undefined, true, "the failed stage jumps to its failure card");
+  assert.equal(logs.timeline[1]?.stepId !== undefined, true, "the failed stage jumps to its failure card");
 });
 
 it("names the capture stage and browser call on the failure card when the page could not be checked", async () => {

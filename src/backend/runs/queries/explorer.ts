@@ -138,13 +138,16 @@ function taskSourceOwner(binding: ExplorerTaskBindingWire) {
 function contractSourceLink(taskId: string, binding: ExplorerTaskBindingWire): SourceLinkWire {
   const owner = taskSourceOwner(binding);
   if (owner === undefined) return unresolved("src/models", "no registered task store declares this contract's source owner");
-  return sourceLink(`${owner.model}/${taskId.slice(taskId.indexOf("/") + 1)}.ts`, "no contract source exists at this path");
+  // The workbook comparison retained the task ID used by historical runs.
+  const file = taskId === "workbooks/read-reference-fields" ? "reference-fields" : taskId.slice(taskId.indexOf("/") + 1);
+  return sourceLink(`${owner.model}/${file}.ts`, "no contract source exists at this path");
 }
 
 function implSourceLink(taskId: string, binding: ExplorerTaskBindingWire): SourceLinkWire {
   const owner = taskSourceOwner(binding);
   if (owner === undefined) return unresolved("src", "no registered task store declares this implementation's source owner");
-  return sourceLink(`${owner.implementation}/${taskId.slice(taskId.indexOf("/") + 1)}.ts`, "no implementation exists in the task's owner directory");
+  const file = taskId === "workbooks/read-reference-fields" ? "compare-reference-fields" : taskId.slice(taskId.indexOf("/") + 1);
+  return sourceLink(`${owner.implementation}/${file}.ts`, "no implementation exists in the task's owner directory");
 }
 
 /** Freshness, with `Infinity` turned into the word that survives JSON. */
