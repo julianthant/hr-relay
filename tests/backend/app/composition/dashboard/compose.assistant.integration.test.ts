@@ -43,7 +43,7 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { DASHBOARD_TAB_HEADER } from "../../../../../src/dashboard/client/transport.js";
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
-import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
+import { ScriptedWorkerChild, scriptedWorkerSpawner } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
@@ -493,9 +493,10 @@ it('admits no assistant command outside a claimed proposal row or session claim'
 });
 
 it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session after a lost reply in Queue and Logs with Stop', async workflowId => {
-  // A worker that never becomes ready keeps the started run queued, so Stop has a live run to cancel.
+  const workers: ScriptedWorkerChild[] = [];
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const served = createDashboardClient({ baseUrl: origin });
+    assert.equal(context.database.authority.workerSlots.active(workflowId).length, 0);
     if (workflowId === 'ucpath-check') {
       const plan = await served.submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID, checkKind: 'job-row' }], dryRun: false,
         browserMode: 'headless', captureBrowserScreenshots: false });
@@ -554,6 +555,9 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     assert.deepEqual(claimed.outcome, { state: 'started', runIds: [runId] });
     assert.equal(claimed.claim.dryRun, false);
     assert.equal(claimed.claim.command.target.workflowId, workflowId);
+
+    await vi.waitFor(() => assert.equal(workers.length, 1, 'Assistant start launches a worker from an empty pool'), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(context.database.authority.workerSlots.active(workflowId).map(slot => slot.workerId), workers.map(worker => worker.workerId));
     // The composed submit refuses any attribution but the owning claim's, before the kernel sees the command.
     const owned = assistantSessionAttribution(claimed.claim), profileId = context.admission.profileBinding.profileId, store = context.database.authority.assistantProposals;
     assert.equal(attributionOwnsCommand(store, start, owned, profileId), true);
@@ -602,7 +606,7 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
     assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
     controller.retire();
-  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+  }, { spawn: scriptedWorkerSpawner(workers) });
 });
 
 it.each([

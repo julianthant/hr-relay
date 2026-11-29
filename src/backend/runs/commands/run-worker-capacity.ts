@@ -51,7 +51,8 @@ export function createRunWorkerCapacity(deps: {
   const start = async (workflowId: string, request: CapacityRequest): Promise<void> => {
     if (deps.authority.workerSlots.active(workflowId).length === 0) {
       const outcome = await deps.kernel.executeWorkerPool({ commandId: runCapacityCommandId(request.commandId, "plan-worker-count", 1),
-        requestedAt: request.requestedAt, requestedBy: request.requestedBy, source: request.source, family: "worker-browser", type: "plan-worker-count",
+        requestedAt: request.requestedAt, requestedBy: request.requestedBy, source: request.source.startsWith("assistant") ? "worker-capacity" : request.source,
+        family: "worker-browser", type: "plan-worker-count",
         target: { workflowId, expectedVersion: deps.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers: 1 } });
       if (outcome.state !== "applied" && outcome.state !== "already-applied") fail(`worker plan did not apply: ${JSON.stringify(outcome)}`, "refused");
       // The plan already preflighted and started its member; a refused or failed start leaves the workflow without a live member.
