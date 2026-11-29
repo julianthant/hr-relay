@@ -19,7 +19,7 @@ import { pauseTimeline } from "./log-timeline-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context.js";
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
-import { LogFeedPadding, LogSkeleton } from "../../shared/loading/loading.js";
+import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
 import { RunStateChips, StartedByLine } from "../run-state-chips.js";
 import { queueRowTitle } from "../../queue/queue-model.js";
 import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
@@ -94,7 +94,7 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
   }, [resource, selection.row.actions, onAction, target]);
   const feedback = useMemo(() => resource.command ? <><Badge tone="neutral">{resource.command.state === "pending" ? "Pending" : resource.command.feedback}</Badge>{resource.replay && <Button size="sm" onClick={resource.replay}>Replay exact decision</Button>}</> : resource.state === "failed" && resource.snapshot !== undefined ? <FailureNotice sentence={`${logsReadFailedTitle}: Relay could not refresh these logs.`} /> : resource.state === "loading" && resource.snapshot ? <Badge tone="neutral">Refreshing</Badge> : <>{resource.snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral">{message}</Badge>)}</>, [resource.command, resource.replay, resource.state, resource.snapshot, logsReadFailedTitle]);
-  const content = useMemo(() => failureMissing ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${logsUnavailableTitle}: this run or step no longer exists.`} /></div> : resource.snapshot === undefined ? resource.state === "loading" ? <LogFeedPadding><LogSkeleton /></LogFeedPadding> : resource.state === "failed" ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={resource.retryable === false && resource.error !== undefined ? resource.error : "Couldn't load logs."}
+  const content = useMemo(() => failureMissing ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={`${logsUnavailableTitle}: this run or step no longer exists.`} /></div> : resource.snapshot === undefined ? resource.state === "loading" ? <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></> : resource.state === "failed" ? <div className="p-[var(--ds-space-section)]"><FailureNotice sentence={resource.retryable === false && resource.error !== undefined ? resource.error : "Couldn't load logs."}
     action={onRetryLogs === undefined || resource.retryable === false ? undefined : { label: "Retry", onClick: onRetryLogs }} /></div> : undefined : undefined, [failureMissing, logsUnavailableTitle, resource.snapshot, resource.state, resource.retryable, resource.error, onRetryLogs]);
   const afterStep = useCallback((id: string) => {
     const findings = projection.ucpathFindings;
