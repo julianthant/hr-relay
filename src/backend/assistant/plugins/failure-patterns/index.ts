@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AssistantInline, AssistantReplyPart } from "../../../../models/dashboard/assistant.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { FAILURE_PATTERN_EXAMPLE_LIMIT, FAILURE_PATTERN_GROUP_LIMIT, failurePatternInput, failurePatternResult, type FailurePatternInput } from "../../../runs/queries/failure-patterns.js";
-import { referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
+import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
 
 const output = failurePatternResult.extend({
   groups: failurePatternResult.shape.groups.element.extend({
@@ -43,13 +43,15 @@ function report(result: PatternResult, { workflow, range }: FailurePatternInput)
     parts: [{ kind: "text", runs: [plain(lead), { kind: "bold", text: total }, plain(tail)] }, { kind: "bullets", items }] };
 }
 
-export function failurePatternsPlugin(read: (input: FailurePatternInput, signal: AbortSignal) => Promise<PatternResult>): AssistantPlugin {
+export function failurePatternsPlugin(read: (input: FailurePatternInput, signal: AbortSignal) => Promise<PatternResult>,
+  hasWorkflow: (id: string) => boolean): AssistantPlugin {
   return { domain: "failure-patterns", tools: [{
     kind: "read", tier: "read", name: "report_failure_patterns", parameters: failurePatternInput, output,
     description: "Use only when asked for failure patterns or why runs are failing across a period. Use today, 7 or 30 Pacific days and a workflow ID or null for all workflows. This is a report. After the result, answer without calling another tool.",
     privacy: ["workflowLabel", "step", "reason"].map(field => ({ path: `groups[].${field}`, origin: "repository-authored" })),
     async invoke(value, context) {
       const input = failurePatternInput.parse(value);
+      if (input.workflow !== null && !hasWorkflow(input.workflow)) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
       const result = await read(input, context.signal);
       context.assertCurrent();
       const { groups, ...counts } = result;

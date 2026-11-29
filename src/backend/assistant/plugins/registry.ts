@@ -48,7 +48,7 @@ export function createAssistantPlugins(deps: AssistantPluginDeps, activity?: Par
   return [workflowsPlugin(() => deps.facts()), runsPlugin(deps, workflowLabel), peoplePlugin(deps, workflowLabel),
     notificationsPlugin(deps), spreadsheetsPlugin(deps), settingsPlugin(deps), undoPlugin(deps), navigationPlugin(deps),
     ...(activity === undefined ? [] : [activityPlugin(activity)]),
-    ...(failurePatterns === undefined ? [] : [failurePatternsPlugin(failurePatterns)])];
+    ...(failurePatterns === undefined ? [] : [failurePatternsPlugin(failurePatterns, id => deps.facts().facts.some(entry => entry.id === id))])];
 }
 
 export function assistantToolRegistry(plugins: readonly AssistantPlugin[]): Readonly<{ tools: readonly AssistantTool[]; namespace: AssistantFunctionNamespace }> {
