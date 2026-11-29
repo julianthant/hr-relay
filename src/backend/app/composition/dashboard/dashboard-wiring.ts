@@ -76,6 +76,7 @@ import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeStorage } from "./storage.js";
 import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
+import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readRunPanel } from "../../../runs/queries/run-detail.js";
@@ -300,6 +301,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   const nativeStartPlans = createStartPlanService({
     workbooks: { createReferenceCapture: () => workbookLibrary.createReferenceCapture() },
+    admitTestSubject: (ingress, signal) => createCanaryStartAdmission({ repoRoot, workbooks: workbookLibrary,
+      ocr: ocrSources, mintReadingId: ids.uuid, assertCurrent })(ingress, signal),
     preflight: runtimePreflight.admission,
     ...ocrReadiness,
     protectedSecrets,

@@ -18,10 +18,12 @@ import { StartRefusalCodeSchema } from "../run/start-refusal.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { StepOmissionsSchema } from "../workflow/step-omission.js";
 import { WorkbookNamedReferenceSnapshotSchema } from "./workbooks.js";
+import { StartTestSubjectSchema } from "../config/test-data.js";
 
 /** The leaves both sides agree on verbatim. */
 const SHARED_REQUEST_LEAVES = {
   workflowId: WorkflowIdSchema,
+  testSubject: StartTestSubjectSchema.optional(),
   rerunSource: RerunSourceSchema.optional(),
   warningAcknowledgment: FingerprintSchema.optional(),
   submissions: z.array(JsonValueSchema),
