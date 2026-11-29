@@ -19,13 +19,23 @@ import type { z } from "zod";
 
 type CanaryEvidenceField = z.input<typeof RedactedFieldSchema>;
 
-function containsPrivateValue(value: unknown, privateValues: readonly string[]): boolean {
-  if (typeof value === "string") return privateValues.some(secret => value.includes(secret));
-  return value !== null && typeof value === "object" && Object.values(value).some((child: unknown) => containsPrivateValue(child, privateValues));
+const nameWords = (name: string) => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+function containsPrivateValue(value: unknown, privateValues: readonly string[], privateNameWords?: ReadonlySet<string>): boolean {
+  if (typeof value === "string") return privateValues.some(secret => value.includes(secret))
+    || privateNameWords !== undefined && privateNameWords.size > 0 && nameWords(value).some(word => privateNameWords.has(word));
+  return value !== null && typeof value === "object" && Object.values(value).some((child: unknown) =>
+    containsPrivateValue(child, privateValues, privateNameWords));
+}
+
+export function hasProtectedWorkbookReference(bindings: readonly ProtectedInputBinding[] = []): boolean {
+  // The binding covers the selected roster row as well as its resolved email.
+  return bindings.some(binding => binding.name === "onboardingCanaryRosterRow");
 }
 
 export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field: CanaryEvidenceField) => CanaryEvidenceField {
   const privateValues: string[] = [];
+  const privateNameWords = new Set<string>();
   for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
     if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow") continue;
     const input = runInput?.parsed.value;
@@ -42,6 +52,7 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
       const { legalName, livedName } = roster.row.references;
       privateValues.push(sheetId, rowId, legalName);
       if (livedName !== null) privateValues.push(livedName);
+      for (const word of nameWords(`${legalName} ${livedName ?? ""}`)) privateNameWords.add(word);
     }
     for (const reference of runInput?.workbookReferences ?? []) {
       const { request, snapshot } = parseRunWorkbookReference(reference);
@@ -50,10 +61,13 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
       if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
     }
   }
-  return field => privateValues.length > 0 && (containsPrivateValue(field.rawValue, privateValues)
-    || ("value" in field && containsPrivateValue(field.value, privateValues)))
-    ? { key: field.key, ...redactValue("direct-identifier", "drop", null) }
-    : field;
+  return field => {
+    const names = field.classification === "safe-diagnostic" ? undefined : privateNameWords;
+    return privateValues.length > 0 && (containsPrivateValue(field.rawValue, privateValues, names)
+      || ("value" in field && containsPrivateValue(field.value, privateValues, names)))
+      ? { key: field.key, ...redactValue("direct-identifier", "drop", null) }
+      : field;
+  };
 }
 
 

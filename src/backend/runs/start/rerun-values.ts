@@ -8,7 +8,7 @@ import { RunExistenceSchema, type RunExistence } from "../../../models/config/au
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { RerunValuesRequestSchema, RerunValuesResponseSchema,
   type RerunValuesRefusalCode, type RerunValuesResponse, type RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
-import { retainedRunProtectedBindings, valueFreeProtectedData, type ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
+import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { FingerprintSchema, NodeIdSchema } from "../../../rules/identity/ids.js";
 import { repeatEvidenceDigest } from "../../../models/run/rerun.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -28,11 +28,7 @@ import { workbookInputBinding } from "../workbooks.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { interruptedRetainedSteps, isInterruptedRerunSource } from "./recovery-plan.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-
-export function hasProtectedWorkbookReference(bindings: readonly ProtectedInputBinding[] = []): boolean {
-  // The binding covers the selected roster row as well as its resolved email.
-  return bindings.some(binding => binding.name === "onboardingCanaryRosterRow");
-}
+import { hasProtectedWorkbookReference } from "./protected-input.js";
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };

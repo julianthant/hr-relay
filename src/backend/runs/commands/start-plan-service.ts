@@ -1,7 +1,8 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { z } from "zod";
-import { hasProtectedWorkbookReference, sourceBrowserMode } from "../start/rerun-values.js";
+import { sourceBrowserMode } from "../start/rerun-values.js";
+import { hasProtectedWorkbookReference } from "../start/protected-input.js";
 import { failureCorrectionSubmission, gateCorrectionSubmission } from "../start/failure-correction.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";

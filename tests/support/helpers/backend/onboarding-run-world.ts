@@ -33,6 +33,7 @@ import { singleAppliedRunId } from "../../fixtures/operator-command-fixtures.js"
 import { testRunService, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { EditableWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
+import type { ProtectedInputBinding } from "../../../../src/models/write-safety/protected-input.js";
 
 import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
@@ -51,7 +52,7 @@ export function createOnboardingRunWorld() {
   const managers: Awaited<ReturnType<typeof sessionManagerFor>>[] = [];
   const fixtureProfiles = createProfileFixtureSet();
   const world = createCommandKernelTestWorld(fixtureProfiles.create);
-  async function fixture(match: "unique" | "missing" | "duplicate" = "duplicate", options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean; second?: "same" | "other"; general?: boolean; legalName?: string; livedName?: string } = {}) {
+  async function fixture(match: "unique" | "missing" | "duplicate" = "duplicate", options: { dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean; second?: "same" | "other"; general?: boolean; legalName?: string; livedName?: string; protectedSubmissionBindings?: readonly ProtectedInputBinding[] } = {}) {
     const h = await world.createHarness(undefined, { descriptors: [descriptor], publishQueued: (run, publication) => {
       assert.ok(publication);
       createTimelineEmitter({ repository: h.database.authority.timelineEvents, clock: h.clock }).emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
@@ -84,7 +85,7 @@ export function createOnboardingRunWorld() {
     const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,
       descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined }, planTtlMs: 600_000,
       workbooks: { createReferenceCapture: () => { const capture = library.createReferenceCapture(); return value => { snapshots++; return capture(value); }; } }, configFingerprint: config.configFingerprint,
-      configSnapshotId: config.configSnapshotId, plannedBy: "local-operator" });
+      configSnapshotId: config.configSnapshotId, plannedBy: "local-operator", protectedSubmissionBindings: options.protectedSubmissionBindings });
     const version = library.read(saved.libraryId).version;
     const selection = { entry: 1, libraryId: saved.libraryId,
       versionId: library.libraryVersion(saved.libraryId).version.id, sheetId: "people", expectedVersion: version,
@@ -156,6 +157,7 @@ export function createOnboardingRunWorld() {
 
   async function executionFixture(corruptAssertedSubject = false, options: {
     match?: "unique" | "missing" | "duplicate"; dryRun?: boolean; mode?: "new-hire" | "rehire"; selectedRow?: boolean; second?: "same" | "other"; legalName?: string; livedName?: string; crmReadFails?: boolean;
+    protectedSubmissionBindings?: readonly ProtectedInputBinding[];
     personMatch?: z.output<typeof SearchPersonMatchOutputSchema>; ssn?: string;
     /** The operator cancels when the library patch starts after filing, so the run ends cancelled with its receipts committed. */
     cancelAfterFiling?: boolean;
