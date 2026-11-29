@@ -8,7 +8,7 @@ import { RunExistenceSchema, type RunExistence } from "../../../models/config/au
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { RerunValuesRequestSchema, RerunValuesResponseSchema,
   type RerunValuesRefusalCode, type RerunValuesResponse, type RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
-import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
+import { retainedRunProtectedBindings, valueFreeProtectedData, type ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
 import { FingerprintSchema, NodeIdSchema } from "../../../rules/identity/ids.js";
 import { repeatEvidenceDigest } from "../../../models/run/rerun.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -28,6 +28,11 @@ import { workbookInputBinding } from "../workbooks.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { interruptedRetainedSteps, isInterruptedRerunSource } from "./recovery-plan.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+
+export function hasProtectedWorkbookReference(bindings: readonly ProtectedInputBinding[] = []): boolean {
+  // The binding covers the selected roster row as well as its resolved email.
+  return bindings.some(binding => binding.name === "onboardingCanaryRosterRow");
+}
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
@@ -456,8 +461,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
       if (sourceInput.state === "available" && descriptor.surfaces.uploadRun?.pdfInput !== undefined
         && !(acceptsExactly(descriptor.canonicalInput, run.input.parsed.value) && acceptsExactly(descriptor.input, sourceInput.value)))
         sourceInput = { state: "unavailable", reason: "incompatible" };
-      // The binding covers the selected roster row as well as its resolved email.
-      const references = bindings.some(binding => binding.name === "onboardingCanaryRosterRow") ? [] : run.input.workbookReferences ?? [];
+      const references = hasProtectedWorkbookReference(bindings) ? [] : run.input.workbookReferences ?? [];
       const spreadsheets = references.flatMap((bound) => {
         const { request: picked, snapshot } = parseRunWorkbookReference(bound);
         return "versionId" in snapshot && snapshot.versionId !== undefined ? snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId,

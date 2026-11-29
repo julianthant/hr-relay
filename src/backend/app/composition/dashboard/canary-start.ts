@@ -5,7 +5,8 @@ import type { StartPlanIngress } from "../../../../models/dashboard/start-plan.j
 import { decodeEditableWorkbook } from "../../../../models/dashboard/workbooks.js";
 import { TestDataLocalConfigError } from "../../../../models/config/test-data.js";
 import { EmergencyContactInputSchema } from "../../../../models/workflows/emergency-contact/input.js";
-import { I9CheckStartInput } from "../../../../models/workflows/i9-check/start.js";
+import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../models/workflows/i9-check/start.js";
+import { REFERENCE_CHECK_ID } from "../../../../models/processing/workbooks/reference-fields.js";
 import { OnboardingInput } from "../../../../models/workflows/onboarding/input.js";
 import { ProtectedInputBindingSchema } from "../../../../models/write-safety/protected-input.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
@@ -117,11 +118,15 @@ export function createCanaryStartAdmission(deps: Readonly<{
       }
       case "packet-and-action-history": {
         const check = I9Choices.parse(choices);
-        const primary = ingress.workbookReferences?.filter(reference => reference.typeId === undefined);
-        if (primary?.length !== 1) return refuse("Select the saved Action History worksheet for this test subject.");
+        const references = ingress.workbookReferences ?? [];
+        const primary = references.filter(reference => reference.typeId !== REFERENCE_CHECK_ID);
+        const [selected] = primary;
+        if (primary.length !== 1 || selected.entry !== 1 || (selected.typeId !== undefined && selected.typeId !== I9_CHECK_REFERENCE.typeId))
+          return refuse("Select the saved Action History worksheet for this test subject.");
+        let versionId: string;
         try {
-          const selected = primary[0];
           const saved = deps.workbooks.libraryVersion(selected.libraryId, selected.versionId);
+          versionId = saved.version.id;
           const sheet = decodeEditableWorkbook(saved.workbook).sheets.find(candidate => candidate.id === selected.sheetId);
           const path = canary.startInput.referenceWorkbookPath;
           const bytes = await fileBytes(path, 20 * 1024 * 1024);
@@ -136,7 +141,8 @@ export function createCanaryStartAdmission(deps: Readonly<{
           return refuse(`The Action History source for ${label} could not be admitted.`);
         }
         const document = await upload(canary.startInput.documentPath);
-        return admitted({ ...check, documents: [document] });
+        return admitted({ ...check, documents: [document] }, undefined,
+          references.map(reference => reference === selected ? { ...selected, versionId } : reference));
       }
     }
   };

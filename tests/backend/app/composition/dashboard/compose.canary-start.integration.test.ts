@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
+import { testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
@@ -62,6 +64,8 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     const contact = makeReference("ocr-roster", ["eid", "fullName"], "eid", "private-contact", ["10000001", "Synthetic Contact"]);
     const historyFields = [...I9_CHECK_REFERENCE.fields], historyValues = ["10000001", "000012345", "2026-01-01", "TER"];
     const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues);
+    const unverifiedHistory = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Unverified", historyValues);
+    const { versionId: historyVersionId, ...activeHistory } = history;
     const referenceWorkbookPath = join(root, "canary-private-history.csv");
     writeFileSync(referenceWorkbookPath, [historyFields.join(","), historyValues.join(",")].join("\n"));
     const contactPath = join(root, "canary-private-contact.pdf"), packetPath = join(root, "canary-private-packet.pdf");
@@ -78,11 +82,19 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     writeFileSync(localPath, JSON.stringify({ schemaVersion: 1, files: {}, inputs: Object.fromEntries(Object.entries(values).map(([name, value]) =>
       [name, { value, valueId: randomUUID(), updatedAt: f.clock.now().toISOString() }])) }));
 
+    const i9Choices = { asOf: "2026-01-02", reviewerName: "Fixture Reviewer" };
+    const extraHistory = await request("i9-check-start", "i9-check-canary", i9Choices, {
+      workbookReferences: [history, { ...unverifiedHistory, typeId: I9_CHECK_REFERENCE.typeId }],
+    });
+    assert.equal(extraHistory.status, 409);
+    assert.match(await extraHistory.text(), /Select the saved Action History worksheet/u);
+
     for (const [workflow, label, submission, refs, expectedField] of [
       ["work-study", "work-study-canary", { effectiveDate: "01/02/2026" }, [], "emplId"],
       ["onboarding", "onboarding-canary", { mode: "new-hire" }, [], "email"],
       ["emergency-contact", "emergency-contact-canary", { extractWithOcr: false, onbaseFiling: "skip" }, [contact], "document"],
-      ["i9-check-start", "i9-check-canary", { asOf: "2026-01-02", reviewerName: "Fixture Reviewer" }, [history], "documents"],
+      ["i9-check-start", "i9-check-canary", i9Choices, [history], "documents"],
+      ["i9-check-start", "i9-check-canary", i9Choices, [{ ...activeHistory, typeId: I9_CHECK_REFERENCE.typeId }], "documents"],
     ] as const) {
       const response = await request(workflow, label, submission, { workbookReferences: refs });
       const body = await response.text();
@@ -99,6 +111,13 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       assert.ok(entry);
       assert.equal(entry.input.protectedBindings?.[0]?.inputPath, uploaded ? undefined : expectedField);
       assert.ok(Object.hasOwn(entry.input.value as object, expectedField));
+      if (expectedField === "documents") {
+        assert.equal(entry.workbookReferences?.length, 1);
+        const reference = entry.workbookReferences?.[0];
+        assert.ok(reference);
+        const { snapshot } = parseRunWorkbookReference(reference);
+        assert.equal("versionId" in snapshot ? snapshot.versionId : undefined, historyVersionId);
+      }
       if (uploaded) {
         const input = entry.input.value as { document?: { id: string }; documents?: { document: { id: string } }[] };
         const artifact = input.document ?? input.documents?.[0]?.document;
@@ -118,24 +137,46 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
         assert.equal(held.snapshot.libraryId, roster.libraryId);
         assert.equal("versionId" in held.snapshot ? held.snapshot.versionId : undefined, roster.versionId);
-        await vi.waitFor(() => assert.equal(f.spawns(), 1));
-        const cancelled = CommandResultSchema.parse(await (await f.post("commands", {
-          commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
-          requestedAt: f.clock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version },
-        })).json());
-        assert.equal(cancelled.state, "applied");
-        const settled = db.authority.runs.get(run.envelope.runId);
-        assert.ok(settled);
+        await vi.waitFor(() => assert.equal(f.startupFaults().length, 1));
+        const module = workflowModuleOf(workflow);
+        assert.ok(module);
+        const poolIndex = 2;
+        const worker = testWorkerPorts(db, f.clock, { path: f.profile.path, descriptor: module.descriptor, poolIndex });
+        const slot = db.authority.workerSlots.active(workflow).find(candidate => candidate.poolIndex === poolIndex);
+        assert.ok(slot);
+        const claimed = worker.claimNext({ commandId: randomUUID(), workflow, workerId: slot.workerId });
+        assert.ok(claimed.state === "applied");
+        assert.equal(claimed.run.envelope.runId, run.envelope.runId);
+        const endedAt = f.clock.now().toISOString();
+        const interrupted = db.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: claimed.run.version,
+          now: endedAt, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration },
+          lifecycle: { state: "terminal", outcome: "interrupted", endedAt },
+        });
+        assert.ok(interrupted.state === "applied");
+        const settled = interrupted.run;
         const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
         const rerun = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}/rerun-values?expectedVersion=${String(settled.version)}`, { headers: { origin } });
         assert.equal(rerun.status, 200);
         const rerunBody = await rerun.text();
         const result = RerunValuesResponseSchema.parse(JSON.parse(rerunBody));
         assert.equal(result.state, "available");
+        assert.equal(result.snapshot.source.outcome, "interrupted");
         assert.deepEqual(result.snapshot.sourceInput, { state: "unavailable", reason: "protected" });
         assert.equal(result.snapshot.spreadsheets, undefined);
-        for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId])
+        const selectedStepKeys = result.snapshot.steps.map(step => step.key);
+        const replanned = await f.post("start-plans", { workflowId: workflow, dryRun: true, submissions: [], selectedStepKeys,
+          rerunSource: { runId: settled.envelope.runId, expectedVersion: settled.version, intent: "rerun", selectedStepKeys },
+        });
+        const replanBody = await replanned.text();
+        assert.equal(replanned.status, 200, replanBody);
+        const replan = StartPlanWireSchema.parse(JSON.parse(replanBody));
+        assert.equal(replan.planned.length, 1);
+        assert.equal(replan.planned[0].workbookReferences, undefined);
+        assert.deepEqual(db.authority.startPlans.get(replan.startPlanId)?.planned[0]?.workbookReferences, run.input.workbookReferences);
+        for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId]) {
           assert.equal(rerunBody.includes(JSON.stringify(privateValue)), false, "Rerun exposed a private input");
+          assert.equal(replanBody.includes(JSON.stringify(privateValue)), false, "Interrupted replan exposed a private input");
+        }
       }
     }
     assert.equal(f.spawns(), 1);

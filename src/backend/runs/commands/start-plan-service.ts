@@ -1,7 +1,7 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { z } from "zod";
-import { sourceBrowserMode } from "../start/rerun-values.js";
+import { hasProtectedWorkbookReference, sourceBrowserMode } from "../start/rerun-values.js";
 import { failureCorrectionSubmission, gateCorrectionSubmission } from "../start/failure-correction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";
@@ -240,7 +240,8 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       ...(record.rerun === undefined ? {} : { rerun: projectRerunPlanForOperator(record.rerun) }),
       planned: record.planned.map((planned) => ({
         ...(planned.supersedeTargets === undefined ? {} : { supersedeTargets: planned.supersedeTargets }),
-        ...(draft.ingress.testSubject !== undefined || planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences.map(reference => {
+        ...(draft.ingress.testSubject !== undefined || hasProtectedWorkbookReference(planned.input.protectedBindings)
+          || planned.workbookReferences === undefined ? {} : { workbookReferences: planned.workbookReferences.map(reference => {
           const retained = parseRunWorkbookReference(reference);
           const snapshot = retained.snapshot;
           const { libraryId, version, worksheets, type } = snapshot;
