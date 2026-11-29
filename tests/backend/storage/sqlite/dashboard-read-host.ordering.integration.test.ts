@@ -56,14 +56,15 @@ it("dispatches a queued click before the next background message after a backgro
   assert.deepEqual(await Promise.all([run(scan), run(click), run(nextScan)]), [1, 2, 3]);
 });
 
-it("serves a click between chunks of a single background read", async () => {
+it("serves a Queue click and Search between chunks of a single background read", async () => {
   const { lanes } = await host();
   const { dir, release } = barrierDir();
   const scan = lanes.read(laneBackgroundChunks, { tag: "scan", dir });
   await until(() => existsSync(join(dir, "started")));
   const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
+  const search = lanes.read(laneSearch, { tag: "search", ms: 0 });
   release();
-  assert.deepEqual(await Promise.all([run(click), run(scan)]), [2, 3]);
+  assert.deepEqual(await Promise.all([run(click), run(search), run(scan)]), [2, 3, 4]);
 });
 
 it("refuses a background reply when its authority changes between chunks", async () => {
