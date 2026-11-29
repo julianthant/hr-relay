@@ -161,9 +161,9 @@ function withG4Routes(shape: Shape, workspace: string) {
       return { ...loaded, source: source.replace(backupImport, "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown")
         .replace(backup, "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };
     }
-    const route = /input\.lanes\s*\?\?\s*(?:ReadLaneNameSchema\.options|\[\s*"navigation"\s*\])/u;
+    const route = /input\.lanes\s*\?\?\s*\[\s*"navigation"\s*\]/u;
     if (source.split(route).length !== 2) throw new Error("read-lanes-bench-route-seam-changed");
-    const routed = source.replace(route, `input.lanes ?? ${JSON.stringify(LANES[shape])}`);
+    const routed = shape === "A" ? source : source.replace(route, `input.lanes ?? ${JSON.stringify(LANES[shape])}`);
     const notify = "else lane.held.push(request);";
     const key = /key:\s*canonicalJsonStringify\(\{\s*lane:\s*lane\.name,\s*read:\s*registered\.id,\s*args:\s*parsed\s*\}\)/u;
     if (routed.split(notify).length !== 2 || routed.split(key).length !== 2) {
