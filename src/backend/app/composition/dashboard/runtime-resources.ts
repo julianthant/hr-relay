@@ -18,6 +18,7 @@ import { startLogWriter,type LogWriter } from "../../../storage/events/log-write
 import { runQueuedSpanEvent } from "../../../runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { reconcileStartupCrash } from "../../../runs/lifecycle/startup-crash-recovery.js";
+import { backendEntry } from "../../host/backend-entry.js";
 import { activeSettingsRuntimeIdentity,readBootSettings,startSettingsKeepAwake } from "../../../runtime/settings/settings-runtime.js";
 import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
@@ -39,7 +40,7 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import { assertRetainedProfileBrowserRoot } from "../../../storage/maintenance/profile-custody.js";
 
 export function createComposedDashboardReadHost(input: Omit<Parameters<typeof createDashboardReadHost>[0], "entry">) {
-  return createDashboardReadHost({ ...input, entry: new URL("./read-lane-entry.js", import.meta.url) });
+  return createDashboardReadHost({ ...input, entry: backendEntry(new URL("./read-lane-entry.js", import.meta.url)) });
 }
 
 export function prepareDashboardEnvironment(input: DashboardComposeInput, custody: StartupCustody) {

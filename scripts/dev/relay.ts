@@ -4,8 +4,9 @@ import { EventEmitter } from "node:events";
 import { existsSync, linkSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, sameDirectory, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createPrivateDirectory, writePrivateStage } from "../../src/backend/storage/private-path.js";
@@ -78,18 +79,6 @@ function readFrame(socket: Socket, receive: (value: unknown) => void): void {
     if (end !== bytes.length - 1) { socket.destroy(new Error("relay-control-frame-invalid")); return; }
     try { receive(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end)))); }
     catch (error) { socket.destroy(error instanceof Error ? error : new Error("relay-control-frame-invalid")); }
-  });
-}
-
-async function prepareBackend(): Promise<void> {
-  const child = spawn(process.execPath, ["--import", "tsx", join(repositoryRoot, "scripts", "build", "windows-observer-policy.ts")],
-    { cwd: repositoryRoot, stdio: "inherit" });
-  await new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code, signal) => {
-      if (code === 0 && signal === null) resolve();
-      else reject(new Error("relay-build-preparation-failed"));
-    });
   });
 }
 
@@ -202,8 +191,8 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      await (options.prepare ?? prepareBackend)();
-      child = spawn(process.execPath, options.backendArguments ?? ["--import", "tsx", join(repositoryRoot, "scripts", "dev", "relay-backend.ts")],
+      await options.prepare?.();
+      child = spawn(process.execPath, options.backendArguments ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = child;
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
@@ -312,7 +301,6 @@ export async function runRelayCommand(args: readonly string[] = process.argv.sli
   }
 }
 
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+if (isBackendEntrypoint(import.meta.url)) {
   process.exitCode = await runRelayCommand();
 }
