@@ -114,8 +114,13 @@ export function assistantProposalParts(rows: readonly (readonly AssistantInline[
   return parts([{ kind: "bullets", items: z.array(z.array(AssistantInlineSchema).min(1)).min(1).max(20).parse(rows) }]);
 }
 
-export function assistantFailurePart(code: ErrorCatalogCode): AssistantReplyPart {
-  return deepFreeze(AssistantReplyPartSchema.parse({ kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${ERROR_CATALOG[code].text}` }] }));
+export function assistantFailurePart(code: ErrorCatalogCode, text = ERROR_CATALOG[code].text): AssistantReplyPart {
+  return deepFreeze(AssistantReplyPartSchema.parse({ kind: "text", runs: [{ kind: "failure", code, text: "Failed" }, { kind: "plain", text: `: ${text}` }] }));
+}
+
+export function assistantSkippedRunLink(run: RunRecord, label: string): AssistantInline {
+  return AssistantInlineSchema.parse({ kind: "link", label,
+    target: { kind: "run", runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: "logs" } });
 }
 
 export function assistantAnsweredPart(turn: AssistantAcceptedTurn, command: z.input<typeof CommandEnvelopeSchema>, binding: z.input<typeof AssistantActionBindingSchema>, at: string) {

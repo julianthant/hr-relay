@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { afterAll, afterEach, expect, it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { assistantProposalParts, createAssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
-import { AssistantToolRefusal, type AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
+import type { AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
@@ -43,6 +43,7 @@ async function fixture() {
   const submitted: CommandRequest[] = [], planIds: string[] = [];
   let uploads = 0;
   const owner = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
+    guard: { runs: () => [], preflight: () => Promise.resolve(undefined) },
     plans: { plan(request) { const wire = planner.plan(request); planIds.push(wire.startPlanId); return wire; } },
     plannedInputs: (id): PlannedInputs | undefined => { const r = h.database.authority.startPlans.get(id);
       return r && { capturedAt: r.plannedAt, runs: r.planned.map(p => ({ input: p.input, rawInput: p.rawInput, workbookReferences: p.workbookReferences })) }; },
@@ -86,9 +87,11 @@ it("runs a proposal answered hours later against a fresh real plan whose stored 
   expect(f.submitted[0]?.target).toMatchObject({ startPlanId: fresh });
 });
 
-it("refuses a workflow that needs a reference spreadsheet before any upload or plan", async () => {
+it("shows the missing reference spreadsheet before any upload or plan", async () => {
   const f = await fixture();
-  await assert.rejects(f.proposePdf(), (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_PROPOSAL_REFUSED");
+  const draft = await f.proposePdf();
+  expect(draft.rows).toHaveLength(0);
+  expect(assistantProposalParts(draft).at(-1)).toMatchObject({ kind: "text", runs: [{ kind: "failure" }, { text: ": Choose the reference spreadsheet in Run." }] });
   expect(f.uploads()).toBe(0);
   expect(f.planIds).toHaveLength(0);
 });

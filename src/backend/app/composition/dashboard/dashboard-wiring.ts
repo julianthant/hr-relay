@@ -18,6 +18,10 @@ import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js"
 import { createChatGptOcrTestService } from "../../../accounts/chatgpt-ocr-test.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
 import { createAssistantPlugins } from "../../../assistant/plugins/registry.js";
+import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import type { RunRecord } from "../../../../models/run/record.js";
+import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
 import { assistantWorkflowFacts, loadAssistantWorkflowFacts, type AssistantWorkflowFacts } from "../../../assistant/plugins/workflows/facts.js";
 import { assistantSurfaceCoverage, composeAssistant, createAssistantPluginDeps, startAssistantHistoryCleanup } from "./assistant.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
@@ -323,6 +327,44 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   database.bindAssistantEpoch(() => context.profileEpoch);
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command), readPlugins: () => createAssistantPlugins(assistantPluginDeps),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
+      guard: {
+        runs: (workflow, applyingCommandId) => history.withAuthorityReadSnapshot(() => {
+          assertCurrent();
+          // The kernel checks again after writing its audit in the same transaction.
+          const applied = applyingCommandId === undefined ? undefined : database.authority.commandAudits.findByCommand(applyingCommandId)?.result;
+          const own = new Set(applied?.state === "applied" ? applied.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []) : []);
+          const rows: RunRecord[] = [];
+          let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
+          do {
+            const page = reader.list({ workflow, disposition: "live", limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
+            if (page.state !== "listed") throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+            rows.push(...page.rows.filter(row => !own.has(row.envelope.runId)));
+            cursor = page.cursor;
+          } while (cursor !== undefined);
+          return rows;
+        }),
+        async preflight(descriptor, signal) {
+          try {
+            assertCurrent();
+            const scope = runtimePreflight.currentScope(descriptor.id);
+            await runtimePreflight.admission.prepare(scope, signal);
+            signal.throwIfAborted();
+            assertCurrent();
+            const current = runtimePreflight.currentScope(descriptor.id);
+            if (canonicalJsonStringify(current) !== canonicalJsonStringify(scope)) return {
+              code: "RUN_START_READINESS_CHANGED", text: ERROR_CATALOG.RUN_START_READINESS_CHANGED.text,
+            };
+            const failure = runtimePreflight.admission.read(current).results.find(result => result.status === "fail");
+            if (failure !== undefined) return { code: "RUN_START_READINESS_BLOCKED", text: failure.summary };
+            if (descriptor.surfaces.uploadRun?.pdfInput !== undefined) await ocrReadiness.prepareOcrProvider(signal);
+            return undefined;
+          } catch (error) {
+            if (!(error instanceof PreflightAdmissionRefusal) || signal.aborted) throw error;
+            return error.message === ERROR_CATALOG.PROVIDER_UNAVAILABLE.text ? { code: "PROVIDER_UNAVAILABLE", text: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text }
+              : { code: "RUN_START_READINESS_UNAVAILABLE", text: ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text };
+          }
+        },
+      },
       rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
     service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority },
       activity: createAssistantActivityQuery({ database, clock, assertCurrent, workflowLabel: workflowId => {

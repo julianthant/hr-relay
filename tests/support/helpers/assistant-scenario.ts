@@ -46,6 +46,10 @@ export interface AssistantScenario {
   readonly name: string;
   readonly budget: Budget;
   readonly plugins?: readonly AssistantPlugin[];
+  readonly guard?: Readonly<{
+    previous?: readonly Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>[];
+    failure?: ReturnType<typeof typedProposalFixture>["knobs"]["failure"];
+  }>;
   readonly turns: readonly Readonly<{
     message: string;
     provider: readonly ProviderStep[];
@@ -136,6 +140,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
       try {
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
         const proposals = typedProposalFixture(store, at), proposalStore = store.proposals();
+        for (const earlier of scenario.guard?.previous ?? []) proposals.separation(...earlier);
+        if (scenario.guard?.failure !== undefined) proposals.knobs.failure = scenario.guard.failure;
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
         const saveFullAccess = (enabled: boolean) => {
           assert.ok(settings);
@@ -176,7 +182,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           readPlugins: () => [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])],
           service: { account, clock, actorId: "local-operator", owner,
             selectedModel: () => ({ preference: { slug: MODEL, effort: "medium" }, assertCurrent() {} }),
-            facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations")),
+            facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup"
+              || (settings !== undefined || scenario.guard !== undefined) && descriptor.id === "separations")),
             runReferenceLabel: () => "Lookup", debugEvents: { emit() {} } } });
         const service = composed.assistant;
         const conversationId = randomUUID(), signal = new AbortController().signal;
