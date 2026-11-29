@@ -19,7 +19,8 @@ const usage = `npm run web:build
 node --import tsx scripts/bench/footprint-bench.ts
 Requires macOS, installed Chromium, and custody of the stopped, enrolled isolated development copy
 (prepared with npm run profile:development). Runs three fresh copies. Opens one dashboard window
-per trial: idle 60 s, read Queue, Logs, Search and Settings, then idle five minutes.
+per trial on the day of the recorded Logs run: idle 60 s, read Queue, Logs, Search and
+Settings, then idle five minutes.
 At each checkpoint, wait up to three minutes for the same processes to stay under 2%
 private-charge spread for 30 seconds. The 10% repeatability gate covers private charge
 for the total and each role. RSS and startup time are reported.
@@ -326,6 +327,12 @@ async function serveClone(workspace: string) {
   }
 }
 
+export function dashboardDayUrl(origin: string, day: string): URL {
+  const url = new URL(origin);
+  url.searchParams.set("day", day);
+  return url;
+}
+
 async function readDashboard(page: Page, origin: string, target: { runId: string; day: string }): Promise<void> {
   const { CrossDateSearchPageSchema } = await import("../../src/models/dashboard/search.js");
   const { EditableSettingsWireSchema } = await import("../../src/models/dashboard/settings-editor.js");
@@ -343,9 +350,8 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
       page.goto(url.href, { waitUntil: "domcontentloaded" }),
     ]);
   };
-  const url = new URL(origin);
+  const url = dashboardDayUrl(origin, target.day);
   const dayTopic = `dashboard-day:${target.day}`;
-  url.searchParams.set("day", target.day);
   await open(url, dayTopic);
   await page.getByRole("region", { name: "Queue", exact: true }).locator("[data-queue-scroll]").waitFor();
   process.stderr.write("Queue read verified\n");
@@ -454,7 +460,7 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
     const [bootstrap] = await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/bootstrap" && response.ok()),
       page.waitForResponse(response => new URL(response.url()).pathname === "/events/v1" && response.ok()),
-      page.goto(origin, { waitUntil: "domcontentloaded", timeout: timeoutMs }),
+      page.goto(dashboardDayUrl(origin, logTarget.day).href, { waitUntil: "domcontentloaded", timeout: timeoutMs }),
     ]);
     FrontendBootstrapWireSchema.parse(await bootstrap.json());
     await page.getByRole("complementary", { name: "Workspace" }).waitFor();

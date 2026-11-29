@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { classifyProcesses, footprintRepeatability, parseFootprints, settleBlocker, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
+import { classifyProcesses, dashboardDayUrl, footprintRepeatability, parseFootprints, settleBlocker, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
+  it("pins the initial dashboard and its read sequence to the recorded run's day", () => {
+    const url = dashboardDayUrl("http://127.0.0.1:3940", "2026-11-28");
+    expect(url.href).toBe("http://127.0.0.1:3940/?day=2026-11-28");
+    expect(url.searchParams.has("run")).toBe(false);
+  });
+
   it("attributes dashboard and workflow Chromium trees, including reparented crash handlers", () => {
     const rows = classifyProcesses(`
      9   1  10 S node bench
