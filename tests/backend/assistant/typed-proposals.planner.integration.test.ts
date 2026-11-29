@@ -238,7 +238,10 @@ it("links Work Study completed between proposal and yes even before its receipt 
 
     const reply = await f.answer(record);
     const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.filter(inline => inline.kind === "link") : []);
-    expect(links).toMatchObject([{ label: expect.stringMatching(/^already filed /u), target: { kind: "run", runId: earlierId } }]);
+    assert.equal(links.length, 1);
+    const [link] = links; assert.ok(link?.target.kind === "run");
+    assert.equal(link.target.runId, earlierId);
+    assert.match(link.label, /^already filed /u);
     assert.deepEqual(f.results(record.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
     assert.deepEqual(f.submitted, []);
     assert.equal(runs.listByWorkflow(descriptor.id).length, 2);
