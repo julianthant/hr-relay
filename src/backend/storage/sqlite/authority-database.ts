@@ -17,7 +17,7 @@ import type { ChildProcess } from "node:child_process";
 import { createHash,randomUUID } from "node:crypto";
 import { existsSync,statSync } from "node:fs";
 import { basename,dirname,join,resolve } from "node:path";
-import { DatabaseSync, backup as sqliteBackup, type SQLTagStore } from "node:sqlite";
+import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
 import { z } from "zod";
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
@@ -97,7 +97,7 @@ import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transiti
 import { createRunSearchIndex } from "./run-search-index.js";
 import { continuationDelegationGroups } from "./run-continuation-delegation.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
-import { createRunSummaries, listRunWorkflows } from "./run-summaries.js";
+import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { TimelineRecordError, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
@@ -293,8 +293,9 @@ export class AuthorityDatabase implements Disposable {
   #calendarCache?: { position: ReturnType<AuthorityDatabase["capturedChangeKey"]>; entries: Map<string, CalendarWire> };
   #dashboardParentCache?: { position: ReturnType<AuthorityDatabase["capturedChangeKey"]>; parents: DelegationAuthenticationMemo["parents"] };
   readonly #dashboardReadSources = new Set<symbol>();
-  /** Statements reused across reads: only the run lookup a queue read repeats per row, used with get(), never iterate(). */
-  #statements: SQLTagStore;
+  readonly #statements: SQLTagStore;
+  readonly #tableReadStatements = new Map<TableName, StatementSync>();
+  #runSummaries?: ReturnType<typeof createRunSummaries>;
   #openedFileIdentity: DirectoryIdentity | undefined;
   #coldLogout: Readonly<{ machine: RuntimeAdmission; operationId: string; admission: RuntimeAdmission; restore: OfflineMaintenanceOperation;
     sourcePath: string; owner: RuntimeAdmission; inspection: ReturnType<RuntimeAdmission["capturePendingLogoutSnapshot"]> }> | undefined;
@@ -414,7 +415,8 @@ export class AuthorityDatabase implements Disposable {
       allowUnknownNamedParameters: false,
       defensive: true,
     });
-    this.#statements = this.#database.createTagStore(1);
+    // The fixed record lookups for runs and commands.
+    this.#statements = this.#database.createTagStore(2);
 
     const admittedDataVersion = readIntPragma(this.#database, "data_version");
     try {
@@ -1785,6 +1787,9 @@ export class AuthorityDatabase implements Disposable {
     try { this.#database.close(); }
     catch (error) { this.#failNativeClosure(plannerFailure === undefined ? [error] : [plannerFailure.error, error]); }
     this.#closed = true;
+    this.#statements.clear();
+    this.#tableReadStatements.clear();
+    this.#runSummaries = undefined;
     if (owner !== undefined && checkpoint !== undefined) {
       // The last SQLite close can checkpoint the WAL into the main file.
       const observation = readStartupFile(this.#path);
@@ -1943,10 +1948,6 @@ export class AuthorityDatabase implements Disposable {
       if (typeof previous === "number") return through === previous ? { through, kind: "unchanged" }
         : { through, kind: "full", retryConfigFingerprint: undefined };
       if (through === previous.through) return { through, kind: "unchanged" };
-      const retained = z.object({ count: z.number().int().nonnegative() }).parse(
-        this.#database.prepare(`SELECT count(*) AS count FROM ${CHANGE_LOG_TABLE} WHERE seq > ?`).get(previous.through));
-      if (retained.count !== through - previous.through) return full();
-
       // Ordinary preferences can advance Settings and append a snapshot while leaving Retry eligibility unchanged.
       const settingsChange = this.#database.prepare(`SELECT op, table_name FROM ${CHANGE_LOG_TABLE}
         WHERE seq > ? AND table_name IN ('settings','settings_snapshots')
@@ -1957,7 +1958,11 @@ export class AuthorityDatabase implements Disposable {
           || settingsChange.table_name === "settings_snapshots" && settingsChange.op !== "insert") {
           return { through, kind: "full", retryConfigFingerprint: fingerprint };
         }
+        if (calendarChangeIntervalClear(this.#database, previous.through, through)) return { through, kind: "unchanged" };
       }
+      const retained = z.object({ count: z.number().int().nonnegative() }).parse(
+        this.#database.prepare(`SELECT count(*) AS count FROM ${CHANGE_LOG_TABLE} WHERE seq > ?`).get(previous.through));
+      if (retained.count !== through - previous.through) return full();
 
       const sharedChange = this.#database.prepare(`WITH changed_runs(id) AS (
           SELECT DISTINCT json_extract(row_key,'$[0]') FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND table_name = 'runs'
@@ -2401,20 +2406,30 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
+  #getRunSummaries() {
+    return this.#runSummaries ??= createRunSummaries(this.#database, run => this.#readDelegationWaitState(run),
+      envelopes => this.authority.dependencies.parents(envelopes));
+  }
+
   summaryWorkflows() {
-    return this.withAuthorityReadSnapshot(() => { this.#validateExternalQuerySources(); return createRunSummaries(this.#database, run => this.authority.dependencies.waitState(run.envelope.runId),
-      envelopes => this.authority.dependencies.parents(envelopes)).workflows(this.getMeta().authorityGeneration) });
+    return this.withAuthorityReadSnapshot(() => {
+      this.#validateExternalQuerySources();
+      this.getMeta();
+      return this.#getRunSummaries().workflows();
+    });
   }
 
   queryRunSummaries(query: Parameters<ReturnType<typeof createRunSummaries>["query"]>[1]) {
-    return this.withAuthorityReadSnapshot(() => { this.#validateExternalQuerySources(); return createRunSummaries(this.#database, run => this.#readDelegationWaitState(run),
-      envelopes => this.authority.dependencies.parents(envelopes)).query(this.getMeta().authorityGeneration,query) });
+    return this.withAuthorityReadSnapshot(() => {
+      this.#validateExternalQuerySources();
+      return this.#getRunSummaries().query(this.getMeta().authorityGeneration, query);
+    });
   }
 
   activityRunWorkflows() {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
-      return listRunWorkflows(this.#database);
+      return this.#getRunSummaries().workflows();
     });
   }
 
@@ -2530,8 +2545,7 @@ export class AuthorityDatabase implements Disposable {
     return this.withAuthorityReadSnapshot(() => {
       this.#validateExternalQuerySources();
       const authorityGeneration = this.getMeta().authorityGeneration;
-      const read = () => createRunSummaries(this.#database, run => this.authority.dependencies.waitState(run.envelope.runId),
-        envelopes => this.authority.dependencies.parents(envelopes)).calendar(authorityGeneration, query);
+      const read = () => this.#getRunSummaries().calendar(authorityGeneration, query);
       if (this.#transactionMode !== "read" || this.#changeReader === undefined) return read();
       const { month, day, today } = CalendarStoreQuerySchema.parse(query);
       const key = `${month}|${day}|${today}`;
@@ -2569,8 +2583,10 @@ export class AuthorityDatabase implements Disposable {
   }
 
   readRunSummaries() {
-    return this.withAuthorityReadSnapshot(() => { this.#validateExternalQuerySources(); return createRunSummaries(this.#database, run => this.#readDelegationWaitState(run),
-      envelopes => this.authority.dependencies.parents(envelopes)).read(this.getMeta().authorityGeneration) });
+    return this.withAuthorityReadSnapshot(() => {
+      this.#validateExternalQuerySources();
+      return this.#getRunSummaries().read(this.getMeta().authorityGeneration);
+    });
   }
 
   registerRunSearchDeclarations(input: unknown): void {
@@ -3945,9 +3961,13 @@ export class AuthorityDatabase implements Disposable {
     });
   }
 
+  #readCommandRow(commandId: string) {
+    return this.#statements.get`SELECT * FROM commands WHERE id = ${commandId}`;
+  }
+
   #readRecord<Schema extends z.ZodType>(table: TableName, recordKey: string, schema: Schema): z.output<Schema> | undefined {
     if (table === "commands") {
-      const row = this.#database.prepare("SELECT * FROM commands WHERE id = ?").get(recordKey);
+      const row = this.#readCommandRow(recordKey);
       return row === undefined ? undefined : schema.parse(commandFromRow(row));
     }
     if (table === "runs") {
@@ -3960,10 +3980,15 @@ export class AuthorityDatabase implements Disposable {
       const row = readRunSettlementRow(this.#database,recordKey);
       return row === undefined ? undefined : schema.parse(nativeOrdinaryRecordFromRow("run_results",row));
     }
-    const key = table === "deleted_runs" ? "run_id"
-      : table === "worker_pools" ? "workflow"
-        : table === "auth_leases" ? "credential_key" : "id";
-    const row = this.#database.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`).get(recordKey);
+    let statement = this.#tableReadStatements.get(table);
+    if (statement === undefined) {
+      const key = table === "deleted_runs" ? "run_id"
+        : table === "worker_pools" ? "workflow"
+          : table === "auth_leases" ? "credential_key" : "id";
+      statement = this.#database.prepare(`SELECT * FROM ${table} WHERE ${key} = ?`);
+      this.#tableReadStatements.set(table, statement);
+    }
+    const row = statement.get(recordKey);
     if (row === undefined) return undefined;
     if (table === "deleted_runs") return schema.parse(deletedRunFromRow(row).receipt);
     if (table === "artifacts") {
@@ -4596,14 +4621,14 @@ export class AuthorityDatabase implements Disposable {
           });
         },
         getBulk: (commandId: string) => {
-          const row = this.#database.prepare("SELECT * FROM commands WHERE id = ?").get(commandId);
+          const row = this.#readCommandRow(commandId);
           if (row === undefined) return undefined;
           const stored=commandFromRow(row);
           if (!("kind" in stored) || stored.kind !== "bulk-parent") throw new CommandIdentityConflictError();
           return BulkParentCommandRecordSchema.parse(stored).acceptance;
         },
         readForNotice: (commandId: string) => {
-          const row = this.#database.prepare("SELECT * FROM commands WHERE id = ?").get(CommandIdSchema.parse(commandId));
+          const row = this.#readCommandRow(CommandIdSchema.parse(commandId));
           if (row === undefined) return undefined;
           const stored = commandFromRow(row);
           if (!("family" in stored)) return undefined;
@@ -5821,7 +5846,7 @@ export class AuthorityDatabase implements Disposable {
       listByPauseState: (state: "requested" | "paused") => Object.freeze(this.#database.prepare(`
         SELECT * FROM runs WHERE pause_state = ? ORDER BY created_at, id
       `).all(state).map((row) => runRecordFromRow(row))),
-      listWorkflows: () => Object.freeze(listRunWorkflows(this.#database)),
+      listWorkflows: () => Object.freeze(this.#getRunSummaries().workflows()),
       findByTrace: (traceId: string) => {
         const parsed = TraceIdSchema.parse(traceId);
         const rows = this.#database.prepare(`

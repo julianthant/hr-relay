@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import * as identities from "../../../../src/backend/storage/file-identity.js";
 import { createDashboardReadHost, ReadLaneRestartedError, type DashboardReadLanes } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { LANE_READS_ENTRY, laneRollbackFails, laneSearchBarrier, laneTimedBackground, laneTimedSleep } from "../../../support/fixtures/backend/dashboard-lane-reads.js";
@@ -21,6 +22,27 @@ const WAL_PEAK_LIMIT_BYTES = 16 * 1024 * 1024;
 const INTERACTIVE_MS = 10, BACKGROUND_MS = 60;
 /** The gate's peer write rate and workload; the 16 MiB peak is defined against them. */
 const WRITER_COMMITS_PER_SECOND = 100, WRITER_COMMITS = 250;
+
+it("checks WAL size after a write and skips idle ticks", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const status = vi.spyOn(identities, "fileStatus");
+  try {
+    const { fixture } = await walHost({ ...POLICY, thresholdBytes: 1024 ** 3 });
+    const walChecks = () => status.mock.calls.filter(([path]) => path === `${fixture.path}-wal`).length;
+    const baseline = walChecks();
+    vi.advanceTimersByTime(POLICY.minRetryMs * 8);
+    assert.equal(walChecks(), baseline);
+
+    createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({
+      workflow: "person-lookup", address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "write while idle",
+    });
+    const afterWrite = walChecks();
+    await vi.waitFor(() => assert.ok(walChecks() > afterWrite));
+  } finally {
+    status.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 async function walHost(checkpoint: typeof POLICY = POLICY, withSearch = false) {
   const fixture = await openBoundDatabaseFixture("read-lane-wal");

@@ -1811,7 +1811,7 @@ export class RunQueueProjection {
     const cursor = this.cursor();
     const current = saved?.wire.projectionGeneration === this.#generationValue && saved.cursor === cursor ? saved : undefined;
     const atCursor = (wire: DashboardDayWire): DashboardDayWire => wire.snapshotCursor === cursor ? wire : Object.freeze({ ...wire, snapshotCursor: cursor });
-    if (current !== undefined && current.refreshedRuns.size === 0) {
+    if (this.#deps.replica !== true && current !== undefined && current.refreshedRuns.size === 0) {
       // Classify a changed journal only inside the snapshot that will consume it.
       const revision = this.#deps.authority.checkDaySources?.(parsedDay, current.sources.through);
       const now = this.#deps.clock.nowMs();

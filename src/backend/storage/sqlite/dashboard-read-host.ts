@@ -1,3 +1,5 @@
+import { watch, type FSWatcher } from "node:fs";
+import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isMainThread, parentPort, Worker, workerData, type MessagePort } from "node:worker_threads";
 import { z } from "zod";
@@ -270,6 +272,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   const navigationStart = starts.get("navigation");
   if (navigationStart === undefined) throw new Error("read-lane-navigation-required");
   const walPath = `${navigationStart.path}-wal`;
+  const walName = basename(walPath);
   const gate = new Int32Array(new SharedArrayBuffer(GATE_LENGTH * Int32Array.BYTES_PER_ELEMENT));
   const slots = new Map<string, LaneReadRequest>();
   const lanes = new Map<ReadLaneName, Lane>();
@@ -279,7 +282,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   let closing = false, checkpointing = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelayMs = policy.minRetryMs;
   const readyWaits: Promise<void>[] = [];
-  let releaseCustody: (() => void) | undefined, walWatch: ReturnType<typeof setInterval> | undefined;
+  let releaseCustody: (() => void) | undefined, walWatch: FSWatcher | undefined;
   const deferred = new Map<Lane, PromiseWithResolvers<void>>();
 
   const admit = (start: ReadLaneStart) => withOperationProof(() => {
@@ -376,25 +379,29 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     else retryDelayMs = policy.minRetryMs;
   }
 
-  /** The navigation lane checkpoints for the writer; with no automatic checkpoints, a watch checks the WAL between reads. */
-  const takeCheckpointCustody = () => {
+  /** Watch the directory so the WAL's creation and replacement still signal writes. */
+  const takeCheckpointCustody = (fail: (error: unknown) => void) => {
     if (releaseCustody !== undefined || closing) return;
     releaseCustody = database.holdCheckpointCustody();
-    walWatch = setInterval(observeWal, policy.minRetryMs);
-    walWatch.unref();
+    walWatch = watch(dirname(walPath), { persistent: false }, (_event, name) => {
+      if (name !== walName && name !== null) return;
+      try { observeWal(); } catch (error) { fail(error); }
+    });
+    walWatch.on("error", fail);
+    observeWal();
   };
   const returnCheckpointCustody = () => {
-    if (walWatch !== undefined) clearInterval(walWatch);
+    walWatch?.close();
     walWatch = undefined;
     releaseCustody?.();
     releaseCustody = undefined;
   };
 
-  const onReply = (lane: Lane, proveCustody: () => void, message: unknown) => {
+  const onReply = (lane: Lane, proveCustody: () => void, fail: (error: unknown) => void, message: unknown) => {
     const reply: LaneReply = ReplySchema.parse(message);
     if (reply.kind === "ready") {
       lane.ready = true;
-      if (lane.name === "navigation") { takeCheckpointCustody(); startDeferredLanes(); }
+      if (lane.name === "navigation") { takeCheckpointCustody(fail); startDeferredLanes(); }
       flush(lane);
       return;
     }
@@ -434,7 +441,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       lane.sent.delete(request.id);
       settleRequest(request, outcome);
     }
-    observeWal();
   };
 
   function startDeferredLanes() {
@@ -469,6 +475,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     Atomics.store(gate, readingAt(lane.index), 0);
     Atomics.notify(gate, readingAt(lane.index));
     if (lane.name === "navigation") {
+      returnCheckpointCustody();
       Atomics.store(gate, GATE_FLAG, 0);
       Atomics.notify(gate, GATE_FLAG);
     }
@@ -503,20 +510,21 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     const bootStartedAt = clock.nowMs();
     let booted = false;
     let failure: Error | undefined;
+    const fail = (error: unknown) => {
+      failure ??= error instanceof Error ? error : new Error("read-lane-reply-invalid", { cause: error });
+      void worker.terminate();
+    };
     worker.on("message", (message: unknown) => {
       // A lane that sent one invalid reply is terminating; nothing it sends after that settles a waiter.
       if (failure !== undefined) return;
       try {
-        onReply(lane, proveCustody, message);
+        onReply(lane, proveCustody, fail, message);
         if (lane.ready && !booted) {
           booted = true;
           bootMs.push(clock.nowMs() - bootStartedAt);
           ready.resolve();
         }
-      } catch (error) {
-        failure ??= error instanceof Error ? error : new Error("read-lane-reply-invalid", { cause: error });
-        void worker.terminate();
-      }
+      } catch (error) { fail(error); }
     });
     worker.on("error", (error: unknown) => { failure ??= error instanceof Error ? error : new Error("read-lane-worker-failed", { cause: error }); });
     worker.on("messageerror", (error: Error) => { failure ??= error; void worker.terminate(); });
@@ -592,7 +600,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
         slots.set(request.slot, request);
         if (previous !== undefined) detach(previous, new ReadSupersededError());
       }
-      observeWal();
       if (canPost(lane)) post(lane, request);
       else lane.held.push(request);
       return request.settle.promise;
