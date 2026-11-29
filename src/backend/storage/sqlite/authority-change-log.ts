@@ -15,7 +15,7 @@ export const CHANGE_LOG_SCHEMA_VERSION = 31;
  * reference was derived from; the others find the rows whose validator reads the changed row.
  */
 export const DependencyKeySchema = z.union([
-  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "family", "source"]), ":", z.string().min(1)]),
+  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "family", "source"]), ":", z.string().min(1)]),
   z.enum(["profile", "search-publication"]),
 ]);
 export type DependencyKey = z.infer<typeof DependencyKeySchema>;
@@ -67,7 +67,7 @@ export function currentRowKey(table: AuthorityTableName): readonly string[] {
 }
 
 type Image = "OLD" | "NEW";
-const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat"] as const;
+const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain"] as const;
 type KeyColumns = Readonly<Partial<Record<typeof KEY_COLUMN_KINDS[number], string>>>;
 
 /** SQL for the keys a column emits: a text value becomes `<kind>:<value>`; anything else emits NULL, which readers drop. */
@@ -111,8 +111,8 @@ const TABLE_KEYS = deepFreeze<Record<CapturedTable, (image: Image) => string[]>>
   assistant_proposal_rows: none,
   assistant_session_claims: none,
   assistant_applied_edits: none,
-  assistant_chains: none,
-  assistant_chain_steps: none,
+  assistant_chains: columns({ chain: "id" }),
+  assistant_chain_steps: columns({ chain: "chain_id" }),
   run_batches: none,
   deleted_runs: columns({ run: "run_id", command: "command_id" }),
   runs: columns({ run: "id", worker: "owner_worker_id" }),

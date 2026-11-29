@@ -8,6 +8,7 @@ import { dropGuardTriggers, logCursor } from "../../../support/fixtures/storage/
 import { AuthorityTableNameSchema, type AuthorityTableName } from "../../../../src/models/config/authority.js";
 import { ASSISTANT_CHAT_TTL_MS } from "../../../../src/models/dashboard/assistant.js";
 import { NotificationCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedCheckClosureStore } from "../../../support/fixtures/storage/check-closure-store.js";
 import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
@@ -104,7 +105,12 @@ describe("authority check closure", () => {
     });
     store.closeDatabase();
     raw = new DatabaseSync(store.databasePath);
-    seedAssistantPhaseOne(raw, profileId, expiresAt);
+    const conversationId = seedAssistantPhaseOne(raw, profileId, expiresAt), chainId = randomUUID();
+    raw.prepare("INSERT INTO assistant_chains(id,conversation_id,operator_id,revision,state) VALUES(?,?,?,2,'running')")
+      .run(chainId, conversationId, LOCAL_OPERATOR_ACTOR_ID);
+    raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,proposal_id)
+      SELECT ?,?,1,'saving','running',id FROM assistant_proposals WHERE conversation_id=?`)
+      .run(randomUUID(), chainId, conversationId);
     // Another process's raw writer: no foreign keys and no guard triggers, inside a transaction this test rolls back. The
     // capture triggers stay, as they do for every writer that has not changed the schema.
     raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE");
