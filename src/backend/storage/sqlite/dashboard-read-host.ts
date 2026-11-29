@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -22,6 +23,11 @@ const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;
 const LANE_RESTART_LIMIT = 3;
+export const readLaneSlices = channel("relay.dashboard.read-lane-slice");
+export const ReadLaneSliceSchema = z.strictObject({
+  read: z.string(), lane: ReadLaneNameSchema, elapsedMs: z.number().nonnegative(),
+  outcome: z.enum(["yielded", "completed", "failed"]),
+});
 export const WAL_CHECKPOINT_DEFAULTS: Readonly<{ thresholdBytes: number; minRetryMs: number; maxRetryMs: number }> = Object.freeze({ thresholdBytes: 4 * 1024 * 1024, minRetryMs: 250, maxRetryMs: 2_000 });
 
 export const ReadPositionSchema = z.strictObject({
@@ -797,6 +803,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
    * after all of their dispatches answers each. The latest message carries the run's clock and begin position.
    */
   const runRead = (definition: LaneReadDefinition<unknown, unknown>, job: ReadJob, queue: ReadJob[]) => {
+    const started = readLaneSlices.hasSubscribers ? systemClock.monotonicMs() : undefined;
     const twins = job.requests, picked = twins[0];
     if (job.chunks === undefined) {
       const pending = picked.priority === "initial-snapshot" ? [queue, queueByPriority.interactive] : [queue];
@@ -826,6 +833,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
     if (reply !== undefined) send(reply);
     leaveRead();
+    if (started !== undefined) readLaneSlices.publish({ read: definition.name, lane: start.lane, elapsedMs: systemClock.monotonicMs() - started,
+      outcome: reply === undefined ? "yielded" : reply.kind === "read" ? "completed" : "failed" });
   };
 
   const accept = (input: unknown) => {

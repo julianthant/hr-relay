@@ -6,6 +6,7 @@ runReadLaneWorker(new Map<string, () => Promise<unknown>>([
   [import.meta.resolve("../../../runs/queries/calendar.js"), () => import("../../../runs/queries/calendar.js")],
   [import.meta.resolve("../../../runs/queries/item-attempt-history.js"), () => import("../../../runs/queries/item-attempt-history.js")],
   [import.meta.resolve("./activity.js"), () => import("./activity.js")],
+  [import.meta.resolve("./assistant-failure-patterns.js"), () => import("./assistant-failure-patterns.js")],
   [import.meta.resolve("./notification-sources.js"), () => import("./notification-sources.js")],
   [import.meta.resolve("./notification-wiring.js"), () => import("./notification-wiring.js")],
   [import.meta.resolve("./queue.js"), () => import("./queue.js")],
