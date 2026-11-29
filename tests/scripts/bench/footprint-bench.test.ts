@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyProcesses, parseFootprints, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
+import { classifyProcesses, hasSettled, isGatedFootprintMetric, parseFootprints, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
   it("attributes dashboard and workflow Chromium trees, including reparented crash handlers", () => {
@@ -62,5 +62,23 @@ Auxiliary data:
     expect(spreadPercent([110, 101, 100])).toBe(10);
     expect(spreadPercent([100, 0, 100])).toBe(Infinity);
     expect(spreadPercent([0, 0, 0])).toBe(0);
+  });
+
+  it("requires 30 seconds of the same processes with less than 2% private-charge spread per PID", () => {
+    const reading = (atMs: number, privateBytes: number, pid = 10) => ({
+      atMs,
+      processes: [{ pid, role: "dashboard backend", privateBytes }],
+    });
+    expect(hasSettled([reading(0, 100), reading(29_999, 101)])).toBe(false);
+    expect(hasSettled([reading(0, 100), reading(15_000, 101), reading(30_000, 100)])).toBe(true);
+    expect(hasSettled([reading(0, 100), reading(15_000, 102), reading(30_000, 100)])).toBe(false);
+    expect(hasSettled([reading(0, 100), reading(15_000, 100, 11), reading(30_000, 100)])).toBe(false);
+  });
+
+  it("gates private-charge totals and roles while reporting RSS and startup", () => {
+    expect(isGatedFootprintMetric("idle after ready / total / privateBytes")).toBe(true);
+    expect(isGatedFootprintMetric("idle after ready / dashboard Chromium (renderer) / privateBytes")).toBe(true);
+    expect(isGatedFootprintMetric("idle after ready / total / rssBytes")).toBe(false);
+    expect(isGatedFootprintMetric("start to ready (ms)")).toBe(false);
   });
 });
