@@ -1,4 +1,4 @@
-/** Assistant phase 2 frames the numbered plan, a chain on the session chip, a stopped chain, a result-dependent step,
+/** Assistant phase 2 frames: the numbered plan, a chain on the session chip, a stopped chain, a result-dependent step,
  * skipped duplicates, a failed pre-flight, and Activity rows. The operator's picked variant of each, in the shipped panel's 480px, dark theme.
  * Reply parts are mounted directly with the real chip; nothing here is wired to a served assistant. */
 import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
