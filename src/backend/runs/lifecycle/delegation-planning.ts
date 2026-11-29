@@ -1,6 +1,6 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-input.js";
-import { assertDelegationReplayMatches, planDelegationFanOut, type DelegationPlan } from "../../../models/workflow/delegation.js";
+import { planDelegationFanOut, type DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -54,10 +54,9 @@ export function planCanonicalDelegation(context: ChildRunContext, target: AnyWor
 
 export function planRetainedDelegation(context: ChildRunContext, target: AnyWorkflowDescriptor, plan: DelegationPlan<AnyWorkflowRef>,
   manifest: DelegationManifest, schemaReader?: EvidenceSchemaReader) {
-  const candidate = manifest.manifestFingerprint !== plan.planFingerprint
-    && isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)
-    && onboardingI9CanaryNames(retainedRunProtectedBindings(context.run)).length > 0
-    ? planCanonicalDelegation(context, target, schemaReader, true) : plan;
-  assertDelegationReplayMatches({ edgeId: manifest.edgeId, planFingerprint: manifest.manifestFingerprint }, candidate);
-  return candidate;
+  if (manifest.edgeId !== plan.edgeId || manifest.manifestFingerprint === plan.planFingerprint
+    || !isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)
+    || onboardingI9CanaryNames(retainedRunProtectedBindings(context.run)).length === 0) return plan;
+  const prior = planCanonicalDelegation(context, target, schemaReader, true);
+  return prior.planFingerprint === manifest.manifestFingerprint ? prior : plan;
 }

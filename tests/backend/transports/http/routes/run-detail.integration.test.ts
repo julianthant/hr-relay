@@ -134,7 +134,8 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.doesNotMatch(canaryBody, /saffrin/iu);
     if (lastName === "Hand") {
       const uses = canaryDetail.timeline.steps?.find(step => step.usesTyped !== undefined)?.usesTyped;
-      assert.ok(uses?.labels.includes("First name"));
+      assert.ok(uses);
+      assert.ok(uses.labels.includes("First name"));
       assert.equal(uses.line, `Uses values typed by hand: ${uses.labels.join(", ")}`);
     } else {
       assert.doesNotMatch(canaryBody, /page/iu);

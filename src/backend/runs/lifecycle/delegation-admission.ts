@@ -11,7 +11,7 @@ import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.
 import { retainedRunProtectedBindings, valueFreeProtectedData, valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { readRunPreviewResult, delegationDependencyRecord, delegationEvidenceOutput } from "../../../models/run/result.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
-import type { DelegationPlan } from "../../../models/workflow/delegation.js";
+import { assertDelegationReplayMatches, type DelegationPlan } from "../../../models/workflow/delegation.js";
 import { projectTransactionOutcome, type AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -180,7 +180,8 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
       const reused = parent.envelope.continuation === undefined ? undefined
         : AuthenticatedRunContinuation.authenticate(repositories, parent.envelope).delegation(context.node.id, context.node.edgeId);
       if (reused !== undefined) {
-        planRetainedDelegation(context, target, freshPlan, reused.manifest, schemaReader);
+        assertDelegationReplayMatches({ edgeId: reused.edgeId, planFingerprint: reused.manifest.manifestFingerprint },
+          planRetainedDelegation(context, target, freshPlan, reused.manifest, schemaReader));
         if ((schemaReader?.({ kind: "delegation-input", id: reused.manifest.manifestId }, reused.manifest, reused.manifest.inputSchemaHash, deriveSchemaHash(context.node.target.input, "input")) ?? reused.manifest.inputSchemaHash) !== deriveSchemaHash(context.node.target.input, "input")
           || (schemaReader?.({ kind: "delegation-result", id: reused.manifest.manifestId }, reused.manifest, reused.manifest.resultSchemaHash, deriveSchemaHash(context.node.target.result, "output")) ?? reused.manifest.resultSchemaHash) !== deriveSchemaHash(context.node.target.result, "output")) throw new Error("delegation-target-contract-mismatch");
         return { state: "reused" as const, evidence: reused };
