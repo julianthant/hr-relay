@@ -90,7 +90,7 @@ function skippedRuns(row: Parameters<typeof rowRuns>[0], run: RunRecord, lead = 
 }
 
 /** How a proposal reads in its reply: what will happen, one bullet per row, the reviewed run options, its effect, and the yes it waits for. */
-export function assistantProposalParts(draft: AssistantProposalDraft): AssistantReplyPart[] {
+export function assistantProposalParts(draft: AssistantProposalDraft, ask = true): AssistantReplyPart[] {
   const plain = (text: string) => ({ kind: "text" as const, runs: [{ kind: "plain" as const, text }] });
   const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
   const count = draft.rows.length;
@@ -101,7 +101,7 @@ export function assistantProposalParts(draft: AssistantProposalDraft): Assistant
     ...(draft.failure !== undefined ? [draft.failure] : count === 0 ? [plain("Every row was skipped.")] : [
       ...options,
       plain(draft.effect),
-      plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`),
+      ...(ask ? [plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`)] : []),
     ]),
   ];
 }
@@ -111,6 +111,7 @@ export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => dra
 
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
+  readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
   readonly plans: Pick<StartPlanService, "prepare" | "plan">;
@@ -379,7 +380,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   }
 
   /** The command a reviewed row issues now: the fresh plan and any explicit duplicate override must still match. */
-  async function rowCommand(snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, signal: AbortSignal) {
+  async function rowCommand(snapshot: Pick<AssistantProposalSnapshot, "dryRun" | "options">, row: AssistantProposalRow, signal: AbortSignal) {
     const identity = { commandId: randomUUID(), requestedAt: now(), requestedBy: ports.actorId, source: "assistant" as const };
     const { operation } = row;
     if (operation.kind === "run-action") {
@@ -437,12 +438,13 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     ?? "ASSISTANT_PROPOSAL_REFUSED";
 
   /** After a row is claimed, only a typed command result can prove its outcome. */
-  async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal) {
+  async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal,
+    options: Pick<AssistantProposalSnapshot, "dryRun" | "options"> = snapshot) {
     let command: CommandRequest;
     let checkDuplicates: ((applying?: true) => void) | undefined;
     try {
       check();
-      const current = await rowCommand(snapshot, row, signal);
+      const current = await rowCommand(options, row, signal);
       ({ command, check: checkDuplicates } = current);
       check();
       checkDuplicates?.();
@@ -511,21 +513,101 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     return { parts, modelText: `The operator replied yes to: ${snapshot.label}${snapshot.dryRun ? " (dry run)" : ""}. ${lines.join(" ")}` };
   }
 
+  type Rendering = Readonly<{ conversationId: string; renderedMessageId: string; sourceMessageId: string; revision: number }>;
+  type ChainDraft = Readonly<{ stepId: string; draft: AssistantProposalDraft }>;
+  const proposalIdentity = (at: Rendering) => ({ id: randomUUID(), profileId: ports.current().profileId, ...at, createdAt: now() });
+  const recordReviewed = (base: Omit<AssistantProposalSnapshot, "renderedDigest">) =>
+    ports.store.issue(AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) }));
+  const stepRows = (snapshot: AssistantProposalSnapshot, stepId: string) => {
+    const step = snapshot.chainSteps?.find(step => step.stepId === stepId);
+    if (step === undefined) refuse();
+    return { step, rows: snapshot.rows.filter(row => step.rowIds.includes(row.id)) };
+  };
+  const preflight = async (operation: AssistantProposalRow["operation"] | undefined, dryRun: boolean, signal: AbortSignal) => {
+    const source = operation?.kind === "rerun" ? ports.runs.read(operation.runId) : undefined;
+    const workflowId = operation?.kind === "workflow-start" ? operation.workflowId : source?.state === "present" ? source.run.envelope.workflow : undefined;
+    const descriptor = workflowId === undefined ? undefined : ports.descriptors.resolve(workflowId);
+    return descriptor !== undefined && guardsStart(descriptor, dryRun) ? ports.guard.preflight(descriptor, signal) : undefined;
+  };
+
   return Object.freeze({
     plugin,
     open: (conversationId: string) => ports.store.open(conversationId),
     supersede: (conversationId: string) => { ports.store.supersede(conversationId); },
     /** Records the draft rendered in `renderedMessageId`, the reply to `sourceMessageId`. */
-    issue(draft: AssistantProposalDraft, at: Readonly<{ conversationId: string; renderedMessageId: string; sourceMessageId: string; revision: number }>) {
+    issue(draft: AssistantProposalDraft, at: Rendering) {
       if (!canAnswerProposal(draft)) refuse();
-      const base = { id: randomUUID(), profileId: ports.current().profileId, ...at, label: draft.label, dryRun: draft.dryRun, options: draft.options, createdAt: now(),
-        rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) };
-      return ports.store.issue(AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) }));
+      return recordReviewed({ ...proposalIdentity(at), label: draft.label, dryRun: draft.dryRun, options: draft.options,
+        rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) });
+    },
+    issueChain(drafts: readonly ChainDraft[], at: Rendering) {
+      const rows: AssistantProposalRow[] = [];
+      const chainSteps = drafts.map(({ stepId, draft }) => {
+        if (!canAnswerProposal(draft)) refuse();
+        const members = draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: rows.length + index + 1 }));
+        rows.push(...members);
+        return { stepId, label: draft.label, dryRun: draft.dryRun, options: draft.options, rowIds: members.map(row => row.id) };
+      });
+      return recordReviewed({ ...proposalIdentity(at), label: "Chain", dryRun: false, options: null, rows, chainSteps });
+    },
+    readChainProposal(id: string) {
+      const record = ports.store.read(id);
+      return record?.snapshot.chainSteps === undefined ? undefined : record;
+    },
+    async answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void) {
+      const bound = attempt.acceptedTurn.proposalAnswer, record = bound === null ? undefined : ports.store.read(bound.proposalId);
+      const groups = record?.snapshot.chainSteps;
+      if (bound === null || record === undefined || groups === undefined) refuse();
+      check();
+      if (!ports.store.claimAnswer({ ...bound, attempt, now: now() })) refuse();
+      for (const group of groups) {
+        check();
+        const { rows } = stepRows(record.snapshot, group.stepId);
+        const failure = await preflight(rows[0]?.operation, group.dryRun, signal);
+        check();
+        if (failure !== undefined) {
+          for (const row of rows) ports.store.settleRow(record.snapshot.id, row.id, { state: "refused", code: failure.code, commandId: null });
+          return { stepId: group.stepId, failure };
+        }
+      }
+      return undefined;
+    },
+    async runChainStep(proposalId: string, stepId: string, signal: AbortSignal, assertCurrent: () => void,
+      waitForRun: (runId: string) => Promise<void>) {
+      const record = ports.store.read(proposalId), turn = ports.chainAnswerTurn?.(proposalId);
+      if (record === undefined || turn === undefined || record.lifecycle.state !== "answered") refuse();
+      const { step, rows } = stepRows(record.snapshot, stepId);
+      const check = () => {
+        assertCurrent();
+        if (ports.current().profileId !== turn.profileId) refuse();
+      };
+      const failure = await preflight(rows[0]?.operation, step.dryRun, signal);
+      check();
+      if (failure !== undefined) return { failure, runIds: [] };
+      const runIds: string[] = [];
+      const duplicateParts: AssistantReplyPart[] = [];
+      for (const row of rows) {
+        const state = ports.store.read(proposalId)?.rows.find(entry => entry.rowId === row.id)?.result;
+        if (state === undefined) refuse();
+        if (state.state === "not-started") {
+          const duplicate = await runRow(turn, record.snapshot, row, check, signal, step);
+          if (duplicate !== undefined) duplicateParts.push({ kind: "text", runs: skippedRuns(row, duplicate.run) });
+        }
+        const result = ports.store.read(proposalId)?.rows.find(entry => entry.rowId === row.id)?.result;
+        if (result?.state === "applied") {
+          runIds.push(...result.runIds);
+          if (row.operation.kind !== "run-action") for (const runId of result.runIds) await waitForRun(runId);
+        }
+        else if (result?.state === "refused" && duplicateParts.length === 0) return { failure: { code: result.code, text: ERROR_CATALOG[result.code].text }, runIds };
+        else if (result?.state !== "refused") return { unknown: true as const, runIds };
+        else return { failure: { code: result.code, text: ERROR_CATALOG[result.code].text }, runIds, duplicateParts };
+      }
+      return { runIds, duplicateParts };
     },
     /** Runs the proposal this accepted typed yes answers, row by row, each under its own claim; the model takes no part. */
     async answer(attempt: AssistantM1Attempt, signal: AbortSignal, assertCurrent: () => void) {
       const turn = AssistantAcceptedTurnSchema.parse(attempt.acceptedTurn), bound = turn.proposalAnswer, shown = bound === null ? undefined : ports.store.read(bound.proposalId);
-      if (bound === null || shown === undefined) refuse();
+      if (bound === null || shown === undefined || shown.snapshot.chainSteps !== undefined) refuse();
       const check = () => {
         assertCurrent();
         const owner = ports.current();

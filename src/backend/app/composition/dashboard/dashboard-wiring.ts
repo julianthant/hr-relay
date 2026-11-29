@@ -334,6 +334,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     return descriptor.label;
   } });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command),
+    chainStore: database.authority.assistantChains,
     readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel, (input, signal) => readAssistantFailurePatterns(readLanes, input, signal)),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       guard: {
@@ -496,7 +497,14 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     runDetail: runDetailDeps,
     data: dataQueries,
     diagnosticBundles: trustReads.diagnosticBundles,
-    commands,
+    commands: { ...commands, async submit(command) {
+      const result = await commands.submit(command);
+      if (command.family === "run" && command.type === "cancel" && result.state === "applied"
+        && result.affectedTargets.some(target => target.family === "run" && target.runId === command.target.runId)) {
+        composedAssistant.chains?.stopRun(command.target.runId);
+      }
+      return result;
+    } },
     resolveWriteCommand: request => resolveWriteCommandTarget(request, database.authority),
     commandJournal: database.authority.commands,
     ...(samples === undefined ? {} : { refuseSampleCommand: samples.refuseRun }),
@@ -531,6 +539,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   // Unfinished sends become delivery-unknown before any history route serves; expired chats are reclaimed now and hourly.
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
+  composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
   const startHttpServer = input.httpServerStarter ?? startDashboardHttpServer;
   const observation = { clock, debugEvents };

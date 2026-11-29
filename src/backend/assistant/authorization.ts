@@ -53,7 +53,7 @@ export function createAssistantSessionAuthorization(ports: AssistantSessionPorts
   const active = new Map<string, () => void>();
   return Object.freeze({
     async start(acceptedTurn: AssistantAcceptedTurn, request: Readonly<{ workflowId: string; entries: readonly string[] }>, approvalMode: AssistantApprovalMode,
-      signal: AbortSignal, assertCurrent: () => void): Promise<readonly RunRecord[]> {
+      signal: AbortSignal, assertCurrent: () => void, claimForChain?: (claim: AssistantSessionClaim, admit: () => boolean) => boolean): Promise<readonly RunRecord[]> {
       const turn = AssistantAcceptedTurnSchema.parse(acceptedTurn), current = ports.current();
       if (turn.profileId !== current.profileId || turn.epoch !== current.epoch) throw new AssistantAuthorizationError("assistant-session-owner-stale", "ASSISTANT_BINDING_STALE");
       if (approvalMode === "full-access" && !ports.fullAccessAllowed()) throw sessionRefusal();
@@ -82,12 +82,17 @@ export function createAssistantSessionAuthorization(ports: AssistantSessionPorts
         command: { commandId: randomUUID(), requestedAt: ports.clock.now().toISOString(), requestedBy: ports.actorId, source: "assistant", family: "start", type: "start-run",
           target: { workflowId: descriptor.id, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints } });
       stillAllowed();
-      if (!ports.claims.claim(claim)) throw sessionRefusal();
+      const admit = () => ports.claims.claim(claim);
+      if (!(claimForChain === undefined ? admit() : claimForChain(claim, admit))) throw sessionRefusal();
       const { commandId } = claim.command;
       active.set(commandId, stillAllowed);
       let result: CommandResult;
       try { result = await ports.submit(claim.command, assistantSessionAttribution(claim)); }
-      catch (error) { ports.claims.settle(claim.actionId, { state: "unknown" }); throw error; }
+      catch (error) {
+        ports.claims.settle(claim.actionId, { state: "unknown" });
+        if (claimForChain !== undefined) throw new AssistantAuthorizationError("assistant-session-settlement-unproved", "ASSISTANT_UNKNOWN_NOT_REPLAYABLE");
+        throw error;
+      }
       finally { active.delete(commandId); }
       if (result.state === "pending") {
         ports.claims.settle(claim.actionId, { state: "unknown" });
