@@ -15,6 +15,13 @@ interface SettingsActivationPorts {
  mutate<T>(work:()=>Readonly<{result:T;changes:number}>):T;
  readRecord<S extends z.ZodType>(table:"commands"|"command_audits"|"settings_snapshots",key:string,schema:S):z.output<S>|undefined;
 }
+
+export class RuntimeSettingsRestartRequiredError extends Error {
+  override readonly name = "RuntimeSettingsRestartRequiredError";
+
+  constructor() { super("dashboard runtime settings are stale; restart activation is required"); }
+}
+
 export function createSettingsActivationRepositories(ports:SettingsActivationPorts) {
  const readRecord=<S extends z.ZodType>(table:"settings_current"|"runtime_config"|"commands"|"command_audits"|"settings_snapshots",key:string,schema:S):z.output<S>|undefined=> {
   if(table==="settings_current"||table==="runtime_config") {
@@ -193,9 +200,7 @@ export function createSettingsActivationRepositories(ports:SettingsActivationPor
           if (runtime === undefined
             || runtime.settingsRevision !== settingsCurrent.revision
             || runtime.settingsFingerprint !== settingsCurrent.settingsFingerprint) {
-            throw new Error(
-              "dashboard runtime settings are stale; restart activation is required",
-            );
+            throw new RuntimeSettingsRestartRequiredError();
           }
           const snapshot = readRecord(
             "settings_snapshots",

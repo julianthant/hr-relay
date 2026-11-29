@@ -47,6 +47,7 @@ import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/s
 import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { historyArchivePath, readCopySeedSamples } from "../../../storage/sqlite/isolated-history-store.js";
+import { RuntimeSettingsRestartRequiredError } from "../../../storage/sqlite/settings-activation.js";
 import { startDashboardHttpServer,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import { createDashboardApp } from "../../../transports/http/routes/api.js";
@@ -372,9 +373,14 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
             const failure = runtimePreflight.admission.read(current).results.find(result => result.status === "fail");
             if (failure !== undefined) return { code: "RUN_START_READINESS_BLOCKED", text: failure.summary };
             if (descriptor.surfaces.uploadRun?.pdfInput !== undefined) await ocrReadiness.prepareOcrProvider(signal);
-            return undefined;
+            const setupRefusal = workers.running(descriptor.id) ? undefined : workers.setupRefusal(descriptor.id);
+            return setupRefusal === undefined ? undefined : { code: setupRefusal, text: ERROR_CATALOG[setupRefusal].text };
           } catch (error) {
-            if (!(error instanceof PreflightAdmissionRefusal) || signal.aborted) throw error;
+            if (signal.aborted) throw error;
+            if (error instanceof RuntimeSettingsRestartRequiredError) return {
+              code: "PREFLIGHT_SETTINGS_RESTART_REQUIRED", text: ERROR_CATALOG.PREFLIGHT_SETTINGS_RESTART_REQUIRED.text,
+            };
+            if (!(error instanceof PreflightAdmissionRefusal)) throw error;
             return error.message === ERROR_CATALOG.PROVIDER_UNAVAILABLE.text ? { code: "PROVIDER_UNAVAILABLE", text: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text }
               : { code: "RUN_START_READINESS_UNAVAILABLE", text: ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text };
           }
