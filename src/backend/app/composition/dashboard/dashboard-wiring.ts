@@ -20,6 +20,7 @@ import { createAssistantActivityQuery } from "../../../assistant/activity.js";
 import { createAssistantPlugins } from "../../../assistant/plugins/registry.js";
 import { assistantWorkflowFacts, loadAssistantWorkflowFacts, type AssistantWorkflowFacts } from "../../../assistant/plugins/workflows/facts.js";
 import { assistantSurfaceCoverage, composeAssistant, createAssistantPluginDeps, startAssistantHistoryCleanup } from "./assistant.js";
+import { readAssistantFailurePatterns } from "./assistant-failure-patterns.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
 import { CHATGPT_OCR_MODEL,createChatGptOcrPageReader } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
@@ -327,7 +328,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     return descriptor.label;
   } });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command),
-    readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel),
+    readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel, (input, signal) => readAssistantFailurePatterns(readLanes, input, signal)),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
     service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority }, activity: assistantActivity,

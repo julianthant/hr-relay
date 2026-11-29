@@ -10,6 +10,7 @@ import type { AssistantEditOwner } from "../applied-edits.js";
 import type { AssistantPlugin, AssistantTool } from "./plugin.js";
 import type { AssistantWorkflowFacts } from "./workflows/facts.js";
 import { activityPlugin } from "./activity/index.js";
+import { failurePatternsPlugin } from "./failure-patterns/index.js";
 import { workflowsPlugin } from "./workflows/index.js";
 import { runsPlugin } from "./runs/index.js";
 import { peoplePlugin } from "./people/index.js";
@@ -43,11 +44,13 @@ export const ASSISTANT_TOOL_NAMESPACE = "relay";
 const KIND_TIERS: Readonly<Record<AssistantTool["kind"], readonly AssistantToolTier[]>> = {
   read: ["read"], change: ["write-local"], session: ["session"], proposal: ["write-local", "leaves-machine"] };
 
-export function createAssistantPlugins(deps: AssistantPluginDeps, activity?: Parameters<typeof activityPlugin>[0]): readonly AssistantPlugin[] {
+export function createAssistantPlugins(deps: AssistantPluginDeps, activity?: Parameters<typeof activityPlugin>[0],
+  failurePatterns?: Parameters<typeof failurePatternsPlugin>[0]): readonly AssistantPlugin[] {
   const workflowLabel = (id: string) => deps.facts().facts.find(entry => entry.id === id)?.label ?? id;
   return [workflowsPlugin(() => deps.facts()), runsPlugin(deps, workflowLabel), peoplePlugin(deps, workflowLabel),
     notificationsPlugin(deps), spreadsheetsPlugin(deps), settingsPlugin(deps), undoPlugin(deps), navigationPlugin(deps),
-    ...(activity === undefined ? [] : [activityPlugin(activity)])];
+    ...(activity === undefined ? [] : [activityPlugin(activity)]),
+    ...(failurePatterns === undefined ? [] : [failurePatternsPlugin(failurePatterns, id => deps.facts().facts.some(entry => entry.id === id))])];
 }
 
 export function assistantToolRegistry(plugins: readonly AssistantPlugin[]): Readonly<{ tools: readonly AssistantTool[]; namespace: AssistantFunctionNamespace }> {

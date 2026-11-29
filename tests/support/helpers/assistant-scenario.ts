@@ -5,6 +5,7 @@ import { createChatGptAccountService } from "../../../src/backend/accounts/chatg
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
 import { ASSISTANT_TOOL_NAMESPACE, createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
+import type { failurePatternsPlugin } from "../../../src/backend/assistant/plugins/failure-patterns/index.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
@@ -49,6 +50,7 @@ export interface AssistantScenario {
   readonly name: string;
   readonly budget: Budget;
   readonly activity?: { readonly earlierRefusals: number };
+  readonly failurePatterns?: Parameters<typeof failurePatternsPlugin>[0];
   readonly plugins?: readonly AssistantPlugin[];
   readonly turns: readonly Readonly<{
     message: string;
@@ -189,7 +191,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           ] }));
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
-        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations"));
+        const includesSeparations = settings !== undefined || scenario.failurePatterns !== undefined;
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"));
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
@@ -198,7 +201,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           readPlugins: () => activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
             : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
-              appliedEdits: { clock, list: unused }, facts }, activity.readForModel),
+              appliedEdits: { clock, list: unused }, facts }, activity.readForModel, scenario.failurePatterns),
           service: { account, clock, actorId: "local-operator", owner, activity,
             selectedModel: () => ({ preference: { slug: MODEL, effort: "medium" }, assertCurrent() {} }),
             facts,
