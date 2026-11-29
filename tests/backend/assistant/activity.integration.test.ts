@@ -269,7 +269,7 @@ it("keeps names for available workbook references and shows other retained edits
   assert.deepEqual(w.query.read().rows, books.map(({ id, label, at, libraryId }) => ({ id, label, at, target: { kind: "workbook", libraryId } })));
 
   const unused = () => { throw new Error("unused Activity dependency"); };
-  const tools = createAssistantPlugins({ workbooks: () => library, search: unused, runDetail: unused, runReferenceLabel: unused,
+  const tools = createAssistantPlugins({ workbooks: () => library, search: unused, runDetail: unused, ucpathCheckResult: unused, runReferenceLabel: unused,
     findLookupRuns: unused, notifications: unused, attachment: unused, settings: unused, facts: unused }, w.query.readForModel).flatMap(plugin => plugin.tools);
   const activity = tools.find(tool => tool.name === "list_today_activity"), spreadsheets = tools.find(tool => tool.name === "read_spreadsheets");
   assert.ok(activity?.kind === "read" && spreadsheets?.kind === "read");
