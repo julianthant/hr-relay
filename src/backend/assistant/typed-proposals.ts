@@ -17,6 +17,7 @@ import { rejectCommandRequest } from "../runs/commands/command-refusal.js";
 import type { OcrSourceService } from "../runs/commands/ocr-source-service.js";
 import type { StartPlanService } from "../runs/commands/start-plan-service.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
+import type { ActiveStartConflict } from "../runs/start/plan.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js";
@@ -170,7 +171,7 @@ const unreviewedDuplicate = (matches: readonly RunRecord[], admitted: readonly D
 const startBinding = (reviewed: Fingerprint, duplicates: readonly DuplicateReview[]) => duplicates.length === 0 ? reviewed : FingerprintSchema.parse(createHash("sha256")
   .update(canonicalJsonStringify(["include-duplicates", reviewed, duplicates.toSorted((a, b) => a.runId.localeCompare(b.runId))])).digest("hex"));
 class ActiveStartRefusal extends AssistantToolRefusal {
-  constructor() { super("ASSISTANT_PROPOSAL_REFUSED"); }
+  constructor(readonly conflict: ActiveStartConflict) { super("ASSISTANT_PROPOSAL_REFUSED"); }
 }
 
 /** Typed-yes proposals: tools that record what the operator will review, and the one owner that runs a reviewed proposal's rows after its typed yes. */
@@ -188,8 +189,10 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const request = { workflowId: descriptor.id, submissions: [submission], dryRun, browserMode: options.browserMode, captureBrowserScreenshots: options.captureBrowserScreenshots,
       ...(rerun === undefined ? {} : { rerunSource: rerun.source, selectedStepKeys: [...rerun.steps] }) };
     if (!guardsStart(descriptor, dryRun)) await ports.plans.prepare?.(request, signal);
-    const planned = ports.plans.plan(request), [row] = planned.planned, inputs = ports.plannedInputs(planned.startPlanId), [stored] = inputs?.runs ?? [];
-    if (planned.refused.some(item => item.code === "active-run-exists")) throw new ActiveStartRefusal();
+    let conflict: ActiveStartConflict | undefined;
+    const planned = ports.plans.plan(request, blocker => { conflict = blocker; });
+    if (conflict !== undefined && planned.refused.some(item => item.code === "active-run-exists")) throw new ActiveStartRefusal(conflict);
+    const [row] = planned.planned, inputs = ports.plannedInputs(planned.startPlanId), [stored] = inputs?.runs ?? [];
     if (inputs === undefined || row === undefined || stored === undefined || planned.workflowId !== descriptor.id || planned.dryRun !== dryRun || planned.planned.length !== 1 || inputs.runs.length !== 1
       || planned.refused.length > 0 || planned.omittedSteps !== undefined || (rerun === undefined) !== (planned.rerun === undefined)
       || planned.browserMode !== options.browserMode || planned.captureBrowserScreenshots !== options.captureBrowserScreenshots
@@ -298,7 +301,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       } catch (error) {
         if (!(error instanceof ActiveStartRefusal) || subject === undefined) throw error;
         check();
-        const earlier = activeProposalConflict(ports.guard, descriptor, subject);
+        const earlier = activeProposalConflict(ports.guard, descriptor, subject, error.conflict);
         if (earlier === undefined) throw error;
         skip(entry, subject, earlier, [...(duplicates.get(subject) ?? []), earlier]);
       }
@@ -421,7 +424,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         target: { workflowId: planned.workflowId, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints }) };
     } catch (error) {
       if (error instanceof ActiveStartRefusal && subject !== undefined) {
-        const duplicate = activeProposalConflict(ports.guard, descriptor, subject);
+        const duplicate = activeProposalConflict(ports.guard, descriptor, subject, error.conflict);
         if (duplicate !== undefined) throw new DuplicateRow({ run: duplicate, entry, subject, matches: [duplicate] });
       }
       throw error;

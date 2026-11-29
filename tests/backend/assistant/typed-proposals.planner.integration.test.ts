@@ -62,7 +62,7 @@ async function fixture({ useKernel = false } = {}) {
       receipt: runId => filed.get(runId)?.receipt,
       async preflight() { await knobs.beforePreflight?.(); },
     },
-    plans: { plan(request) { const wire = planner.plan(request); planIds.push(wire.startPlanId); return wire; } },
+    plans: { plan(request, onActiveConflict) { const wire = planner.plan(request, onActiveConflict); planIds.push(wire.startPlanId); return wire; } },
     plannedInputs: (id): PlannedInputs | undefined => { const r = h.database.authority.startPlans.get(id);
       return r && { capturedAt: r.plannedAt, runs: r.planned.map(p => ({ input: p.input, rawInput: p.rawInput, workbookReferences: p.workbookReferences })) }; },
     runs: { read: runId => ({ state: "present" as const, run: h.database.authority.runs.get(runId)
@@ -166,6 +166,32 @@ it("requires a fresh Work Study confirmation when an included run becomes verifi
   await f.answer(fresh);
   assert.equal(f.submitted.length, 1);
   assert.equal(f.results(fresh.snapshot.id)?.[0]?.state, "applied");
+});
+
+it("links the Work Study run blocking the requested date at proposal and confirmation", async () => {
+  const f = await fixture(), emplId = "10000001", requested = { emplId, effectiveDate: "08/10/2026" };
+  const nonblocking = await f.queue("work-study", { emplId, effectiveDate: "08/03/2026" }, true);
+  const source = await f.queue("work-study", requested, true);
+  const runs = f.h.database.authority.runs;
+  const sourceRun = runs.get(source); assert.ok(sourceRun);
+  assert.equal(f.h.kernel.execute(world.runCommand("cancel", source, sourceRun.version)).state, "applied");
+  const record = await f.propose(() => f.prepareWorkStudy(source));
+
+  f.h.clock.advanceWall(1);
+  const blocker = await f.queue("work-study", requested, true);
+  assert.deepEqual(runs.listByWorkflow("work-study").filter(run => run.lifecycle.state !== "terminal")
+    .map(run => run.envelope.runId), [nonblocking, blocker]);
+  const link = { kind: "link", target: { kind: "run", runId: blocker }, label: "already queued (dry run)" };
+
+  const draft = await f.prepareWorkStudy(source);
+  assert.deepEqual(draft.rows, []);
+  const proposalLinks = assistantProposalParts(draft).flatMap(part => part.kind === "bullets" ? part.items.flat().filter(inline => inline.kind === "link") : []);
+  expect(proposalLinks).toMatchObject([link]);
+
+  const reply = await f.answer(record);
+  expect(reply.parts.flatMap(part => part.kind === "text" ? part.runs.filter(inline => inline.kind === "link") : [])).toMatchObject([link]);
+  assert.deepEqual(f.results(record.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
+  assert.equal(f.submitted.length, 0);
 });
 
 it("audits a duplicate found after start admission as refused and links the competing run", async () => {

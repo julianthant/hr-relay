@@ -6,6 +6,7 @@ import type { RunEvidenceReceipt } from "../../models/trust/evidence.js";
 import { KualiDocumentNumberSchema } from "../../models/ui/kuali-document-identity.js";
 import { EidSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
+import type { ActiveStartConflict } from "../runs/start/plan.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import { assertTrustEvidenceIdentity } from "../runs/trust/run-reader.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
@@ -66,8 +67,9 @@ export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: An
 }
 
 /** A start planner refusal can also come from an active dry run. */
-export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string): RunRecord | undefined {
-  return guard.runs(descriptor.id).find(run => run.lifecycle.state !== "terminal" && runSubject(descriptor, run) === subject);
+export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): RunRecord | undefined {
+  return guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
+    && run.lifecycle.state !== "terminal" && runSubject(descriptor, run) === subject);
 }
 
 export function duplicateStatus(run: RunRecord): "filed" | "waiting" | "queued" | "running" {
