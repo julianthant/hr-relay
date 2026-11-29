@@ -1,4 +1,5 @@
 import type { WorkflowGroupOptions } from "../../../../workflow-kit/workflow-definition.js";
+import { SeparationsProtectedInputBindingsSchema } from "../../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import {
   KualiSaveSeparationFinalization,
@@ -368,7 +369,7 @@ export function buildFinalization({ task, transaction, group }: Author, extracti
     { input, outputs, protectedInputBindings }: WorkflowEntryScope<typeof SeparationsCanonicalInput, typeof finalizationDependencies>,
     transactionNumber: string,
   ) => ({
-    ...(protectedInputBindings === undefined ? {} : { protectedBindings: [...protectedInputBindings] }),
+    ...(protectedInputBindings === undefined ? {} : { protectedBindings: SeparationsProtectedInputBindingsSchema.parse(protectedInputBindings) }),
     actionId: outputs["resolve-action"].actionId,
     documentNumber: input.documentNumber,
     emplId: outputs["approval"].approved.emplId,

@@ -84,7 +84,7 @@ export function recordingInputSource(values: Parameters<typeof testDataInputSour
 } {
   const read: string[] = [];
   const delegate = testDataInputSource(values);
-  const source: TestDataInputSource = { read: (name) => {
+  const source: TestDataInputSource = { has: delegate.has, read: (name) => {
     read.push(name);
     return delegate.read(name);
   } };

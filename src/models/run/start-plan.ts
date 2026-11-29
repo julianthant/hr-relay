@@ -1,6 +1,7 @@
 import { PlannedRunOutputSchema } from "../dashboard/run-outputs.js";
 import { valueFreeProtectedData, valueFreeProtectedInput, type ProtectedInputBinding } from "../write-safety/protected-input.js";
 import { StartSupersedeTargetsSchema } from "./start-supersede.js";
+import { StartTestSubjectSchema } from "../config/test-data.js";
 /** The start plan — what a `start-run` command consumes: planning and starting are two steps, and refusals ride the plan as data. */
 import { RerunPlanSchema, type RerunPlan } from "./rerun.js";
 import { createHash } from "node:crypto";
@@ -76,6 +77,7 @@ export const StartPlanRecordSchema = z.strictObject({
   shape: RunShapeSchema,
   priority: RunPrioritySchema,
   dryRun: z.boolean(),
+  testSubject: StartTestSubjectSchema.optional(),
   recovery: RunRecoveryModeSchema.optional(),
   browserMode: BrowserPresentationModeSchema.optional(),
   captureBrowserScreenshots: z.boolean().optional(),
@@ -97,6 +99,9 @@ export const StartPlanRecordSchema = z.strictObject({
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
 }).superRefine((plan, context) => {
+  if (plan.testSubject !== undefined && !plan.dryRun) {
+    context.addIssue({ code: "custom", path: ["dryRun"], message: "a test subject requires a dry run" });
+  }
   if (plan.planned.length === 0 && plan.refused.length === 0) {
     context.addIssue({ code: "custom", message: "a start plan must propose or refuse at least one submission" });
   }
@@ -129,6 +134,7 @@ export const StartPlanRecordSchema = z.strictObject({
     plan.canonicalInputSchemaHash,
     plan.rerun,
     plan.stepOmissions,
+    plan.testSubject,
   )) {
     context.addIssue({
       code: "custom",
@@ -160,6 +166,7 @@ export function derivePlannedInputFingerprint(
   canonicalInputSchemaHash: string,
   rerun?: RerunPlan,
   stepOmissions?: StepOmissions,
+  testSubject?: string,
 ): string {
   return FingerprintSchema.parse(createHash("sha256")
     .update("hrauto:start-plan-input:v3\0")
@@ -168,6 +175,7 @@ export function derivePlannedInputFingerprint(
       canonicalInputSchemaHash,
       ...(rerun === undefined ? {} : { rerun: valueFreeProtectedData(rerun) }),
       ...(stepOmissions === undefined ? {} : { stepOmissions }),
+      ...(testSubject === undefined ? {} : { testSubject }),
       accepted: planned.map((run) => ({
         ...(run.supersedeTargets === undefined ? {} : { supersedeTargets: run.supersedeTargets }),
         itemId: run.itemId,

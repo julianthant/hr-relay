@@ -28,6 +28,7 @@ import { workbookInputBinding } from "../workbooks.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { interruptedRetainedSteps, isInterruptedRerunSource } from "./recovery-plan.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { hasProtectedWorkbookReference } from "./protected-input.js";
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
@@ -456,7 +457,8 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
       if (sourceInput.state === "available" && descriptor.surfaces.uploadRun?.pdfInput !== undefined
         && !(acceptsExactly(descriptor.canonicalInput, run.input.parsed.value) && acceptsExactly(descriptor.input, sourceInput.value)))
         sourceInput = { state: "unavailable", reason: "incompatible" };
-      const spreadsheets = (run.input.workbookReferences ?? []).flatMap((bound) => {
+      const references = hasProtectedWorkbookReference(bindings) ? [] : run.input.workbookReferences ?? [];
+      const spreadsheets = references.flatMap((bound) => {
         const { request: picked, snapshot } = parseRunWorkbookReference(bound);
         return "versionId" in snapshot && snapshot.versionId !== undefined ? snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId,
           libraryId: snapshot.libraryId, versionId: snapshot.versionId, sheetId,

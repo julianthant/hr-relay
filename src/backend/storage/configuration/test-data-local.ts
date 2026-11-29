@@ -157,6 +157,10 @@ export function createTestDataInputSource(
     return captured;
   };
   return Object.freeze({
+    has: (name: TestDataInputName) => {
+      const outcome = capture();
+      return outcome.state === "valid" && Object.hasOwn(outcome.config.inputs, name);
+    },
     read: <Name extends TestDataInputName>(name: Name): TestDataLocalInputEntry<Name> | undefined => {
       const outcome = capture();
       if (outcome.state === "absent") return undefined;
@@ -167,13 +171,14 @@ export function createTestDataInputSource(
 
 /** A source that has no private file at all — the offline default for tests. */
 export function absentTestDataInputSource(): TestDataInputSource {
-  return Object.freeze({ read: () => undefined });
+  return Object.freeze({ has: () => false, read: () => undefined });
 }
 
 /** A source over an already-parsed private config, for synthetic proofs. */
 export function testDataInputSourceFrom(config: unknown): TestDataInputSource {
   const parsed = deepFreeze(TestDataLocalConfigSchema.parse(config));
   return Object.freeze({
+    has: (name: TestDataInputName) => Object.hasOwn(parsed.inputs, name),
     read: <Name extends TestDataInputName>(name: Name): TestDataLocalInputEntry<Name> | undefined =>
       parsed.inputs[name] as TestDataLocalInputEntry<Name> | undefined,
   });
