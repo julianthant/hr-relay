@@ -28,6 +28,9 @@ import { searchPartitionDay } from '../../../../models/dashboard/search-calendar
 import { EidSchema } from '../../../../rules/identity/ids.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/start/protected-input.js';
+import { deriveSchemaHash } from '../../../../models/validation/schema-bound-value.js';
+import { UcpathCheckResultSchema } from '../../../../models/workflows/ucpath-check/read-job-row.js';
+import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 
 function lookupEid(row: RunRecord): string | undefined {
   if (row.envelope.workflow !== personLookupWorkflow.id || (row.envelope.shape !== 'single' && row.envelope.shape !== 'operation-member')
@@ -81,6 +84,26 @@ export function createAssistantPluginDeps(options: Readonly<{
     })),
     search: query => current(() => options.search().search(CrossDateSearchQuerySchema.parse(query))),
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),
+    ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() => {
+      const found = options.runs.read(runId);
+      if (found.state !== 'present' || found.disposition !== 'live' || found.run.version !== expectedVersion
+        || found.run.envelope.runId !== runId) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
+      const { envelope, lifecycle, completion } = found.run;
+      if (envelope.workflow !== ucpathCheckWorkflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== ucpathCheckWorkflow.version
+        || hasProtectedSubject(found.run.input.parsed.protectedBindings)) throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
+      if (lifecycle.state !== 'terminal' || lifecycle.outcome !== 'done') return null;
+      const result = options.database.authority.runResults.get(runId);
+      if (result === undefined || completion?.kind !== 'done' || completion.resultDigest !== result.resultDigest
+        || result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
+        || result.descriptorVersion !== envelope.descriptorVersion || result.contractFingerprint !== envelope.contractFingerprint
+        || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId
+        || result.resultSchemaHash !== deriveSchemaHash(UcpathCheckResultSchema, 'output') || result.result.protectedBindings !== undefined) {
+        throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
+      }
+      const parsed = UcpathCheckResultSchema.safeParse(result.result.value);
+      if (!parsed.success) throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
+      return parsed.data;
+    })),
     notifications: actor => current(() => options.notifications().snapshot(actor)),
     workbooks: () => { const library = options.workbooks();
       return { catalog: () => current(() => library.catalog()), read: libraryId => current(() => library.read(libraryId)), types: () => current(() => library.types()) }; },

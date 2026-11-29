@@ -6,7 +6,7 @@ import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessio
 import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit.js";
 
 const unused = () => { throw new Error("registry test reads declarations only"); };
-const plugins = (edits = false) => createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused,
+const plugins = (edits = false) => createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused,
   ...(edits ? { settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
     appliedEdits: { clock: { now: unused }, list: unused } } : {}) });
 

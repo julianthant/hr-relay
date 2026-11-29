@@ -155,7 +155,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   function startable(workflowId: string, dryRun: boolean) {
     const descriptor = ports.descriptors.resolve(workflowId);
     // A reference spreadsheet is the operator's own pick in Run; a proposal carries none, so it refuses before any upload or plan.
-    if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined
+    if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined || descriptor.surfaces.inputRun?.assistantOnly === true
       || (dryRun && workflowDryRunSupport(descriptor).state !== "supported")) refuse();
     return descriptor;
   }

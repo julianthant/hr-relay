@@ -387,13 +387,16 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
 
   const workflowLabels = useMemo(() => {
     const labels = new Map(workflowCatalog.map(workflow => [workflow.id, workflow.label]));
+    for (const flow of launchableWorkflows) {
+      if (flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly === true) labels.set(flow.workflowId, flow.label);
+    }
     for (const row of shownDay?.queueSurfaces ?? []) {
       if (row.parent !== null) labels.set(row.parent.workflowId, row.parent.label);
       for (const link of row.linkedRuns) labels.set(link.workflowId, link.label);
       if (row.surfaceKind === "operation") for (const member of row.recordMembers?.members ?? []) labels.set(member.target.workflowId, member.target.label);
     }
     return labels;
-  }, [workflowCatalog, shownDay]);
+  }, [workflowCatalog, launchableWorkflows, shownDay]);
   const workflowLabelOf = useCallback((workflowId: string): string => workflowLabels.get(workflowId) ?? workflowId, [workflowLabels]);
   const scopedStatusCounts = useMemo(
     () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId),

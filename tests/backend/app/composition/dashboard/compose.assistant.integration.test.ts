@@ -387,10 +387,19 @@ it('admits no assistant command outside a claimed proposal row or session claim'
   });
 });
 
-it('recovers a served read-only session after a lost reply, serves it in Queue and Logs, and cancels it with Stop', async () => {
+it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session after a lost reply in Queue and Logs with Stop', async workflowId => {
   // A worker that never becomes ready keeps the started run queued, so Stop has a live run to cancel.
-  await withServedAssistant(async ({ context, transport, origin, originalFetch, clock }) => {
+  await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const served = createDashboardClient({ baseUrl: origin });
+    if (workflowId === 'ucpath-check') {
+      const plan = await served.submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID, kind: 'job-row' }], dryRun: false,
+        browserMode: 'headless', captureBrowserScreenshots: false });
+      assert.equal(plan.planned.length, 1);
+      const attemptedStart = CommandResultSchema.parse(await post('commands', { family: 'start', type: 'start-run',
+        commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: 'dashboard',
+        target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }));
+      assert.ok(attemptedStart.state === 'rejected' && attemptedStart.code === 'policy-refused', JSON.stringify(attemptedStart));
+    }
     const deliveries: { messageId: string; kind: AssistantM1RespondEnvelope['kind'] }[] = [];
     const client = { ...served, async assistantRespond(...args: Parameters<typeof served.assistantRespond>) {
       const [request] = args;
@@ -404,7 +413,7 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
       if (typeof init.body !== 'string') throw Error('synthetic request body required');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       turns++;
-      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', arguments: JSON.stringify({ workflow: 'person-lookup', entries: [EXECUTOR_EID] }), status: 'completed' }]
+      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', arguments: JSON.stringify({ workflow: workflowId, entries: [EXECUTOR_EID] }), status: 'completed' }]
         : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Started.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
@@ -438,6 +447,8 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     const [startId] = commandId; assert.equal(commandId.length, 1); assert.ok(startId);
     const claimed = starts.byCommand(startId.id), start = context.database.authority.commands.get(startId.id); assert.ok(claimed); assert.ok(start);
     assert.deepEqual(claimed.outcome, { state: 'started', runIds: [runId] });
+    assert.equal(claimed.claim.dryRun, false);
+    assert.equal(claimed.claim.command.target.workflowId, workflowId);
     // The composed submit refuses any attribution but the owning claim's, before the kernel sees the command.
     const owned = assistantSessionAttribution(claimed.claim), profileId = context.admission.profileBinding.profileId, store = context.database.authority.assistantProposals;
     assert.equal(attributionOwnsCommand(store, start, owned, profileId), true);
@@ -456,7 +467,8 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     assert.deepEqual(row.startedBy, { kind: 'assistant', readOnly: true });
     // The real dashboard app, mounted over the composed backend, selects the served run and shows the line in its Queue and its Logs header.
     const { actor } = await served.bootstrap(), line = `Started by the assistant for ${actor.label} · read only`;
-    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: `${origin}/?day=${day.day}`, pretendToBeVisual: true });
+    const openRun = workflowId === 'ucpath-check' ? `&run=${runId}` : '';
+    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: `${origin}/?day=${day.day}${openRun}`, pretendToBeVisual: true });
     const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
     Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
     Reflect.set(dom.window.navigator, 'locks', { request: async (_name: string, run: () => unknown) => run() });
@@ -468,7 +480,7 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     try {
       await act(async () => root.render(createElement(DashboardClientProvider, { client: appClient, children: createElement(DashboardApp) })));
       await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-queue-column')?.textContent ?? '', new RegExp(line)), { timeout: 20_000, interval: 100 });
-      await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
+      if (workflowId === 'person-lookup') await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
       await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-log-column')?.textContent ?? '', new RegExp(line)), { timeout: 30_000, interval: 100 });
     } finally {
       await act(async () => root.unmount());

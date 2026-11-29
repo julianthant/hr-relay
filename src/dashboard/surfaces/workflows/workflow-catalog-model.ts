@@ -13,10 +13,11 @@ export interface WorkflowCatalogEntry extends WorkflowNavigationEntry {
   readonly served?: RunStartWorkflow;
 }
 
-/** The catalog lists the served workflows the sources policy marks "served"; nothing else is shown. */
+/** The catalog lists served workflows with operator-facing navigation. */
 export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy = WORKFLOW_SOURCES, features?: FrontendBootstrapWire["featureAvailability"]): readonly WorkflowCatalogEntry[] {
   const seen = new Set<string>();
-  const entries: WorkflowCatalogEntry[] = served.filter(flow => workflowSource(flow.workflowId, sources) === "served").map(flow => {
+  const entries: WorkflowCatalogEntry[] = served.filter(flow => workflowSource(flow.workflowId, sources) === "served"
+    && !(flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly === true)).map(flow => {
     if (seen.has(flow.workflowId)) throw new Error(`WORKFLOW_CATALOG_DUPLICATE: ${flow.workflowId}`);
     seen.add(flow.workflowId);
     return { id: flow.workflowId, label: flow.label, categoryId: workflowCategoryLabel(flow.categoryId), role: flow.role, icon: flow.icon,

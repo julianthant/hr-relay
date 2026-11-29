@@ -835,6 +835,13 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
     ...open(scope, "i9Status"),
   ]),
 
+  ...["ucpath-check", "ucpath-check-job-row"].flatMap(id => [
+    ...person(workflowInput(id), "emplId"),
+    ...open(workflowInput(id), "kind"),
+    ...open(workflowResult(id), "state", "jobStatus", "terminationDate"),
+  ]),
+  ...open(taskOutput("workflow:ucpath-check/read-job-row"), "state", "jobStatus", "terminationDate"),
+
   /* person-lookup ingress */
   ...[PERSON_LOOKUP_INPUT,
     ...["person-lookup-searching", "person-lookup-cross-verify", "person-lookup-active-status", "person-lookup-crm-dates", "person-lookup-reference-check"].map(workflowInput),

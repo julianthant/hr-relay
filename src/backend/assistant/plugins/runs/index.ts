@@ -3,6 +3,7 @@ import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";
 import { SpanNotRunReasonSchema } from "../../../../models/events/types.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { UcpathCheckResultSchema } from "../../../../models/workflows/ucpath-check/read-job-row.js";
 import { ErrorCodeSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantToolContext } from "../plugin.js";
@@ -36,6 +37,7 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
     outcome: z.strictObject({ state: z.enum(["absent", "terminal"]), result: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]).nullable(),
       dryRunPreview: z.boolean(), completedAt: z.iso.datetime().nullable(), reason: z.string().nullable() }),
     failure: z.strictObject({ code: ErrorCodeSchema, text: z.string().nullable() }).nullable(),
+    ucpathCheck: UcpathCheckResultSchema.nullable(),
   });
   const Logs = z.strictObject({ total: z.number().int().nonnegative(), steps: z.array(z.strictObject({
     at: z.iso.datetime(), label: z.string(), stepLabel: z.string(), state: z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]),
@@ -59,12 +61,13 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
         return JsonValueSchema.parse({ runs: page.results.map(result => runRow(result, context, workflowLabel)), more: page.totalMatches > page.results.length });
       } },
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read one run's status, attempt, review gate, outcome and failure (catalog code and its text). Use it to explain why a run is waiting, failed or finished.",
+      description: "Read one run's status, attempt, review gate, outcome and failure. A finished Check in UCPath also returns the lookup outcome and, when found, job status and termination date.",
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
         { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" }],
       async invoke(value, context) {
         const { id, detail } = currentDetail(runParameters.parse(value).run, context), result = indexed(id);
+        const ucpathCheck = detail.header.workflowId === "ucpath-check" ? deps.ucpathCheckResult(id, detail.rowRevision) : null;
         context.assertCurrent();
         const { gate, outcome } = detail, failureCode = result?.metadata.failureCode ?? null;
         return JsonValueSchema.parse(ReadRun.parse({
@@ -74,6 +77,7 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
           outcome: { state: outcome.state, result: outcome.state === "terminal" ? outcome.result : null, dryRunPreview: outcome.state === "terminal" && outcome.rehearsal === true,
             completedAt: outcome.state === "terminal" ? outcome.completedAt : null, reason: outcome.state === "absent" ? outcome.reason : null },
           failure: failureCode === null ? null : { code: failureCode, text: operatorFailureSentence(failureCode) },
+          ucpathCheck,
         }));
       } },
     { kind: "read", tier: "read", name: "read_run_logs",

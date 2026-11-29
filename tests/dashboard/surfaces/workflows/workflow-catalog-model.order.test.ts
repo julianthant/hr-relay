@@ -38,6 +38,15 @@ describe("workflow order across every list", () => {
     expect(catalog.map(entry => entry.id)).not.toContain("ocr");
   });
 
+  it("keeps the served UCPath check out of the rail and Start run picker", () => {
+    expect(served.find(flow => flow.workflowId === "ucpath-check")?.inputRun).toMatchObject({
+      state: "present", surface: { assistantOnly: true },
+    });
+    expect(WORKFLOW_SOURCES["ucpath-check"]).toBe("served");
+    expect(flat(workflowNavigationGroups(catalog))).not.toContain("ucpath-check");
+    expect(flat(runPickerGroups(catalog, ""))).not.toContain("ucpath-check");
+  });
+
   it("orders the rail and collapsed tiles", () => {
     expect(flat(workflowNavigationGroups(catalog))).toEqual(LISTED_ORDER);
   });
