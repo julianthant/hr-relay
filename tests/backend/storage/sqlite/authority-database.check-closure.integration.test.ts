@@ -82,6 +82,7 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
 describe("authority check closure", () => {
   let store: Awaited<ReturnType<typeof seedCheckClosureStore>>;
   let raw: DatabaseSync;
+  let chainId: string;
   beforeAll(async () => {
     store = await seedCheckClosureStore();
     const { profileId } = store.database.getMeta();
@@ -105,7 +106,8 @@ describe("authority check closure", () => {
     });
     store.closeDatabase();
     raw = new DatabaseSync(store.databasePath);
-    const conversationId = seedAssistantPhaseOne(raw, profileId, expiresAt), chainId = randomUUID();
+    const conversationId = seedAssistantPhaseOne(raw, profileId, expiresAt);
+    chainId = randomUUID();
     raw.prepare("INSERT INTO assistant_chains(id,conversation_id,operator_id,revision,state) VALUES(?,?,?,2,'running')")
       .run(chainId, conversationId, LOCAL_OPERATOR_ACTOR_ID);
     raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,proposal_id)
@@ -130,13 +132,13 @@ describe("authority check closure", () => {
   });
 
   it.each([
-    ["assistant_conversations", "id", "conversation"],
-    ["assistant_proposals", "id", "proposal"],
-    ["assistant_session_claims", "action_id", "session-claim"],
-  ] as const)("rechecks chain dependents of the old key when %s changes identity", (table, column, kind) => {
+    ["assistant_conversations", "id", "conversation", "SELECT conversation_id AS id FROM assistant_chains WHERE id=?"],
+    ["assistant_proposals", "id", "proposal", "SELECT proposal_id AS id FROM assistant_chain_steps WHERE chain_id=? AND ordinal=1"],
+    ["assistant_session_claims", "action_id", "session-claim", "SELECT session_claim_id AS id FROM assistant_chain_steps WHERE chain_id=? AND ordinal=2"],
+  ] as const)("rechecks chain dependents of the old key when %s changes identity", (table, column, kind, boundOwner) => {
     raw.exec("SAVEPOINT chain_owner_key");
     try {
-      const oldId = z.object({ id: z.uuid() }).parse(raw.prepare(`SELECT ${column} AS id FROM ${table}`).get()).id;
+      const oldId = z.object({ id: z.uuid() }).parse(raw.prepare(boundOwner).get(chainId)).id;
       const newId = randomUUID(), cursor = logCursor(raw);
       raw.prepare(`UPDATE ${table} SET ${column}=? WHERE ${column}=?`).run(newId, oldId);
       const changes = readAuthorityChanges(raw, cursor);
