@@ -1553,6 +1553,7 @@ export class RunQueueProjection {
   }
 
   #facts(
+    context: QueueReadContext,
     authority: RunRecord,
     descriptor: AnyWorkflowDescriptor | undefined,
     status: QueueSurfaceWire["status"],
@@ -1591,7 +1592,7 @@ export class RunQueueProjection {
       return current;
     };
     const chips: { label: string; value: string }[] = [];
-    const privateValue = runCanaryValueTest(authority, id => this.#deps.authority.getRun(id));
+    const privateValue = runCanaryValueTest(authority, id => this.#projectionRun(context, id));
     for (const detail of descriptor.details) {
       if (detail.display === "badge") continue;
       if (detail.when !== undefined) {
@@ -1727,7 +1728,7 @@ export class RunQueueProjection {
         ? { state: "absent", reason: "the start plan proposed no subtitle" }
         : { state: "present", value: row?.queued.subtitle },
       outcome: this.#resultOutcome(authority, receipt, descriptor?.outcomeProjection),
-      facts: this.#facts(authority, descriptor, status, receipt),
+      facts: this.#facts(context, authority, descriptor, status, receipt),
       status,
       operatorWait,
       ...(notStarting === undefined ? {} : { notStarting }),
