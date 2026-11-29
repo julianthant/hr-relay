@@ -419,6 +419,8 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
           ? { ...entry, message: noScreenshotLine(reason, typeof captureFailure === "string" && captureFailure !== reason ? captureFailure : undefined) } : entry;
       }
     }
+    if (entry?.kind === "note" && row.kind === "note" && row.note.operatorAction === undefined
+      && row.note.screenshot === undefined && entry.message === row.note.message) entry = { ...entry, indexedMessage: true };
     const entries: LogEntry[] = entry === undefined ? [] : [entry];
     if (row.kind !== "observed" && screenshots.length > 0) entries.push({ kind: "decision", id: `${row.logId}:captures`, time,
       decision: { title: "Screenshot", state: "recorded", screenshots } });
