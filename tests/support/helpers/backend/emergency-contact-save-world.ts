@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { readApprovedOcrRecordTask } from "../../../../src/backend/processing/ocr/tasks/read-approved-record.js";
+import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing/providers/workbook-library-adapter.js";
+import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { createWriteSequencer, type WriteSequencerAuthority } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
@@ -15,7 +17,9 @@ import { readEmergencyContactsTask } from "../../../../src/backend/systems/ucpat
 import { saveEmergencyContactTask } from "../../../../src/backend/systems/ucpath/tasks/save-emergency-contact.js";
 import { stageEmergencyContactTask } from "../../../../src/backend/systems/ucpath/tasks/stage-emergency-contact.js";
 import { verifyEmergencyContactTask } from "../../../../src/backend/systems/ucpath/tasks/verify-emergency-contact-plan.js";
+import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { OcrApprovalReadResultSchema, OcrApprovalReadRequestSchema } from "../../../../src/models/processing/ocr/approved-snapshot.js";
+import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import type { UcpathContactPageSnapshot } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../src/models/ui/ucpath-emergency-contact.js";
 import { deriveSchemaHash, schemaBoundValueSchema } from "../../../../src/models/validation/schema-bound-value.js";
@@ -35,6 +39,7 @@ import { seedUnknownContactWrite } from "./unknown-contact-write.js";
 import { sessionFactoryHarness } from "../phase1f-executor-harness.js";
 import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 import { onbaseModule } from "../registered-workflows.js";
+import { unexpectedWorkbookSync } from "./workbook-sync.js";
 
 export const contactSaveMember = compileWorkflow(emergencyContactMemberWorkflow);
 const approved = EMERGENCY_CONTACT_MEMBER_EXAMPLE;
@@ -42,7 +47,7 @@ const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
-async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions } = {}) {
+async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" } = {}) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
     stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
@@ -121,26 +126,46 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     if (options.failure === "capture-after" && context.trigger.kind === "task-point" && context.trigger.boundary === "after-submit") throw new Error("fixture-after-capture-failed");
   } } });
   const { database, clock, path } = h.authority;
+  const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
+  const runWorkbooks = createRunWorkbookService({ database, clock });
+  const reference = options.reference === undefined ? undefined : workbooks.create({ name: "Badge list", themes: [], hasFormulas: false, sheets: [{
+    id: "sheet", name: "Issued", width: 2, hidden: [], headerRow: 1,
+    columnBindings: [
+      { id: "eid", sourceColumn: 0, sourceHeader: "EID", fieldId: "eid", basis: "manual" },
+      { id: "name", sourceColumn: 1, sourceHeader: "Legal name", fieldId: "fullName", basis: "manual" },
+    ],
+    rows: [
+      { id: "header", cells: [{ value: "EID" }, { value: "Legal name" }] },
+      { id: "reference-row", cells: [{ value: options.reference === "missing" ? "10000002" : contact.emplId }, { value: "Another Employee" }] },
+    ],
+  }] });
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores, authority: options.sequencerAuthority?.(database) ?? database,
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: h.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
-  const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts, providers: {
-    configSnapshots: database.authority.configSnapshots, idFactory: { next: () => randomUUID() }, adapters: {
-      "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
-        providerCalls++;
-        const request = schemaBoundValueSchema(OcrApprovalReadRequestSchema, deriveSchemaHash(OcrApprovalReadRequestSchema, "output")).parse(_request.payload).value;
-        assert.equal(request.kind, "record");
-        const record = { ...approved.record, recordId: request.kind === "record" ? request.recordId : approved.record.recordId };
-        return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record } } },
-          evidence: { summary: "Synthetic isolated approved member", capturedAt: IsoInstantSchema.parse(clock.now().toISOString()), providerRequestId: options.requestId } };
-      } },
-    },
-  } }, database, path, id => id === contactSaveMember.descriptor.id ? contactSaveMember.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined);
+  const resolve = (id: string) => id === contactSaveMember.descriptor.id ? contactSaveMember.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined;
+  const execution = canonicalChildExecution({ ...h.deps, taskNotes, writeSequencer: sequencer, artifacts: filing.artifacts }, database, path, resolve,
+    undefined, { workbooks, resources: (_reader, run) => ({ providers: {
+      configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID }, adapters: {
+        "ocr.approved-snapshot": { capability: "ocr.approved-snapshot", async invoke(_request, options) {
+          providerCalls++;
+          const request = schemaBoundValueSchema(OcrApprovalReadRequestSchema, deriveSchemaHash(OcrApprovalReadRequestSchema, "output")).parse(_request.payload).value;
+          assert.equal(request.kind, "record");
+          const record = { ...approved.record, recordId: request.kind === "record" ? request.recordId : approved.record.recordId };
+          return { response: { state: "produced", value: { schemaHash: deriveSchemaHash(OcrApprovalReadResultSchema, "output"), value: { state: "record", record } } },
+            evidence: { summary: "Synthetic isolated approved member", capturedAt: IsoInstantSchema.parse(clock.now().toISOString()), providerRequestId: options.requestId } };
+        } },
+        ...(reference === undefined ? {} : { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
+          references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
+            readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
+      },
+    } }) });
   const prior = options.priorWrite === undefined ? undefined : seedUnknownContactWrite(database, { ...contact, plan: planEmergencyContact(interpretContactPage(page, contact), desired) }, clock.now().toISOString(), options.priorWrite === "parked");
   // A second record of the same person comes from another page, so its OnBase filing is a different child item.
   const member = (recordId: string = approved.record.recordId, sourcePage: number | null = options.sourcePage === undefined ? 2 : options.sourcePage) => ({ ...approved, record: { ...approved.record, recordId }, document: filing.document, sourcePage, onbaseFiling: options.onbaseFiling ?? "file" });
   const run = execution.start(contactSaveMember.descriptor, member(), { dryRun: options.dryRun ?? false,
+    ...(reference === undefined ? {} : { workbookReferences: [{ entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: reference.libraryId,
+      versionId: workbooks.libraryVersion(reference.libraryId).version.id, sheetId: "sheet", expectedVersion: workbooks.read(reference.libraryId).version }] }),
     ...(options.stepOmissions === undefined ? {} : { stepOmissions: options.stepOmissions,
       selectedStepKeys: contactSaveMember.descriptor.timeline.map(step => step.key)
         .filter(key => !options.stepOmissions?.some(omission => omission.step === key)) }) });

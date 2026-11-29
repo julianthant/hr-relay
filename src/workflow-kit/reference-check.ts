@@ -1,9 +1,10 @@
 import { classifyNameSimilarity, matchesExactPersonName } from "../rules/matching/name-match.js";
 import { spreadsheetField, type SpreadsheetFieldType } from "../models/fields/workbook-fields.js";
-import type { CompareReferenceFields, ReferenceField, ReferenceFieldApproval, ReferenceMatch, ReferenceMismatch, ReferenceSheet } from "../models/processing/workbooks/reference-fields.js";
+import type { CompareReferenceFields, ReadReferenceFieldsResultSchema, ReferenceField, ReferenceFieldApproval, ReferenceMatch, ReferenceMismatch, ReferenceSheet } from "../models/processing/workbooks/reference-fields.js";
 import { z } from "zod";
 import { NodeIdSchema } from "../rules/identity/ids.js";
 import { deepFreeze } from "../rules/validation/immutability.js";
+import { canonicalJsonStringify } from "../rules/validation/canonical-json.js";
 import { REFERENCE_CHECK_ID, ReferenceKeyFieldSchema } from "../models/processing/workbooks/reference-fields.js";
 import type { StepOmissionForm, StepOmissionProduceContext } from "../models/workflow/step-omission.js";
 
@@ -21,6 +22,7 @@ const ReferenceCheckDefinitionSchema = z.strictObject({
   input: SourceFields.optional(),
   lookupName: z.string().min(1).optional(),
   manual: z.enum(["values", "review-on-own-start"]).optional(),
+  reviewMissing: z.literal(true).optional(),
   writeReview: z.strictObject({ source: NodeIdSchema, before: z.array(NodeIdSchema).min(1) }).optional(),
   outputs: z.record(z.string().refine(id => NodeIdSchema.safeParse(id).success), SourceFields),
 });
@@ -106,12 +108,28 @@ export function compareReferenceFields(
   return { matches, mismatches };
 }
 
-export function compareReferenceCapture(input: z.output<typeof CompareReferenceFields.input>, captured: ReferenceSheet[] | null) {
+export function compareReferenceCapture(input: z.output<typeof CompareReferenceFields.input>, captured: ReferenceSheet[] | null,
+  parentReview?: z.output<typeof ReadReferenceFieldsResultSchema>["parentReview"]) {
   const sheets = captured ?? input.sheets;
   const compared = compareReferenceFields(sheets ?? [], input.fields, input.approved);
-  const lines = (captured ?? []).flatMap(sheet => sheet.rows.length === 0 ? [`Not in ${sheet.sheet}`] : []);
-  if (sheets === null && input.last) lines.push(`Reference not checked: no ${input.keyField === "eid" ? "Employee ID" : "email address"}`);
+  const missing = (captured ?? []).filter(sheet => sheet.rows.length === 0);
+  const unavailable = sheets === null && input.last;
+  const lines = missing.map(sheet => `Not in ${sheet.sheet}`);
+  if (unavailable) lines.push(`Reference not checked: no ${input.keyField === "eid" ? "Employee ID" : "email address"}`);
   for (const match of compared.matches) lines.push(`${match.sheet}, row ${match.row}: ${spreadsheetField(match.field).label} matches`);
   for (const mismatch of compared.mismatches) lines.push(`${mismatch.sheet}, row ${mismatch.row}: ${spreadsheetField(mismatch.field).label} differs`);
-  return { output: { captured, ...compared, review: compared.mismatches.length > 0 ? true as const : null }, lines };
+  const manual = parentReview === "manual";
+  const accepted = manual ? undefined : parentReview;
+  const approved = new Set(accepted?.mismatches.map(mismatch => canonicalJsonStringify(mismatch)));
+  const differencesNeedReview = compared.mismatches.some(mismatch => !approved.has(canonicalJsonStringify(mismatch)));
+  const missingKey = input.reviewMissing === true && unavailable ? input.keyField : undefined;
+  const missingRows = input.reviewMissing === true && !manual ? missing.filter(sheet => !accepted?.missingSources.includes(sheet.source)) : [];
+  const review = differencesNeedReview || missingKey !== undefined || missingRows.length > 0 ? true as const : null;
+  if (parentReview !== undefined && review === null && (compared.mismatches.length > 0 || missing.length > 0)) {
+    lines.push("Reference review accepted by the parent run");
+  }
+  return { output: { captured, ...compared, review,
+    ...(missingKey === undefined ? {} : { missingKey }),
+    ...(missingRows.length === 0 ? {} : { missingRows: missingRows.map(sheet => sheet.sheet) }),
+  }, lines };
 }
