@@ -41,6 +41,7 @@ export type AssistantProposalDraft = Readonly<{ label: string; dryRun: boolean; 
   /** What the run does and, for a dry run, the step it stops before; shown in the proposal, never stored. */
   effect: string;
   skipped?: readonly (readonly AssistantInline[])[];
+  preview?: readonly (readonly AssistantInline[])[];
   failure?: AssistantReplyPart;
   include?(signal: AbortSignal, assertCurrent: () => void): Promise<AssistantProposalDraft>;
 }>;

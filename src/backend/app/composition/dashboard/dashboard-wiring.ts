@@ -328,17 +328,22 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command), readPlugins: () => createAssistantPlugins(assistantPluginDeps),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       guard: {
-        runs: (workflow, applyingCommandId) => history.withAuthorityReadSnapshot(() => {
+        runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
           assertCurrent();
-          // The kernel checks again after writing its audit in the same transaction.
-          const applied = applyingCommandId === undefined ? undefined : database.authority.commandAudits.findByCommand(applyingCommandId)?.result;
-          const own = new Set(applied?.state === "applied" ? applied.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []) : []);
+          // The kernel checks again after consuming the plan and inserting its runs.
+          const plan = applying === undefined ? undefined : database.authority.startPlans.get(applying.startPlanId);
+          const consumed = applying !== undefined && plan?.consumedBy?.commandId === applying.commandId ? plan : undefined;
+          const belongsToStart = (row: RunRecord) => {
+            if (consumed === undefined || row.sessionId === undefined) return false;
+            const session = database.authority.runSessions.get(row.sessionId);
+            return session?.origin.kind === "start-plan" && session.origin.startPlanId === consumed.startPlanId;
+          };
           const rows: RunRecord[] = [];
           let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
           do {
             const page = reader.list({ workflow, disposition: "live", limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
             if (page.state !== "listed") throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
-            rows.push(...page.rows.filter(row => !own.has(row.envelope.runId)));
+            rows.push(...page.rows.filter(row => !belongsToStart(row)));
             cursor = page.cursor;
           } while (cursor !== undefined);
           return rows;

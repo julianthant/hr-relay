@@ -9,8 +9,9 @@ import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 
 export type ProposalCheckFailure = Readonly<{ code: ErrorCatalogCode; text: string }>;
+export type ApplyingStart = Readonly<{ commandId: string; startPlanId: string }>;
 export interface AssistantProposalGuard {
-  runs(workflowId: string, applyingCommandId?: string): readonly RunRecord[];
+  runs(workflowId: string, applying?: ApplyingStart): readonly RunRecord[];
   preflight(descriptor: AnyWorkflowDescriptor, signal: AbortSignal): Promise<ProposalCheckFailure | undefined>;
 }
 
@@ -36,9 +37,9 @@ export function proposalSubject(descriptor: AnyWorkflowDescriptor, input: unknow
   return subject;
 }
 
-export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, applyingCommandId?: string) {
+export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, applying?: ApplyingStart) {
   const bySubject = new Map<string, RunRecord[]>();
-  for (const run of guard.runs(descriptor.id, applyingCommandId)) {
+  for (const run of guard.runs(descriptor.id, applying)) {
     if (run.envelope.workflow !== descriptor.id) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
     if (run.envelope.dryRun || hasProtectedSubject(run.input.parsed.protectedBindings)
       || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done") continue;

@@ -9,9 +9,10 @@ function parts({ envelope }: Observation) {
   return envelope.result.reply.parts;
 }
 
+// Round each observed GitHub Actions request budget up after adding 10%.
 export const guardScenarios: readonly AssistantScenario[] = [{
   name: "A filed document is named and skipped before yes",
-  budget: { largestRequest: 2200, total: 2200 },
+  budget: { largestRequest: 1440, total: 1440 },
   guard: { previous: [filed] },
   turns: [{
     message: "Start Separations for 4502 and 4503.",
@@ -30,7 +31,7 @@ export const guardScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "Include them anyway shows a fresh plan and needs its own yes",
-  budget: { largestRequest: 2200, total: 2200 },
+  budget: { largestRequest: 1438, total: 1438 },
   guard: { previous: [filed] },
   turns: [{
     message: "Start Separations for 4502.",
@@ -57,7 +58,7 @@ export const guardScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "Failed preflight replaces yes and an immediate yes starts nothing",
-  budget: { largestRequest: 2200, total: 2200 },
+  budget: { largestRequest: 1438, total: 1438 },
   guard: { failure: { code: "RUN_START_READINESS_BLOCKED", text: "Chromium executable is unavailable." } },
   turns: [{
     message: "Start Separations for 4502.",
@@ -65,6 +66,7 @@ export const guardScenarios: readonly AssistantScenario[] = [{
     check(observation) {
       const reply = JSON.stringify(parts(observation));
       assert.match(reply, /Chromium executable is unavailable\./u);
+      assert.match(reply, /4502/u);
       assert.doesNotMatch(reply, /Reply yes/u);
       assert.equal(observation.proposalStarts, 0);
     },

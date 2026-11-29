@@ -209,18 +209,19 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       // Only the next operator turn can answer the rendered proposal or include the skipped rows.
       const open = options.proposals?.open(conversationId), shown = open?.snapshot;
       const typedYes = options.proposals !== undefined && isTypedYes(request.message), includeAnyway = options.proposals !== undefined && isIncludeAnyway(request.message);
-      const latestReply = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.at(-1)?.id : undefined;
+      const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.at(-1) : undefined;
       const candidate = skipped.get(conversationId);
-      const include = candidate !== undefined && candidate.replyId === latestReply && candidate.epoch === owner.epoch ? candidate.include : undefined;
-      const proposalAnswer = typedYes && shown !== undefined && latestReply === shown.renderedMessageId
+      const include = candidate !== undefined && candidate.replyId === latest?.id && candidate.epoch === owner.epoch ? candidate.include : undefined;
+      const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId
         ? { proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId: shown.renderedMessageId, renderedDigest: shown.renderedDigest } : null;
+      const failedReply = latest?.payload.recording.kind === "reply" && latest.payload.parts.some(part => part.kind === "text" && part.runs[0]?.kind === "failure");
       const acceptance = history.accept({ ...original(), expectedRevision: request.expectedRevision, modelText: masked, proposalAnswer });
       if (acceptance.state === "repeat") return AssistantM1RespondEnvelopeSchema.parse(repeated(acceptance));
       accepted = acceptance;
       live.set(conversationId, controller);
       skipped.delete(conversationId);
       let turn = proposalAnswer !== null ? await answerTurn(acceptance)
-        : typedYes || includeAnyway ? await followProposal() : await runTurn();
+        : includeAnyway || typedYes && (failedReply || include !== undefined) ? await followProposal() : await runTurn();
       const usage = aggregateAssistantUsage(calls), attempt = accepted;
       if ("parts" in turn) {
         try {

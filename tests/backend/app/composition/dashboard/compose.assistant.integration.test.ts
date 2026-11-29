@@ -497,7 +497,10 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
   }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
 });
 
-it('runs a typed-yes proposal row only under the attribution of the yes that answered it', async () => {
+it.each([
+  { workflow: "person-lookup", entry: EXECUTOR_EID, message: `Prepare a Lookup for ${EXECUTOR_EID}.` },
+  { workflow: "separations", entry: "4502", message: "Start Separations for 4502." },
+])('runs a $workflow proposal row only under the attribution of the yes that answered it', async ({ workflow, entry, message }) => {
   await withServedAssistant(async ({ context, transport, origin }) => {
     const client = createDashboardClient({ baseUrl: origin });
     let turns = 0;
@@ -505,13 +508,13 @@ it('runs a typed-yes proposal row only under the attribution of the yes that ans
       if (typeof init.body !== 'string') throw Error('synthetic request body required');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       turns++;
-      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'propose_workflow_start', call_id: 'propose', arguments: JSON.stringify({ workflow: 'person-lookup', entries: [EXECUTOR_EID], dryRun: false }), status: 'completed' }]
-        : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Lookup is ready for review.' }] }];
+      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'propose_workflow_start', call_id: 'propose', arguments: JSON.stringify({ workflow, entries: [entry], dryRun: false }), status: 'completed' }]
+        : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'The plan is ready for review.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
     const conversationId = randomUUID();
     assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
-    const proposed = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message: `Prepare a Lookup for ${EXECUTOR_EID}.` }));
+    const proposed = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message }));
     assert.ok(proposed.kind === 'result' && proposed.result.state === 'answered' && proposed.receipt !== undefined, JSON.stringify(proposed));
     const store = context.database.authority.assistantProposals, open = store.open(conversationId); assert.ok(open);
 
@@ -534,6 +537,34 @@ it('runs a typed-yes proposal row only under the attribution of the yes that ans
     assert.deepEqual(starts.map(start => start.id), [row.result.commandId]);
     assert.ok(answered.result.reply.parts.some(part => part.kind === 'session'));
   }, { spawn: request => new ScriptedWorkerChild(7002, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+});
+
+it("shows the Start run readiness failure and opens no assistant proposal", async () => {
+  const reason = "Chromium executable is unavailable.";
+  await withServedAssistant(async ({ context, transport, origin }) => {
+    transport.setResponse(init => {
+      assert.equal(typeof init.body, "string");
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(String(init.body)));
+      const output = [{ type: "function_call", namespace: "relay", name: "propose_workflow_start", call_id: "propose", status: "completed",
+        arguments: JSON.stringify({ workflow: "separations", entries: ["4502"], dryRun: false }) }];
+      return new Response(completedResponseStream(output, request.model, "resp_preflight"), { headers: { "Content-Type": "text/event-stream" } });
+    });
+    const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID();
+    assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: "create", conversationId, title: "Chat" })).state, "saved");
+    const response = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond({
+      conversationId, expectedRevision: 1, messageId: randomUUID(), message: "Start Separations for 4502.",
+    }));
+    assert.ok(response.kind === "result" && response.result.state === "answered");
+    const text = replyText(response.result.reply.parts);
+    assert.ok(text.includes(reason));
+    assert.doesNotMatch(text, /Reply yes/u);
+    assert.equal(context.database.authority.assistantProposals.open(conversationId), undefined);
+    const readiness = await client.readPreflight({ workflowId: "separations" });
+    assert.ok(readiness.state === "present");
+    assert.equal(readiness.report.results.find(row => row.status === "fail")?.summary, reason);
+  }, undefined, input => healthyRuntimePreflightRunners(input).map(runner => runner.check !== "browser.assets" ? runner : {
+    ...runner, run: () => Promise.resolve({ check: runner.check, state: "unhealthy", summary: reason, impact: "The browser cannot start." }),
+  }));
 });
 
 it("applies spreadsheet and settings edits in the accepted turn, keeps values local and refuses unsafe or stale edits", async () => {
