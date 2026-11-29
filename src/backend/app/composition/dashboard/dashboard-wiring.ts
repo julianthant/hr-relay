@@ -25,6 +25,7 @@ import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight
 import { assistantWorkflowFacts, loadAssistantWorkflowFacts, type AssistantWorkflowFacts } from "../../../assistant/plugins/workflows/facts.js";
 import { assistantSurfaceCoverage, composeAssistant, createAssistantPluginDeps, startAssistantHistoryCleanup } from "./assistant.js";
 import { readAssistantFailurePatterns } from "./assistant-failure-patterns.js";
+import { resolveDashboardRunReceipt } from "./trust.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
 import { CHATGPT_OCR_MODEL,createChatGptOcrPageReader } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
@@ -356,10 +357,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
           } while (cursor !== undefined);
           return rows;
         }),
-        receipt: runId => history.withAuthorityReadSnapshot(() => {
+        receipt: runId => {
           assertCurrent();
-          return history.authority.evidenceReceipts.findByRun(runId);
-        }),
+          return resolveDashboardRunReceipt(database, history, trustReads.trust, runId);
+        },
         async preflight(descriptor, signal) {
           try {
             assertCurrent();

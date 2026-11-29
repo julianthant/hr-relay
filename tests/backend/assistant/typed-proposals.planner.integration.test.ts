@@ -1,22 +1,34 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, afterEach, expect, it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { assistantProposalParts, createAssistantTypedProposals, type AssistantTypedProposals, type PlannedInputs } from "../../../src/backend/assistant/typed-proposals.js";
 import type { AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
+import { resolveDashboardRunReceipt } from "../../../src/backend/app/composition/dashboard/trust.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
+import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+import { createTrustRunReader } from "../../../src/backend/runs/trust/canonical-reader.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
+import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
+import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
+import { deterministicPayPathOperations } from "../../../src/backend/systems/ucpath/driver/paypath-fake.js";
 import { createWorkbookLibraryService } from "../../../src/backend/workbooks/workbook-library-service.js";
 import { AssistantAcceptedTurnSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../src/models/trust/evidence.js";
-import { personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
+import { UcpathPayPathReadSchema } from "../../../src/models/ui/ucpath-paypath.js";
+import { ManualScheduler, personLookupQueuedRun, recordingLogger, sessionFactoryHarness, sessionManagerFor } from "../../support/helpers/phase1f-executor-harness.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { createProfileFixtureSet } from "../../support/helpers/admission-fixture.js";
+import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { createCommandKernelTestWorld, type Harness } from "../../support/helpers/backend/command-kernel-harness.js";
 import { healthyDashboardPreflightReport } from "../../support/fixtures/preflight-seams.js";
+import { testRunLifecycle } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { protectedSecretSource } from "../../support/helpers/protected-secret-source.js";
 
@@ -54,12 +66,13 @@ async function fixture({ useKernel = false } = {}) {
   const T = h.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: T, acceptedAt: T }), chat = storage.create(), table = createAssistantReferenceTable(1);
   const submitted: CommandRequest[] = [], planIds: string[] = [];
   const filed = new Map<string, { run: RunRecord; receipt: RunEvidenceReceipt }>();
+  const receipts = createReceiptService({ database: h.database, descriptors: served, runReader: createTrustRunReader(h.database, h.clock) });
   let uploads = 0;
   const owner: AssistantTypedProposals = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
     guard: {
       runs: workflowId => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
         .map(run => filed.get(run.envelope.runId)?.run ?? run)),
-      receipt: runId => filed.get(runId)?.receipt,
+      receipt: runId => filed.get(runId)?.receipt ?? resolveDashboardRunReceipt(h.database, h.database, receipts, runId),
       async preflight() { await knobs.beforePreflight?.(); },
     },
     plans: { plan(request, onActiveConflict) { const wire = planner.plan(request, onActiveConflict); planIds.push(wire.startPlanId); return wire; } },
@@ -192,6 +205,47 @@ it("links the Work Study run blocking the requested date at proposal and confirm
   expect(reply.parts.flatMap(part => part.kind === "text" ? part.runs.filter(inline => inline.kind === "link") : [])).toMatchObject([link]);
   assert.deepEqual(f.results(record.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
   assert.equal(f.submitted.length, 0);
+});
+
+it("links Work Study completed between proposal and yes even before its receipt has been materialized", async () => {
+  const f = await fixture({ useKernel: true });
+  const { database, clock, stateRoot } = f.h;
+  const { evidenceReceipts, runs, writeIntents } = database.authority;
+  const descriptor = DESCRIPTORS.find(workflow => workflow.id === "work-study"); assert.ok(descriptor);
+  const input = { emplId: "10000001", effectiveDate: "08/03/2026" };
+  const sourceId = await f.queue(descriptor.id, input, true);
+  const source = runs.get(sourceId); assert.ok(source);
+  assert.equal(f.h.kernel.execute(world.runCommand("cancel", sourceId, source.version)).state, "applied");
+  const record = await f.propose(() => f.prepareWorkStudy(sourceId));
+  const earlierId = await f.queue(descriptor.id, input);
+  const earlier = runs.get(earlierId); assert.ok(earlier);
+
+  const payPath = deterministicPayPathOperations({ read: UcpathPayPathReadSchema.parse({
+    pageStateId: "ucpath.paypath.position-data-ready", observedAt: clock.now().toISOString(), emplId: input.emplId, displayedName: "Lee, Jordan",
+    position: { effectiveDate: "07/01/2026", positionChangeReason: "", positionPool: "", positionNumber: "40012345" },
+  }) });
+  const sessions = await sessionManagerFor(sessionFactoryHarness({ ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(), ...payPath }) }), clock);
+  const deps = { lifecycle: testRunLifecycle(database, clock), stores: taskStoreRegistry, authority: database, sessions,
+    emitter: createTimelineEmitter({ repository: database.authority.timelineEvents, clock }), clock, ids: { uuid: randomUUID },
+    scheduler: new ManualScheduler(clock), taskDeadlineMs: 60_000, log: recordingLogger().log };
+  const execution = canonicalChildExecution({ ...deps, descriptor, writeSequencer: createWriteSequencer({ ...deps, operator: "local-operator" }) },
+    database, join(stateRoot, "state.db"), id => id === descriptor.id ? descriptor : undefined);
+  try {
+    const { run } = await execution.execute(earlier, new AbortController().signal);
+    assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+    assert.deepEqual(writeIntents.listByRun(earlierId).map(intent => intent.status), ["committed"]);
+    assert.equal(evidenceReceipts.findByRun(earlierId), undefined);
+
+    const reply = await f.answer(record);
+    const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.filter(inline => inline.kind === "link") : []);
+    expect(links).toMatchObject([{ label: expect.stringMatching(/^already filed /u), target: { kind: "run", runId: earlierId } }]);
+    assert.deepEqual(f.results(record.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
+    assert.deepEqual(f.submitted, []);
+    assert.equal(runs.listByWorkflow(descriptor.id).length, 2);
+    expect(evidenceReceipts.findByRun(earlierId)).toMatchObject({ result: "verified-done", confidence: "verified" });
+  } finally {
+    await sessions.closeAll("worker-stop");
+  }
 });
 
 it("audits a duplicate found after start admission as refused and links the competing run", async () => {
