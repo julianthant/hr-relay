@@ -29,9 +29,14 @@ function SignInPage({ scene }: { scene: SignInScene }) {
 
 /** What each scene must show, so a scene that stopped short fails at its ready point and names what it looked for. */
 async function play(page: Page, scene: SignInScene): Promise<void> {
-  if (scene.fill === true) for (const [label, value] of SIGN_IN_DETAILS) {
+  const fill = async () => { for (const [label, value] of SIGN_IN_DETAILS) {
     const input = page.getByLabel(label, { exact: true });
     if (await input.count() > 0) await input.fill(value);
+  } };
+  if (scene.fill === true || scene.ucpath === true) await fill();
+  if (scene.ucpath === true) {
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    if (scene.fill === true) await fill();
   }
   let pressedInDialog = false;
   for (const name of scene.press ?? []) {
@@ -39,7 +44,7 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
     await page.getByRole("button", { name, exact: true }).last().click();
   }
   if (scene.wait !== undefined) await page.clock.runFor(scene.wait);
-  if (scene.submit === true) await page.getByRole("button", { name: scene.step === "signup" ? "Create profile" : "Log in" }).click();
+  if (scene.submit === true) await page.getByRole("button", { name: scene.step === "signup" ? scene.ucpath === true ? "Create profile" : "Continue" : "Log in" }).click();
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
   // The keyboard walk starts at the top of the page, as it does for a person who has just arrived.
   // A story that ends on an open dialog keeps its focus trap; any other waits for the dialog to finish closing.
@@ -58,7 +63,7 @@ function scene(title: string, input: SignInScene, shows?: string): Story {
   const waits = input.wait !== undefined;
   const ready = shows !== undefined ? `text="${shows}"` : input.confirm === true ? '[role="dialog"]'
     : input.setup !== undefined ? 'h1:has-text("Set up Duo"), h2:has-text("Set up Duo")'
-    : input.step === "signup" ? 'button:has-text("Create profile")' : input.step === "ready" ? 'button:has-text("Go to dashboard")'
+    : input.step === "signup" ? `button:has-text("${input.ucpath === true ? "Create profile" : "Continue"}")` : input.step === "ready" ? 'button:has-text("Go to dashboard")'
     : input.step === "duo" ? '[aria-label="Duo methods"]' : 'button:has-text("Log in")';
   return { title, render: () => <SignInPage scene={input} />, ready, play: page => play(page, input), ...(waits ? { clock: true as const } : {}) };
 }
@@ -91,6 +96,11 @@ const PROBLEM = {
   "sign-up-field-errors": scene("Sign up sent empty", { step: "signup", submit: true }),
 } satisfies Record<SignInProblem, Story>;
 
+const UCPATH = {
+  "ucpath-empty": scene("Sign up, UCPath login not typed", { step: "signup", ucpath: true }),
+  "ucpath-errors": scene("UCPath login sent empty", { step: "signup", ucpath: true, submit: true }),
+} satisfies Record<string, Story>;
+
 const METHOD = {
   unavailable: scene("Security key cannot be set up from here", { step: "duo", draft: duoDraft("unavailable") }),
   idle: scene("Security key not started", { step: "duo", draft: duoDraft("idle") }),
@@ -115,7 +125,7 @@ type InFlight = "logging-in" | "creating-profile" | "opening-slow" | "waiting-sl
   | "finishing" | "finish-no-reply" | "opening-dashboard";
 const ACTION = {
   "logging-in": scene("Log in sent, waiting for an answer", { step: "login", fill: true, press: ["Log in"] }, "Logging in…"),
-  "creating-profile": scene("Sign up sent, waiting for an answer", { step: "signup", fill: true, press: ["Create profile"] }, "Creating profile…"),
+  "creating-profile": scene("Sign up sent, waiting for an answer", { step: "signup", ucpath: true, fill: true, press: ["Create profile"] }, "Creating profile…"),
   "opening-slow": scene("Setup window taking longer than usual", { step: "duo", draft: duoDraft("idle", { state: "opening", generation: 1 }), wait: 10_000 }, "Still opening setup window…"),
   "waiting-slow": scene("Duo taking longer than usual", { step: "duo", draft: duoDraft("pending"), wait: 10_000 }, "Still waiting for Duo to add Security key"),
   "cancel-confirm": scene("Asked to confirm cancelling the sign-up", { step: "duo", draft: duoDraft("pending"), press: ["Cancel sign-up"] }, "Cancel sign-up?"),
@@ -142,4 +152,4 @@ const SETUP = {
   "reenrol-cancelling": scene("Cancelling setting Duo up again", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Cancel setup"] }, "Cancelling…"),
 } satisfies Record<SetupWindow, Story>;
 
-export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });
+export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, ucpath: UCPATH, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });
