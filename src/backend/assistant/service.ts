@@ -24,6 +24,7 @@ import { admitAttachment, AssistantAttachmentRefusal, attachmentMediaType } from
 import { AssistantToolRefusal, type AssistantPlugin, type AssistantProposalDraft, type AssistantSessionTool, type AssistantProposalTool } from "./plugins/plugin.js";
 import { assistantProposalParts, isTypedYes, type AssistantTypedProposals } from "./typed-proposals.js";
 import { ASSISTANT_TOOL_NAMESPACE, assistantToolRegistry } from "./plugins/registry.js";
+import { failurePatternReply } from "./plugins/failure-patterns/index.js";
 import { AssistantWorkflowFactsError, type AssistantWorkflowFacts } from "./plugins/workflows/facts.js";
 import { AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import { ASSISTANT_PROVIDER_EFFORTS, type AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
@@ -374,6 +375,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
               if (messages.length !== 1) return { reason: "ASSISTANT_INVALID" };
               const reason = unrecovered.values().next().value;
               if (reason !== undefined) return { reason };
+              const report = failurePatternReply(context);
+              if (report !== undefined) return { ...report, assertCurrent: assertAuthority };
               const modelText = messages[0].content.map(part => part.text).join("");
               const bindings = await reads.bindings(table, acceptance.acceptedTurn);
               assertAuthority();
@@ -383,8 +386,10 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
                 ...(navigation === undefined ? {} : { navigation }) };
             }
             if (toolCalls.length !== 1 || messages.length !== 0) return { reason: "ASSISTANT_INVALID" };
+            if (failurePatternReply(context) !== undefined) return { reason: "ASSISTANT_INVALID" };
             const call = toolCalls[0], tool = call.namespace === ASSISTANT_TOOL_NAMESPACE ? registry.tools.find(entry => entry.name === call.name) : undefined;
             if ((tool?.kind !== "read" && tool?.kind !== "session" && tool?.kind !== "proposal" && tool?.kind !== "change") || callIds.has(call.call_id)) return { reason: "ASSISTANT_INVALID" };
+            if (tool.name === "report_failure_patterns" && (proposal !== undefined || sessionParts.length > 0 || assistantNavigation(context) !== undefined)) return { reason: "ASSISTANT_INVALID" };
             callIds.add(call.call_id);
             const argumentsValue = JsonValueSchema.parse(JSON.parse(call.arguments)), parameters = JsonValueSchema.parse(tool.parameters.parse(argumentsValue));
             if (canonicalJsonStringify(parameters) !== canonicalJsonStringify(argumentsValue)) return { reason: "ASSISTANT_INVALID" };
