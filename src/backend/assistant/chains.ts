@@ -330,11 +330,11 @@ export function createAssistantChains(ports: Readonly<{
           const started = observed.length > 0 ? observed : (await ports.session.start(attempt.acceptedTurn, {
             workflowId: operation.workflow,
             entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E"])),
-          }, "ask", signal, check, (claim, admit) => ports.atomic(() => {
+          }, "ask", signal, check, { id: step.id, claim: (claim, admit) => ports.atomic(() => {
             if (!admit()) return false;
             change("running", step, "running", { phase: "session", sessionClaimId: claim.actionId });
             return true;
-          }))).map(record => record.envelope.runId);
+          }) })).map(record => record.envelope.runId);
           change("running", step, "running", { phase: "runs", runIds: started });
           for (const runId of started) await wait(runId);
           change("running", step, "done", { phase: "done" });
@@ -378,6 +378,12 @@ export function createAssistantChains(ports: Readonly<{
     },
     answer: (chain: AssistantChain, attempt: AssistantM1Attempt, context: AssistantToolContext) => advance(chain.id, attempt, context, false),
     retry: (chain: AssistantChain, attempt: AssistantM1Attempt, context: AssistantToolContext) => advance(chain.id, attempt, context, true),
+    stopWaitingForAnswer(conversationId: string, expiredProposalId: string) {
+      const chain = ports.store.latest(conversationId);
+      if (chain?.state !== "waiting-for-yes") return;
+      const step = chain.steps.find(step => step.state === "waiting-for-yes" && proposalId(step) === expiredProposalId);
+      if (step !== undefined) progress(chain, "stopped", step, "stopped", { phase: "stopped" });
+    },
     issue(chainId: string, drafts: Drafts, at: Parameters<ProposalOwner["issueChain"]>[1]) {
       const proposal = ports.proposals.issueChain(drafts, at);
       for (const draft of drafts) {

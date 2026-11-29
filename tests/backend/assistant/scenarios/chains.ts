@@ -3,8 +3,9 @@ import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helper
 
 type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
 const lookup = (query: string) => ({ kind: "lookup", query });
+const session = (entry: string) => ({ kind: "session", workflow: "person-lookup", entry });
 const separation = (entry: string, dryRun = true) => ({ kind: "start", workflow: "separations", entries: [entry], dryRun });
-const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof separation> |
+const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof session> | ReturnType<typeof separation> |
   { kind: "start"; workflow: "person-lookup"; entries: { peopleFrom: number }; dryRun: false })[]) => ({
   tool: "propose_chain", args: { steps },
 });
@@ -38,6 +39,53 @@ export const chainScenarios: readonly AssistantScenario[] = [{
       assert.deepEqual(states(observation), ["done", "done", "done"]);
       assert.equal(observation.proposalStarts, 1);
       assert.ok(observation.activity?.().rows.some(row => row.label === "Chain completed"));
+    },
+  }],
+}, {
+  name: "A follow-up stops the waiting chain and Retry asks for a fresh yes",
+  chain: true,
+  budget: { largestRequest: 2600, total: 5200 },
+  turns: [{
+    message: "Look up a person and then start a dry run for 4502.",
+    provider: [plan(lookup(first), separation("4502"))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes"]);
+      assert.deepEqual(observation.chainLookups, [first]);
+      assert.deepEqual(observation.activity?.().rows.filter(row => row.label.startsWith("Chain ")).map(row => row.label), ["Chain waiting for yes"]);
+    },
+  }, {
+    message: "What does a dry run do?",
+    provider: ["A dry run checks the workflow before saving."],
+    check(observation) {
+      assert.match(JSON.stringify(reply(observation)), /A dry run checks the workflow/u);
+      assert.deepEqual(observation.activity?.().rows.filter(row => row.label.startsWith("Chain ")).map(row => row.label), ["Chain stopped"]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "retry", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes"]);
+      assert.deepEqual(observation.chainLookups, [first]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
+  name: "Two identical read-only sessions run as distinct chain steps",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: `Run Person Lookup twice for ${SCENARIO_PERSON.eid}.`,
+    provider: [plan(session("[[E1.g1]]"), session("[[E1.g1]]"))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done"]);
+      assert.equal(observation.sessionStarts, 2);
+      assert.equal(observation.proposalStarts, 0);
     },
   }],
 }, {
