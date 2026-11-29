@@ -14,6 +14,7 @@ import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheet
 import { AssistantHistoryOperationSchema, AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
 import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
+import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { chatGptStatusFixture } from "../../support/helpers/chatgpt-status-fixture.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -47,7 +48,7 @@ const PARTS: AssistantReplyPart[] = [
   link("Show in Queue", { kind: "queue", query: { q: "Ortega", scope: "all", facets: {} } }),
 ];
 
-async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
+async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>, initialSearch = `?day=${DAY}`) {
   const server = assistantHistoryServer();
   closeServer = () => server.close();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Filed forms" });
@@ -97,7 +98,7 @@ async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
       workbook: { ...newEditableWorkbook(), libraryId: BOOK, name: BOOK_NAME } }));
     return app.request(url, init);
   } });
-  window.history.replaceState(null, "", `/?day=${DAY}`);
+  window.history.replaceState(null, "", `/${initialSearch}`);
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client,
     children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }) })));
@@ -178,6 +179,45 @@ it.each([
     assert.match(panel.querySelector('[role="log"]')?.textContent ?? "", /Opened\./u);
     assert.equal(push.mock.calls.length, 1);
   });
+
+it("opens the requested workbook and returns to the active import draft", async () => {
+  vi.stubGlobal("Worker", class {
+    onmessage?: (event: MessageEvent) => void;
+    terminate() {}
+    postMessage({ name, data }: { name: string; data: ArrayBuffer }) {
+      void importWorkbook(name, data).then(value => this.onmessage?.(new MessageEvent("message", { data: { state: "ready", value } })));
+    }
+  });
+  const mounted = await mount({ kind: "workbook", libraryId: BOOK }, `?day=${DAY}&settings=spreadsheets`);
+  const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
+  const draftName = () => sheets()?.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+  const bytes = new TextEncoder().encode("Name,Employee ID\nJordan Lee,10800000\n");
+  const file = new File([bytes], "April.csv", { type: "text/csv" });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  const input = sheets()?.querySelector<HTMLInputElement>('input[aria-label="Spreadsheet file"]');
+  assert.ok(input);
+  Object.defineProperty(input, "files", { value: [file] });
+  await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  await settle();
+  const editor = draftName();
+  assert.ok(editor);
+  assert.equal(editor.value, "April");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(editor, "April edits");
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.equal(draftName()?.value, "April edits");
+
+  await mounted.send("Open Separations Tracker.");
+  assert.equal(sheets()?.querySelector("h1")?.textContent, BOOK_NAME);
+  assert.ok(!draftName());
+  const back = sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button');
+  assert.ok(back);
+  await act(async () => { back.click(); });
+  await settle();
+  assert.equal(draftName()?.value, "April edits");
+  assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
+});
 
 it("reads the chat again without reopening its last destination", async () => {
   const target = { kind: "day", day: PREVIOUS_DAY } as const;

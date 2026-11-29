@@ -162,13 +162,14 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const pending = pendingLibraries.map(id => catalog.find(item => item.libraryId === id)).filter(Boolean);
   const pendingNote = (entries: readonly WorkbookLibraryEntry[]) => <span className="inline-flex min-h-6 items-center gap-2"><Loader2 aria-hidden className={`${dsIcon.md} animate-spin motion-reduce:animate-none`} />{entries.map(entry => <span key={entry.libraryId} className="inline-flex items-center gap-1">{syncing.current.has(entry.libraryId) ? `Syncing ${entry.name} isn't confirmed yet.` : `The change to ${entry.name} isn't confirmed yet.`}<V2Button look="line" onClick={() => void checkPending(entry.libraryId)}>Check result</V2Button></span>)}</span>;
   return <section aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
-    {importDraft ? <DraftDetail draft={importDraft} bank={bank} fields={fields} adding={adding} onChange={setImportDraft} onDiscard={discardDraft} onAdd={() => addDraft(importDraft)} />
-    : openId && open ? (<SheetDetail key={openId} sheet={open} onBack={back} onMenu={action => menu(openId, action)} onVersion={() => rows.version(openId)}>
+    {openId && open ? (<SheetDetail key={openId} sheet={open} onBack={back} onMenu={action => menu(openId, action)} onVersion={() => rows.version(openId)}>
       {pendingLibraries.includes(openId) && open && <div className="mb-2">{pendingNote([catalog.filter(item => item.libraryId === openId)[0]])}</div>}
       {draft ? <SheetDetailGrid sheet={open} document={draft.document} fields={fields} onMap={(worksheet, patch) => void saveMapping(worksheet, patch)} onCopy={copyAll} copying={copying} />
         : openError ? <Grey className="ds-text-ui">This spreadsheet couldn't be opened. <V2Button look="plain" onClick={back}>Back</V2Button></Grey>
         : <SheetDetailGridSkeleton name={open.name} />}
-    </SheetDetail>) : <>
+    </SheetDetail>) : importDraft
+    ? <DraftDetail draft={importDraft} bank={bank} fields={fields} adding={adding} onChange={setImportDraft} onDiscard={discardDraft} onAdd={() => addDraft(importDraft)} />
+    : <>
       <PageHeading title="Spreadsheets" description={pending.length ? pendingNote(pending as WorkbookLibraryEntry[]) : undefined} actions={importMenu} />
       <div>{catalogError ? <FailureNotice sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: () => void adapter.refreshCatalog() }} />
         : catalogLoading ? <SheetsSkeleton />
