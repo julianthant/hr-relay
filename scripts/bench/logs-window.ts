@@ -9,15 +9,10 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { RunLogSearchResponseSchema } from "../../src/models/dashboard/run-detail.js";
 import type { HeadlessCopySession } from "../profiles/headless-copy-signin.js";
+import { summarizeLogWindow, type LogWindowTrial } from "./logs-window-samples.js";
 
 const FullSha = z.string().regex(/^[0-9a-f]{40}$/u);
 const Fixture = z.strictObject({ runId: z.uuid(), day: z.iso.date(), workflow: z.string().min(1), query: z.string().trim().min(3).max(256) });
-
-function percentiles(values: readonly number[]) {
-  const ordered = [...values].sort((a, b) => a - b);
-  const at = (p: number) => ordered[Math.ceil(p * ordered.length) - 1];
-  return { p50: at(0.5), p95: at(0.95), range: [ordered[0], ordered.at(-1)] };
-}
 
 async function measure({ context, page, origin }: HeadlessCopySession, fixture: z.output<typeof Fixture>, expectIndex: boolean) {
   const { runId, day, workflow, query } = fixture;
@@ -86,10 +81,10 @@ async function switchTo(sha: string) {
 
 async function sample(sha: string, expectIndex: boolean) {
   stop.signal.throwIfAborted();
-  await switchTo(sha);
-  const trials: ({ state: "measured"; openMs: number; searchMs: number; matches: number; load: number }
-    | { state: "error"; error: string; load: number })[] = [];
+  const trials: LogWindowTrial[] = [];
+  let phase: Extract<LogWindowTrial, { state: "error" }>["phase"] = "setup";
   try {
+    await switchTo(sha);
     await withHeadlessCopySignin(async session => {
       const hash = createHash("sha256");
       for await (const bytes of createReadStream(join(session.stateRoot, "files", "imported-history.sqlite"))) {
@@ -101,7 +96,9 @@ async function sample(sha: string, expectIndex: boolean) {
       if (observed !== historyDigest) throw new Error("log-window-bench-history-changed");
       for (let index = 0; index < repetitions; index++) {
         session.signal.throwIfAborted();
+        phase = "measurement";
         trials.push({ state: "measured", ...await measure(session, fixture, expectIndex), load: loadavg()[0] });
+        phase = "teardown";
       }
     }, { expectedSha: sha, signal: stop.signal, beforeStart({ stateRoot }) {
       const state = openReadOnlyDatabase(join(stateRoot, "state.db"), 250);
@@ -115,7 +112,7 @@ async function sample(sha: string, expectIndex: boolean) {
     } });
   } catch (error) {
     const code = error instanceof Error && /^[a-z0-9-]+$/u.test(error.message) ? error.message : "log-window-bench-browser-or-sample-error";
-    trials.push({ state: "error", error: code, load: loadavg()[0] });
+    trials.push({ state: "error", phase, error: code, load: loadavg()[0] });
   }
   return trials;
 }
@@ -123,13 +120,7 @@ async function sample(sha: string, expectIndex: boolean) {
 try {
   const before = await sample(base, false);
   const after = await sample(target, true);
-  const summarize = (sha: string, trials: Awaited<ReturnType<typeof sample>>) => {
-    const hits = trials.filter(trial => trial.state === "measured");
-    return { sha, trials, failures: trials.length - hits.length, unrun: Math.max(0, repetitions - trials.length), ...(hits.length === 0 ? {} : {
-      openMs: percentiles(hits.map(hit => hit.openMs)), searchMs: percentiles(hits.map(hit => hit.searchMs)),
-    }) };
-  };
-  const baseline = summarize(base, before), candidate = summarize(target, after);
+  const baseline = summarizeLogWindow(base, before, repetitions), candidate = summarizeLogWindow(target, after, repetitions);
   const matchCounts = [...new Set([...before, ...after].flatMap(trial => trial.state === "measured" ? [trial.matches] : []))];
   writeFileSync(output, `${JSON.stringify({ baseline, candidate, matchCounts, windows: 1, node: process.version, cores: availableParallelism() }, null, 2)}\n`,
     { mode: 0o600, flag: "wx" });
