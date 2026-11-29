@@ -30,6 +30,7 @@ const accountEmail = /(?<![\w.@])[a-z0-9][a-z0-9._%+-]*@([a-z0-9][a-z0-9.-]*\.[a
 const publicEmailDomain = /(?:^|\.)example\.(?:com|net|org)$|^(?:users\.)?noreply\.github\.com$|\.(?:example|test|invalid)$/iu;
 const deploymentRules = [
   { rule: "internal-host", pattern: /(?<![\w.@-])(?:[a-z\d][a-z\d-]*\.)+(?:edu|internal|corp|lan|ts\.net)\b|\b(?:https?|ssh):\/\/(?:[a-z\d][a-z\d-]*\.)+local\b/giu },
+  { rule: "internal-host", pattern: /\b[\w-]*(?:host(?:name)?|server(?:name)?|domain|origin|endpoint|url|address)["']?[ \t]*[:=][ \t]*["'`]?((?:[a-z\d][a-z\d-]*\.)+local)(?![\w-]|\.[\w.-])/giu },
   { rule: "institution-tenant", pattern: /(?<![\w.@-])(?:[a-z\d][a-z\d-]*\.)+(?:sharepoint\.com|service-now\.com|my\.site\.com|hylandcloud\.com|kualibuild\.com|mykronos\.com|kronos\.net)\b/giu },
   { rule: "private-network", pattern: /(?<![\w.])(?:10\.\d{1,3}|192\.168|169\.254|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\w|\.[\w.])|(?<![\w:])(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):[\da-f:]+(?:\.\d{1,3}){0,3}(?![\w:]|\.[\w.])/giu },
   { rule: "local-user-path", pattern: /(?:^|[\s="'(":\x60])(?:[a-z]:[\\/]+Users[\\/]+|\/(?:mnt\/[a-z]\/Users|Users|home)\/)(?!example(?![\w.-]))[a-z][\w.-]*|\/private\/var\/folders\/[\w.-]+/giu },
@@ -46,10 +47,13 @@ function isScopedExample(rule: string, path: string | undefined, value: string):
 
 function hasUnreviewedRegistryName(path: string, text: string): boolean {
   if (path !== "src/models/fields/registry.ts") return false;
-  const field = /^\s*fullName:\s*defineCanonicalField\(\{([\s\S]*?)^\s*\}\),/mu.exec(text)?.[1] ?? "";
-  const examples = /\bexamples:\s*\[([^\]]*)\]/u.exec(field)?.[1] ?? "";
-  return [...examples.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\r\n])*)\1/gu)]
-    .some(([, , example]) => !isScopedExample("subject-name", path, example));
+  const nameFields = /^[ \t]*(?:fullName|firstName|lastName|middleName|middleInitial|livedName|suffix|supervisor)\s*:\s*defineCanonicalField\s*\(\s*\{([\s\S]*?)^[ \t]*\}\s*\)\s*,/gmu;
+  for (const [, field] of text.matchAll(nameFields)) {
+    const examples = /\bexamples:\s*\[([^\]]*)\]/u.exec(field)?.[1] ?? "";
+    if ([...examples.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\r\n])*)\1/gu)]
+      .some(([, , example]) => !isScopedExample("subject-name", path, example))) return true;
+  }
+  return false;
 }
 
 function inspectDeploymentText(text: string, rules: Set<string>, path?: string): void {
@@ -57,7 +61,8 @@ function inspectDeploymentText(text: string, rules: Set<string>, path?: string):
     if (!publicEmailDomain.test(domain) && !isScopedExample("account-email", path, address)) rules.add("account-email");
   }
   for (const { rule, pattern } of deploymentRules) {
-    for (const [match] of text.matchAll(pattern)) {
+    for (const [expression, hostname] of text.matchAll(pattern)) {
+      const match = hostname ?? expression;
       if (rule === "private-network" && !isIP(match)) continue;
       if ((rule === "institution-tenant" || rule === "internal-host") && isScopedExample(rule, path, match)) continue;
       rules.add(rule);

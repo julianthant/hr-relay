@@ -287,6 +287,55 @@
   "scopedExamples": [
     {
       "rule": "subject-name",
+      "sha256": "d898acefb39fa72931e2d1ac1314433a6d6aaf975af3f41b123a4cd65330f702",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "7be4fdbcfd9fd6cc9a5f8b499329e90ff35e1f60d9d854eb3b2b96ac7bae0f7b",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "43e7606a09245b2593ed9498552347047ba16e995634a5e0c3e0e98ca27b6e6f",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "8c2574892063f995fdf756bce07f46c1a5193e54cd52837ed91e32008ccf41ac",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "5c550780ebddcfba04e3e3d35a53a4656c82e87d5ea4e191099f13b0281bdec0",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "399dbc8659309a249da966067c99d646aca9aa7868a5962559b64f15f5e99005",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "e826df22f2f824dad2fea3a260f2c71b41c6b42c79466db741609ca35ba9e549",
+      "paths": [
+        "src/models/fields/registry.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
       "sha256": "5371e1f962629246b9ce27c5fdeab7276c70f47c3fad1b0fa76551ad48d130c2",
       "paths": [
         "src/models/fields/registry.ts"

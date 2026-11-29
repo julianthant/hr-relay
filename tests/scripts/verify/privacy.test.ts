@@ -133,6 +133,16 @@ describe("public repository privacy check", () => {
     }
   });
 
+  it("detects bare local hostnames in hostname settings", () => {
+    const path = "config.txt";
+    const hostname = ["relay-printer.office", ".local"].join("");
+    for (const input of [`"hostname": "${hostname}"`, `DATABASE_HOST=${hostname}`, `databaseHost: ${hostname}:5432`, `origin: '${hostname}.'`]) {
+      assert.deepEqual(inspectTrackedFile(path, text(input)), [{ path, rule: "internal-host" }]);
+    }
+    assert.deepEqual(inspectTrackedFile(path, text(`configPath: ${hostname}`)), []);
+    assert.deepEqual(inspectTrackedFile(path, text(`hostname: ${hostname}.example.org`)), []);
+  });
+
   it("checks UTF-8 with NUL and UTF-16 in either byte order for identifiers and credentials", () => {
     const labeledEid = ["92", "823", "741"].join("");
     const credential = ["ghp_", "b".repeat(36)].join("");
@@ -201,14 +211,16 @@ describe("public repository privacy check", () => {
     assert.deepEqual(inspectTrackedFile(path, text("apiKey = process.env.SERVICE_API_KEY")), []);
   });
 
-  it("rejects unreviewed full-name examples in the canonical field registry", () => {
-    const path = "src/models/fields/registry.ts";
-    const registry = readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
-    const seeded = registry.replace('"Casefixture Sampleworker"', '"Archiveexample Unreviewedexample"');
-    assert.notEqual(seeded, registry);
-    assert.deepEqual(inspectTrackedFile(path, text(registry)), []);
-    assert.deepEqual(inspectTrackedFile(path, text(seeded)), [{ path, rule: "subject-name" }]);
-  });
+  it.each(["fullName", "firstName", "lastName", "middleName", "middleInitial", "livedName", "suffix", "supervisor"])(
+    "rejects unreviewed %s examples in the canonical field registry", (field) => {
+      const path = "src/models/fields/registry.ts";
+      const registry = readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
+      const examples = new RegExp(`(${field}: defineCanonicalField\\(\\{[\\s\\S]*?examples: )\\[[^\\]]*\\]`, "u");
+      const seeded = registry.replace(examples, '$1["Archiveexample Unreviewedexample"]');
+      assert.ok(seeded !== registry);
+      assert.deepEqual(inspectTrackedFile(path, text(registry)), []);
+      assert.deepEqual(inspectTrackedFile(path, text(seeded)), [{ path, rule: "subject-name" }]);
+    });
 
   it("scopes reviewed subject examples to their original fixture locations", () => {
     for (const [path, rule] of [
