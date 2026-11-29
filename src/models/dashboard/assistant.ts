@@ -545,11 +545,12 @@ export const AssistantM1ConversationViewSchema = AssistantConversationViewSchema
 });
 /** The served chat read: its rows and the current view of each session chip it holds. */
 const ChainPlain = z.strictObject({ kind: z.literal("plain"), text: ReplyTextSchema });
+const ChainTextRuns = z.array(ChainPlain).length(1);
 export const AssistantChainProgressSchema = z.strictObject({
   id: z.uuid(), state: z.enum(["running", "stopped"]),
   parts: z.array(z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.tuple([ChainPlain]), state: AssistantPlanStepStateSchema })).min(1).max(5) }),
-    z.strictObject({ kind: z.literal("text"), runs: z.tuple([ChainPlain]) }),
+    z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: ChainTextRuns, state: AssistantPlanStepStateSchema })).min(1).max(5) }),
+    z.strictObject({ kind: z.literal("text"), runs: ChainTextRuns }),
     AssistantSessionPartSchema,
   ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
 });
