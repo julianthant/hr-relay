@@ -4,14 +4,17 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
-import { MirrorLogRecordSchema } from "../../../../src/backend/storage/events/log-mutations.js";
-import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { MirrorLogRecordSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { openConfirmedRetentionDatabase } from "../../../support/helpers/storage/confirmed-retention-fixtures.js";
 import { currentAtomicWriteFixture } from "../../../support/helpers/timeline-write-fixture.js";
-import { ATOMIC_WRITE_COMMIT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { ATOMIC_WRITE_COMMIT, UUID_7, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 
 it("opens independently versioned log files and copies the retained log rows with their state cursors", async () => {
   const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
@@ -66,6 +69,43 @@ it("opens independently versioned log files and copies the retained log rows wit
       logs.reconcile();
       assert.equal(timeline.prepare("SELECT rowid FROM timeline_notes_fts").all().length, 0);
       assert.equal(dashboard.prepare("SELECT id FROM debug_events").all().length, 0);
+    } finally { logs.close(); }
+  } finally { await dispose(); }
+});
+
+it("refuses unfiltered diagnostics for a deleted run while its sidecar purge is pending", async () => {
+  const { database, clock, path, profile, stateRoot, dispose } = await openAuthorityHarness();
+  const { admission } = profile;
+  try {
+    database.authority.runs.enqueue(QUEUED_RUN);
+    const runId = RunIdSchema.parse(QUEUED_RUN.envelope.runId);
+    const workflow = WorkflowIdSchema.parse(QUEUED_RUN.envelope.workflow);
+    const now = clock.now().toISOString();
+    const terminal = database.authority.runs.transition({ runId, expectedVersion: QUEUED_RUN.version, now,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } });
+    assert.equal(terminal.state, "applied");
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    const { record } = writer.emit({ category: "worker", phase: "failed", correlationId: "pending-purge" }, { kind: "run", runId }, workflow);
+    const logs = openLogDatabases(path, stateRoot);
+    try {
+      logs.reconcile();
+      const read = () => AuthorityDatabase.inspectTimelinePageReadOnly(admission, path, { limit: 10 }).records;
+      assert.deepEqual(read().map(row => row.eventId), [record.eventId]);
+
+      const pending: LogMutation[] = [];
+      database.bindLogPublisher(mutation => { pending.push(mutation); });
+      database.authority.commands.insert({ commandId: UUID_7, requestedAt: now, requestedBy: "local-operator", source: "queue",
+        family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
+      database.authority.runs.delete({ runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [runId], now });
+      assert.equal(database.authority.runs.get(runId), undefined);
+      assert.deepEqual(pending, [{ kind: "purge-runs", runIds: [runId] }]);
+      const reader = openDashboardLogReader(stateRoot, admission.profileBinding, 250);
+      try { assert.deepEqual(reader.page({}).map(row => row.eventId), [record.eventId]); }
+      finally { reader.close(); }
+
+      assert.throws(read, /timeline-event-owner-missing/u);
+      logs.apply(pending);
+      assert.deepEqual(read(), []);
     } finally { logs.close(); }
   } finally { await dispose(); }
 });

@@ -1203,21 +1203,29 @@ export class AuthorityDatabase implements Disposable {
     owner.assertProfileRuntime();
     owner.assertReadOnlyAuthorityDatabase(path);
     const runId = request.runId;
-    const failureCauses = runId === undefined ? [] : withAuthorityDatabaseReadOnly(owner, path, database => {
+    const reader = openDashboardLogReader(owner.stateRoot, owner.profileBinding, 250);
+    let page: ReturnType<typeof readDashboardLogPage>;
+    try { page = readDashboardLogPage(reader, request, pages); }
+    finally { reader.close(); }
+    if (runId === undefined && !page.records.some(record => record.scope.kind === "run")) return { ...page, failureCauses: [] };
+
+    // Check the owners after capturing the page so a committed deletion is visible before its log purge.
+    return withAuthorityDatabaseReadOnly(owner, path, database => {
       if (readIntPragma(database, "application_id") !== AUTHORITY_APPLICATION_ID
         || !isCurrentAuthoritySchemaVersion(readIntPragma(database, "user_version"))) throw new Error("timeline-diagnostic-authority-unsupported");
-      const check = database.prepare("PRAGMA quick_check").all();
-      if (check.length !== 1 || z.object({ quick_check: z.string() }).parse(check[0]).quick_check !== "ok") throw new Error("timeline-diagnostic-authority-corrupt");
-      const names = inspectionTableNames(database);
-      const expected = AUTHORITY_TABLE_REGISTRY.map(({ name }) => name).sort();
-      if (names.length !== expected.length || names.some((name, index) => name !== expected[index])) throw new Error("timeline-diagnostic-authority-registry-mismatch");
-      if (readTimelineRun(database, runId) === undefined) throw new Error("timeline-event-owner-missing");
-      return database.prepare("SELECT * FROM run_failures WHERE run_id = ? ORDER BY created_at, id").all(runId)
+      if (runId !== undefined) {
+        const check = database.prepare("PRAGMA quick_check").all();
+        if (check.length !== 1 || z.object({ quick_check: z.string() }).parse(check[0]).quick_check !== "ok") throw new Error("timeline-diagnostic-authority-corrupt");
+        const names = inspectionTableNames(database);
+        const expected = AUTHORITY_TABLE_REGISTRY.map(({ name }) => name).sort();
+        if (names.length !== expected.length || names.some((name, index) => name !== expected[index])) throw new Error("timeline-diagnostic-authority-registry-mismatch");
+        if (readTimelineRun(database, runId) === undefined) throw new Error("timeline-event-owner-missing");
+      }
+      for (const record of page.records) assertTimelineOwner(database, record);
+      const failureCauses = runId === undefined ? [] : database.prepare("SELECT * FROM run_failures WHERE run_id = ? ORDER BY created_at, id").all(runId)
         .map(raw => { const failure = FailureRecordSchema.parse(nativeOrdinaryRecordFromRow("run_failures", raw)); return { failureId: failure.failureId, ...failureCauseNames(failure) }; });
+      return { ...page, failureCauses };
     });
-    const reader = openDashboardLogReader(owner.stateRoot, owner.profileBinding, 250);
-    try { return { ...readDashboardLogPage(reader, request, pages), failureCauses }; }
-    finally { reader.close(); }
   }
 
   /**
