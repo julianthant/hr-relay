@@ -1,9 +1,15 @@
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
-import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 
@@ -83,6 +89,122 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.ok(saved?.status === "committed");
     assert.equal(saved.resolution?.writeAttemptId, requested.currentAttemptId);
     assert.deepEqual(saved.completionProof.value, { transactionId: "T998877" });
+  });
+
+  it("file again leaves a read-back failure parked when the fresh read is indeterminate", async () => {
+    const harness = await roundTrip(writeFixtureSaveDescriptor, undefined, writeFixtureSaveDescriptor);
+    harness.world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+    await harness.park(false);
+    const intent = parkedIntent(harness.database);
+    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(intent.status === "parked" && parked?.lifecycle.state === "parked-write");
+    const command = resolutionCommand("resolve-write-absent", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    assert.equal(harness.kernel.execute(command).state, "applied");
+
+    harness.world.events.length = 0;
+    harness.world.probeResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+    assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+    assert.deepEqual(harness.world.events, ["probe"]);
+    const retained = parkedIntent(harness.database);
+    assert.ok(retained.status === "parked" && retained.generation === intent.generation);
+    assert.equal(harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+
+    const { database, clock, profile } = harness;
+    const reader = testRunService(database, clock);
+    const descriptors = { resolve: (id: string) => id === WRITE_FIXTURE_WORKFLOW_ID ? writeFixtureSaveDescriptor : undefined };
+    const projection = createOperatorProjection({ database, reader, descriptors, clock, stateRoot: profile.stateRoot,
+      appVersion: "0.1.0", descriptorSetHash: writeFixtureSaveDescriptor.contractFingerprint,
+      ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
+    const deps = createOperatorRunDetail({ database, projection, runReader: reader, stateRoot: profile.stateRoot,
+      canonical: { database, reader, descriptors } });
+    const parks = database.authority.timelineEvents.page({ runId: WRITE_FIXTURE_RUN_ID }).filter(event => event.payload.kind === "write-parked");
+    assert.equal(parks.length, 2);
+    const section = buildGateParkSection(deps, WRITE_FIXTURE_RUN_ID, "parked-write");
+    assert.ok(section.section === "parked-write");
+    assert.equal(section.payload.native?.eventId, parks[1]?.eventId);
+    assert.deepEqual(section.payload.decision?.options.map(option => option.id), ["check-again", "saved", "not-saved", "mark-as-failed"]);
+  });
+
+  it("ends a read-back failure without reading or filing and retains the fenced write", async () => {
+    const harness = await roundTrip(writeFixtureSaveDescriptor, undefined, writeFixtureSaveDescriptor);
+    harness.world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+    await harness.park(false);
+    const intent = parkedIntent(harness.database);
+    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(intent.status === "parked" && parked?.lifecycle.state === "parked-write");
+    const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
+      intentGeneration: intent.generation };
+    assert.notEqual(harness.kernel.execute(resolutionCommand("fail-read-back", { ...target, expectedVersion: parked.version + 1 }, {})).state, "applied");
+    assert.equal(harness.kernel.execute(resolutionCommand("fail-read-back", target, {})).state, "applied");
+
+    harness.world.events.length = 0;
+    assert.equal((await harness.resume()).outcomes[0]?.state, "failed");
+    assert.deepEqual(harness.world.events, []);
+    const ended = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed" && ended.lifecycle.failureId !== undefined);
+    const failure = harness.database.authority.failures.get(ended.lifecycle.failureId);
+    assert.equal(failure?.code, "RUN_READ_BACK_FAILED");
+    assert.equal(failure?.writeState, "unknown");
+    assert.deepEqual(failure?.writeAuthorityReason, intent.authorityReason);
+    const retained = parkedIntent(harness.database);
+    assert.ok(retained.status === "parked" && retained.recheck === undefined);
+    assert.equal(retained.currentAttemptId, intent.currentAttemptId);
+    assert.equal(harness.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+
+    const custody = harness.database.readProfileResourceCustody();
+    assert.deepEqual(custody.failedReadBackWriteAttempts, [intent.currentAttemptId]);
+    assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
+    assert.throws(() => assertShutdownResourcesClosed({ ...custody, failedReadBackWriteAttempts: [] }), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertShutdownResourcesClosed({ ...custody, runs: [] }), /profile-shutdown-custody-unproved/u);
+    assert.throws(() => assertCredentialCopyResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
+    assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
+    const deletion = harness.kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator",
+      source: "run-detail", family: "run", type: "delete", target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: ended.version } });
+    assert.ok(deletion.state === "rejected" && deletion.code === "policy-refused");
+    assert.ok(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID));
+
+    const next = randomUUID();
+    harness.enqueue(next, 2);
+    const outcome = (await harness.resume()).outcomes[0];
+    assert.ok(outcome?.state === "failed" && outcome.runId === next);
+    assert.deepEqual(harness.world.events, []);
+    assert.deepEqual(parkedIntent(harness.database), retained);
+  });
+
+  it("refuses shutdown when a different terminal failure retains the parked write", async () => {
+    const harness = await roundTrip(writeFixtureSaveDescriptor, undefined, writeFixtureSaveDescriptor);
+    harness.world.verifyResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+    await harness.park(false);
+    const intent = parkedIntent(harness.database);
+    const parked = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(intent.status === "parked" && parked?.lifecycle.state === "parked-write");
+    const command = resolutionCommand("fail-read-back", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: parked.version,
+      writeIntentId: intent.writeIntentId, intentGeneration: intent.generation }, {});
+    assert.equal(harness.kernel.execute(command).state, "applied");
+    assert.equal((await harness.resume()).outcomes[0]?.state, "failed");
+    const ended = harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed" && ended.lifecycle.failureId !== undefined);
+    const failureId = ended.lifecycle.failureId;
+    const retained = parkedIntent(harness.database);
+    assert.ok(retained.status === "parked" && retained.currentAttemptId === intent.currentAttemptId && retained.recheck === undefined);
+
+    // Change the failure code in the isolated fixture while keeping its run and parked attempt intact.
+    {
+      using raw = new DatabaseSync(harness.profile.path);
+      const guard = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'run_failures_evidence'").get();
+      assert.ok(typeof guard?.sql === "string");
+      raw.exec("BEGIN; DROP TRIGGER run_failures_evidence");
+      const code = "RUN_CRASH_WRITE_UNRESOLVED";
+      assert.equal(raw.prepare("UPDATE run_failures SET code = ?, payload_json = json_set(payload_json, '$.code', ?) WHERE id = ?")
+        .run(code, code, failureId).changes, 1);
+      raw.exec(guard.sql);
+      raw.exec("COMMIT");
+      assert.equal(harness.database.authority.failures.get(failureId)?.code, code);
+    }
+    const custody = harness.database.readProfileResourceCustody();
+    assert.equal(custody.failedReadBackWriteAttempts, undefined);
+    assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
   });
 
   it("refuses Mark as failed on a parked write: the run stays parked and the intent UNKNOWN", async () => {
