@@ -78,16 +78,16 @@ interface RerunInput {
 }
 
 function assertRetainedCanaryInputs(descriptor: AnyWorkflowDescriptor, source: RunRecord, planned: PlannedRun): void {
-  const workflow = descriptor.id;
-  const pdfFields = workflow === "emergency-contact" ? ["document", "fileName", "readingId", "reading"]
-    : workflow === "i9-check-start" ? ["documents"] : [];
-  if (pdfFields.length > 0) {
+  const pdf = descriptor.surfaces.uploadRun?.pdfInput;
+  const batchPdf = pdf !== undefined && "documentsField" in pdf;
+  if (pdf !== undefined) {
+    const fields = batchPdf ? [pdf.documentsField] : [pdf.documentField, pdf.fileNameField, pdf.readingIdField, "reading"];
     const input = z.record(z.string(), JsonValueSchema);
     const prior = input.parse(source.input.parsed.value), next = input.parse(planned.input.value);
-    if (pdfFields.some(field => canonicalJsonStringify(prior[field] ?? null) !== canonicalJsonStringify(next[field] ?? null)))
+    if (fields.some(field => canonicalJsonStringify(prior[field] ?? null) !== canonicalJsonStringify(next[field] ?? null)))
       throw new RerunRefusedError("invalid-value", "A test subject rerun keeps the original PDF inputs.");
   }
-  if (workflow === "onboarding" || workflow === "i9-check-start") {
+  if (batchPdf || hasProtectedWorkbookReference(source.input.parsed.protectedBindings)) {
     const required = (references: RunRecord["input"]["workbookReferences"]) => (references ?? [])
       .filter(reference => parseRunWorkbookReference(reference).request.typeId === descriptor.workbookReference?.id);
     if (canonicalJsonStringify(required(source.input.workbookReferences)) !== canonicalJsonStringify(required(planned.workbookReferences)))
