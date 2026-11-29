@@ -101,7 +101,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "An unnamed PDF batch cannot acquire a workflow from follow-up model calls",
-  budget: { largestRequest: 2200, total: 7500 },
+  budget: { largestRequest: 1634, total: 4735 },
   pdfRoster: "saved",
   turns: [{
     message: `File these for ${SCENARIO_PERSON.eid}.`, uploads: [first], provider: [start(1)], check: asksForWorkflow,
@@ -123,7 +123,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "A later operator message clears the earlier OnBase choice until explicitly restated",
-  budget: { largestRequest: 2700, total: 20000 },
+  budget: { largestRequest: 1933, total: 17094 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
