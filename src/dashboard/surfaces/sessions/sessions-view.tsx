@@ -1,4 +1,4 @@
-import { type IdleSessionCountdown } from './session-idle-model.js';
+import type { IdleSessionCountdown } from './session-idle-model.js';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, UsersRound, X } from "lucide-react";
 import { BareButton, DelayedSpinner, dsFocus, IconButton, Skeleton } from "../../ds/ui.js";

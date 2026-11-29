@@ -1,3 +1,5 @@
+import { useSyncExternalStore, type SetStateAction } from 'react';
+import { useDashboardCommandBinding } from '../../../state/client-context.js';
 import type { WorkbookCompatibility, WorkbookLibraryEntry, WorkbookLibrarySyncStatus } from '../../../../models/dashboard/workbook-library.js';
 import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
 import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
@@ -19,7 +21,33 @@ export interface Sheet {
   readonly updatedAt: string; readonly version: number; readonly currentVersionId: string; readonly versionName: string; readonly versions: readonly VersionEntry[];
 }
 /** A picked file before it joins the library; `id` is unique to one pick for the session, and `document` is absent while the file is read. */
-export interface ImportDraft { readonly id: string; readonly name: string; readonly tags: readonly string[]; readonly document?: EditableWorkbook }
+export interface ImportDraft { readonly id: string; readonly name: string; readonly tags: readonly string[]; readonly document?: EditableWorkbook; readonly adding?: boolean }
+
+function createImportDraftStore() {
+  let draft: ImportDraft | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => draft,
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    update: (change: SetStateAction<ImportDraft | undefined>) => {
+      const next = typeof change === 'function' ? change(draft) : change;
+      if (next === draft) return;
+      draft = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+const importDraftStores = new WeakMap<object, ReturnType<typeof createImportDraftStore>>();
+/** Keep private upload data with the active profile while dashboard routes mount and unmount. */
+export function useImportDraft(adapter: object) {
+  const authority = useDashboardCommandBinding()?.authority;
+  const owner = authority?.profileTarget ?? authority?.epoch ?? adapter;
+  let store = importDraftStores.get(owner);
+  if (store === undefined) { store = createImportDraftStore(); importDraftStores.set(owner, store); }
+  return { draft: useSyncExternalStore(store.subscribe, store.read, store.read), read: store.read, update: store.update };
+}
+
 export type Mapping = Readonly<Record<string, string | null>>;
 export interface Cell { readonly text: string; readonly fill?: string; readonly align?: 'right' }
 export interface Dataset { readonly headers: readonly string[]; readonly rows: readonly (readonly Cell[])[] }

@@ -6,7 +6,7 @@ import { systemClock } from '../../../rules/time/clock.js';
 import { ChatGptAccountContext, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries } from '../../client/index.js';
-import type { AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
+import type { AssistantDataTarget, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema, type AssistantModelCatalog, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
@@ -20,6 +20,7 @@ type Binding = Readonly<{ authority: unknown; subjectRef?: string;
   commands?: Pick<DashboardCommandBinding, 'executor' | 'scope' | 'feedback'>;
   toast?: ReturnType<typeof useToasts>["toast"];
   preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void;
+  onNavigation?: (target: AssistantDataTarget, conversationId: string) => void;
 }>;
 const ACCOUNT_NOT_CONNECTED = 'Connect ChatGPT to use the assistant.';
 const ACCOUNT_READ_FAILED = 'Relay could not check your ChatGPT account.';
@@ -152,6 +153,9 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       const message = presentResult(envelope.result, requestId);
       notifyEdit(message);
       publish(assistantReducer(state, { type: "settle", requestId, message }));
+      if (envelope.result.state === 'answered' && envelope.result.reply.navigation !== undefined) {
+        request.binding.onNavigation?.(envelope.result.reply.navigation, envelope.result.reply.acceptedTurn.conversationId);
+      }
       if (message.parts?.some(part => part.kind === 'session') === true) void refreshSessions();
     } catch {
       if (current()) {
@@ -215,7 +219,8 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     bind(next: Binding) {
       if (retired) return;
       if (next.authority === binding.authority && next.subjectRef === binding.subjectRef && next.commands?.scope === binding.commands?.scope && next.commands?.executor === binding.commands?.executor
-        && next.commands?.feedback === binding.commands?.feedback && next.toast === binding.toast && next.preferenceChanged === binding.preferenceChanged) return;
+        && next.commands?.feedback === binding.commands?.feedback && next.toast === binding.toast && next.preferenceChanged === binding.preferenceChanged
+        && next.onNavigation === binding.onNavigation) return;
       binding = next; abort();
       publish(assistantReducer(state, { type: 'cancel' }));
     },
@@ -231,8 +236,8 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   });
 }
 
-export function useAssistantController(client: AssistantQueries, authority: unknown, subjectRef?: string, shellMounted = true, chatId = "default", commands?: DashboardCommandBinding, options?: { history?: AssistantHistory; preferenceChanged?: (view: AssistantModelPreferenceView, saved: boolean) => void; readModels?: boolean; toast?: Binding["toast"] }) {
-  const { history, preferenceChanged, readModels = true, toast } = options ?? {};
+export function useAssistantController(client: AssistantQueries, authority: unknown, subjectRef?: string, shellMounted = true, chatId = "default", commands?: DashboardCommandBinding, options?: { history?: AssistantHistory; preferenceChanged?: Binding["preferenceChanged"]; readModels?: boolean; toast?: Binding["toast"]; onNavigation?: Binding["onNavigation"] }) {
+  const { history, preferenceChanged, readModels = true, toast, onNavigation } = options ?? {};
   const accountPort = useContext(ChatGptAccountContext);
   const account = useChatGptAccount(accountPort);
   const readChecking = () => accountPort.getChecking?.() ?? false;
@@ -248,8 +253,8 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     return current;
   }, [controllers, sessions, chatId, history]);
   useLayoutEffect(() => {
-    for (const current of controllers.values()) current.bind({ authority: bindingAuthority, ...(subjectRef === undefined ? {} : { subjectRef }), commands, preferenceChanged, toast });
-  }, [controller, controllers, bindingAuthority, subjectRef, commands, accountPort, preferenceChanged, toast]);
+    for (const current of controllers.values()) current.bind({ authority: bindingAuthority, ...(subjectRef === undefined ? {} : { subjectRef }), commands, preferenceChanged, toast, onNavigation });
+  }, [controller, controllers, bindingAuthority, subjectRef, commands, accountPort, preferenceChanged, toast, onNavigation]);
   useEffect(() => () => { if (controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' }); else controller.abort(); }, [controller]);
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);

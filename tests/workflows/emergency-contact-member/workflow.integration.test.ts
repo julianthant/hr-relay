@@ -120,7 +120,7 @@ it("emergency-contact/dry-run — previews ordered primary demotion and addition
   assert.equal(f.children.length, 1);
   const child = f.children[0]; assert.ok(child);
   assert.equal(child.envelope.workflow, "onbase"); assert.equal(child.envelope.dryRun, true);
-  assert.deepEqual(child.input.parsed.value, { ucpathId: contact.emplId, document: f.filing.document, sourcePage: 2 });
+  assert.deepEqual(child.input.parsed.value, { ucpathId: contact.emplId, referenceName: contact.expectedName, document: f.filing.document, sourcePage: 2 });
   assert.ok(f.filing.pages.some(page => page.actions.includes("fill:form:UCPath ID") || page.actions.some(action => action.startsWith("fill:"))), "the filing staged its keywords");
   const preview = f.preview(), step = preview.steps.find(step => step.state === "transaction-preview");
   assert.deepEqual(preview.steps.filter(entry => entry.state === "delegation-preview").map(entry => entry.nodeId), ["onbase-filing"]);

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import { z } from "zod";
+import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
-import { ASSISTANT_PHASE_ONE_TABLES, RUN_SEARCH_FTS_TABLES } from "../../../../src/models/config/authority.js";
+import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, RUN_SEARCH_FTS_TABLES } from "../../../../src/models/config/authority.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, QUERY_INDEXES, QUERY_INDEX_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
@@ -37,9 +38,9 @@ function migrateTo36(database: DatabaseSync): void {
 }
 
 describe("query index migration 37", () => {
-  it("is schema version 37, under the current schema 49, and changes no table", () => {
+  it("is schema version 37, under the current schema 50, and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 49);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 50);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -54,10 +55,14 @@ describe("query index migration 37", () => {
       const after = schemaObjects(database);
       const laterObjectChanges = new Set(["delegation_dependencies", "run_search", "assistant_messages_settle_only", "write_intents_activity_confirmed_idx",
         "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update"]);
-      const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...RUN_SEARCH_FTS_TABLES]);
+      const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits",
+        ...ASSISTANT_CHAIN_TABLES, ...RUN_SEARCH_FTS_TABLES]);
+      const conversationUpdate = ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_conversations_change_update "));
+      assert.ok(conversationUpdate);
       assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)
         && !laterObjectChanges.has(object.name) && !laterTables.has(object.tbl_name)),
-        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)));
+        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object =>
+          object.name === "assistant_conversations_change_update" ? { ...object, sql: conversationUpdate } : object));
       assert.deepEqual(after.filter(object => object.name in QUERY_INDEXES).map(object => [object.name, object.sql]).sort(),
         Object.entries(QUERY_INDEXES).map(([name, index]) => [name, `CREATE INDEX ${name} ON ${index.on}`]).sort());
       assert.deepEqual(rows(database), stored);

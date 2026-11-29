@@ -14,6 +14,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { AuthorityBackupService, backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
@@ -102,13 +103,15 @@ describe("corruption → degraded → automatic restore → rebuild", () => {
 {
 
 describe("assistant history through backup and restore", () => {
-  function phaseOneRows(path: string, conversationId: string) {
+  function assistantRows(path: string, conversationId: string) {
     using raw = new DatabaseSync(path, { readOnly: true });
     return {
       messages: raw.prepare("SELECT * FROM assistant_messages WHERE conversation_id=? ORDER BY ordinal").all(conversationId),
       proposals: raw.prepare("SELECT * FROM assistant_proposals ORDER BY id").all(),
       rows: raw.prepare("SELECT * FROM assistant_proposal_rows ORDER BY id").all(),
       claims: raw.prepare("SELECT * FROM assistant_session_claims ORDER BY action_id").all(),
+      chains: raw.prepare("SELECT * FROM assistant_chains WHERE conversation_id=? ORDER BY id").all(conversationId),
+      steps: raw.prepare("SELECT step.* FROM assistant_chain_steps step JOIN assistant_chains chain ON chain.id=step.chain_id WHERE chain.conversation_id=? ORDER BY step.ordinal").all(conversationId),
     };
   }
 
@@ -122,7 +125,14 @@ describe("assistant history through backup and restore", () => {
       // Seed the prepared owner before legacy messages enter its profile-wide budget.
       const phaseOneChat = (() => {
         using raw = new DatabaseSync(profile.path);
-        return seedAssistantPhaseOne(raw, admission.profileBinding.profileId, now);
+        const conversationId = seedAssistantPhaseOne(raw, admission.profileBinding.profileId, now);
+        const chainId = randomUUID();
+        raw.prepare("INSERT INTO assistant_chains(id,conversation_id,operator_id,revision,state) VALUES(?,?,?,2,'running')")
+          .run(chainId, conversationId, LOCAL_OPERATOR_ACTOR_ID);
+        raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,proposal_id)
+          SELECT ?,?,1,'saving','running',id FROM assistant_proposals WHERE conversation_id=?`)
+          .run(randomUUID(), chainId, conversationId);
+        return conversationId;
       })();
       let db = open();
       db.bindAssistantEpoch(() => 1);
@@ -135,8 +145,8 @@ describe("assistant history through backup and restore", () => {
         reply: { id: randomUUID(), kind: "answer", parts: [{ kind: "text", runs: [{ kind: "plain", text: "Answer for 10812345" }] }], modelText: "Answer for [[E1.g1]]" } }, now), "number");
       const expected = { conversation: history.conversation(id, now), replay: history.replay(id, 99, now) };
       db.close();
-      const expectedRows = phaseOneRows(profile.path, phaseOneChat);
-      assert.deepEqual(Object.values(expectedRows).map(rows => rows.length), [3, 1, 1, 1]);
+      const expectedRows = assistantRows(profile.path, phaseOneChat);
+      assert.deepEqual(Object.values(expectedRows).map(rows => rows.length), [3, 1, 1, 1, 1, 1]);
       const backupDb = open();
       const expectedList = backupDb.authority.assistantHistory.list(now);
       const backup = await new AuthorityBackupService(admission, backupDb, { directory: join(root, "backups", "authority") }, clock)
@@ -147,12 +157,12 @@ describe("assistant history through backup and restore", () => {
         using raw = new DatabaseSync(profile.path);
         raw.prepare("DELETE FROM assistant_conversations WHERE id=?").run(phaseOneChat);
       }
-      assert.deepEqual(Object.values(phaseOneRows(profile.path, phaseOneChat)).map(rows => rows.length), [0, 0, 0, 0]);
+      assert.deepEqual(Object.values(assistantRows(profile.path, phaseOneChat)).map(rows => rows.length), [0, 0, 0, 0, 0, 0]);
       const manifest = backup.manifests[0]; assert.ok(manifest);
-      assert.equal(manifest.schemaVersion, 49);
+      assert.equal(manifest.schemaVersion, 50);
       const manifestPath = join(root, "backups", "authority", `${manifest.backupFileName}.manifest.json`);
       const verified = await verifyBackupManifestAtPath(admission, manifestPath);
-      assert.deepEqual(phaseOneRows(verified.backupPath, phaseOneChat), expectedRows);
+      assert.deepEqual(assistantRows(verified.backupPath, phaseOneChat), expectedRows);
       const operation = admission.acquireOfflineMaintenance();
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admission, { authorityPath: profile.path, suspectDirectory: join(root, "backups", "suspects"), busyTimeoutMs: 250,
         processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot) }, async (stagedPath, restoreAdmission) => {
@@ -168,7 +178,7 @@ describe("assistant history through backup and restore", () => {
         const restored = db.authority.assistantHistory;
         assert.deepEqual(restored.list(now), expectedList);
         assert.deepEqual({ conversation: restored.conversation(id, now), replay: restored.replay(id, 99, now) }, expected);
-        assert.deepEqual(phaseOneRows(profile.path, phaseOneChat), expectedRows);
+        assert.deepEqual(assistantRows(profile.path, phaseOneChat), expectedRows);
       } finally { db.close(); }
     } finally { await profile.close(); }
   });

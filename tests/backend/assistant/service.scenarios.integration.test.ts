@@ -3,8 +3,9 @@ import { it } from "vitest";
 import { assertScenarioBudget, runAssistantScenario } from "../../support/helpers/assistant-scenario.js";
 import { personLookup, scenarios } from "./scenarios/conversations.js";
 import { fullAccess } from "./scenarios/full-access.js";
+import { navigation } from "./scenarios/navigation.js";
 
-it.each([...scenarios, fullAccess])("$name", async scenario => {
+it.each([...scenarios, fullAccess, navigation])("$name", async scenario => {
   const measured = await runAssistantScenario(scenario);
   console.info(`assistant-scenario | ${scenario.name} | ${measured.largestRequest} | ${measured.total}`);
   assertScenarioBudget(scenario.name, scenario.budget, measured);
