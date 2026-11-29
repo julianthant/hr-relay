@@ -81,6 +81,24 @@ it("binds each downloaded identity to its retained row and refuses swapped PDFs 
   assert.throws(() => bindCrmWorksheetPeople(downloads, rows, forged));
 });
 
+it("offers a same-email row with a blank first name beside its valid counterpart and packages only a valid choice", () => {
+  const downloads = CrmDownloadedPeopleSchema.parse({ people: records.records.map(person => ({ ...person, totalDocuments: 1,
+    documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", artifact: {
+      id: "11111111-1111-4111-8111-111111111111", sha256: "a".repeat(64), bytes: 10, mediaType: "application/pdf",
+    } }],
+  })) });
+  const value = reference(), first = value.snapshot.rows[0], match = first?.matches[0]; assert.ok(first && match);
+  first.state = "ambiguous"; first.matches.push({ ...match, sheetId: "august", rowId: "blank-name", values: { ...match.values, firstName: null } });
+  const rows = CrmDocumentRowsSchema.parse({ referenceDigest: digest, sourceDigests: [digest], state: "resolve-required", people: rowsOf(value) });
+  const pending = rows.people[0]?.resolution; assert.ok(pending?.state === "resolve-required");
+  assert.deepEqual(pending.candidates.map(candidate => [candidate.row.rowId, candidate.row.names.legalName.firstName]), [["row-0", "Legal"], ["blank-name", null]]);
+  const choose = (index: number) => ({ ...rows, state: "resolved", decision: "selected", people: rows.people.map(person =>
+    person.resolution.state === "resolved" ? person : { ...person, resolution: { state: "resolved", selected: person.resolution.candidates[index] } }) });
+  assert.throws(() => CrmDocumentRowChoiceSchema.parse(choose(1)));
+  const people = bindCrmWorksheetPeople(downloads, rows, CrmDocumentRowChoiceSchema.parse(choose(0)));
+  assert.deepEqual(people.map(person => [person.reference.rowId, person.reference.names.legalName.firstName]), [["row-0", "Legal"], ["row-1", "Second"]]);
+});
+
 it("keeps each complete source's coverage and selects one row when sources agree", () => {
   const left = reference(), right = reference();
   const shared = right.snapshot.rows[0]?.matches[0]; assert.ok(shared);

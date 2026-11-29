@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { RunWorkbookNamedReferenceSchema } from "../../models/dashboard/workbooks.js";
 import { CrmDocumentRecordsSchema, CrmDownloadedPeopleSchema } from "../../models/systems/crm/documents.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS, CrmWorksheetPersonSchema } from "../../models/workflows/crm-doc-download/documents.js";
-import { CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../models/workflows/crm-doc-download/read-document-rows.js";
+import { type CrmDocumentRowCapturedCandidateSchema, CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../models/workflows/crm-doc-download/read-document-rows.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../models/workflows/onboarding/roster.js";
 import { FingerprintSchema } from "../identity/ids.js";
 import { resolveWorksheetRows } from "../spreadsheets/reference-rows.js";
@@ -11,8 +11,8 @@ import { matchesCrmDocumentSubject } from "./documents.js";
 
 type Records = z.output<typeof CrmDocumentRecordsSchema>;
 type Reference = z.output<typeof RunWorkbookNamedReferenceSchema>;
-type Row = z.output<typeof CrmWorksheetPersonSchema>["reference"];
-type Candidate = Readonly<{ key: string; referenceDigest: string; row: Row }>;
+type CapturedRow = z.output<typeof CrmDocumentRowCapturedCandidateSchema>["row"];
+type Candidate = Readonly<{ key: string; referenceDigest: string; row: CapturedRow }>;
 type Source = Readonly<{ referenceDigest: string; reference: Reference }>;
 
 function emails(record: Records["records"][number]): string[] {
@@ -60,15 +60,16 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
             throw new Error("CRM document reference row membership is invalid");
           }
           const values = match.values;
-          const row = CrmWorksheetPersonSchema.shape.reference.parse({
+          const row: CapturedRow = {
             referenceDigest: source.referenceDigest, worksheetId: match.sheetId, worksheetName: worksheet.name, rowId: match.rowId,
             names: {
-              legalName: { firstName: values.firstName, lastName: values.lastName, middleName: values.middleName },
+              legalName: { firstName: values.firstName ?? null, lastName: values.lastName ?? null, middleName: values.middleName ?? null },
               livedName: CRM_DOCUMENT_ROSTER_FIELDS.slice(4).every(field => values[field] === null) ? null : {
-                firstName: values["roster.livedFirstName"], lastName: values["roster.livedLastName"], middleName: values["roster.livedMiddleName"],
+                firstName: values["roster.livedFirstName"] ?? null, lastName: values["roster.livedLastName"] ?? null,
+                middleName: values["roster.livedMiddleName"] ?? null,
               },
             },
-          });
+          };
           const membership = JSON.stringify([source.referenceDigest, row.worksheetId, row.rowId]);
           if (candidates.has(membership)) throw new Error("CRM document reference repeats a worksheet row");
           candidates.set(membership, { candidate: { key, referenceDigest: source.referenceDigest, row }, values });
@@ -78,7 +79,7 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
     const matches = [...candidates.values()];
     const resolved = resolveWorksheetRows(matches, ({ candidate, values }) => ({ key: candidate.key, values }));
     const resolution = resolved.state === "resolved"
-      ? { state: "resolved" as const, selected: resolved.row.candidate }
+      ? { state: "resolved" as const, selected: { ...resolved.row.candidate, row: CrmWorksheetPersonSchema.shape.reference.parse(resolved.row.candidate.row) } }
       : { state: "resolve-required" as const, reason: resolved.state === "missing" ? "row-missing" as const : "row-ambiguous" as const,
         candidates: matches.map(({ candidate }) => candidate) };
     return { ...record, resolution };

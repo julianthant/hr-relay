@@ -21,9 +21,14 @@ export const CrmDocumentRosterReferenceSchema = RunWorkbookNamedReferenceSchema.
 export const CrmDocumentRowCandidateSchema = z.strictObject({
   key: z.email(), referenceDigest: FingerprintSchema, row: CrmWorksheetPersonSchema.shape.reference,
 });
+const capturedName = z.strictObject({ firstName: cell, lastName: cell, middleName: cell });
+/** A row the operator may choose: its name cells stay as captured, and the chosen row is validated before it is used. */
+export const CrmDocumentRowCapturedCandidateSchema = CrmDocumentRowCandidateSchema.safeExtend({
+  row: CrmWorksheetPersonSchema.shape.reference.safeExtend({ names: z.strictObject({ legalName: capturedName, livedName: capturedName.nullable() }) }),
+});
 export const CrmDocumentRowResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), selected: CrmDocumentRowCandidateSchema }),
-  z.strictObject({ state: z.literal("resolve-required"), reason: z.enum(["row-missing", "row-ambiguous"]), candidates: CrmDocumentRowCandidateSchema.array() })
+  z.strictObject({ state: z.literal("resolve-required"), reason: z.enum(["row-missing", "row-ambiguous"]), candidates: CrmDocumentRowCapturedCandidateSchema.array() })
     .refine(value => value.reason === "row-missing" ? value.candidates.length === 0 : value.candidates.length > 1),
 ]);
 export const CrmDocumentRowsSchema = z.strictObject({

@@ -54,7 +54,7 @@ import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-s
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE, crmDocumentWorkbookFixture } from "../../support/fixtures/crm-doc-download.js";
 
-async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-failed" | "cancelled" | "split" | "manual-search" | "manual-package" | "manual-reference",
+async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-failed" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
   inspect?: (world: { f: Awaited<ReturnType<typeof foundationFixture>>; runId: string; itemId: string }) => void) {
   const f = await foundationFixture(), controller = new AbortController();
@@ -68,7 +68,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
     let libraryId: string, workbookReferences: { entry: number; libraryId: string; versionId: string; sheetId: string; expectedVersion: number }[];
-    if (mode === "split") {
+    if (mode === "split" || mode === "split-blank") {
       const headers = [...CRM_DOCUMENT_ROSTER_FIELDS];
       const csvLibrary = async (name: string, dataRows: readonly (readonly string[])[]) => {
         const csv = [headers.join(","), ...dataRows.map(row => [...row, "", "", ""].join(","))].join("\n");
@@ -83,7 +83,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
         return saved;
       };
       const first = await csvLibrary("First.csv", [["two@example.test", "Second", "Fixture", ""], ["one@example.test", "Legal", "Fixture", ""]]);
-      const second = await csvLibrary("Second.csv", [["one@example.test", "Other", "Fixture", ""]]);
+      const second = await csvLibrary("Second.csv", [["one@example.test", mode === "split-blank" ? "" : "Other", "Fixture", ""]]);
       const reference = (id: string) => ({ entry: 1, libraryId: id, versionId: "original", sheetId: "csv", expectedVersion: library.read(id).version });
       libraryId = first.libraryId;
       workbookReferences = [reference(first.libraryId), reference(second.libraryId)];
@@ -147,7 +147,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
     assert.equal(plan.planned.length, 1); assert.deepEqual(plan.refused, []);
     const entry = plan.planned[0]; assert.ok(entry?.workbookReferences);
     if (mode === "manual-package" || mode === "manual-reference") assert.equal(entry.outputs, undefined);
-    if (mode === "split" || mode === "complete") assert.equal(entry.workbookReferences.length, 2);
+    if (mode === "split" || mode === "split-blank" || mode === "complete") assert.equal(entry.workbookReferences.length, 2);
     const start = h.kernel.execute({ ...world.startCommand(plan), requestedAt: f.clock.now().toISOString() });
     const runId = singleAppliedRunId(start);
     const current = library.read(libraryId), edited = structuredClone(current.workbook), firstName = edited.sheets[0]?.rows[1]?.cells[1]; assert.ok(firstName);
@@ -168,12 +168,12 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
         const reader = createRunWorkbookService({ database: f.db, clock: f.clock }), command = { typeId: ONBOARDING_ROSTER_TYPE_ID,
           keys: [mode === "complete" ? "two@example.test" : "one@example.test"] };
         const read = reader.read(captured, command);
-        if (mode === "split") {
+        if (mode === "split" || mode === "split-blank") {
           assert.equal(read.sources.length, 2);
           assert.equal(read.referenceDigest, read.sources[0]?.referenceDigest);
           assert.notEqual(read.sources[0]?.referenceDigest, read.sources[1]?.referenceDigest);
           capturedDigests = read.sources.map(source => source.referenceDigest);
-          assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows.flatMap(row => row.matches).map(match => match.values.firstName)), [["Legal"], ["Other"]]);
+          if (mode === "split") assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.rows.flatMap(row => row.matches).map(match => match.values.firstName)), [["Legal"], ["Other"]]);
           assert.deepEqual(read.sources.map(source => decodeWorkbookReference(source.reference).snapshot.worksheets), [[{ sheetId: "csv", name: "Sheet 1" }], [{ sheetId: "csv", name: "Sheet 1" }]]);
         } else {
           assert.equal(read.reference.snapshot.versionId, "original");
@@ -247,6 +247,27 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
         { artifactUrl: id => `/artifact/${id}` });
       const packageLog = view.steps.find(step => step.title === "Package worksheet archives");
       assert.ok(packageLog?.entries.some(log => log.kind === "note" && log.message === "Skipped · Done outside Relay"));
+      return;
+    }
+    if (mode === "split-blank") {
+      assert.equal(result.state, "parked-gate"); assert.equal(downloads, 0);
+      const parked = f.db.authority.runs.get(runId); assert.ok(parked);
+      const choice = buildRunWorkbookSection(f.db.authority, parked).referenceChoices?.[0]; assert.ok(choice?.resolution.state === "available");
+      const { candidates, target } = choice.resolution;
+      assert.deepEqual(candidates.map(candidate => candidate.values.find(cell => cell.fieldId === "firstName")?.value ?? null)
+        .map(value => value === "" ? null : value), ["Legal", null]);
+      const [valid, blank] = candidates; assert.ok(valid && blank);
+      const pick = (candidate: typeof valid) => CommandRequestSchema.parse({ commandId: world.nextCommandId(), family: "run",
+        type: "resolve-workbook-reference-row", source: "run-detail", requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+        target, payload: { sheetId: candidate.sheetId, rowId: candidate.rowId,
+          referenceDigest: candidate.referenceDigest, workbookVersion: candidate.workbookVersion } });
+      assert.equal(h.kernel.execute(pick(blank)).state, "rejected");
+      assert.equal(f.db.authority.runs.get(runId)?.lifecycle.state, "parked-gate");
+      assert.equal(h.kernel.execute(pick(valid)).state, "applied");
+      const queued = f.db.authority.runs.get(runId); assert.ok(queued?.lifecycle.state === "queued");
+      const gate = f.db.authority.gateResults.get(`${runId}:document-row-choice`); assert.ok(gate);
+      const chosen = CrmDocumentRowChoiceSchema.parse(gate.result.value).people[0]?.resolution;
+      assert.ok(chosen?.state === "resolved"); assert.equal(chosen.selected.row.names.legalName.firstName, "Legal");
       return;
     }
     if (mode === "split") {
@@ -445,6 +466,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "missing" | "download-fai
 it("crm-doc-download/worksheet-archives — reads two selected sheets, collapses agreeing rows and puts both PDFs in one worksheet ZIP", () => runCrm("complete"));
 it("retains multiple operator row choices and resumes the same batch to publish both exact PDFs in one worksheet archive", () => runCrm("ambiguous"));
 it("reads two General CSVs that share csv/row-1, records the chosen source, and publishes both archives", () => runCrm("split"));
+it("offers a same-email row with a blank first name, refuses choosing it and accepts its valid counterpart", () => runCrm("split-blank"));
 it("publishes nothing and logs Done outside Relay when worksheet packaging is off", () => runCrm("manual-package"));
 it("uses operator-entered CRM records for the workbook lookup and downloads", () => runCrm("manual-search"));
 it("requires dependent omissions when worksheet row resolution is entered by hand", () => runCrm("manual-reference"));
