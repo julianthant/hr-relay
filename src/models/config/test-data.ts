@@ -2,6 +2,7 @@ import { z } from "zod";
 import { EidSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
 import { KualiDocumentNumberSchema } from "../ui/kuali-document-identity.js";
+import { WorkbookIdSchema } from "../dashboard/workbooks.js";
 
 /** Test inputs are a separate owner from application configuration: this module owns the strict shapes only, and the private file is never a protected Setting or a credential. */
 export const TEST_DATA_CONFIG_PATH = "config/test-data.json";
@@ -9,15 +10,6 @@ export const TEST_DATA_LOCAL_CONFIG_PATH = "config/test-data.local.json";
 export const TEST_DATA_LOCAL_EXAMPLE_PATH = "config/test-data.local.example.json";
 /** A private file larger than this is a defect, not a bigger configuration. */
 export const TEST_DATA_LOCAL_MAXIMUM_BYTES = 64_000;
-
-/** The closed set of private test inputs, each judged by the SAME schema the owning workflow's start box applies. */
-export const TestDataInputValueSchemas = Object.freeze({
-  separationsKualiFinalizationCanaryDocumentNumber: KualiDocumentNumberSchema,
-  personLookupCanaryEid: EidSchema,
-});
-export const TestDataInputNameSchema = z.strictObject(TestDataInputValueSchemas).keyof();
-export type TestDataInputName = z.infer<typeof TestDataInputNameSchema>;
-export const TEST_DATA_INPUT_NAMES = deepFreeze(TestDataInputNameSchema.options);
 
 export const TestDataDocumentNumberReferenceSchema = z.strictObject({
   name: z.literal("separationsKualiFinalizationCanaryDocumentNumber"),
@@ -49,6 +41,22 @@ export const DeclaredPrivatePathSchema = z.string().min(1).max(1024).refine(
   (path) => !path.includes("\0") && !path.includes("\\") && !PATH_DOT_SEGMENT_DEFECT.test(path) && !PATH_PARENT_SEGMENT.test(path),
   { message: "private path must not contain . or .. segments" },
 );
+
+export const TestDataInputValueSchemas = Object.freeze({
+  separationsKualiFinalizationCanaryDocumentNumber: KualiDocumentNumberSchema,
+  personLookupCanaryEid: EidSchema,
+  emergencyContactCanaryPdf: DeclaredPrivatePathSchema,
+  onboardingCanaryRosterRow: z.strictObject({
+    libraryId: WorkbookIdSchema, versionId: WorkbookIdSchema, sheetId: WorkbookIdSchema, rowId: WorkbookIdSchema,
+  }),
+  workStudyCanaryEid: EidSchema,
+  crmDocDownloadCanaryEid: EidSchema,
+  i9CheckCanaryPdf: DeclaredPrivatePathSchema,
+  i9CheckCanaryActionHistory: DeclaredPrivatePathSchema,
+});
+export const TestDataInputNameSchema = z.strictObject(TestDataInputValueSchemas).keyof();
+export type TestDataInputName = z.infer<typeof TestDataInputNameSchema>;
+export const TEST_DATA_INPUT_NAMES = deepFreeze(TestDataInputNameSchema.options);
 
 export const TestDataSharedFileSchema = z.strictObject({
   path: DeclaredRelativePathSchema,
@@ -88,6 +96,12 @@ export const TestDataLocalInputsSchema = z.strictObject({
     TestDataInputValueSchemas.separationsKualiFinalizationCanaryDocumentNumber,
   ).optional(),
   personLookupCanaryEid: localEntry(TestDataInputValueSchemas.personLookupCanaryEid).optional(),
+  emergencyContactCanaryPdf: localEntry(TestDataInputValueSchemas.emergencyContactCanaryPdf).optional(),
+  onboardingCanaryRosterRow: localEntry(TestDataInputValueSchemas.onboardingCanaryRosterRow).optional(),
+  workStudyCanaryEid: localEntry(TestDataInputValueSchemas.workStudyCanaryEid).optional(),
+  crmDocDownloadCanaryEid: localEntry(TestDataInputValueSchemas.crmDocDownloadCanaryEid).optional(),
+  i9CheckCanaryPdf: localEntry(TestDataInputValueSchemas.i9CheckCanaryPdf).optional(),
+  i9CheckCanaryActionHistory: localEntry(TestDataInputValueSchemas.i9CheckCanaryActionHistory).optional(),
 });
 export type TestDataLocalInputs = z.infer<typeof TestDataLocalInputsSchema>;
 export type TestDataLocalInputEntry<Name extends TestDataInputName = TestDataInputName> =
@@ -108,6 +122,7 @@ export type TestDataLocalConfig = z.infer<typeof TestDataLocalConfigSchema>;
 
 /** The once-per-start view of the private file: `read` returns the exact stored entry or `undefined`, and a malformed file throws naming the file and key, never a value. */
 export interface TestDataInputSource {
+  readonly has: (name: TestDataInputName) => boolean;
   readonly read: <Name extends TestDataInputName>(name: Name) => TestDataLocalInputEntry<Name> | undefined;
 }
 

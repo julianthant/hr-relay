@@ -16,10 +16,12 @@ import {
   PERSON_LOOKUP_WORKFLOW,
   SEPARATIONS_WORKFLOW,
   FINALIZATION_WORKFLOW,
+  isWorkflowDryRunCanary,
   TestTargetRegistryDefectError,
   resolvePersonLookupTestTarget,
   resolveSeparationsKualiFinalizationTestTarget,
   resolveSeparationsTestTarget,
+  resolveWorkflowDryRunCanary,
   type TestTargetManifestView,
 } from "../registries/test-target-registry.js";
 import {
@@ -111,7 +113,9 @@ function resolveSubject(shared: TestDataShared, label: string, workflow: string,
         ? resolveSeparationsTestTarget(shared.subjects, label, source)
         : workflow === PERSON_LOOKUP_WORKFLOW
           ? resolvePersonLookupTestTarget(shared.subjects, label, source)
-          : undefined;
+          : isWorkflowDryRunCanary(workflow)
+            ? resolveWorkflowDryRunCanary(shared.subjects, label, workflow, source)
+            : undefined;
     if (resolution === undefined) return { label, workflow, state: "defect", reason: `no resolver for workflow ${workflow}` };
     return resolution.state === "ready"
       ? { label, workflow, state: "ready" }
@@ -214,6 +218,7 @@ export async function composeTestDataCommand(
   const subjects = parsed.subject === undefined ? undefined
     : localDefect !== undefined && parsed.subject !== undefined
       ? subjectReports(shared, parsed.subject, parsed.workflow, {
+        has: () => { throw new TestDataLocalConfigError(localDefect ?? "private test-data file is invalid"); },
         read: () => { throw new TestDataLocalConfigError(localDefect ?? "private test-data file is invalid"); },
       })
       : subjectReports(shared, parsed.subject, parsed.workflow, sourceFor(local));

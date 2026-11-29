@@ -80,7 +80,7 @@ describe("closed secret access", () => {
     const malformed = "CANARY_PRIVATE_DOCUMENT_NUMBER";
     const output: string[] = [];
     const exitCode = await runTestTargetDocumentNumberSmoke({
-      testInputs: { read: () => { throw new TestDataLocalConfigError("config/test-data.local.json is invalid: inputs.separationsKualiFinalizationCanaryDocumentNumber.value"); } },
+      testInputs: { has: () => true, read: () => { throw new TestDataLocalConfigError("config/test-data.local.json is invalid: inputs.separationsKualiFinalizationCanaryDocumentNumber.value"); } },
       resolveSubject: () => Promise.resolve("ready"),
       writeLine: (line) => output.push(line),
     });

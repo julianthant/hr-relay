@@ -32,8 +32,11 @@ const privateRoots: string[] = [];
 afterEach(() => { for (const root of privateRoots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("the committed test target registry", () => {
-  it("carries exactly two closed-reference subjects without committing either identifier", () => {
-    assert.deepEqual(TEST_TARGET_REGISTRY.targets.map(({ label }) => label), ["finalization-canary", "person-lookup-canary"]);
+  it("carries the full roster of registered subjects", () => {
+    assert.deepEqual(TEST_TARGET_REGISTRY.targets.map(({ label }) => label), [
+      "finalization-canary", "person-lookup-canary", "emergency-contact-canary", "onboarding-canary",
+      "work-study-canary", "crm-doc-download-canary", "i9-check-canary",
+    ]);
     assert.equal(TEST_TARGET_REGISTRY.schemaVersion, 2);
   });
 
