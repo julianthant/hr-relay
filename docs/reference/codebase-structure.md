@@ -15,7 +15,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/guides/windows.md` | Windows launcher steps. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
-| `scripts/build/` | Source-tool preparation and independent checks. |
+| `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
 | `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
 | `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns leased PC execution and receipts, and dependency-free `pc-source.ts` owns filtered Git deltas and source identity. |
 | `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the scheduled or dispatched full plan on development. `staging.yml` and staging releases through `production.yml` run the portable plan and require a green full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
@@ -26,7 +26,11 @@ This map names the current source, test, and documentation owners. Relay runs lo
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
 owns the contract fingerprint and build id.
-`npm run web:build` produces the dashboard bundle in `dist/`.
+`npm run web:build` produces the dashboard bundle in `dist/`. `npm run build:backend` bundles every entry that
+`src/backend/app/host/backend-entry.ts` registers into `dist/backend/app/`, each behind a `dist/backend/<entry>.js` file that
+turns on Node's compile cache; packages stay in `node_modules`. The production entry (`npm run dashboard:prod`, `relay.cmd`)
+runs that output with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
+its entry through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#conventions) own worktree naming and lifecycle.
 
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.

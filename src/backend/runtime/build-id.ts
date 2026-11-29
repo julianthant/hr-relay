@@ -1,10 +1,11 @@
-/** The app build id: worker-runnable source bytes, the resolved lock entries that code loads, and the Node version. It binds write approval, never contract identity. */
+/** The app build id: the bytes a process runs (the prebuilt bundle, or worker-runnable source with its tsx loader), the resolved lock entries that code loads, and the Node version. It binds write approval, never contract identity. */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { PARENT_BUILD_ID_ENV, parentBuildId } from "../../models/config/secrets.js";
+import { BACKEND_BUNDLE } from "../app/host/backend-entry.js";
 import { FingerprintSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import { digestFiles, filesUnder } from "./source-digest.js";
 
@@ -12,6 +13,7 @@ export { PARENT_BUILD_ID_ENV };
 const WORKER_SOURCE_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules"] as const;
 const WORKER_SOURCE_FILES = ["src/cli.ts"] as const;
 const RUNTIME_LOADER_PACKAGES = ["tsx"] as const;
+const BUILT_ROOT = "dist/backend";
 const BUILTINS = new Set(builtinModules);
 const PACKAGE_NAME = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/u;
 // Static import/export statements start a line; dynamic imports and requires may appear anywhere.
@@ -88,22 +90,25 @@ export function runtimeLockEntries(lock: Lock, roots: readonly string[]): Readon
   return selected;
 }
 
-export function computeBuildId(repoRoot: string, nodeVersion: string = process.version): Fingerprint {
+export function computeBuildId(repoRoot: string, nodeVersion: string = process.version, bundled: boolean = BACKEND_BUNDLE): Fingerprint {
   const root = resolve(repoRoot);
   const files: string[] = [];
   try {
-    for (const directory of WORKER_SOURCE_ROOTS) filesUnder(join(root, directory), files);
-    for (const file of WORKER_SOURCE_FILES) {
-      if (!existsSync(join(root, file))) throw new Error(`${file} is missing`);
-      files.push(join(root, file));
+    if (bundled) filesUnder(join(root, BUILT_ROOT), files);
+    else {
+      for (const directory of WORKER_SOURCE_ROOTS) filesUnder(join(root, directory), files);
+      for (const file of WORKER_SOURCE_FILES) {
+        if (!existsSync(join(root, file))) throw new Error(`${file} is missing`);
+        files.push(join(root, file));
+      }
     }
   } catch (cause) {
     throw new BuildIdError("relay-build-id-unavailable", cause instanceof Error ? cause.message : String(cause));
   }
   files.sort();
-  const packages = new Set<string>(RUNTIME_LOADER_PACKAGES);
+  const packages = new Set<string>(bundled ? [] : RUNTIME_LOADER_PACKAGES);
   for (const file of files) {
-    if (!/\.[cm]?tsx?$/u.test(file)) continue;
+    if (!(bundled ? /\.js$/u : /\.[cm]?tsx?$/u).test(file)) continue;
     const text = readFileSync(file, "utf8");
     const unscanned = unscannedLoadForms(text);
     if (unscanned.length > 0) throw new BuildIdError("relay-build-id-dependency-unresolved", `${file} loads a module by a computed specifier: ${unscanned.join(", ")}`);
