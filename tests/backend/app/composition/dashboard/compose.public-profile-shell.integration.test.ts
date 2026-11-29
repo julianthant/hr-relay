@@ -26,7 +26,7 @@ import type { DraftDuoCapability, ProfileOnboardingDuoProvider } from "../../../
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { appendLocalDebug, readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
-import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { manualClock, systemClock } from "../../../../../src/rules/time/clock.js";
 
 async function finishPublicSignUp(base: string): Promise<Response> {
   return (await readyPublicSignUp(base)).finish();
@@ -34,16 +34,17 @@ async function finishPublicSignUp(base: string): Promise<Response> {
 
 it("leaves the machine boot spool untouched when the profile spool is corrupt and imports in cursor order on recovery", async () => {
   const f = await createBoundProfileFixture();
+  const clock = manualClock(systemClock.now());
   const openProfile = () => {
-    const runtime = storageCompose.composeProfileRuntime({ admission: f.machine, clock: systemClock, hostFacts: { primaryDisplay: null } });
-    const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() });
+    const runtime = storageCompose.composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
+    const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
     assert.equal(active.state, "active");
     return { runtime, token: active.token };
   };
   const start = (profile: ReturnType<typeof openProfile>) => composeDashboardRuntime({ admission: f.machine, lifetimeLock: f.lifetime,
-    profile, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+    profile, clock, isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
   const mark = (stateRoot: string) => {
-    appendLocalDebug({ stateRoot, build: "fixture", now: systemClock.now(), event: { category: "boot", phase: "settled", area: "boot-import", pinned: false } });
+    appendLocalDebug({ stateRoot, build: "fixture", now: clock.now(), event: { category: "boot", phase: "settled", area: "boot-import", pinned: false } });
     const spool = readLocalDebugLog(stateRoot);
     assert.equal(spool.state, "present");
     const marker = spool.records.at(-1);

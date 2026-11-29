@@ -4,6 +4,7 @@ import { readRunPreviewResult } from "../../../models/run/result.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
 import { readTimelineRecords, timelineNoteLocation } from "../../storage/events/timeline-reader.js";
+import { isLiveRunNote } from "../../storage/events/log-mutations.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { maskObservedOcrSsn } from "../../../models/trust/evidence-classification.js";
 import { z } from "zod";
@@ -18,6 +19,7 @@ import {
 import type { RunRecord } from "../../../models/run/record.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import {
   NoteWireSchema as NoteAtRestSchema,
   projectNoteForOperator,
@@ -220,6 +222,35 @@ function producerOf(
   };
 }
 
+function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefined, authority: RunRecord, runId: string): Extract<RunLogScanEntry, { kind: "note" }> | undefined {
+  if (record.payload.kind !== "note") return undefined;
+  const line = timelineNoteLocation(record);
+  const note = parseNoteLine(line);
+  if (note.workflow !== line.file.workflow) {
+    throw new Error(
+      `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
+      + `workflow ${note.workflow}; refusing a note whose durable partition and identity disagree`,
+    );
+  }
+  if (!("runId" in note) || note.runId !== runId) return undefined;
+  assertRunLogIdentity("note", note, line, runId, row, authority);
+  const projected = projectNoteForOperator(note);
+  if (!("runId" in projected)) throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
+  // Lease-end captures have no step to anchor in Logs.
+  if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) return undefined;
+  return { kind: "note", line, note: projected };
+}
+
+export function projectCommittedRunNotes(authority: RunRecord, notes: readonly TimelineEventRecord[]) {
+  return notes.map(record => {
+    const entry = runNoteEntry(record, undefined, authority, authority.envelope.runId);
+    if (entry === undefined || !isLiveRunNote(record)) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
+    const row = LogRowWireSchema.parse(logRowOf(entry, record.cursor));
+    if (row.kind !== "note") throw new LogIdentityRefusedError("committed run note projected as a different row");
+    return row.note;
+  });
+}
+
 function logLinesForRun(
   deps: RunDetailQueryDeps,
   row: RunFoldRecord | undefined,
@@ -231,40 +262,8 @@ function logLinesForRun(
     const protect = createCanaryEvidenceRedactor(authority.input);
 
     for (const record of readTimelineRecords(deps.timeline, 0, runId).records) {
-      if (record.payload.kind !== "note") continue;
-      const line = timelineNoteLocation(record);
-      const note = parseNoteLine(line);
-      if (note.workflow !== line.file.workflow) {
-        throw new Error(
-          `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
-          + `workflow ${note.workflow}; refusing a note whose durable partition and identity disagree`,
-        );
-      }
-      if ("runId" in note && note.runId === runId) {
-        assertRunLogIdentity("note", note, line, runId, row, authority);
-        const projected = projectNoteForOperator(note);
-        if (!("runId" in projected)) {
-          throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
-        }
-        // A lease-end capture is saved with the run's diagnostics but anchors no step, so it has no place in a step's log.
-        if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) continue;
-        matches.push({
-          kind: "note",
-          line,
-          note: {
-            runId: projected.runId,
-            attempt: projected.attempt,
-            traceId: projected.traceId,
-            spanPath: projected.spanPath,
-            ts: projected.ts,
-            level: projected.level,
-            message: projected.message,
-            fields: projected.fields,
-            action: projected.action,
-            confirmedAction: projected.confirmedAction,
-          },
-        });
-      }
+      const entry = runNoteEntry(record, row, authority, runId);
+      if (entry !== undefined) matches.push(entry);
     }
     const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
     const historical = hasRunDescriptorDrift(authority, descriptor);
@@ -323,9 +322,28 @@ function logInstantOf(entry: RunLogScanEntry): string {
 }
 
 function logIdOf(entry: RunLogScanEntry): string {
-  return deterministicUuid(`log:${entry.line.file.path}:${String(entry.line.lineNumber)}`);
+  return logIdAt(entry.line);
 }
 
+const logIdAt = (line: { file: { path: string }; lineNumber: number }) =>
+  deterministicUuid(`log:${line.file.path}:${String(line.lineNumber)}`);
+
+export function searchRunStepNotes(authority: RunRecord, query: string, source: Readonly<{
+  stepNoteKeys(runId: string): readonly { id: string; cursor: number }[];
+  searchStepNotes(query: string, runId: string): readonly TimelineEventRecord[];
+}>) {
+  const runId = authority.envelope.runId;
+  const matchedNoteIds = source.searchStepNotes(query, runId).map(record => {
+    if (record.payload.kind !== "note" || !("runId" in record.payload.note) || record.payload.note.level !== "step") {
+      throw new LogIdentityRefusedError("log-search-step-note-invalid");
+    }
+    const line = timelineNoteLocation(record);
+    assertRunLogIdentity("note", record.payload.note, line, runId, undefined, authority);
+    return logIdAt(line);
+  });
+  const indexedNoteIds = source.stepNoteKeys(runId).map(({ id, cursor }) => logIdAt({ file: { path: `timeline:${id}` }, lineNumber: cursor }));
+  return { runId, matchedNoteIds, indexedNoteIds };
+}
 type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWireSchema>["displayFields"]>[number],
   { value: string }> & { point: ObservedDataPointWire };
 

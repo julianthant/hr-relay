@@ -5,6 +5,7 @@ import { localDatePart } from "../../../../rules/time/clock.js";
 import type { createOperatorProjection } from "./queue.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { createNoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
+import type { LogWriter } from "../../../storage/events/log-writer.js";
 import { createDashboardBackgroundReader } from "../../../storage/sqlite/dashboard-background-read-worker.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
@@ -21,7 +22,7 @@ const RETENTION_SWEEP_MS = 24 * 60 * 60 * 1000;
 
 export const GATE_PARK_WATCH_MS = 1_000;
 
-export function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
+export function composeDashboardTimeline(input: { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"]; projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission; readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">; lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter }) {
   const { database, clock, loggingRepository, projection, startupCleanups, admission, readLanes, lifecycle, debugEvents } = input;
   const noteWriter = createNoteTimelineWriter({ repository: loggingRepository, clock });
 
@@ -84,6 +85,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   const startupWorkers = workerRevision();
   let startupTimeline = startupTimelineRevision();
   let observed = revision();
+  let observedLog = input.logs?.committedRevision();
   let lastWall = clock.nowMs(), leaseExpiry = Infinity;
   let safetyAt = clock.monotonicMs() + 60_000;
 
@@ -107,7 +109,10 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
       return { readUnchanged: current !== undefined && current === workersAtStart,
         startupUnchanged: current !== undefined && current === startupWorkers };
     };
-    pending = projection.pollBackground(request => reader.read(request, stopping.signal), now, workerRevisionState).then(expiry => {
+    pending = projection.pollBackground(async request => {
+      await input.logs?.ready;
+      return reader.read(input.logs === undefined ? request : { ...request, readLogFiles: true }, stopping.signal);
+    }, now, workerRevisionState).then(expiry => {
       observation?.(expiry === undefined ? "superseded" : "completed");
       if (expiry === undefined) {
         key = { state: "retry" };
@@ -143,14 +148,16 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
       const degraded = projection.health().state === "degraded";
       const current = safety || leaseDue || degraded ? database.capturedChangeKey() : database.pollCapturedChangeKey();
       const unchanged = !("state" in key) && key.changeLogSeq === current.changeLogSeq && key.schemaCookie === current.schemaCookie;
-      if (unchanged && !safety && !leaseDue && !degraded) {
+      const currentLog = input.logs?.committedRevision();
+      const logChanged = currentLog !== observedLog;
+      if (unchanged && !logChanged && !safety && !leaseDue && !degraded) {
         lastWall = now;
         return;
       }
       if (pending !== undefined) {
         checkAfterRead = true;
         // Initial worker validation can take longer than the timeline's publication deadline.
-        if (initialRead && !degraded && !unchanged) {
+        if (input.logs === undefined && initialRead && !degraded && !unchanged) {
           const nextTimeline = startupTimelineRevision();
           if (nextTimeline === undefined || nextTimeline !== startupTimeline) projection.ingestFromTimeline();
           startupTimeline = nextTimeline;
@@ -159,20 +166,23 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
       }
       lastWall = now;
       const next = revision();
-      if (safety || leaseDue || degraded || "state" in key || next === undefined || next !== observed) void startRead(now, workerRevision());
+      if (safety || leaseDue || degraded || logChanged || "state" in key || next === undefined || next !== observed) void startRead(now, workerRevision());
       key = current;
       observed = next;
+      observedLog = currentLog;
       if (safety) safetyAt = elapsed + 60_000;
     } catch (error) {
       projection.backgroundReadFailed(error);
     }
   }
   void startRead(lastWall, startupWorkers);
+  const unsubscribe = input.logs?.onTimelineCommitted(check);
   const timelineTimer = setInterval(check, TIMELINE_POLL_MS);
   timelineTimer.unref();
   const settled = async () => { while (pending !== undefined) await pending; };
   const stopTimeline = async () => {
     stopped = true;
+    unsubscribe?.();
     clearInterval(timelineTimer);
     stopping.abort(new Error("dashboard-background-read-cancelled"));
     await settled();
