@@ -41,7 +41,7 @@ it("signs up through the real form with both pairs, stores the UCPath pair and s
       const input = host.querySelector<HTMLInputElement>(`input[name="${name}"]`); assert.ok(input, name);
       await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
     };
-    assert.equal(host.querySelector('input[name="ucpathUsername"]'), null, "UCPath fields wait for step 2");
+    assert.ok(!host.querySelector('input[name="ucpathUsername"]'), "UCPath fields wait for step 2");
     const relay = { email: "fixture@ucsd.edu", password: "relay-fixture-password" }, ucpath = { username: "ucpath-sso@ucsd.edu", password: "ucpath-fixture-password" };
     await type("firstName", "Fixture"); await type("lastName", "Operator"); await type("email", relay.email); await type("password", relay.password);
     await act(async () => { host.querySelector<HTMLFormElement>("form")?.requestSubmit(); });
