@@ -4,7 +4,7 @@ import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
 import { createAssistantTypedProposals, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
 import type { AssistantReferenceTable } from '../../../assistant/references.js';
-import type { ServerReplyBinding } from '../../../assistant/replies.js';
+import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
 import type { CommandRequest, CommandResult } from '../../../../rules/commands/commands.js';
 import { CrossDateSearchQuerySchema, SearchCoverageSchema } from '../../../../models/dashboard/search.js';
@@ -81,6 +81,12 @@ export function createAssistantPluginDeps(options: Readonly<{
       const current = options.runs.read(runId);
       if (current.state !== 'present' || current.disposition !== 'live' || current.run.version !== expectedVersion) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
       return label(current.run);
+    })),
+    navigationPerson: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() => {
+      const result = options.runs.read(runId);
+      if (result.state !== 'present' || result.disposition !== 'live' || result.run.envelope.runId !== runId ||
+        expectedVersion !== undefined && result.run.version !== expectedVersion) throw new AssistantToolRefusal('ASSISTANT_READ_STALE');
+      return assistantPersonTarget(result.run);
     })),
     search: query => current(() => options.search().search(CrossDateSearchQuerySchema.parse(query))),
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),

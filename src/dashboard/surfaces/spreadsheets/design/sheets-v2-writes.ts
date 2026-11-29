@@ -64,8 +64,9 @@ export function editMapping(adapter: Adapter, id: string, worksheet: string, pat
 }
 
 /** True once every edit is saved and the draft was closed; a draft with unsaved edits stays open. */
-export async function closeDraft(adapter: Adapter, id: string, discard: boolean): Promise<boolean> {
+export async function closeDraft(adapter: Adapter, id: string, discard: boolean, current = () => true): Promise<boolean> {
   await writesOf(adapter).queue;
+  if (!current()) return false;
   const draft = adapter.draft(id);
   if (draft && !discard && draftHasUnsavedWork(draft)) return false;
   adapter.close(id);

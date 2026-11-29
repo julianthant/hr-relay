@@ -2,7 +2,7 @@ import { createAssistantPlugins } from "../../../../src/backend/assistant/plugin
 import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessions/index.js";
 
 /** Each plugin's module, so its tool output surfaces sit inside the audited module set. */
-export const ASSISTANT_PLUGIN_MODULES: readonly string[] = Object.freeze(["notifications", "people", "runs", "sessions", "settings", "spreadsheets", "undo", "workflows"]
+export const ASSISTANT_PLUGIN_MODULES: readonly string[] = Object.freeze(["navigation", "notifications", "people", "runs", "sessions", "settings", "spreadsheets", "undo", "workflows"]
   .map(domain => `src/backend/assistant/plugins/${domain}/index.ts`));
 
 const unused = () => { throw new Error("assistant tool egress audit reads schemas only"); };

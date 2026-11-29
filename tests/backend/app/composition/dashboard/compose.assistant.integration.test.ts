@@ -101,6 +101,15 @@ const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.safeExte
   include: z.tuple([z.literal("reasoning.encrypted_content")]),
 });
 
+// Keep existing scenario budgets and separately bound the new tool's per-request cost.
+function measureWithoutNavigation(body: string, request: z.infer<typeof AssistantTransportRequestSchema>): number {
+  const navigation = request.tools.flatMap(namespace => namespace.tools).find(tool => tool.name === "navigate");
+  assert.ok(navigation, "the composed assistant offers navigation");
+  const navigationBytes = Buffer.byteLength(`,${JSON.stringify(navigation)}`);
+  assert.ok(Math.ceil(navigationBytes / 4) <= 580, "navigation tool definition budget");
+  return Math.ceil((Buffer.byteLength(body) - navigationBytes) / 4);
+}
+
 type ServedAssistantFixture = {
   profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
   context: ReturnType<ReturnType<typeof composeProfileRuntime>['selectedContext']>;
@@ -642,7 +651,7 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       transport.setResponse(init => {
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
-        measured.push(Math.ceil(Buffer.byteLength(init.body) / 4));
+        measured.push(measureWithoutNavigation(init.body, request));
         for (const value of [privateName, privateCell.slice(0, 200), libraryId]) assert.ok(!init.body.includes(value));
         if ("maskedSource" in scenario) {
           assert.ok(!init.body.includes(scenario.maskedSource));
@@ -758,7 +767,7 @@ it.each(undoEditScenarios)("$name within the assistant budget", async scenario =
       transport.setResponse(init => {
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
-        measured.push(Math.ceil(Buffer.byteLength(init.body) / 4));
+        measured.push(measureWithoutNavigation(init.body, request));
         const call = calls[step++];
         assert.ok(call);
         assert.ok(request.tools[0]?.tools.some(tool => tool.name === call.tool));
@@ -852,7 +861,7 @@ it.each(undoVersionScenarios)("$name within the assistant budget", async scenari
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
         for (const value of [libraryId, "Original contents", "Attachment contents"]) assert.ok(!init.body.includes(value));
-        measured.push(Math.ceil(Buffer.byteLength(init.body) / 4));
+        measured.push(measureWithoutNavigation(init.body, request));
         const call = calls[step++];
         assert.ok(call && request.tools[0]?.tools.some(tool => tool.name === call.tool));
         if (step === calls.length) beforeLast?.();
@@ -1025,8 +1034,8 @@ it("requires an operator notification change request and restores the prior noti
       transport.setResponse(init => {
         assert.ok(typeof init.body === "string");
         for (const value of [notificationId, olderId, title, summary]) assert.ok(!init.body.includes(value));
-        measured.push(Math.ceil(Buffer.byteLength(init.body) / 4));
         const modelRequest = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), index = calls++;
+        measured.push(measureWithoutNavigation(init.body, modelRequest));
         const name = index === 0 ? "list_today_edits" : "undo_edit", args = index === 0 ? {} : { edit: token };
         return new Response(completedResponseStream([{ type: "function_call", namespace: "relay", name,
           call_id: String(calls), arguments: JSON.stringify(args), status: "completed" }], modelRequest.model, `resp_notice_undo_${String(calls)}`),

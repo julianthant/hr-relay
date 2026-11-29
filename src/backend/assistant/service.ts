@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { aggregateAssistantUsage, type AssistantCallUsage } from "../../models/dashboard/assistant-usage.js";
 import { ASSISTANT_M1_READ_RETRY_FAILURES, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantAcceptedTurn, type AssistantHistoryWire, type AssistantM1RespondEnvelope } from "../../models/dashboard/assistant.js";
 import type { AssistantM1Acceptance, AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
-import { assistantSessionPart, readAssistantSession, resolveAssistantReply, type ServerReplyBinding } from "./replies.js";
+import { assistantNavigation, assistantSessionPart, readAssistantSession, resolveAssistantReply, type ServerReplyBinding } from "./replies.js";
 import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
 import { emitFaultWithCauses } from "../logs/debug-events.js";
@@ -133,7 +133,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const now = () => options.clock.now().toISOString();
   type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
   type Turn = Readonly<{ reason: AssistantFailureCode }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
-    | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; assertCurrent(): void; proposal?: AssistantProposalDraft }>;
+    | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
+        assertCurrent(): void; proposal?: AssistantProposalDraft }>;
   const noReply = (reason: AssistantFailureCode): AssistantM1RespondEnvelope => ({ kind: "result", result: { state: "no-reply", reason, canRetry: false, turn: null } });
   const failure = (error: unknown, signal: AbortSignal): AssistantFailureCode => {
     if (error instanceof AssistantInferenceFenceError) return failure(error.fence, signal);
@@ -211,7 +212,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       if ("parts" in turn) {
         try {
           turn.assertCurrent();
-          const reply = AssistantReplySchema.safeParse({ parts: turn.parts, acceptedTurn: attempt.acceptedTurn, usage });
+          const reply = AssistantReplySchema.safeParse({ parts: turn.parts, acceptedTurn: attempt.acceptedTurn, usage,
+            ...(turn.navigation === undefined ? {} : { navigation: turn.navigation }) });
           if (!reply.success) turn = { reason: reply.error.issues.some(issue => issue.message === "assistant-reply-budget-exceeded") ? "ASSISTANT_LIMIT" : "ASSISTANT_INVALID" };
         } catch (error) { turn = { reason: failure(error, signal) }; }
       }
@@ -260,7 +262,9 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         }
         const view = history.conversation(conversationId, now()), row = view?.messages.find(message => message.id === replyId);
         if (row?.payload.recording.kind !== "reply" || row.payload.recording.acceptedMessageId !== messageId) throw new AssistantProtocolError("assistant-reply-readback-missing");
-        return { kind: "result", receipt, result: { state: "answered", reply: AssistantReplySchema.parse({ parts: row.payload.parts, acceptedTurn: stored.acceptedTurn, usage: stored.usage }) } };
+        const navigation = "parts" in outcome ? outcome.navigation : undefined;
+        return { kind: "result", receipt, result: { state: "answered", reply: AssistantReplySchema.parse({ parts: row.payload.parts, acceptedTurn: stored.acceptedTurn, usage: stored.usage,
+          ...(navigation === undefined ? {} : { navigation }) }) } };
       };
       let envelope: AssistantM1RespondEnvelope;
       try { envelope = settle(turn); }
@@ -373,8 +377,10 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
               const modelText = messages[0].content.map(part => part.text).join("");
               const bindings = await reads.bindings(table, acceptance.acceptedTurn);
               assertAuthority();
+              const navigation = assistantNavigation(context);
               return { modelText, parts: [...resolveAssistantReply(modelText, table, bindings), ...sessionParts,
-                ...(proposal === undefined ? [] : assistantProposalParts(proposal))], assertCurrent: assertAuthority, ...(proposal === undefined ? {} : { proposal }) };
+                ...(proposal === undefined ? [] : assistantProposalParts(proposal))], assertCurrent: assertAuthority, ...(proposal === undefined ? {} : { proposal }),
+                ...(navigation === undefined ? {} : { navigation }) };
             }
             if (toolCalls.length !== 1 || messages.length !== 0) return { reason: "ASSISTANT_INVALID" };
             const call = toolCalls[0], tool = call.namespace === ASSISTANT_TOOL_NAMESPACE ? registry.tools.find(entry => entry.name === call.name) : undefined;
