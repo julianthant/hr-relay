@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
@@ -66,6 +67,27 @@ it("opens independently versioned log files and copies the retained log rows wit
       assert.equal(timeline.prepare("SELECT rowid FROM timeline_notes_fts").all().length, 0);
       assert.equal(dashboard.prepare("SELECT id FROM debug_events").all().length, 0);
     } finally { logs.close(); }
+  } finally { await dispose(); }
+});
+
+it("refuses a foreign version-one timeline without migrating it or switching journal mode", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    openLogDatabases(path, stateRoot).close();
+    const timelinePath = join(stateRoot, "timeline.db");
+    {
+      using timeline = new DatabaseSync(timelinePath);
+      timeline.exec(`PRAGMA journal_mode=DELETE;
+        DROP TABLE log_position;
+        DROP TABLE timeline_notes_fts;
+        CREATE VIRTUAL TABLE timeline_notes_fts USING fts5(message);
+        INSERT INTO timeline_notes_fts(timeline_notes_fts,rank) VALUES('secure-delete',1);
+        UPDATE log_owner SET profile_id='33a627de-084a-4b79-a019-766fbc0051bf';
+        PRAGMA user_version=1;`);
+    }
+    const before = readFileSync(timelinePath);
+    assert.throws(() => openLogDatabases(path, stateRoot).close(), /log-database-owner-mismatch/u);
+    assert.deepEqual(readFileSync(timelinePath), before);
   } finally { await dispose(); }
 });
 

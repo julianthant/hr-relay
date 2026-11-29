@@ -487,16 +487,21 @@ function openSidecar(root: string, spec: typeof timeline | typeof dashboard, bin
   const path = join(root, spec.file);
   const present = validateFile(path, false);
   for (const suffix of ["-wal", "-shm", "-journal"]) validateFile(path + suffix, false);
-  if (!present) closeSync(openSync(path, "wx", 0o600));
-  const db = new DatabaseSync(path, { timeout: 5000, enableDoubleQuotedStringLiterals: false, allowExtension: false });
-  try {
-    const applicationId = pragmaInteger(db, "application_id");
-    const version = pragmaInteger(db, "user_version");
-    const empty = version === 0 && applicationId === 0
-      && db.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").get() === undefined;
+  let version = 0;
+  let empty = true;
+  if (present) {
+    using existing = openReadOnlyDatabase(path, 5000);
+    const applicationId = pragmaInteger(existing, "application_id");
+    version = pragmaInteger(existing, "user_version");
+    empty = version === 0 && applicationId === 0
+      && existing.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").get() === undefined;
     if ((!empty && (applicationId !== spec.applicationId || version < 1)) || version > spec.migrations.length) {
       throw new Error("log-database-version-mismatch");
     }
+    if (!empty) assertLogOwner(existing, binding);
+  } else closeSync(openSync(path, "wx", 0o600));
+  const db = new DatabaseSync(path, { timeout: 5000, enableDoubleQuotedStringLiterals: false, allowExtension: false });
+  try {
     if (journalMode(db, true) !== "wal") throw new Error("log-database-wal-unavailable");
     db.exec("PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON");
     if (version < spec.migrations.length) {
@@ -513,7 +518,6 @@ function openSidecar(root: string, spec: typeof timeline | typeof dashboard, bin
         }
       });
     }
-    assertLogOwner(db, binding);
     const selectKey = db.prepare(`SELECT cursor,id,payload_json FROM ${spec.table} WHERE cursor=?`);
     const remove = db.prepare(`DELETE FROM ${spec.table} WHERE cursor=?`);
     const removeRun = db.prepare(`DELETE FROM ${spec.table} WHERE run_id=?`);
