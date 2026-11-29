@@ -97,13 +97,27 @@ const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.safeExte
   include: z.tuple([z.literal("reasoning.encrypted_content")]),
 });
 
-// Keep existing scenario budgets and separately bound the new tool's per-request cost.
+const FAILURE_REPORT_TOOL_TOKENS = 152;
+
 function measureWithoutNavigation(body: string, request: z.infer<typeof AssistantTransportRequestSchema>): number {
-  const navigation = request.tools.flatMap(namespace => namespace.tools).find(tool => tool.name === "navigate");
+  const tools = request.tools.flatMap(namespace => namespace.tools);
+  const navigation = tools.find(tool => tool.name === "navigate");
   assert.ok(navigation, "the composed assistant offers navigation");
   const navigationBytes = Buffer.byteLength(`,${JSON.stringify(navigation)}`);
   assert.ok(Math.ceil(navigationBytes / 4) <= 580, "navigation tool definition budget");
+  const failureReport = tools.find(tool => tool.name === "report_failure_patterns");
+  assert.ok(failureReport, "the composed assistant offers failure reports");
+  assert.ok(Math.ceil(Buffer.byteLength(`,${JSON.stringify(failureReport)}`) / 4) <= FAILURE_REPORT_TOOL_TOKENS, "failure report tool definition budget");
   return Math.ceil((Buffer.byteLength(body) - navigationBytes) / 4);
+}
+
+function assertEditBudget(measured: readonly number[], expectedRequests: number, scenario: Readonly<{ name: string; largestRequest: number; total: number }>) {
+  assert.equal(measured.length, expectedRequests, scenario.name);
+  const peak = Math.max(...measured), total = measured.reduce((sum, count) => sum + count, 0);
+  const peakLimit = scenario.largestRequest + FAILURE_REPORT_TOOL_TOKENS, totalLimit = scenario.total + expectedRequests * FAILURE_REPORT_TOOL_TOKENS;
+  console.info(`assistant-edit-budget | ${scenario.name} | ${String(expectedRequests)} | ${String(peak)} / ${String(total)} | ${String(scenario.largestRequest)} / ${String(scenario.total)} | ${String(peakLimit)} / ${String(totalLimit)}`);
+  assert.ok(peak <= peakLimit, scenario.name);
+  assert.ok(total <= totalLimit, scenario.name);
 }
 
 type ServedAssistantFixture = {
@@ -695,9 +709,7 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       const message = { conversationId, expectedRevision: 1, messageId, message: scenario.message };
       const envelope = AssistantM1RespondEnvelopeSchema.parse(await client.assistantRespond(message));
       assert.equal(calls.length, 0);
-      console.info(`assistant-edit-scenario | ${scenario.name} | ${Math.max(...measured)} | ${measured.reduce((a, b) => a + b, 0)}`);
-      assert.ok(Math.max(...measured) <= scenario.largestRequest, scenario.name);
-      assert.ok(measured.reduce((sum, count) => sum + count, 0) <= scenario.total, scenario.name);
+      assertEditBudget(measured, scenario.calls.length, scenario);
       const edits = db.authority.assistantAppliedEdits.list(since);
       if ("refusal" in scenario) {
         assert.ok(envelope.kind === "result" && envelope.result.state === "no-reply", JSON.stringify(envelope));
@@ -841,8 +853,7 @@ it.each(undoEditScenarios)("$name within the assistant budget", async scenario =
       assert.equal(ASSISTANT_FAILURES[undone.result.reason], "Not undone: changed since.");
       assert.equal(edits.length, 1);
     }
-    assert.ok(Math.max(...measured) <= scenario.largestRequest, scenario.name);
-    assert.ok(measured.reduce((sum, count) => sum + count, 0) <= scenario.total, scenario.name);
+    assertEditBudget(measured, 4, scenario);
   });
 });
 
@@ -974,8 +985,7 @@ it.each(undoVersionScenarios)("$name within the assistant budget", async scenari
       assert.equal(after.state.selectedVersionId, prior.state.selectedVersionId);
       assert.deepEqual(workbooks.read(libraryId)?.workbook, priorWorkbook);
     }
-    assert.ok(Math.max(...measured) <= scenario.largestRequest, scenario.name);
-    assert.ok(measured.reduce((sum, count) => sum + count, 0) <= scenario.total, scenario.name);
+    assertEditBudget(measured, scenario.kind === "named" ? 5 : scenario.kind === "attachment" ? 4 : 2, scenario);
   });
 });
 
@@ -1073,8 +1083,7 @@ it("requires an operator notification change request and restores the prior noti
     assert.deepEqual(reversal.details.next, edit.details.prior);
     assert.equal(authority.commandAudits.findByCommand(reversal.id)?.request.type, "notification-unread");
     assert.deepEqual(authority.notifications.get(olderId), older);
-    assert.ok(Math.max(...measured) <= 4_900);
-    assert.ok(measured.reduce((sum, count) => sum + count, 0) <= 9_800);
+    assertEditBudget(measured, 2, { name: "Undo a notification change", largestRequest: 4_900, total: 9_800 });
   });
 });
 

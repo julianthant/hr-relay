@@ -105,7 +105,7 @@ export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.litera
     return value.type === "object" && strict(value);
   }),
 });
-export const ASSISTANT_MAX_TOOLS = 20;
+export const ASSISTANT_MAX_TOOLS = 21;
 export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal("namespace"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
