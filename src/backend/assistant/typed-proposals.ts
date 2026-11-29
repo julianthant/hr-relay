@@ -189,14 +189,21 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
   return { attachments: attached.map(file => file.id), operatorText, isCurrentTurn: start === messages.length - 1 };
 }
 
-const namedWorkflow = (text: string, descriptor: AnyWorkflowDescriptor) => {
-  const words = (value: string) => ` ${value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-  const message = words(text);
-  return message.includes(words(descriptor.label)) || message.includes(words(descriptor.id));
-};
+function selectsWorkflow(text: string, descriptor: AnyWorkflowDescriptor): boolean {
+  const words = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const names = [words(descriptor.label), words(descriptor.id)];
+  return text.normalize("NFKC").toLowerCase().split(/(?<=[.!?;])|\n/u).some(statement => {
+    const clause = statement.trim();
+    if (clause.endsWith("?")) return false;
+    const selection = clause.replace(/\s+and\s+(?:file to|skip|(?:do not|don['’]t) file(?: to)?)\s+onbase[.!;]?$/u, "");
+    const name = words(selection).replace(/ workflow(?: please)?$| please$/u, "");
+    return names.includes(name) || names.includes(name.replace(
+      /^(?:please )?(?:file (?:these(?: (?:pdfs|forms|documents))?|this|them) as|use|start|run) (?:the )?/u, ""));
+  });
+}
 
 const onbaseChoices = (text: string) => [...text.normalize("NFKC").replaceAll("’", "'").toLowerCase().matchAll(
-  /(?:^|(?<=[.!;\n])|\band\b)\s*(?:please\s+)?(?:(?<skip>skip|(?:do not|don't) file(?: to)?)|file to)\s+onbase(?=\s*(?:[.!;\n]|$))/gu,
+  /(?:^|(?<=[.!;\n])|\band\b)\s*(?:actually,?\s+)?(?:please\s+)?(?:(?<skip>skip|(?:do not|don't) file(?: to)?)|file to)\s+onbase(?=\s*(?:[.!;\n]|$))/gu,
 )].map(choice => choice.groups?.skip === undefined ? "file" as const : "skip" as const);
 
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
@@ -387,7 +394,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   async function preparePdfStart(descriptor: AnyWorkflowDescriptor, title: string, entries: readonly string[], dryRun: boolean, context: AssistantToolContext,
     batch: NonNullable<ReturnType<typeof latestAssistantPdfBatch>>): Promise<TypedProposalDraft> {
     const { attachments, operatorText } = batch;
-    if (!operatorText.some(text => namedWorkflow(text, descriptor))) return prompt(workflowQuestion, dryRun);
+    if (!operatorText.some(text => selectsWorkflow(text, descriptor))) return prompt(workflowQuestion, dryRun);
     const ids = new Set(entries.map(entry => context.references.resolve(entry, ["A"]).target));
     if (entries.length !== attachments.length || ids.size !== attachments.length || attachments.length > ASSISTANT_ATTACHMENTS_PER_SEND || attachments.some(id => !ids.has(id))) refuse();
     const files = attachments.map(id => {
@@ -396,8 +403,9 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return file;
     });
     if (files.some(file => file.mediaType !== "application/pdf")) return prompt("Emergency Contact accepts PDF attachments only.", dryRun);
-    const choices = operatorText.map(onbaseChoices).findLast(values => values.length > 0) ?? [];
-    const [onbaseFiling] = new Set(choices);
+    const latestOnbase = operatorText.findLast(text => /\bonbase\b/iu.test(text.normalize("NFKC")));
+    const choices = latestOnbase === undefined ? [] : onbaseChoices(latestOnbase);
+    const [onbaseFiling] = choices;
     if (onbaseFiling === undefined || choices.some(choice => choice !== onbaseFiling)) return prompt(onbaseQuestion, dryRun);
     const roster = ports.pdfRoster?.(descriptor);
     if (roster === undefined) return rosterMissing(dryRun);
@@ -440,7 +448,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
       const title = `Start ${descriptor.label}`;
       const batch = ports.pdfBatch?.(context.conversationId);
-      if (batch?.isCurrentTurn && !namedWorkflow(context.operatorText, descriptor)) return prompt(workflowQuestion, dryRun);
+      if (batch?.isCurrentTurn && !selectsWorkflow(context.operatorText, descriptor)) return prompt(workflowQuestion, dryRun);
       if (PDF_START_WORKFLOWS.has(descriptor.id)) {
         return batch === undefined ? prompt("Attach the PDFs to start Emergency Contact.", dryRun) : preparePdfStart(descriptor, title, entries, dryRun, context, batch);
       }

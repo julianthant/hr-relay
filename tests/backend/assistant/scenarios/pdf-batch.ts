@@ -26,6 +26,11 @@ function started(count: number) {
   };
 }
 
+function asksForWorkflow(observation: Observation) {
+  assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which workflow should I use for these PDFs?" }] }]);
+  assert.equal(observation.proposalStarts, 0);
+}
+
 // GitHub Actions request sizes plus 10%, rounded up.
 export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   name: "A ten-PDF Emergency Contact batch starts once and an eleventh attachment is refused at send",
@@ -71,10 +76,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   pdfRoster: "saved",
   turns: [{
     message: "File these.", uploads: [first], provider: [start(1)],
-    check(observation) {
-      assert.deepEqual(parts(observation), [{ kind: "text", runs: [{ kind: "plain", text: "Which workflow should I use for these PDFs?" }] }]);
-      assert.equal(observation.proposalStarts, 0);
-    },
+    check: asksForWorkflow,
   }, {
     message: "File these as Emergency Contact.", provider: [start(1)],
     check(observation) {
@@ -83,6 +85,25 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     },
   }, {
     message: "Do not file to OnBase.", provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
+  }, { message: "yes", provider: [], check: started(1) }],
+}, {
+  name: "A workflow name in a question does not select it for the attached batch",
+  budget: { largestRequest: 1800, total: 1800 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "Which workflow should I use for these Emergency Contact forms? Skip OnBase.",
+    uploads: [first], provider: [start(1)], check: asksForWorkflow,
+  }],
+}, {
+  name: "A follow-up OnBase correction replaces the filing choice for the attached batch",
+  budget: { largestRequest: 2400, total: 8500 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
+    check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
+  }, {
+    message: "Actually, skip OnBase.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
