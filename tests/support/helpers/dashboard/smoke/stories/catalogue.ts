@@ -4,6 +4,7 @@ import { COMMAND_NOTICE_STORIES } from "./command-notice-stories.js";
 import { EXPLORER_STORIES } from "./explorer-stories.js";
 import { SPREADSHEETS_STORIES } from "./spreadsheets-stories.js";
 import { ASSISTANT_STORIES } from "./assistant-stories.js";
+import { ASSISTANT_PHASE3_MOCK_STORIES } from "./assistant-phase3-mock-stories.js";
 import { ASSISTANT_REPLY_PARTS_STORIES } from "./assistant-reply-parts-stories.js";
 import { ASSISTANT_PHASE4_STORIES } from "./assistant-phase4-stories.js";
 import { ASSISTANT_PHASE_2_STORIES } from "./assistant-phase-2-stories.js";
@@ -19,4 +20,4 @@ import { SHELL_STORIES } from "./shell-stories.js";
 import { SIGN_IN_STORIES } from "./sign-in-stories.js";
 
 export const CATALOGUE: readonly CatalogueEntry[] = Object.freeze([...QUEUE_ROW_STORIES, ...SHELL_STORIES, ...SIGN_IN_STORIES, ...RUN_PANEL_STORIES, ...RUN_DIALOG_STORIES, ...INTAKE_STORIES, ...SETTINGS_STORIES, ...SESSIONS_STORIES, ...NOTIFICATIONS_STORIES,
-  ...EXPLORER_STORIES, ...ANALYTICS_STORIES, ...ASSISTANT_STORIES, ...ASSISTANT_REPLY_PARTS_STORIES, ...ASSISTANT_PHASE_2_STORIES, ...ASSISTANT_PHASE4_STORIES, ...SPREADSHEETS_STORIES, ...COMMAND_NOTICE_STORIES]);
+  ...EXPLORER_STORIES, ...ANALYTICS_STORIES, ...ASSISTANT_STORIES, ...ASSISTANT_REPLY_PARTS_STORIES, ...ASSISTANT_PHASE_2_STORIES, ...ASSISTANT_PHASE3_MOCK_STORIES, ...ASSISTANT_PHASE4_STORIES, ...SPREADSHEETS_STORIES, ...COMMAND_NOTICE_STORIES]);
