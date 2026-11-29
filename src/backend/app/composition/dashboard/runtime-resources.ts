@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
 import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema,type AssistantModelPreferenceView } from '../../../../models/dashboard/assistant.js';
+import type { TimelineRepository } from "../../../../models/events/timeline.js";
 import { BackupServiceStateSchema,type BackupServiceState } from "../../../../models/storage/storage-status.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { ActorIdSchema,LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
@@ -35,7 +36,6 @@ import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeI
 import { composeSettings } from "./settings.js";
 import { createDashboardReadHost, ReadLaneStartError,type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import type { TimelineRepository } from "../../../storage/sqlite/authority-repositories.js";
 import { assertRetainedProfileBrowserRoot } from "../../../storage/maintenance/profile-custody.js";
 
 export function createComposedDashboardReadHost(input: Omit<Parameters<typeof createDashboardReadHost>[0], "entry">) {
