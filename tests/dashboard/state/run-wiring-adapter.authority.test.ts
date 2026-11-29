@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { DashboardDayWireSchema, QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
 import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
+import { TooltipProvider } from "../../../src/dashboard/ds/ui.js";
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { DashboardClientProvider, DashboardCommandBindingProvider } from "../../../src/dashboard/state/client-context.js";
 import { FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
@@ -264,8 +265,8 @@ async function harness(client: DashboardClient, confirm?: RunWiringConfirm, rend
   function Probe({ selected }: { selected: LogSelection }) {
     const currentBinding = h.day === undefined ? binding : { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, day: h.day } } };
     h.state = useRunWiring(client, selected, currentBinding, confirm);
-    return renderLogs ? createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: currentBinding,
-      children: createElement(LogSample, { selection: selected }) }) }) : null;
+    return renderLogs ? createElement(TooltipProvider, { children: createElement(DashboardClientProvider, { client, children: createElement(DashboardCommandBindingProvider, { binding: currentBinding,
+      children: createElement(LogSample, { selection: selected }) }) }) }) : null;
   }
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   let served = !serveOnRender;
