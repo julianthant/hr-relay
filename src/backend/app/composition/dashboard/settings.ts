@@ -71,6 +71,7 @@ export function composeSettings(input: Parameters<typeof createSettingsRuntimeRe
   readLanes?: Pick<DashboardReadLanes, "read">;
   /** The profile's browser-root custody check, run on main for each lane resolution at every editor read. */
   assertBrowserRoot?: (path: string) => void;
+  withReadProof?: <T>(read: () => T) => Promise<T>;
   /** Builds the editor document on main; the G6 bench times it through this. */
   buildEditor?: typeof buildSettingsEditor;
   /** Runs `task` every `ms` until the returned stop; the fiscal-year watch's timer. */
@@ -130,31 +131,34 @@ export function composeSettings(input: Parameters<typeof createSettingsRuntimeRe
   // Reused while the store part, the protected facts and the fiscal year are unchanged; any of them changing builds again.
   let last: { key: string; browserRoots: readonly string[]; document: EditableSettingsWire } | undefined;
   const readProtected = input.readProtectedSettings ?? (() => routes.settingsEditor.protectedSettings.read());
+  const withReadProof = input.withReadProof ?? (<T>(read: () => T) => Promise.resolve().then(read));
   // The root on disk can stop qualifying after startup, so a reused document is checked again.
   const assertBrowserRoots = (roots: readonly string[]) => { for (const root of roots) input.assertBrowserRoot?.(root); };
   const editable = async (): Promise<EditableSettingsWire> => {
-    input.assertCurrent?.();
+    await withReadProof(() => input.assertCurrent?.());
     const { body } = await lanes.read(settingsStorePartRead, { hostFacts, ...(input.runtimeStoragePair === undefined ? {} : { runtimeStoragePair: input.runtimeStoragePair }) });
-    input.assertCurrent?.();
+    await withReadProof(() => input.assertCurrent?.());
     const protectedFacts = await readProtectedFacts(readProtected);
-    input.assertCurrent?.();
-    const key = canonicalJsonStringify({ body, protectedFacts: protectedFacts.state === "read" ? protectedFacts.facts : null, fiscalYear: clock.fiscalYear() });
-    if (last?.key === key) {
-      assertBrowserRoots(last.browserRoots);
-      return last.document;
-    }
-    const { record, active, activeConfig, activePreferences, resolutions } = SettingsStorePartSchema.parse(JSON.parse(body));
-    const browserRoots = [resolutions.record.config.paths.browserProfileRoot, resolutions.defaults.config.paths.browserProfileRoot];
-    assertBrowserRoots(browserRoots);
-    const document = (input.buildEditor ?? buildSettingsEditor)({ ...routes.settingsEditor, resolutions,
-      settings: { read: () => ({ record, runtimeStatus: settingsRuntimeStatusOf(record, active, resolutions.record.fingerprint), activeConfig, activePreferences }) },
-      // The editor shows an unreadable protected store as unknown; the read's own error is what it sees.
-      protectedSettings: { read: () => {
-        if (protectedFacts.state === "unreadable") throw protectedFacts.error;
-        return protectedFacts.facts;
-      } } });
-    last = { key, browserRoots, document };
-    return document;
+    return withReadProof(() => {
+      input.assertCurrent?.();
+      const key = canonicalJsonStringify({ body, protectedFacts: protectedFacts.state === "read" ? protectedFacts.facts : null, fiscalYear: clock.fiscalYear() });
+      if (last?.key === key) {
+        assertBrowserRoots(last.browserRoots);
+        return last.document;
+      }
+      const { record, active, activeConfig, activePreferences, resolutions } = SettingsStorePartSchema.parse(JSON.parse(body));
+      const browserRoots = [resolutions.record.config.paths.browserProfileRoot, resolutions.defaults.config.paths.browserProfileRoot];
+      assertBrowserRoots(browserRoots);
+      const document = (input.buildEditor ?? buildSettingsEditor)({ ...routes.settingsEditor, resolutions,
+        settings: { read: () => ({ record, runtimeStatus: settingsRuntimeStatusOf(record, active, resolutions.record.fingerprint), activeConfig, activePreferences }) },
+        // The editor shows an unreadable protected store as unknown; the read's own error is what it sees.
+        protectedSettings: { read: () => {
+          if (protectedFacts.state === "unreadable") throw protectedFacts.error;
+          return protectedFacts.facts;
+        } } });
+      last = { key, browserRoots, document };
+      return document;
+    });
   };
   return { routes: { ...routes, settingsLane: { editable } }, editable, onChange, executor };
 }
