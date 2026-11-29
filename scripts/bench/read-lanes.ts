@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { z } from "zod";
+import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
@@ -601,7 +602,6 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   const startGate = admitG2Evidence(JSON.parse(readFileSync(z.string().min(1).parse(args.g2), "utf8")), commit, profile);
   const repetitions = z.coerce.number().int().min(5).max(10).parse(args.runs ?? "5");
   const selected = args.shape === undefined ? ["B", "A"] as const : [ShapeSchema.parse(args.shape)];
-  const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const lockPort = runtimeProfiles[profile].lockPort, cloneRoot = realpathSync(tmpdir());
   const results: Record<Shape, G4Run[]> = { A: [], B: [] };
   const path = join(process.cwd(), `read-lanes-g4-${String(systemClock.nowMs())}.json`);
@@ -621,11 +621,7 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
           await cloneProfile(workspace, clone, lockPort);
           const profileId = await admitG4Copy(profile, clone);
           return await measureG4(shape, profile, clone, { days, workflow, query, profileId });
-        }, async () => {
-          const lock = await acquireRuntimeLifetimeLock(lockPort);
-          try { rmSync(clone, { recursive: true, force: true }); }
-          finally { await lock.close(); }
-        });
+        }, () => removeProfileClone(clone, lockPort));
         results[shape].push(result);
       }
     }
@@ -640,10 +636,21 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   process.stdout.write(`${JSON.stringify({ decision, shapes }, null, 2)}\nwrote ${path}\n`);
 }
 
-/** The development or staging runtime must be stopped throughout the state copy. */
+async function removeProfileClone(clone: string, lockPort: number) {
+  const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
+  const lock = await acquireRuntimeLifetimeLock(lockPort);
+  try { rmSync(clone, { recursive: true, force: true }); }
+  finally { await lock.close(); }
+}
+
+/** Copy and upgrade while stopped, before measuring either gate. */
 async function cloneProfile(workspace: string, target: string, lockPort: number) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
+  const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
+  const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
   const lock = await acquireRuntimeLifetimeLock(lockPort);
   try {
     cpSync(join(workspace, ".tracker"), join(target, ".tracker"), {
@@ -654,6 +661,10 @@ async function cloneProfile(workspace: string, target: string, lockPort: number)
       },
     });
     rebindControlWorkspace(target, target);
+    await upgradeRegisteredPersonStores(target, lock, hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) lock.retainSourceClosure(error);
+    throw error;
   } finally { await lock.close(); }
 }
 
@@ -701,7 +712,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
             results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
           }
         }
-      } finally { if (clone !== undefined) rmSync(clone, { recursive: true, force: true }); }
+      } finally { if (clone !== undefined) await removeProfileClone(clone, lockPort); }
       const report = { gate: "G2", runtime: "tsx (the dashboard:prod backend loader; no packaged build exists)", node: process.version,
         profile, freshCopy: clone !== undefined, commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
         host: { cpus: availableParallelism(), loadavg: loadavg() },
