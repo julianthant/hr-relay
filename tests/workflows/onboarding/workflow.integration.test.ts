@@ -40,7 +40,8 @@ import { OnboardingReadHirePlan } from "../../../src/models/workflows/onboarding
 import { OnboardingReadI9ProfilePlan } from "../../../src/models/workflows/onboarding/read-i9-profile-plan.js";
 import { OnboardingReadI9Lookup, OnboardingI9OutcomeSchema } from "../../../src/models/workflows/onboarding/read-i9-lookup.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
-import { I9LookupInputSchema, I9SignerOutputSchema, I9RecordIdsSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
+import { I9SignerOutputSchema, I9RecordIdsSchema } from "../../../src/models/systems/i9/read-section2-signer.js";
+import { I9LookupWorkflowInputSchema } from "../../../src/models/workflows/i9-lookup/input.js";
 import { readI9LookupTask } from "../../../src/workflows/onboarding/tasks/read-i9-lookup.js";
 import { TaskRefusal, createSeparationTaskFixtures } from "../../support/helpers/separation-task-fixtures.js";
 import { classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf } from "../../../src/models/trust/evidence-classification.js";
@@ -156,7 +157,7 @@ describe("onboarding workflow", () => {
     const child = nodes.find(node => node.id === "i9-lookup-child");
     assert.ok(child?.kind === "child-run" && child.cardinality === "many");
     assert.equal(child.target.id, "i9-lookup");
-    assert.equal(child.target.input, I9LookupInputSchema);
+    assert.equal(child.target.input, I9LookupWorkflowInputSchema);
     assert.equal(child.target.result, I9SignerOutputSchema);
     assert.equal(child.await, "terminal");
     assert.equal(child.join, "all-settled");
