@@ -297,7 +297,7 @@ describe("strict UCPath Person Org operation", () => {
 
   it("rejects a prefix-only single grid result before drilling or reading its record", async () => {
     const rows = parsePersonOrgGridRows([
-      [EID_A, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Directoryfixture", "Mismatchcase Directoryfixture"],
+      [EID_A, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Quillandale", "Petrana Quillandale"],
     ]);
     const harness = pageHarness({ outcomes: [{ kind: "grid", rows }] });
     const output = await searchPersonOrgWithPagePort(() => undefined, harness.port, {
@@ -309,7 +309,7 @@ describe("strict UCPath Person Org operation", () => {
   });
 
   it("rejects a prefix-only auto-drilled detail", async () => {
-    const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_A, "Directoryfixture, Mismatchcase") }] });
+    const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_A, "Quillandale, Petrana") }] });
     const output = await searchPersonOrgWithPagePort(() => undefined, harness.port, {
       kind: "by-name", name: "Quillan, Petra", keepNonHdh: true,
     });
@@ -319,7 +319,7 @@ describe("strict UCPath Person Org operation", () => {
 
   it("rejects several prefix-only grid results without drilling any record", async () => {
     const rows = parsePersonOrgGridRows([
-      [EID_A, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Directoryfixture", "Mismatchcase Directoryfixture"],
+      [EID_A, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Quillandale", "Petrana Quillandale"],
       [EID_B, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Quillanfar", "Petram Quillanfar"],
     ]);
     const harness = pageHarness({ outcomes: [{ kind: "grid", rows }] });
@@ -333,7 +333,7 @@ describe("strict UCPath Person Org operation", () => {
 
   it("selects only the exact name among several prefix results and reopens its actual row", async () => {
     const rows = parsePersonOrgGridRows([
-      [EID_B, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Directoryfixture", "Mismatchcase Directoryfixture"],
+      [EID_B, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Quillandale", "Petrana Quillandale"],
       [EID_A, "0", "Active", "SDCMP", "004921", "Fictional analyst", "Quillan", "Petra Quillan"],
     ]);
     const harness = pageHarness({ outcomes: [{ kind: "grid", rows }], details: { 1: detail(EID_A, "Petra Quillan") } });

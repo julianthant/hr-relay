@@ -6,7 +6,7 @@ import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { separationsDescriptor, separationsIdentityCheckDescriptor, separationsUcpathTerminationDescriptor, separationsKualiFinalizationDescriptor } from "../../support/helpers/registered-workflows.js";
 
-const employeeName = "Exampleperson, Namesearch";
+const employeeName = "Corvin, Mira";
 const eid = EidSchema.parse("10873698");
 
 describe("Separations shared Person Org search safety", () => {
@@ -25,11 +25,11 @@ describe("Separations shared Person Org search safety", () => {
         ? { kind: "by-eid", emplId: eid }
         : { kind: "by-name", name: employeeName, keepNonHdh: true });
       for (const exact of [false, true]) {
-        const name = exact ? "Namesearch Exampleperson" : "Other Fixtureperson";
+        const name = exact ? "Mira Corvin" : "Mirabel Corvini";
         const returnedEid = searchesByEid && !exact ? "10401814" : eid;
-        const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Exampleperson" : "Quillanmore", name];
+        const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Corvin" : "Corvini", name];
         const rows = parsePersonOrgGridRows(searchesByEid && exact
-          ? [["10401814", "0", "Active", "SDCMP", "004921", "Fictional analyst", "Exampleperson", name], row]
+          ? [["10401814", "0", "Active", "SDCMP", "004921", "Fictional analyst", "Corvin", name], row]
           : [row]);
         const drills: number[] = [];
         const output = await searchPersonOrgWithPagePort(() => undefined, {

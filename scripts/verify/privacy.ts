@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, hash } from "node:crypto";
 import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,6 +14,11 @@ const publicConfigFiles = new Map<string, string>(synthetic.publicConfigFiles.ma
 const credentialCanaries = new Map(synthetic.credentialCanaries.map(({ path, sha256 }) => [path, sha256]));
 const scopedExamples = new Set(synthetic.scopedExamples.flatMap(({ rule, sha256, paths }) =>
   paths.map(path => `${rule}:${path}:${sha256}`)));
+const removedSubjectNames = Object.entries(synthetic.removedSubjectNameDigests).map(([wordCount, digests]) => ({
+  wordCount: Number(wordCount),
+  digests: new Set(digests),
+}));
+const namePhrases = /(?<![\p{L}\p{M}])[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*\.?(?:[,\s]+[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*\.?)+/gu;
 const allowedTokens = {
   eid: new Set(synthetic.eid),
   ssn: new Set(synthetic.ssn),
@@ -43,6 +48,26 @@ function isScopedExample(rule: string, path: string | undefined, value: string):
   if (path === undefined || (rule === "account-email" && !path.startsWith("tests/"))) return false;
   const digest = createHash("sha256").update(value.toUpperCase()).digest("hex");
   return scopedExamples.has(`${rule}:${path}:${digest}`);
+}
+
+function hasRemovedSubjectName(text: string): boolean {
+  const normalized = text
+    .replace(/\\[tnrvf]|&(?:nbsp|#160|#xa0);/giu, " ")
+    .replace(/\\(?:u\{[\da-f]{1,6}\}|u[\da-f]{4}|x[\da-f]{2})/giu, escape => {
+      const point = Number.parseInt(escape.replace(/^\\[ux]\{?/iu, ""), 16);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : escape;
+    })
+    .normalize("NFC").toLowerCase();
+  for (const [phrase] of normalized.matchAll(namePhrases)) {
+    const words = phrase.replace(/\.(?=[,\s]|$)/gu, "").split(/[,\s]+/u);
+    for (const { wordCount, digests } of removedSubjectNames) {
+      for (let start = 0; start <= words.length - wordCount; start++) {
+        const name = words.slice(start, start + wordCount).join(" ");
+        if (digests.has(hash("sha256", name, "hex"))) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function hasUnreviewedRegistryName(path: string, text: string): boolean {
@@ -98,6 +123,7 @@ function decodeText(content: Buffer): string[] {
 export function inspectTrackedFile(path: string, content: Buffer): PrivacyFinding[] {
   const rules = new Set<string>();
   inspectDeploymentText(path, rules);
+  if (hasRemovedSubjectName(path)) rules.add("removed-subject-name");
   for (const { rule, pattern } of valueRules) {
     if (path.search(pattern) !== -1) rules.add(rule);
   }
@@ -117,6 +143,7 @@ export function inspectTrackedFile(path: string, content: Buffer): PrivacyFindin
     : reviewedFixture ? [] : decodeText(content);
   if (!binaryImage && !reviewedFixture && !texts.length) rules.add("unsupported-text-encoding");
   for (const text of texts) {
+    if (hasRemovedSubjectName(text)) rules.add("removed-subject-name");
     const credentials = [
       ...Array.from(text.matchAll(credentialPattern), ([value]) => value),
       ...Array.from(text.matchAll(apiKeyAssignment), ([, , quoted, bare]) => quoted ?? bare),
