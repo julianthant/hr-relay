@@ -142,6 +142,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 - Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A declared value that was not kept reads "Not retained" in its row, once. A value Relay failed to read reads "Couldn't read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
+- The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
 - Leave stage state to the timeline strip: no Pending, In progress, Completed or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
 - Label a capture with its step's system and "Browser"; its caption is its label, else its capture time.
@@ -215,6 +216,7 @@ Each state keeps its own badge in the queue row and the run header, its own word
 
 | State | Header and queue | Time column under the step time |
 | --- | --- | --- |
+| Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | "Duo" and the wait time, warning colour; one muted line under the step title, "Approve the Duo push on your phone to sign in to <system>." |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
 | Write parked or uncertain submit | Write parked (`parked`, dashed), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |

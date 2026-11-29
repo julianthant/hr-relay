@@ -63,6 +63,11 @@ export function LogFeedPadding({ children }: { children: ReactNode }) {
   return <div className="min-w-0 flex-1 overflow-hidden px-4 pb-6 pt-5">{children}</div>;
 }
 
+/** The timeline strip's band while the run loads: the loaded strip's height. */
+export function LogTimelineSkeleton() {
+  return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-3"><div className="grid grid-cols-4 gap-1">{Array.from({ length: 4 }, (_, index) => <div key={index}><Skeleton className="h-1.5" /><div className="mt-2"><SkeletonText className="w-2/3 text-caption" /></div></div>)}</div></div>;
+}
+
 export function LogSkeleton() {
   return <LoadingRegion label="Loading logs" className="min-w-0">
     {Array.from({ length: 3 }, (_, index) => <div key={index} className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-4 border-b border-ui-stroke py-5 first:pt-0 last:border-b-0">
@@ -79,6 +84,7 @@ export function LogSkeleton() {
 export function RunPanelSkeleton() {
   return <section aria-label="Selected run logs" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel">
     <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-3"><div className="flex min-h-6 min-w-0 items-center"><SkeletonText className="w-60 text-heading" /></div></header>
+    <LogTimelineSkeleton />
     <div className="min-h-0 flex-1 overflow-hidden"><LogFeedPadding><LogSkeleton /></LogFeedPadding></div>
   </section>;
 }
