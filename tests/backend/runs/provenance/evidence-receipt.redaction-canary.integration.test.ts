@@ -52,6 +52,6 @@ describe("redaction surface scan — the canary sweep (ref clock-config-secrets 
     const serialized = canonicalJsonStringify(receipt);
     assert.ok(serialized.includes(subjectName), "the receipt omitted the retained subject name");
     assert.ok(serialized.includes("Sampleworker"), "the receipt omitted the retained surname");
-    assert.ok(serialized.includes("nnie"), "the complete subject name must include its final characters");
+    assert.ok(serialized.includes("Casefixture"), "the complete subject name must include its final characters");
   });
 });

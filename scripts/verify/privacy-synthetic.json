@@ -86,7 +86,7 @@
     },
     {
       "path": "tests/support/fixtures/spreadsheet/color-filtered-roster.xlsx",
-      "sha256": "501ace4ab135aad65016e3327fe0a58fb45d79c931ab5b24202402643e9158c8"
+      "sha256": "b96d5507b611616bd5378de683509d6494d165e6f82c1a9fa2e2e4ff9352a4aa"
     }
   ],
   "sourcePaths": [
@@ -277,6 +277,13 @@
     "8161a4690248b729b704f25f0cc5d9f471fcee0a2841554765ad3893f2b02184"
   ],
   "scopedExamples": [
+    {
+      "rule": "internal-host",
+      "sha256": "7a3212316091706540e33213def1d672b6d9738dbe65a67ee2ec9cf1f4e22bc1",
+      "paths": [
+        "tests/backend/storage/sqlite/profile-local-databases.integration.test.ts"
+      ]
+    },
     {
       "rule": "account-email",
       "sha256": "03ab6d2a649b6fc0bd87c52b9023e20825b9127b458032851dd99f90e8e23040",

@@ -53,7 +53,7 @@ describe("hire plan validation", () => {
   });
 
   it("takes the legal name from the roster cell and splits both names against the CRM record", () => {
-    const crm = { ...input.crm, recordFirstName: "Jon", fields: { ...input.crm.fields, firstName: "Jon", lastName: "Exampleperson" } };
+    const crm = { ...input.crm, recordFirstName: "Jon", recordLastName: "Exampleperson", fields: { ...input.crm.fields, firstName: "Jon", lastName: "Exampleperson" } };
     const startSnapshot = structuredClone(roster);
     startSnapshot.references = { legalName: "Legal Exampleperson", livedName: "Jon" };
     const result = readHirePlan({ ...input, crm, roster: startSnapshot });

@@ -46,7 +46,7 @@ describe("matchRosterSubjects — the redesigned composition, every arm", () => 
 
   it("matches an EID with a same-person spelling drift at 0.9", () => {
     const [match] = matchRosterSubjects(
-      [{ subjectId: SUBJECT_ID, eid: EidSchema.parse("10456712"), name: "Jonnie Sampleworker" }],
+      [{ subjectId: SUBJECT_ID, eid: EidSchema.parse("10456712"), name: "Casefixtur Sampleworker" }],
       roster,
     );
     assert.ok(match !== undefined);

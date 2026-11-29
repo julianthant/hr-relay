@@ -27,9 +27,9 @@ describe("Separations shared Person Org search safety", () => {
       for (const exact of [false, true]) {
         const name = exact ? "Namesearch Exampleperson" : "Other Fixtureperson";
         const returnedEid = searchesByEid && !exact ? "10401814" : eid;
-        const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Quillan" : "Quillanmore", name];
+        const row = [returnedEid, "0", "Active", "SDCMP", "004921", "Fictional analyst", exact ? "Exampleperson" : "Quillanmore", name];
         const rows = parsePersonOrgGridRows(searchesByEid && exact
-          ? [["10401814", "0", "Active", "SDCMP", "004921", "Fictional analyst", "Quillan", name], row]
+          ? [["10401814", "0", "Active", "SDCMP", "004921", "Fictional analyst", "Exampleperson", name], row]
           : [row]);
         const drills: number[] = [];
         const output = await searchPersonOrgWithPagePort(() => undefined, {

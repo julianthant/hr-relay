@@ -60,7 +60,7 @@ const APPROVAL_PACKET = IdentityEvidencePacketSchema.parse({
 });
 // Fixed from this packet fixture's canonical JSON and SHA-256, not derived from a task output.
 const APPROVAL_PACKET_DIGEST = FingerprintSchema.parse(
-  "0377fa1d08d77585e03e2f6d9b5f2e8e312d849db69e5ffa18925a7beb8c5797",
+  "3865ce78b7c63b5c13c5f5ada8bd1ac834f3f1f6c4b8b21cb7e50dfa9a6096fa",
 );
 
 describe("separations workflow task wrappers", () => {

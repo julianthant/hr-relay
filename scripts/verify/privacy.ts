@@ -23,7 +23,7 @@ const valueRules = [
   { rule: "eid", pattern: /\b(?:eid|employee[ _]?id|empl[ _]?id|person[ _-]?id)["'\s:=]{0,12}(\d{8})\b|\b(10\d{6})\b/giu },
   { rule: "ssn", pattern: /(?<!\d)(\d{3}-\d{2}-\d{4})(?!\d)|\b(?:ssn|social security(?: number)?)["'\s:=]{0,12}(\d{9})\b/giu },
   { rule: "student-id", pattern: /\b(?:student[ _-]?(?:id|number)|campus[ _-]?id|pid)["'\s:=]{1,12}([a-z]\d{8}|\d{7,10})\b|\b(A\d{8})\b/giu },
-  { rule: "birth-date", pattern: /\b(?:dob|date[ _-]?of[ _-]?birth|birth[ _-]?date|birthday)["'\s:=]{1,14}(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})\b/giu },
+  { rule: "birth-date", pattern: /\b(?:dob|date[ _-]?of[ _-]?birth|birth[ _-]?date|birthday)["'\s:=]{1,14}(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/giu },
   { rule: "subject-name", pattern: /\b(?:[Ee]mployee|[Ss]tudent|[Ss]ubject|[Ll]egal|[Ff]ull|[Pp]referred)[ _-]?[Nn]ame["'\s:=]{1,12}([\p{Lu}][\p{Ll}'’-]+(?:[ ,]+[\p{Lu}][\p{Ll}'’-]+){1,3})\b/gu },
 ] as const;
 const accountEmail = /(?<![\w.@])[a-z0-9][a-z0-9._%+-]*@([a-z0-9][a-z0-9.-]*\.[a-z]{2,})(?![\w@.-])/giu;
