@@ -12,6 +12,7 @@ import { ProfileInitialsSchema } from "../../../models/profiles/profile.js";
 import type { RunInputStorage } from "../../../models/run/record.js";
 import { OnboardingCanonicalValueSchema } from "../../../models/workflows/onboarding/input.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../../models/workflows/onboarding/roster.js";
+import { WorkStudyInput } from "../../../models/workflows/work-study/input.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { redactValue, type RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import type { z } from "zod";
@@ -80,6 +81,9 @@ export class ProtectedSubjectDisplayRefusedError extends Error {
 
 export function protectedSubjectMatchKey(bindings: readonly ProtectedInputBinding[], canonicalInput: unknown): string {
   const base = `protected-input:${canonicalJsonStringify(bindings)}`;
+  if (bindings.some(({ name }) => name === "workStudyCanaryEid")) {
+    return `${base}:${WorkStudyInput.parse(canonicalInput).effectiveDate}`;
+  }
   if (!bindings.some(({ inputPath }) => inputPath === "documentNumber")) return base;
   if (canonicalInput === null || typeof canonicalInput !== "object" || Array.isArray(canonicalInput))
     throw new Error("protected document input must be a canonical object");

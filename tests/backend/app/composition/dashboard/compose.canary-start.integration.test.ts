@@ -11,10 +11,12 @@ import { workflowModuleOf } from "../../../../../src/backend/app/registries/work
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
-import { parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
+import { decodeEditableWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
-import { I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
+import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
+import { REFERENCE_CHECK_ID } from "../../../../../src/models/processing/workbooks/reference-fields.js";
+import { writeWorkbookXlsx } from "../../../../../src/rules/spreadsheets/workbook-io.js";
 
 vi.mock("../../../../../src/backend/runs/start/ocr-readiness.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../../../src/backend/runs/start/ocr-readiness.js")>(),
@@ -46,14 +48,14 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
 
     const db = f.context.database;
     const workbooks = createWorkbookLibraryService({ repository: db.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
-    const makeReference = (typeId: string, fields: readonly string[], keyFieldId: string, sheet: string, values: readonly string[]) => {
+    const makeReference = (typeId: string, fields: readonly string[], keyFieldId: string, sheet: string, values: readonly string[], extraSheets: readonly string[] = []) => {
       workbooks.putType({ id: typeId, name: typeId, keyFieldId, fields: [...fields], defaultWorkbookId: null });
-      const record = workbooks.create({ name: typeId, themes: [], hasFormulas: false, sheets: [{
-        id: sheet, name: sheet, width: fields.length, hidden: [], headerRow: 1,
+      const record = workbooks.create({ name: typeId, themes: [], hasFormulas: false, sheets: [sheet, ...extraSheets].map(name => ({
+        id: name, name, width: fields.length, hidden: [], headerRow: 1,
         columnBindings: fields.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
         rows: [{ id: "header", cells: fields.map(value => ({ value })) },
-          { id: `${sheet}-private-row`, cells: values.map(value => ({ value })) }],
-      }] });
+          { id: `${name}-private-row`, cells: values.map(value => ({ value })) }],
+      })) });
       workbooks.operatorOperation(record.libraryId, randomUUID(), { kind: "metadata", expectedVersion: record.version, metadata: { typeId, sharePoint: null } });
       return { entry: 1, libraryId: record.libraryId, versionId: workbooks.libraryVersion(record.libraryId).version.id,
         sheetId: sheet, expectedVersion: workbooks.read(record.libraryId).version };
@@ -63,13 +65,16 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     const rosterFields = [...ONBOARDING_ROSTER_FIELDS];
     const roster = makeReference(ONBOARDING_ROSTER_TYPE_ID, rosterFields, "email", "private-roster",
       rosterFields.map(field => field === "email" ? email : field === "fullName" ? rosterName : ""));
+    const onboardingCheck = { ...makeReference(REFERENCE_CHECK_ID, ["email"], "email", "Extra check", [email]), typeId: REFERENCE_CHECK_ID };
     const contact = makeReference("ocr-roster", ["eid", "fullName"], "eid", "private-contact", ["10000001", "Synthetic Contact"]);
     const historyFields = [...I9_CHECK_REFERENCE.fields], historyValues = ["10000001", "000012345", "2026-01-01", "TER"];
-    const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues);
+    const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues, ["Archive"]);
     const unverifiedHistory = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Unverified", historyValues);
     const { versionId: historyVersionId, ...activeHistory } = history;
-    const referenceWorkbookPath = join(root, "canary-private-history.csv");
-    writeFileSync(referenceWorkbookPath, [historyFields.join(","), historyValues.join(",")].join("\n"));
+    const archive = { ...activeHistory, sheetId: "Archive", typeId: I9_CHECK_REFERENCE.typeId };
+    const referenceWorkbookPath = join(root, "canary-private-history.xlsx");
+    const historyWorkbook = decodeEditableWorkbook(workbooks.libraryVersion(history.libraryId, historyVersionId).workbook);
+    writeFileSync(referenceWorkbookPath, new Uint8Array(await writeWorkbookXlsx(historyWorkbook)));
     const contactPath = join(root, "canary-private-contact.pdf"), packetPath = join(root, "canary-private-packet.pdf");
     copyFileSync(sample, contactPath); copyFileSync(sample, packetPath);
     const rowId = `${roster.sheetId}-private-row`;
@@ -89,7 +94,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       workbookReferences: [history, { ...unverifiedHistory, typeId: I9_CHECK_REFERENCE.typeId }],
     });
     assert.equal(extraHistory.status, 409);
-    assert.match(await extraHistory.text(), /Select the saved Action History worksheet/u);
+    assert.match(await extraHistory.text(), /does not match the private source/u);
 
     const start = async (plan: ReturnType<typeof StartPlanWireSchema.parse>) => {
       const command = { commandId: randomUUID(), family: "start", type: "start-run", source: "run-start",
@@ -112,9 +117,9 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
     let expectedSpawns = 0;
     for (const [workflow, label, submission, refs, expectedField] of [
       ["work-study", "work-study-canary", { effectiveDate: "01/02/2026" }, [], "emplId"],
-      ["onboarding", "onboarding-canary", { mode: "new-hire" }, [], "email"],
+      ["onboarding", "onboarding-canary", { mode: "new-hire" }, [onboardingCheck], "email"],
       ["emergency-contact", "emergency-contact-canary", { extractWithOcr: false, onbaseFiling: "skip" }, [contact], "document"],
-      ["i9-check-start", "i9-check-canary", i9Choices, [history], "documents"],
+      ["i9-check-start", "i9-check-canary", i9Choices, [history, archive], "documents"],
       ["i9-check-start", "i9-check-canary", i9Choices, [{ ...activeHistory, typeId: I9_CHECK_REFERENCE.typeId }], "documents"],
     ] as const) {
       const previousRuns = db.authority.runs.listByWorkflow(workflow);
@@ -133,12 +138,25 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       assert.ok(entry);
       assert.equal(entry.input.protectedBindings?.[0]?.inputPath, uploaded ? undefined : expectedField);
       assert.ok(Object.hasOwn(entry.input.value as object, expectedField));
+      if (workflow === "work-study") {
+        const matchKeyFor = async (effectiveDate: string) => {
+          const response = await request(workflow, label, { effectiveDate });
+          assert.equal(response.status, 200);
+          const other = StartPlanWireSchema.parse(await response.json());
+          assert.equal(other.planned.length, 1);
+          assert.equal(other.planned[0].matchKey.includes(workStudyEid), false);
+          return other.planned[0].matchKey;
+        };
+        assert.equal(await matchKeyFor("2026-01-02"), plan.planned[0].matchKey);
+        assert.notEqual(await matchKeyFor("01/03/2026"), plan.planned[0].matchKey);
+      }
       if (expectedField === "documents") {
-        assert.equal(entry.workbookReferences?.length, 1);
-        const reference = entry.workbookReferences?.[0];
-        assert.ok(reference);
-        const { snapshot } = parseRunWorkbookReference(reference);
-        assert.equal("versionId" in snapshot ? snapshot.versionId : undefined, historyVersionId);
+        const sheets = (entry.workbookReferences ?? []).map(reference => {
+          const { snapshot } = parseRunWorkbookReference(reference);
+          assert.equal("versionId" in snapshot ? snapshot.versionId : undefined, historyVersionId);
+          return snapshot.worksheets[0].sheetId;
+        });
+        assert.deepEqual(sheets, refs.map(ref => ref.sheetId));
       }
       if (uploaded) {
         const input = entry.input.value as { document?: { id: string }; documents?: { document: { id: string } }[] };
@@ -160,6 +178,17 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         const live = await f.post("start-plans", { ...rerunRequest, dryRun: false });
         assert.equal(live.status, 409);
         assert.match(await live.text(), /test subject can only be rerun as a dry run/u);
+        if (workflow === "i9-check-start") {
+          const changed = await f.post("start-plans", { ...rerunRequest, dryRun: true, workbookReferences: [history, unverifiedHistory] });
+          assert.equal(changed.status, 409);
+          assert.match(await changed.text(), /keeps the original workbook references/u);
+          const prior = I9CheckStartInput.parse(cancelled.input.raw);
+          const replaced = await f.post("start-plans", { ...rerunRequest, dryRun: true, submissions: [{ ...prior,
+            documents: [{ ...prior.documents[0], readingId: randomUUID() }],
+          }] });
+          assert.equal(replaced.status, 409);
+          assert.match(await replaced.text(), /keeps the original PDF inputs/u);
+        }
         const dry = await f.post("start-plans", { ...rerunRequest, dryRun: true });
         const dryBody = await dry.text();
         assert.equal(dry.status, 200, dryBody);
@@ -171,6 +200,10 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         const run = await start(plan);
         assert.ok(run.input.workbookReferences?.[0]);
         const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
+        const [check] = run.input.workbookReferences.slice(1).map(parseRunWorkbookReference);
+        assert.ok(check);
+        assert.equal(check.request.typeId, REFERENCE_CHECK_ID);
+        assert.equal(check.snapshot.libraryId, onboardingCheck.libraryId);
         assert.deepEqual("selectedRow" in held.request ? held.request.selectedRow : undefined, { sheetId: roster.sheetId, rowId });
         assert.equal(held.snapshot.libraryId, roster.libraryId);
         assert.equal("versionId" in held.snapshot ? held.snapshot.versionId : undefined, roster.versionId);

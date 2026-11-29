@@ -3,7 +3,7 @@ import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.j
 import { z } from "zod";
 import { hasProtectedWorkbookReference, sourceBrowserMode } from "../start/rerun-values.js";
 import { failureCorrectionSubmission, gateCorrectionSubmission } from "../start/failure-correction.js";
-import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
@@ -21,7 +21,7 @@ import { buildRerunPlan, previewRerunWarnings } from "../start/rerun.js";
 import { validateRerunSourcePlan, RerunRefusedError } from "../start/rerun-source.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema, type RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import { projectRerunPlanForOperator } from "../../../models/run/rerun.js";
-import { StartPlanRecordSchema, derivePlannedInputFingerprint, type StartPlanRecord } from "../../../models/run/start-plan.js";
+import { StartPlanRecordSchema, derivePlannedInputFingerprint, type PlannedRun, type StartPlanRecord } from "../../../models/run/start-plan.js";
 import { dryRunRefusalMessage, planStart, supportsDryRun } from "../start/plan.js";
 import { StartStepOmissionRefusedError, applyStartStepSelection, resolveStartStepOmissions } from "../start/step-selection.js";
 import type { StartPlannerDeps } from "../start/plan.js";
@@ -72,8 +72,27 @@ interface RerunInput {
   readonly testSubject: string | undefined;
   readonly submissions?: StartPlanIngress["submissions"];
   readonly interruptedRun?: RunRecord;
+  readonly canaryRun?: RunRecord;
   readonly stepOmissions?: StartPlanRecord["stepOmissions"];
   readonly supersedeRunId?: string;
+}
+
+function assertRetainedCanaryInputs(descriptor: AnyWorkflowDescriptor, source: RunRecord, planned: PlannedRun): void {
+  const workflow = descriptor.id;
+  const pdfFields = workflow === "emergency-contact" ? ["document", "fileName", "readingId", "reading"]
+    : workflow === "i9-check-start" ? ["documents"] : [];
+  if (pdfFields.length > 0) {
+    const input = z.record(z.string(), JsonValueSchema);
+    const prior = input.parse(source.input.parsed.value), next = input.parse(planned.input.value);
+    if (pdfFields.some(field => canonicalJsonStringify(prior[field] ?? null) !== canonicalJsonStringify(next[field] ?? null)))
+      throw new RerunRefusedError("invalid-value", "A test subject rerun keeps the original PDF inputs.");
+  }
+  if (workflow === "onboarding" || workflow === "i9-check-start") {
+    const required = (references: RunRecord["input"]["workbookReferences"]) => (references ?? [])
+      .filter(reference => parseRunWorkbookReference(reference).request.typeId === descriptor.workbookReference?.id);
+    if (canonicalJsonStringify(required(source.input.workbookReferences)) !== canonicalJsonStringify(required(planned.workbookReferences)))
+      throw new RerunRefusedError("invalid-value", "A test subject rerun keeps the original workbook references.");
+  }
 }
 
 export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanService {
@@ -124,7 +143,7 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
       if (testSubject !== undefined && !ingress.dryRun)
         throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");
-      const retained = { input: run.input.parsed, testSubject };
+      const retained = { input: run.input.parsed, testSubject, ...(testSubject === undefined ? {} : { canaryRun: run }) };
       if (isInterruptedRerunSource(repositories, run)) {
         if (run.version !== rerunSource.expectedVersion) throw new RerunRefusedError("source-stale", "Rerun source revision changed; replan");
         if (run.envelope.workflow !== descriptor.id || run.envelope.descriptorVersion !== descriptor.version
@@ -198,6 +217,10 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
         plannedBy: deps.plannedBy,
       },
     );
+    const canaryRun = source?.canaryRun;
+    if (canaryRun !== undefined && source?.interruptedRun === undefined) {
+      for (const planned of record.planned) assertRetainedCanaryInputs(descriptor, canaryRun, planned);
+    }
     if (deps.recovery !== undefined) record = StartPlanRecordSchema.parse({ ...record, recovery: deps.recovery });
     return { descriptor, ingress, record };
   };

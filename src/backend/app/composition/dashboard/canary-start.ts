@@ -12,6 +12,7 @@ import { ProtectedInputBindingSchema } from "../../../../models/write-safety/pro
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import { cellText } from "../../../../rules/spreadsheets/cell-text.js";
 import { importWorkbook } from "../../../../rules/spreadsheets/workbook-io.js";
+import { MAX_SELECTED_WORKBOOK_SOURCES } from "../../../../rules/spreadsheets/workbook-size.js";
 import { OCR_UPLOAD_MAX_BYTES, type OcrSourceService } from "../../../runs/commands/ocr-source-service.js";
 import { RerunRefusedError } from "../../../runs/start/rerun.js";
 import type { WorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
@@ -95,7 +96,8 @@ export function createCanaryStartAdmission(deps: Readonly<{
         return refuse(`Dry-run Start is unavailable for ${label}.`);
       case "saved-roster-row": {
         const hire = HireChoices.parse(choices);
-        if ((ingress.workbookReferences?.length ?? 0) > 0) return refuse("The test subject selects its own saved roster row.");
+        const checks = ingress.workbookReferences ?? [];
+        if (checks.some(reference => reference.typeId !== REFERENCE_CHECK_ID)) return refuse("The test subject selects its own saved roster row.");
         const { libraryId, versionId, sheetId, rowId } = canary.startInput.rosterRow;
         try {
           const saved = deps.workbooks.libraryVersion(libraryId, versionId);
@@ -105,7 +107,7 @@ export function createCanaryStartAdmission(deps: Readonly<{
           const email = emailColumns.length === 1 ? OnboardingInput.shape.email.safeParse(row?.cells[emailColumns[0]]?.value).data : undefined;
           const version = deps.workbooks.catalog().find(entry => entry.libraryId === libraryId && !entry.state.removed)?.version;
           if (email !== undefined && version !== undefined) return admitted({ ...hire, email }, { inputPath: "email", name: "onboardingCanaryRosterRow" },
-            [{ entry: 1, libraryId, versionId, sheetId, selectedRow: { sheetId, rowId }, expectedVersion: version }]);
+            [{ entry: 1, libraryId, versionId, sheetId, selectedRow: { sheetId, rowId }, expectedVersion: version }, ...checks]);
         } catch {
           return refuse(`The saved roster row for ${label} could not be admitted.`);
         }
@@ -120,29 +122,31 @@ export function createCanaryStartAdmission(deps: Readonly<{
         const check = I9Choices.parse(choices);
         const references = ingress.workbookReferences ?? [];
         const primary = references.filter(reference => reference.typeId !== REFERENCE_CHECK_ID);
-        const [selected] = primary;
-        if (primary.length !== 1 || selected.entry !== 1 || (selected.typeId !== undefined && selected.typeId !== I9_CHECK_REFERENCE.typeId))
-          return refuse("Select the saved Action History worksheet for this test subject.");
-        let versionId: string;
+        if (primary.length === 0 || primary.length > MAX_SELECTED_WORKBOOK_SOURCES || primary.some(selected =>
+          selected.entry !== 1 || (selected.typeId !== undefined && selected.typeId !== I9_CHECK_REFERENCE.typeId)))
+          return refuse("Select the saved Action History worksheets for this test subject.");
+        let verified: typeof references;
         try {
-          const saved = deps.workbooks.libraryVersion(selected.libraryId, selected.versionId);
-          versionId = saved.version.id;
-          const sheet = decodeEditableWorkbook(saved.workbook).sheets.find(candidate => candidate.id === selected.sheetId);
           const path = canary.startInput.referenceWorkbookPath;
           const bytes = await fileBytes(path, 20 * 1024 * 1024);
           const imported = await importWorkbook(`Action History${extname(path)}`, bytes.buffer);
-          const original = imported.sheets.find(candidate => candidate.name === sheet?.name);
           const cells = (rows: typeof imported.sheets[number]["rows"]) => rows.map(row => row.cells.map(cellText));
-          if (sheet === undefined || original === undefined || JSON.stringify(cells(sheet.rows)) !== JSON.stringify(cells(original.rows)))
-            return refuse(`The saved Action History sheet does not match the private source for ${label}.`);
+          verified = references.map(selected => {
+            if (selected.typeId === REFERENCE_CHECK_ID) return selected;
+            const saved = deps.workbooks.libraryVersion(selected.libraryId, selected.versionId);
+            const sheet = decodeEditableWorkbook(saved.workbook).sheets.find(candidate => candidate.id === selected.sheetId);
+            const original = imported.sheets.find(candidate => candidate.name === sheet?.name);
+            if (sheet === undefined || original === undefined || JSON.stringify(cells(sheet.rows)) !== JSON.stringify(cells(original.rows)))
+              return refuse(`The saved Action History sheet does not match the private source for ${label}.`);
+            return { ...selected, versionId: saved.version.id };
+          });
         } catch (error) {
           signal.throwIfAborted();
           if (error instanceof RerunRefusedError) throw error;
           return refuse(`The Action History source for ${label} could not be admitted.`);
         }
         const document = await upload(canary.startInput.documentPath);
-        return admitted({ ...check, documents: [document] }, undefined,
-          references.map(reference => reference === selected ? { ...selected, versionId } : reference));
+        return admitted({ ...check, documents: [document] }, undefined, verified);
       }
     }
   };
