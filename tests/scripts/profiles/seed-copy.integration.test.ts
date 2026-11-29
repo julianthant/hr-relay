@@ -227,13 +227,17 @@ it("replaces its synthetic history and retains imported rows outside operational
   expect(readFileSync(copy.path)).toEqual(localBefore);
 
   const { client, outbound, spawn, preflight } = await openSeededDashboard(workspace);
-  const days = new Set([imported, ...seeded.generated].map(row => searchPartitionDay(new Date(row.envelope.enqueuedAt))));
-  expect(days.size).toBe(90);
+  const days = [...new Set([imported, ...seeded.generated].map(row => searchPartitionDay(new Date(row.envelope.enqueuedAt))))];
+  expect(days).toHaveLength(90);
   const rows = new Map<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>();
-  for (const day of days) for (const row of (await client.dashboardDay(day)).queueSurfaces) rows.set(row.runId, row);
+  const concurrentReads = 4;
+  for (let offset = 0; offset < days.length; offset += concurrentReads) {
+    const frames = await Promise.all(days.slice(offset, offset + concurrentReads).map(day => client.dashboardDay(day)));
+    for (const frame of frames) for (const row of frame.queueSurfaces) rows.set(row.runId, row);
+  }
   const notificationIds = (await client.notificationSnapshot()).map(row => row.notificationId);
   expect(notificationIds).toEqual(expect.arrayContaining([importedNotice, ...seeded.notices].map(row => row.notificationId)));
-  await expectTimelines(client, seeded.generated, rows);
+  await expectTimelines(client, seeded.generated, rows, concurrentReads);
   await expectLiveSamples(client, seeded.generated, preflight);
   expect(outbound).toEqual([]);
   expect(spawn).not.toHaveBeenCalled();
@@ -281,8 +285,8 @@ const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Runn
 
 /** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
 async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
-  rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>) {
-  for (const run of generated) {
+  rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>, concurrentReads: number) {
+  const checkRun = async (run: RunRecord) => {
     const row = rows.get(run.envelope.runId), name = run.displayName ?? "";
     assert.ok(row !== undefined, name);
     const state = name.split(" ").at(-1) ?? "";
@@ -292,7 +296,7 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     if (run.claimGeneration === 0) {
       expect(state, name).toBe("queued");
       expect((await client.runDetail(run.envelope.runId)).runId).toBe(run.envelope.runId);
-      continue;
+      return;
     }
     const logs = await readRunLogs(client, { row, workflowLabel: row.workflowId }, new AbortController().signal);
     expect(logs.detail.runId).toBe(run.envelope.runId);
@@ -333,6 +337,9 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     if (parkedWrite) expect(steps[cards[0]?.index ?? -1]?.entries.flatMap(entry => entry.kind === "decision" ? [entry.decision.title] : []).join(), name).toMatch(/termination/iu);
     else if (state === "needs-review") expect(cards[0]?.title, name).toBe("Run not responding");
     for (const card of cards) expect(card.index, name).toBeGreaterThanOrEqual(noted.at(-1)?.index ?? -1);
+  };
+  for (let offset = 0; offset < generated.length; offset += concurrentReads) {
+    await Promise.all(generated.slice(offset, offset + concurrentReads).map(checkRun));
   }
   expect(generated.filter(run => run.lifecycle.state === "parked-write").map(run => run.envelope.workflow)).toEqual(["separations"]);
 }
@@ -398,11 +405,11 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   for (let offset = 0; offset < samples.length; offset += samplesPerBatch) {
     await Promise.all(samples.slice(offset, offset + samplesPerBatch).map(async sample => {
       const target = { runId: sample.envelope.runId, expectedVersion: sample.version };
-      await Promise.all((["pause", "cancel", "resume", "retry"] as const).map(async type => {
+      const commands = (["pause", "cancel", "resume", "retry"] as const).map(async type => {
         const command = { ...envelope("queue-row"), family: "run", type, target };
         expect(await client.executeCommand(command)).toEqual({ state: "rejected", commandId: command.commandId, code: "SAMPLE_RUN_REFUSED", message: "Sample run: nothing runs." });
-      }));
-      expect(await client.rerunValues(target)).toEqual({ state: "refused", code: "sample-run" });
+      });
+      await Promise.all([...commands, expect(client.rerunValues(target)).resolves.toEqual({ state: "refused", code: "sample-run" })]);
     }));
   }
   // The review card's own answers are refused too, before any resolver reads the sample's intent.
