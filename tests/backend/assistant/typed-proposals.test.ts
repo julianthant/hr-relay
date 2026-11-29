@@ -63,6 +63,19 @@ it("lists a filed document beside the rows covered by yes", async () => {
   assert.equal(w.f.submitted.length, 1);
 });
 
+it("links the earlier run and excludes its document from yes when its receipt arrives during preflight", async () => {
+  const w = world();
+  const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }, false, null);
+  w.f.knobs.beforePreflight = () => Promise.resolve().then(() => w.f.publishSeparationReceipt(earlier));
+  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503", "4504"], dryRun: false });
+  assert.deepEqual(record.snapshot.rows.map(row => row.title), ["4503", "4504"]);
+  const parts = assistantProposalParts(draft);
+  assert.ok(parts.some(part => part.kind === "bullets" && part.items.some(row => row[0]?.kind === "value" && row[0].value === "4502"
+    && row.some(inline => inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === earlier.envelope.runId
+      && inline.label === "already filed 10/12"))));
+  assert.match(JSON.stringify(parts), /Reply yes to save all 2/u);
+});
+
 it("keeps terminal documents eligible without a verified-done receipt", async () => {
   const w = world();
   const terminal = { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" } as const;

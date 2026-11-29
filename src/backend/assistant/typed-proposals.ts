@@ -254,22 +254,25 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const guarded = guardsStart(descriptor, dryRun);
     const entries = sources.map(entry => ({ entry, subject: guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined }));
     const subjects = new Set(entries.flatMap(({ subject }) => subject === undefined ? [] : [subject]));
-    const duplicates = guarded ? proposalDuplicates(ports.guard, descriptor, subjects) : new Map<string, RunRecord[]>();
+    const readDuplicates = () => guarded ? proposalDuplicates(ports.guard, descriptor, subjects) : new Map<string, RunRecord[]>();
+    const duplicates = readDuplicates();
     const skipped: AssistantInline[][] = [], skippedMatches = new Map<string, readonly RunRecord[]>();
-    const pending: { entry: StartEntry; allowed: readonly RunRecord[]; subject?: string }[] = [], preview: AssistantInline[][] = [];
+    const pending: typeof entries = [], preview: AssistantInline[][] = [];
+    const unadmittedMatch = (subject: string, matches: readonly RunRecord[]) =>
+      matches.find(run => !admitted.get(subject)?.some(previous => previous.envelope.runId === run.envelope.runId));
     const skip = (entry: StartEntry, subject: string, earlier: RunRecord, matches: readonly RunRecord[]) => {
       skipped.push(skippedRuns(entryDisplay(descriptor, entry, subject), earlier));
       skippedMatches.set(subject, matches);
     };
     for (const { entry, subject } of entries) {
       if (subject === undefined) {
-        pending.push({ entry, allowed: [] });
+        pending.push({ entry, subject });
         continue;
       }
       const matches = duplicates.get(subject) ?? [];
-      const fresh = matches.find(run => !admitted.get(subject)?.some(previous => previous.envelope.runId === run.envelope.runId));
+      const fresh = unadmittedMatch(subject, matches);
       if (fresh === undefined) {
-        pending.push({ entry, allowed: matches, subject });
+        pending.push({ entry, subject });
         preview.push(rowRuns(entryDisplay(descriptor, entry, subject)));
       } else skip(entry, subject, fresh, matches);
     }
@@ -280,29 +283,42 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     const failure = guarded ? await ports.guard.preflight(descriptor, signal) : undefined;
     check();
     if (failure !== undefined) return { ...draft(), options: null, rows: [], preview, failure: assistantFailurePart(failure.code, failure.text) };
-    const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true }, priorities = new Set<AssistantProposalOptions["priority"]>();
-    const rows: AssistantProposalDraft["rows"][number][] = [];
-    for (const { entry, allowed, subject } of pending) {
+    const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true };
+    const plannedEntries: { entry: StartEntry; subject: string | undefined; plan: Awaited<ReturnType<typeof planOne>> }[] = [];
+    for (const { entry, subject } of pending) {
       check();
-      let fresh: Awaited<ReturnType<typeof planOne>>;
-      try { fresh = await planOne(descriptor, entry.submission, dryRun, options, signal, entry.rerun); }
-      catch (error) {
+      try {
+        const plan = await planOne(descriptor, entry.submission, dryRun, options, signal, entry.rerun);
+        plannedEntries.push({ entry, subject, plan });
+      } catch (error) {
         if (!(error instanceof ActiveStartRefusal) || subject === undefined) throw error;
         check();
         const earlier = activeProposalConflict(ports.guard, descriptor, subject);
         if (earlier === undefined) throw error;
-        skip(entry, subject, earlier, [...allowed, earlier]);
-        continue;
+        skip(entry, subject, earlier, [...(duplicates.get(subject) ?? []), earlier]);
       }
-      const { planned, row, input, reviewed } = fresh;
-      const binding = allowed.length === 0 ? reviewed : overrideBinding(reviewed, allowed);
+    }
+    check();
+    if (plannedEntries.length === 0) return { ...draft(), options: null, rows: [] };
+    // Verified receipts can arrive while preflight or planning is in progress.
+    const currentDuplicates = readDuplicates();
+    const rows: AssistantProposalDraft["rows"][number][] = [], priorities = new Set<AssistantProposalOptions["priority"]>();
+    for (const { entry, subject, plan: { planned, row, input, reviewed } } of plannedEntries) {
+      const matches = subject === undefined ? [] : currentDuplicates.get(subject) ?? [];
+      if (subject !== undefined) {
+        const earlier = unadmittedMatch(subject, matches);
+        if (earlier !== undefined) {
+          skip(entry, subject, earlier, matches);
+          continue;
+        }
+      }
+      const binding = matches.length === 0 ? reviewed : overrideBinding(reviewed, matches);
       priorities.add(planned.priority);
       rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
         display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
         operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding }
           : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding } });
     }
-    check();
     if (rows.length === 0) return { ...draft(), options: null, rows };
     const [priority] = priorities;
     if (priority === undefined || priorities.size !== 1) refuse();
