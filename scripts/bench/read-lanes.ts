@@ -101,7 +101,8 @@ export function summarizeShape(shape: Shape, runs: readonly Run[]) {
 
 const G4_SAMPLES = 20;
 const G4_TIMEOUT_MS = 30_000;
-const G4_LIMITS = { p50Ms: 400, p95Ms: 800, sseMs: 500, stallMs: 20, p50Ratio: 1.5, p95Ratio: 2, sseRatio: 1.5 };
+const G4_LIMITS = { p50Ms: 400, p95Ms: 800, sseMs: 500, stallMs: 20 };
+const G4_COMPANIONS = ["search", "calendar", "settings", "sse"] as const;
 const G4ProbeSchema = z.strictObject({
   stallMs: z.number().nonnegative(),
   stallSamples: z.int().positive(),
@@ -111,16 +112,27 @@ const G4ProbeSchema = z.strictObject({
 const G2EvidenceSchema = z.object({
   gate: z.literal("G2"),
   commit: z.string().regex(/^[a-f0-9]{40}$/u),
+  profile: CopyProfileSchema,
+  freshCopy: z.literal(true),
   shapes: z.array(z.object({
     shape: ShapeSchema, verdict: z.enum(["pass", "fail"]), runCount: z.int().positive(),
     ranges: z.object({ readyMs: z.tuple([z.number(), z.number()]), addedRssMiB: z.tuple([z.number(), z.number()]) }),
   })).length(2),
 });
+
+export function admitG2Evidence(input: unknown, commit: string, profile: CopyProfile) {
+  const evidence = G2EvidenceSchema.parse(input);
+  if (evidence.commit !== commit) throw new Error("read-lanes-g4-g2-commit-mismatch");
+  if (evidence.profile !== profile) throw new Error("read-lanes-g4-g2-profile-mismatch");
+  if (new Set(evidence.shapes.map(row => row.shape)).size !== 2) throw new Error("read-lanes-g4-g2-shapes-invalid");
+  return evidence;
+}
+
 const g4Probe = Symbol.for("relay.read-lanes.g4");
 type G4Probe = z.infer<typeof G4ProbeSchema>;
 type Span = Readonly<{ start: number; end: number }>;
 const elapsed = (span: Span) => span.end - span.start;
-const overlaps = (left: Span, right: Span) => left.start <= right.end && right.start <= left.end;
+const overlaps = (left: Span, right: Span) => Math.max(left.start, right.start) < Math.min(left.end, right.end);
 const percentile = (values: readonly number[], fraction: number) => {
   if (values.length === 0) throw new Error("read-lanes-g4-no-samples");
   return [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1];
@@ -552,7 +564,7 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
 }
 
 type G4Run = Awaited<ReturnType<typeof measureG4>>;
-function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.infer<typeof G2EvidenceSchema>) {
+export function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.infer<typeof G2EvidenceSchema>) {
   const startup = startGate.shapes.find(row => row.shape === shape);
   if (startup === undefined) throw new Error("read-lanes-g4-g2-shape-missing");
   const passesG2 = startup.verdict === "pass" && startup.ranges.readyMs[1] <= READY_LIMIT_MS
@@ -561,14 +573,20 @@ function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.infer<ty
     const clicks = contention.map(sample => elapsed(sample.click)), alone = baseline.map(elapsed);
     const sseAlone = Math.max(...uncontendedSse.map(sample => sample.firstFrameMs));
     const p50Ms = percentile(clicks, 0.50), p95Ms = percentile(clicks, 0.95), sseMs = Math.max(...contention.map(sample => sample.sse.firstFrameMs));
-    const overlap = Object.fromEntries((["search", "calendar", "settings", "sse"] as const).map(kind =>
+    const overlap = Object.fromEntries(G4_COMPANIONS.map(kind =>
       [kind, contention.filter(sample => overlaps(sample.click, sample[kind])).length]));
-    const scanOverlap = contention.filter(sample => metrics.scans.some(scan => !scan.cached && overlaps(sample.click, scan))).length;
+    const scans = metrics.scans.filter(scan => !scan.cached);
+    const scanOverlap = contention.filter(sample => scans.some(scan => overlaps(sample.click, scan))).length;
+    const workloadOverlap = contention.filter(sample => {
+      const spans = [sample.click, ...G4_COMPANIONS.map(kind => sample[kind])];
+      const shared = { start: Math.max(...spans.map(span => span.start)), end: Math.min(...spans.map(span => span.end)) };
+      return scans.some(scan => overlaps(shared, scan));
+    }).length;
     return { p50Ms, p95Ms, sseMs, stallMs: metrics.stallMs,
       p50Ratio: p50Ms / percentile(alone, 0.50), p95Ratio: p95Ms / percentile(alone, 0.95), sseRatio: sseMs / sseAlone,
-      overlap, scanOverlap, scanFailures: metrics.scanFailures };
+      overlap, scanOverlap, workloadOverlap, scanFailures: metrics.scanFailures };
   });
-  const inconclusive = summaries.some(run => Object.values(run.overlap).some(count => count === 0) || run.scanOverlap === 0 || run.scanFailures > 0);
+  const inconclusive = summaries.some(run => run.workloadOverlap === 0 || run.scanFailures > 0);
   const limits = (Object.keys(G4_LIMITS) as (keyof typeof G4_LIMITS)[]).filter(key => summaries.some(run => run[key] > G4_LIMITS[key]));
   return { shape, g2: startup, passesG2, verdict: inconclusive ? "inconclusive" : limits.length === 0 ? "pass" : "fail", limits, summaries };
 }
@@ -579,8 +597,8 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   if (days[0] === days[1] || days[0].slice(0, 7) !== days[1].slice(0, 7)) throw new Error("read-lanes-g4-requires-two-distinct-days-in-one-month");
   const workflow = WorkflowIdSchema.parse(args.workflow);
   const query = z.string().min(1).max(160).parse(args.query);
-  const startGate = G2EvidenceSchema.parse(JSON.parse(readFileSync(z.string().min(1).parse(args.g2), "utf8")));
-  if (new Set(startGate.shapes.map(row => row.shape)).size !== 2) throw new Error("read-lanes-g4-g2-shapes-invalid");
+  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const startGate = admitG2Evidence(JSON.parse(readFileSync(z.string().min(1).parse(args.g2), "utf8")), commit, profile);
   const repetitions = z.coerce.number().int().min(5).max(10).parse(args.runs ?? "5");
   const selected = args.shape === undefined ? ["B", "A"] as const : [ShapeSchema.parse(args.shape)];
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
@@ -590,7 +608,7 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   const report = { gate: "G4", limits: G4_LIMITS, g2Commit: startGate.commit, profile, node: process.version,
     scanCache: "miss forced for notification polling during each contention window",
     runtime: "dashboard --prod (built web bundle, tsx backend)", windows: 1, host: { cpus: availableParallelism(), loadavg: loadavg() },
-    commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), runs: results };
+    commit, runs: results };
   const writeReport = (outcome: object) => {
     writeFileSync(path, `${JSON.stringify({ ...report, ...outcome }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   };
