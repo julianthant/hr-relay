@@ -10,7 +10,13 @@ import {
 } from "../../../storage/sqlite/authority-database.js";
 import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/server-verified-artifact-reader.js";
 
-import { createReceiptService } from "../../../runs/trust/receipt-service.js";
+import { createReceiptService, type ReceiptService } from "../../../runs/trust/receipt-service.js";
+
+/** Only native authority can derive a receipt. Imported history can serve its retained receipt. */
+export function resolveDashboardRunReceipt(database: AuthorityDatabase, history: AuthorityDatabase, trust: Pick<ReceiptService, "ensureReceipt">, runId: string) {
+  if (history === database || database.authority.runs.get(runId) !== undefined) return trust.ensureReceipt(runId);
+  return history.withAuthorityReadSnapshot(() => history.authority.evidenceReceipts.findByRun(runId));
+}
 
 export function createTrustReadDependencies(input: { database: AuthorityDatabase; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>; reader: Pick<RunRecordService, "read" | "list"> }) {
   const { database, artifactReader, reader } = input;

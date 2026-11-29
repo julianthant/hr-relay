@@ -45,7 +45,7 @@ type AuthorityTransactionWrap = <Result>(
   work: (repositories: AuthorityRepositories) => Result,
 ) => Result;
 
-interface HarnessOptions {
+interface HarnessOptions extends Pick<CommandKernelDependencies, "assistantRevalidate" | "preflight"> {
   readonly workerStopExit?: "observed" | "unobserved";
   readonly publishQueued?: ConstructorParameters<typeof RunRecordService>[0]["publishQueued"];
   readonly profile?: BoundProfileStorageFixture;
@@ -220,6 +220,8 @@ export function createCommandKernelTestWorld(profileFixture: () => Promise<Bound
       ...(options.prepareAssistantModelPreference === undefined ? {} : { prepareAssistantModelPreference: options.prepareAssistantModelPreference }),
       ...(options.failureResolution === undefined ? {} : { failureResolution: options.failureResolution }),
       ...(options.commandNotices === undefined ? {} : { commandNotices: options.commandNotices }),
+      ...(options.assistantRevalidate === undefined ? {} : { assistantRevalidate: options.assistantRevalidate }),
+      ...(options.preflight === undefined ? {} : { preflight: options.preflight }),
       lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: options.publishQueued ?? (() => {}) }),
       appVersion: "0.1.0",
       configIdentity: { configFingerprint: database.authority.runtimeConfig.get()!.configFingerprint, configSnapshotId: database.authority.runtimeConfig.get()!.configSnapshotId },

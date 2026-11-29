@@ -18,9 +18,14 @@ import { ProfileSessionRefusedError } from "../../../profiles/profile-errors.js"
 import { createChatGptOcrTestService } from "../../../accounts/chatgpt-ocr-test.js";
 import { createAssistantActivityQuery } from "../../../assistant/activity.js";
 import { createAssistantPlugins } from "../../../assistant/plugins/registry.js";
+import { AssistantToolRefusal } from "../../../assistant/plugins/plugin.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import type { RunRecord } from "../../../../models/run/record.js";
+import { PreflightAdmissionRefusal } from "../../../../rules/preflight/preflight-admission.js";
 import { assistantWorkflowFacts, loadAssistantWorkflowFacts, type AssistantWorkflowFacts } from "../../../assistant/plugins/workflows/facts.js";
 import { assistantSurfaceCoverage, composeAssistant, createAssistantPluginDeps, startAssistantHistoryCleanup } from "./assistant.js";
 import { readAssistantFailurePatterns } from "./assistant-failure-patterns.js";
+import { resolveDashboardRunReceipt } from "./trust.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
 import { CHATGPT_OCR_MODEL,createChatGptOcrPageReader } from "../../../processing/providers/chatgpt-ocr-adapter.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
@@ -44,6 +49,7 @@ import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/s
 import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { historyArchivePath, readCopySeedSamples } from "../../../storage/sqlite/isolated-history-store.js";
+import { RuntimeSettingsRestartRequiredError } from "../../../storage/sqlite/settings-activation.js";
 import { startDashboardHttpServer,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import { createSoloRequestIdentityCheckpoint } from "../../../transports/http/request-identity.js";
 import { createDashboardApp } from "../../../transports/http/routes/api.js";
@@ -332,6 +338,58 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command),
     readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel, (input, signal) => readAssistantFailurePatterns(readLanes, input, signal)),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
+      guard: {
+        runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
+          assertCurrent();
+          // The kernel checks again after consuming the plan and inserting its runs.
+          const plan = applying === undefined ? undefined : database.authority.startPlans.get(applying.startPlanId);
+          const consumed = applying !== undefined && plan?.consumedBy?.commandId === applying.commandId ? plan : undefined;
+          const belongsToStart = (row: RunRecord) => {
+            if (consumed === undefined || row.sessionId === undefined) return false;
+            const session = database.authority.runSessions.get(row.sessionId);
+            return session?.origin.kind === "start-plan" && session.origin.startPlanId === consumed.startPlanId;
+          };
+          const rows: RunRecord[] = [];
+          let cursor: Parameters<RunRecordService["list"]>[0]["cursor"];
+          do {
+            const page = reader.list({ workflow, disposition: "live", limit: 1000, ...(cursor === undefined ? {} : { cursor }) });
+            if (page.state !== "listed") throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+            rows.push(...page.rows.filter(row => !belongsToStart(row)));
+            cursor = page.cursor;
+          } while (cursor !== undefined);
+          return rows;
+        }),
+        receipt: runId => {
+          assertCurrent();
+          return resolveDashboardRunReceipt(database, history, trustReads.trust, runId);
+        },
+        async preflight(descriptor, signal) {
+          try {
+            assertCurrent();
+            const scope = runtimePreflight.currentScope(descriptor.id);
+            await runtimePreflight.admission.prepare(scope, signal);
+            signal.throwIfAborted();
+            assertCurrent();
+            const current = runtimePreflight.currentScope(descriptor.id);
+            if (canonicalJsonStringify(current) !== canonicalJsonStringify(scope)) return {
+              code: "RUN_START_READINESS_CHANGED", text: ERROR_CATALOG.RUN_START_READINESS_CHANGED.text,
+            };
+            const failure = runtimePreflight.admission.read(current).results.find(result => result.status === "fail");
+            if (failure !== undefined) return { code: "RUN_START_READINESS_BLOCKED", text: failure.summary };
+            if (descriptor.surfaces.uploadRun?.pdfInput !== undefined) await ocrReadiness.prepareOcrProvider(signal);
+            const setupRefusal = workers.running(descriptor.id) ? undefined : workers.setupRefusal(descriptor.id);
+            return setupRefusal === undefined ? undefined : { code: setupRefusal, text: ERROR_CATALOG[setupRefusal].text };
+          } catch (error) {
+            if (signal.aborted) throw error;
+            if (error instanceof RuntimeSettingsRestartRequiredError) return {
+              code: "PREFLIGHT_SETTINGS_RESTART_REQUIRED", text: ERROR_CATALOG.PREFLIGHT_SETTINGS_RESTART_REQUIRED.text,
+            };
+            if (!(error instanceof PreflightAdmissionRefusal)) throw error;
+            return error.message === ERROR_CATALOG.PROVIDER_UNAVAILABLE.text ? { code: "PROVIDER_UNAVAILABLE", text: ERROR_CATALOG.PROVIDER_UNAVAILABLE.text }
+              : { code: "RUN_START_READINESS_UNAVAILABLE", text: ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text };
+          }
+        },
+      },
       rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
     service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority }, activity: assistantActivity,
       assertComposition: assertCurrent, actorId: resolved.config.actor.id, facts: assistantFacts,
