@@ -31,7 +31,10 @@ it("serves a seeded copy's Queue day and sample Sessions cards through the read 
     realSlots: () => f.db.authority.workerSlots.list(), changed() {} });
   const projection = createOperatorProjection({ database: f.db, reader, stateRoot: f.root, clock: f.clock, appVersion: "0.1.0",
     descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)), ledger: createTransactionHistory(f.db.authority),
-    descriptors: { resolve }, readLanes: lanes, workerMembers: samples.views, samples });
+    descriptors: { resolve }, readLanes: { ...lanes, read(definition, args, options) {
+      assert.equal(options?.initialSnapshot, true, "Queue GETs join stream snapshots ahead of ordinary interactive reads");
+      return lanes.read(definition, args, options);
+    } }, workerMembers: samples.views, samples });
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
   const read = await projection.requestDashboardDay(day);
   assert.equal(read.foldedHere, false);

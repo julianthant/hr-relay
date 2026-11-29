@@ -25,10 +25,10 @@ describe("Work-Study Start run rows", () => {
       (error: unknown) => error instanceof StartStepOmissionRefusedError && error.code === "facts-invalid");
   });
 
-  it("plans nothing new and keeps today's node list", () => {
+  it("keeps the reference checks and transaction graph when all steps are selected", () => {
     assert.equal(resolveStartStepOmissions(descriptor, projectStartSteps(descriptor).map(({ key }) => key), undefined), undefined);
     const nodes = descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node.kind, node.dependsOn.map(String), "dryRun" in node ? node.dryRun ?? null : null]);
-    // Today's 6 nodes with their kinds, dependencies and dry-run stops.
-    assert.equal(createHash("sha256").update(JSON.stringify(nodes)).digest("hex"), "cb77e1a30e0591c61efd05eebcab2bd8cd8e53da8042bc729ab80c97abda9a81");
+    // Full graph, including both reference review points, dependencies and dry-run stops.
+    assert.equal(createHash("sha256").update(JSON.stringify(nodes)).digest("hex"), "6860780d9bfc2276555e6daa12f34aee5d8b3905cfbe3c8b900ac9ee20d63943");
   });
 });

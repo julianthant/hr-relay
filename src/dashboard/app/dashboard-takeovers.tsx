@@ -8,7 +8,6 @@ import {
 type FrontendBootstrapWire
 } from "../../models/dashboard/bootstrap.js";
 import type { ActivityReportHook } from "../surfaces/activity/activity.js";
-import { IntakeWorkspace } from "../surfaces/intake/intake.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
 import type { DemoTheme } from "../ds/ui.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
@@ -29,6 +28,8 @@ type AppRouteState
 const settingsPage = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
 const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
 const workflowExplorer = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
+const intakeWorkspace = preloadable(() => import("../surfaces/intake/intake.js").then(module => module.IntakeWorkspace));
+const IntakeWorkspace = intakeWorkspace.Component;
 const SettingsPage = settingsPage.Component;
 const ActivityReport = activityReport.Component;
 const WorkflowExplorer = workflowExplorer.Component;
@@ -57,7 +58,7 @@ export function DashboardTakeovers({client,useActivityReport,today,workflowSourc
  onSettingsExitGuardChange: (guard: SettingsExitGuard | undefined) => void; theme: DemoTheme; onToggleTheme: () => void; children: ReactNode;
 }) {
  useEffect(() => {
-   for (const page of [settingsPage, activityReport, workflowExplorer]) page.preload().catch((error: unknown) => { window.reportError(error); });
+   for (const page of [settingsPage, activityReport, workflowExplorer, intakeWorkspace]) page.preload().catch((error: unknown) => { window.reportError(error); });
  }, []);
  const dataSection = takeover === "settings" ? route.settings
    : takeover === "explore" ? "explorer" : takeover === "archive" || takeover === "activity" ? takeover : undefined;
@@ -91,6 +92,7 @@ export function DashboardTakeovers({client,useActivityReport,today,workflowSourc
           ) : takeover === "intake" && route.intake !== undefined ? (
              /** The surface owns the same full-bleed `TakeoverFrame` as every other
  * window-replacing view; no shell gutter may sit between frame and column. */
+            <Suspense fallback={<CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />}>
             <IntakeWorkspace
               workflowLabel={workflowLabelOf(activeWorkflowId)}
               actorId={boot.actor.id}
@@ -106,4 +108,5 @@ export function DashboardTakeovers({client,useActivityReport,today,workflowSourc
               )}
               onEnqueued={() => setRoute(routeWithoutTakeovers(route))}
             />
+            </Suspense>
           ) : children);}

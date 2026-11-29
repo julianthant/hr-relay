@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { ONBASE_DOCUMENT_TYPE, OnbaseInputSchema, OnbaseSavedDocumentSchema } from "../../../../models/systems/onbase/import-document.js";
+import { ONBASE_DOCUMENT_TYPE, OnbaseSavedDocumentSchema } from "../../../../models/systems/onbase/import-document.js";
+import type { OnbaseWorkflowInputSchema } from "../../../../models/workflows/onbase/input.js";
 import { OnbaseCommitImport } from "../../../../models/systems/onbase/upload-import.js";
 import { OnbasePrepareImport } from "../../../../models/systems/onbase/stage-import.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
@@ -136,7 +137,7 @@ const entry = defineStepEntries(ONBASE_IMPORT_STEP).transaction("import-document
   label: "Import Emergency Contact",
   prepare: OnbasePrepareImport, commit: OnbaseCommitImport, dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 45_000,
 });
-export function buildImport(author: WorkflowAuthor<typeof OnbaseInputSchema>, upstream: ReturnType<typeof buildSource>) {
+export function buildImport(author: WorkflowAuthor<typeof OnbaseWorkflowInputSchema>, upstream: ReturnType<typeof buildSource>) {
   const imported = author.transaction(entry, [upstream.source], {
     prepareBind: ({ outputs }) => outputs["source-page"], commitBind: ({ outputs }) => outputs["source-page"],
   });
@@ -149,9 +150,9 @@ export function buildImport(author: WorkflowAuthor<typeof OnbaseInputSchema>, up
 export const onbaseImportDocumentDefinition = defineStep({
   group: ONBASE_IMPORT_STEP, build: buildImport,
   proof: { id: "onbase-import-document", order: 14,
-    build: (parent: WorkflowDefinition<typeof OnbaseInputSchema, typeof OnbaseResultSchema>) => ({
+    build: (parent: WorkflowDefinition<typeof OnbaseWorkflowInputSchema, typeof OnbaseResultSchema>) => ({
       ...inheritStepProof(parent), code: "obi", label: "OnBase import document", summary: "Proves staging, one fenced import and saved PDF read-back for one person.",
-      steps: (author: WorkflowAuthor<typeof OnbaseInputSchema>) => {
+      steps: (author: WorkflowAuthor<typeof OnbaseWorkflowInputSchema>) => {
         const source = buildSource(author), imported = buildImport(author, source);
         return { steps: [...source.steps, ...imported.steps], result: imported.result };
       },

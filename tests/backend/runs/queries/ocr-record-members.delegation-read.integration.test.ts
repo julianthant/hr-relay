@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync, type SQLTagStore } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { readOcrQueueMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
 import { authenticateDelegationGroup } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -13,16 +13,21 @@ import { EXECUTOR_EID, healthyCrmDriver, sessionFactoryHarness } from "../../../
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
-type Fixture = Awaited<ReturnType<typeof world.fixture>>;
+type Fixture = Awaited<ReturnType<typeof lookupFixture>>;
 
 const LOOKUP_NAMES = ["Example, Avery", "Example, Robin", "Example, Avery"];
 
-function lookupFixture() {
+async function lookupFixture() {
   const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
     employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
   const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [person],
     selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
-  return world.fixture({ record: true, release: true, pageCount: 3, lookupNames: LOOKUP_NAMES, pauseAtLookup: true, sessions });
+  const createTagStore = vi.spyOn(DatabaseSync.prototype, "createTagStore");
+  try {
+    const fixture = await world.fixture({ record: true, release: true, pageCount: 3, lookupNames: LOOKUP_NAMES, pauseAtLookup: true, sessions });
+    const tagStores = createTagStore.mock.results.flatMap(result => result.type === "return" ? [result.value] : []);
+    return { ...fixture, tagStores };
+  } finally { createTagStore.mockRestore(); }
 }
 
 function readMembers(f: Fixture) {
@@ -30,26 +35,36 @@ function readMembers(f: Fixture) {
 }
 
 /** Counts the reads of each given command row while `read` runs. */
-function countCommandReads<Result>(ids: readonly string[], read: () => Result): { result: Result; reads: number[] } {
+function countCommandReads<Result>(
+  tagStores: readonly SQLTagStore[], ids: readonly string[], read: () => Result,
+): { result: Result; reads: number[] } {
   const reads = ids.map(() => 0);
-  // Captured before the prototype probe and invoked below with its original connection.
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const nativePrepare = DatabaseSync.prototype.prepare;
-  const probe = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function countReads(this: DatabaseSync, sql: string) {
-    const statement = nativePrepare.call(this, sql);
-    if (!/\bFROM commands\b/.test(sql)) return statement;
-    return new Proxy(statement, { get(target, property) {
-      const value: unknown = Reflect.get(target, property, target);
-      if (typeof value !== "function") return value;
-      return (...parameters: unknown[]) => {
-        if (property === "get" || property === "all")
-          for (const [index, id] of ids.entries()) if (parameters.includes(id)) reads[index] = (reads[index] ?? 0) + 1;
-        const returned: unknown = Reflect.apply(value, target, parameters);
-        return returned;
-      };
-    } });
+  const count = (sql: string, parameters: readonly unknown[]) => {
+    if (!/\bFROM commands\b/u.test(sql)) return;
+    for (const [index, id] of ids.entries()) if (parameters.includes(id)) reads[index] = (reads[index] ?? 0) + 1;
+  };
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the original statement.
+  const { get, all } = StatementSync.prototype;
+  const statementGet = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (this: StatementSync, ...parameters) {
+    count(this.sourceSQL, parameters);
+    return Reflect.apply(get, this, parameters);
   });
-  try { return { result: read(), reads }; } finally { probe.mockRestore(); }
+  const statementAll = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (this: StatementSync, ...parameters) {
+    count(this.sourceSQL, parameters);
+    return Reflect.apply(all, this, parameters);
+  });
+  const tagged = tagStores.flatMap(store => [vi.spyOn(store, "get"), vi.spyOn(store, "all")]);
+  try {
+    const result = read();
+    for (const probe of tagged) {
+      for (const [sql, ...parameters] of probe.mock.calls) count(sql.join("?"), parameters);
+    }
+    return { result, reads };
+  } finally {
+    for (const probe of tagged) probe.mockRestore();
+    statementAll.mockRestore();
+    statementGet.mockRestore();
+  }
 }
 
 it("authenticates each delegation group and the root run once in one read of an OCR run's record members", async () => {
@@ -60,7 +75,7 @@ it("authenticates each delegation group and the root run once in one read of an 
   // Each group authentication reads its first member's creation command once; the root authentication reads its creation command once.
   const proofs = [...groups.map(({ group }) => lifecycleCommandId("delegation-child-create", { invocationCommandId: group.invocation.commandId, index: 0 })),
     authenticateRootRun(repositories, f.run).create.commandId];
-  const { result, reads } = countCommandReads(proofs, () => f.database.withAuthorityReadSnapshot(() => readMembers(f)));
+  const { result, reads } = countCommandReads(f.tagStores, proofs, () => f.database.withAuthorityReadSnapshot(() => readMembers(f)));
   assert.deepEqual(result?.members.map(member => member.statusLabel), ["Looking up", "Looking up", "Looking up"]);
   assert.deepEqual(reads, [1, 1, 1]);
 });
@@ -103,11 +118,11 @@ it("keeps the read snapshot's authentications out of write transactions and repo
   const authority = f.database.authority;
   const root = [authenticateRootRun(authority, f.run).create.commandId];
   const twice = (repositories: typeof authority) => { authenticateRootRun(repositories, f.run); authenticateRootRun(repositories, f.run); };
-  assert.deepEqual(countCommandReads(root, () => f.database.withAuthorityReadSnapshot(() => twice(authority))).reads, [1]);
-  assert.deepEqual(countCommandReads(root, () => f.database.withAuthorityTransaction(repositories => twice(repositories))).reads, [2]);
+  assert.deepEqual(countCommandReads(f.tagStores, root, () => f.database.withAuthorityReadSnapshot(() => twice(authority))).reads, [1]);
+  assert.deepEqual(countCommandReads(f.tagStores, root, () => f.database.withAuthorityTransaction(repositories => twice(repositories))).reads, [2]);
   const getCommand = vi.fn((id: string) => authority.lifecycleJournal.getCommand(id));
   const copy = { ...authority, lifecycleJournal: { ...authority.lifecycleJournal, getCommand } };
-  assert.deepEqual(countCommandReads(root, () => f.database.withAuthorityReadSnapshot(() => twice(copy))).reads, [1]);
+  assert.deepEqual(countCommandReads(f.tagStores, root, () => f.database.withAuthorityReadSnapshot(() => twice(copy))).reads, [1]);
   assert.equal(getCommand.mock.calls.filter(([id]) => id === root[0]).length, 2);
 
   const manifest = authority.dependencies.groups(f.run.envelope.runId).find(({ group }) => group.invocation.nodeId === "read-pages")?.manifest;

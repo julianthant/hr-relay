@@ -80,7 +80,11 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
         } else {
           opened = true;
           // A superseded stream can still deliver between the next render and this effect's cleanup; it keeps nothing.
-          if (owns()) { keptDays.keep(client, [authorityEpoch, actorId], day, { value: next, at: cursor }); noteRunData(client, next); }
+          if (owns()) {
+            const previous = keptDayFrame(client, authorityEpoch, actorId, day);
+            keptDays.keep(client, [authorityEpoch, actorId], day, { value: next, at: cursor });
+            noteRunData(client, next, previous);
+          }
           value = { ...value, day: loaded(next) };
         }
         publish();

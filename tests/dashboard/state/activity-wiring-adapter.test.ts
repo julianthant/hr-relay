@@ -1,20 +1,24 @@
 import { DS_STATUS } from "../../../src/dashboard/ds/ui.js";
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, StrictMode, useState } from "react";
+import { act, createElement, StrictMode, useState, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { ActivityPopulationSelectionSchema, ActivityPopulationBrowseResultSchema, type ActivityPopulationRun, type ActivityPopulationSelection, type ActivityPopulationBrowse, type ActivityPopulationBrowseResult } from "../../../src/models/dashboard/activity-population.js";
 import { buildActivityVolumeBoundarySkeleton } from "../../../src/models/dashboard/activity-volume.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
-import { RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { LocalDateSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { projectActivityPopulation, projectActivityBrowse, useActivityWiring, type ActivityClient } from "../../../src/dashboard/state/activity-wiring-adapter.js";
 import { ActivityView } from "../../../src/dashboard/surfaces/activity/activity-view.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../src/dashboard/client/errors.js";
-import { noteRunData } from "../../../src/dashboard/state/run-data-changes.js";
+import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
+import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
+import { keptActivityRanges, noteRunData, type RunDataRevision } from "../../../src/dashboard/state/run-data-changes.js";
+import { KEPT_DAYS_LIMIT, keptDayFrame, useDashboardDay } from "../../../src/dashboard/state/use-dashboard-day.js";
 import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { createActivityReportFixtures } from "../../support/helpers/dashboard/activity-report-fixtures.js";
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
@@ -51,7 +55,7 @@ function selection(rowsInput: readonly Partial<ActivityPopulationRun>[] = [{ sta
   return ActivityPopulationSelectionSchema.parse({ report: { ...report, snapshot: { ...identity, token: "as1.fixture.signature" } }, population, successfulTiming, snapshot: { ...identity, reportToken: "as1.fixture.signature", populationDigest: sha256Hex(canonicalJsonStringify({ population, successfulTiming })), token: "ap1.fixture.signature" } });
 }
 const monthCounts = new WeakMap<object, Map<string, number>>();
-/** What the day stream does when a run on `day` moves: a frame whose month count for that day grew. The first call only sets the baseline. */
+/** What the day stream does when a run on `day` moves: a frame whose month count for that day grew. */
 function changeRunData(client: object, day: string): void {
   const counts = monthCounts.get(client) ?? new Map<string, number>(); monthCounts.set(client, counts);
   counts.set(day, (counts.get(day) ?? 0) + 1);
@@ -380,6 +384,47 @@ it("reads each range once: A, B, A makes two reads, and a change on a day re-rea
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it("refreshes a kept Activity report after a status-only Queue change on an evicted day", async () => {
+  const initial = selection([{ status: "queued" }]), updated = selection([{ status: "running" }]);
+  const { day, runId } = initial.population[0];
+  const [row] = FIXTURE_DAY_WIRE.queueSurfaces; assert.ok(row);
+  const counts = [{ day: LocalDateSchema.parse(day), count: 1 }];
+  let subscription: Parameters<DashboardClient["subscribeDay"]>[0] | undefined;
+  const activityPopulation = vi.fn<DashboardClient["activityPopulation"]>(async () => initial);
+  const client: DashboardClient = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), ...clientOf(initial), activityPopulation,
+    subscribeDay: input => { subscription = input; return { select() {}, close() {} }; } };
+  let state: ReturnType<typeof useActivityWiring> | undefined;
+  function ActivityProbe() { state = useActivityWiring(client, initial.report, null, sources, true); return null; }
+  function QueueProbe({ day }: { day: string }) { useDashboardDay(day); return null; }
+  const root = createRoot(document.createElement("div"));
+  const show = (child: ReactElement) => act(async () => root.render(createElement(DashboardClientProvider, { client, children: child })));
+  const serve = async (day: string, queueSurfaces: DashboardDayWire["queueSurfaces"]) => {
+    await show(createElement(QueueProbe, { day }));
+    const active = subscription;
+    assert.ok(active?.day === day);
+    await act(async () => active.onDay({ ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(day), monthCounts: counts, queueSurfaces }));
+  };
+  const reportStatus = () => state?.data.state === "loaded" ? state.data.report.runs?.[0]?.status : undefined;
+  try {
+    await serve(day, [{ ...row, runId, status: "queued" }]);
+    await show(createElement(ActivityProbe));
+    assert.equal(reportStatus(), "queued");
+    for (let index = 0; index <= KEPT_DAYS_LIMIT; index++) await serve(`2026-08-${20 + index}`, []);
+    assert.equal(keptDayFrame(client, undefined, undefined, day), undefined);
+    const retained: RunDataRevision[] = [];
+    keptActivityRanges.forEach(client, entry => { retained.push(entry.value.revision); });
+    assert.deepEqual(retained.map(({ from, to }) => ({ from, to })), [{ from: initial.report.from, to: initial.report.to }]);
+    await show(createElement(ActivityProbe));
+    assert.equal(activityPopulation.mock.calls.length, 1);
+
+    activityPopulation.mockResolvedValueOnce(updated);
+    await serve(day, [{ ...row, runId, status: "running" }]);
+    await show(createElement(ActivityProbe));
+    assert.equal(activityPopulation.mock.calls.length, 2);
+    assert.equal(reportStatus(), "running");
+  } finally { await act(async () => root.unmount()); }
+});
+
 it("keeps the exact report rendered while the first browse is held and gates export", async () => {
   const selected = selection([{ status: "done", durationMs: 2300 }]);
   const client = clientOf(selected);
@@ -433,8 +478,6 @@ it("refuses an in-flight export after same-client authority replacement loads an
   } finally { act(() => root.unmount()); }
 });
 
-import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
-import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { FixtureCommandBinding } from "../../support/helpers/dashboard/command-binding.js";
 
 it("retains a coherent completed report and browse across population refresh, failure and revisit, then promotes together", async () => {

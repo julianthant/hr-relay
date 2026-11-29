@@ -15,9 +15,11 @@ function fixture() {
   const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: false });
   databases.push(db);
   for (const migration of SQLITE_MIGRATIONS) for (const sql of migration.statements) db.exec(sql);
-  const add = (index: number, at: string, options: { cancelRequested?: true } = {}) => {
+  const add = (index: number, at: string, { parentRunId, ...options }: { cancelRequested?: true; parentRunId?: string } = {}) => {
     const row = runRecordColumns(RunRecordSchema.parse({ ...QUEUED_RUN, ...options,
-      envelope: { ...QUEUED_RUN.envelope, runId: `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`, itemId: `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`, enqueuedAt: at },
+      envelope: { ...QUEUED_RUN.envelope, runId: `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`, itemId: `20000000-0000-4000-8000-${String(index).padStart(12, "0")}`, enqueuedAt: at,
+        ...(parentRunId === undefined ? {} : { parent: { runId: parentRunId, tracePrefix: QUEUED_RUN.envelope.traceId, edgeId: "searching" } }),
+      },
       createdAt: at, updatedAt: at,
     }));
     db.prepare(`INSERT INTO runs (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
@@ -35,7 +37,7 @@ describe("native summary snapshots", () => {
     expect(rows).toHaveLength(2);
     expect(rows.every(row => row.sourceGeneration === 7)).toBe(true);
     expect(f.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE '%summar%'").all()).toEqual([]);
-    expect(f.summaries.workflows(7)).toEqual([QUEUED_RUN.envelope.workflow]);
+    expect(f.summaries.workflows()).toEqual([QUEUED_RUN.envelope.workflow]);
   });
 
   it("retains filtering, stable cursors and calendar navigation across the full population", () => {
@@ -57,10 +59,43 @@ describe("native summary snapshots", () => {
     expect(calendar.nextDay).toBe("2026-11-01");
   });
 
+  it("prepares each exercised summary statement once per connection", () => {
+    const f = fixture();
+    const root = f.add(1, "2026-10-01T12:00:00.000Z");
+    f.add(2, "2026-10-02T12:00:00.000Z", { parentRunId: root });
+    const nextRoot = f.add(3, "2026-10-03T12:00:00.000Z");
+    const prepare = vi.spyOn(f.db, "prepare");
+    try {
+      const summaries = createRunSummaries(f.db,
+        run => run.envelope.parent === undefined ? null : { nodeId: "children", state: "running" },
+        envelopes => new Map(envelopes.map(envelope => [
+          envelope.runId, envelope.parent === undefined ? null : { runId: envelope.parent.runId, visibility: "linked" as const },
+        ])));
+      const query = { workflow: QUEUED_RUN.envelope.workflow, limit: 1, topLevel: true, status: "queued" } as const;
+      const read = () => {
+        const first = summaries.query(3, query);
+        const second = summaries.query(3, { ...query, after: first.next ?? undefined });
+        const calendar = summaries.calendar(3, { month: "2026-10", day: "2026-10-02", today: "2026-10-03" });
+        return { first, second, calendar, workflows: summaries.workflows(), rows: summaries.read(3) };
+      };
+      const cold = read();
+      expect(cold.first.items.map(row => row.runId)).toEqual([root]);
+      expect(cold.second.items.map(row => row.runId)).toEqual([nextRoot]);
+      expect(cold.calendar.monthCounts).toContainEqual({ day: "2026-10-02", count: 1 });
+      const preparedSql = prepare.mock.calls.map(([sql]) => sql);
+      expect(preparedSql.length).toBeGreaterThan(0);
+      expect(new Set(preparedSql).size).toBe(preparedSql.length);
+
+      prepare.mockClear();
+      expect(read()).toEqual(cold);
+      expect(prepare.mock.calls).toEqual([]);
+    } finally { prepare.mockRestore(); }
+  });
+
   it("selects bounded indexed runs before decoding sources and keeps calendar independent of summary materialization", () => {
     const f = fixture();
     for (let index = 1; index <= 40; index++) f.add(index, `2026-10-${String((index % 20) + 1).padStart(2, "0")}T12:00:00.000Z`);
-    const expected = f.summaries.read(9);
+    const expected = createRunSummaries(f.db, () => null, rootParentage).read(9);
     const prepare = f.db.prepare.bind(f.db);
     const queries: string[] = [];
     const spy = vi.spyOn(f.db, "prepare").mockImplementation(sql => {

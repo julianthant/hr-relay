@@ -28,27 +28,36 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); host.remove(); });
 
-describe("Needs Duo banner in Logs", () => {
-  it("names the system, ticks the elapsed time and has no button", async () => {
-    const row = QueueSurfaceWireSchema.parse({ ...running, updatedAt: "2026-11-27T10:00:05.000Z",
+describe("Needs Duo wait in Logs", () => {
+  it("shows the wait under the step time with one muted line, no info box and no Running line", async () => {
+    projectRunLogs.mockReturnValue({
+      steps: [{ id: "s1", time: "10:00:00 AM", title: "Search for person", system: "UCPath", entries: [{ kind: "note", id: "n1", time: "10:00:00 AM", message: "Search for person · Running", state: "active" }] }],
+      timeline: [{ id: "c1", label: "Search for person", state: "active", substeps: [] }, { id: "c2", label: "Read job data", state: "pending", substeps: [] }],
+    });
+    const row = QueueSurfaceWireSchema.parse({ ...running, status: "awaiting-approval", updatedAt: "2026-11-27T10:00:05.000Z",
       operatorWait: { state: "present", kind: "duo", system: "ucpath", since: SINCE } });
     const clock = createServedClock("2026-11-27T10:00:05.000Z");
     const root = createRoot(host);
     await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock },
       createElement(TooltipProvider, null, createElement(LogSample, { selection: { row, workflowLabel: "Person Lookup" } })))));
-    assert.match(host.textContent ?? "", /Approving Duo for UCPath/u);
-    assert.match(host.textContent ?? "", /Waiting 5s/u);
+    const text = host.textContent ?? "";
+    assert.match(text, /Duo · 5s/u);
+    assert.match(text, /Approve the Duo push on your phone to sign in to UCPath\./u);
+    assert.doesNotMatch(text, /Approving Duo|· Running/u);
+    assert.ok(host.querySelector('nav[aria-label="Run timeline"]'));
+    assert.match(host.querySelector('nav[aria-label="Run timeline"] [aria-label^="Search for person"]')?.getAttribute("aria-label") ?? "", /Duo/u);
     await act(async () => { vi.advanceTimersByTime(125_000); });
-    assert.match(host.textContent ?? "", /Waiting 2m 10s/u);
-    const live = [...host.querySelectorAll('[role="status"]')].find(node => /Approving Duo/u.test(node.textContent ?? ""));
-    assert.ok(live);
-    assert.equal(live.querySelectorAll('button, a[href], [role="button"], [role="link"]').length, 0);
-    // A tick must not announce: the live region's elapsed text is aria-hidden and the readable copy sits outside it.
-    const ticking = [...live.querySelectorAll("span")].filter(span => /^Waiting /u.test(span.textContent ?? ""));
-    assert.ok(ticking.length > 0 && ticking.every(span => span.closest('[aria-hidden="true"]') !== null));
-    const readable = [...host.querySelectorAll(".sr-only")].find(span => /^Waiting 2m 10s$/u.test(span.textContent ?? ""));
-    assert.ok(readable && !live.contains(readable));
-    assert.doesNotMatch(host.textContent ?? "", /Approve|Retry Duo/u);
+    assert.match(host.textContent ?? "", /Duo · 2m 10s/u);
+    await act(async () => root.unmount());
+  });
+
+  it("shows the timeline and the first step heading for a claimed run with no step rows", async () => {
+    projectRunLogs.mockReturnValue({ steps: [], timeline: [{ id: "c1", label: "Search for person", state: "pending", system: "UCPath", substeps: [] }, { id: "c2", label: "Read job data", state: "pending", substeps: [] }] });
+    const row = QueueSurfaceWireSchema.parse({ ...running, status: "running" });
+    const root = createRoot(host);
+    await act(async () => root.render(createElement(TooltipProvider, null, createElement(LogSample, { selection: { row, workflowLabel: "Person Lookup" } }))));
+    assert.equal(host.querySelectorAll('nav[aria-label="Run timeline"] li').length, 2);
+    assert.ok(host.querySelector("h3")?.textContent?.includes("Search for person"));
     await act(async () => root.unmount());
   });
 });
