@@ -1,10 +1,11 @@
 import { defineCanonicalInput } from "../../models/workflow/canonical-input.js";
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../models/workflows/person-lookup/input.js";
 import { UcpathCheckInput } from "../../models/workflows/ucpath-check/read-job-row.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { ucpathCheckJobRow } from "./steps/job-row/step.js";
 
-const example = { emplId: "10000001", kind: "job-row" } as const;
+const example = { emplId: PERSON_LOOKUP_EXAMPLE_EID, kind: "job-row" } as const;
 
 export const ucpathCheckWorkflow = defineWorkflow({
   id: "ucpath-check",
