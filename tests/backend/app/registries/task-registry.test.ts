@@ -128,6 +128,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:separations/verify-identity-approval",
         "workflow:separations/verify-termination-receipt",
 
+        "workflow:ucpath-check/read-job-row",
         "workflow:work-study/read-transaction-plan",
       ],
     );

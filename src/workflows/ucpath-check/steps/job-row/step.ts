@@ -34,7 +34,7 @@ const group = {
 
 function build(author: WorkflowAuthor<typeof UcpathCheckInput>) {
   const search = reuseTask(group, { id: "search-person", contract: SearchPersonOrg, label: "Search for employee", replay: "always-rerun" },
-    (input: UcpathCheckInputValue) => ({ kind: "by-eid", emplId: input.emplId }));
+    (input: UcpathCheckInputValue) => ({ kind: "by-eid" as const, emplId: input.emplId }));
   const person = author.task(search.identity, [], search.bind);
   const row = author.task({ id: "job-row", step: group, contract: ReadUcpathCheckJobRow, replay: "always-rerun" },
     [person], ({ input, outputs }) => ({ emplId: input.emplId, search: outputs["search-person"] }));

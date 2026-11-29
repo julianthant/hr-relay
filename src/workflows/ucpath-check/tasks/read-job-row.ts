@@ -8,11 +8,11 @@ export const readUcpathCheckJobRowTask = defineTask(ReadUcpathCheckJobRow, {
     const [candidate] = search.results;
     if (search.selection.status === "not-found" && candidate === undefined) {
       ctx.recordData({ direction: "read", field: "state", value: "not-found" });
-      return { state: "not-found" };
+      return { state: "not-found" } as const;
     }
     if (search.results.length > 1 && search.results.every(row => row.emplId === emplId)) {
       ctx.recordData({ direction: "read", field: "state", value: "multiple-matches" });
-      return { state: "multiple-matches" };
+      return { state: "multiple-matches" } as const;
     }
     if (search.results.length !== 1 || search.selection.status !== "resolved" || candidate?.emplId !== emplId || search.selection.selected.emplId !== emplId) {
       return ctx.fail("INCONSISTENT_INPUTS", "The UCPath result did not establish one row for the requested employee ID.");
