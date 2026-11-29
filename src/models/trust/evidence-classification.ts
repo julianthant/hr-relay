@@ -839,7 +839,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
 
   ...["ucpath-check", "ucpath-check-job-row"].flatMap(id => [
     ...person(workflowInput(id), "emplId"),
-    ...open(workflowInput(id), "kind"),
+    ...open(workflowInput(id), "checkKind"),
     ...open(workflowResult(id), "state", "jobStatus", "terminationDate"),
   ]),
   ...open(taskOutput("workflow:ucpath-check/read-job-row"), "state", "jobStatus", "terminationDate"),
