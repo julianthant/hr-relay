@@ -30,7 +30,7 @@ export function auditStrictPersonOrgSource(source: string): readonly string[] {
   }
   for (const [label, required] of [
     ["row-to-detail subject proof", "detail.observedEid !== row.emplId"],
-    ["query-to-observation subject proof", "candidate.emplId !== input.emplId"],
+    ["query-to-observation subject proof", "detail.observedEid !== input.emplId"],
 
     ["positive no-results marker", "bannerText.includes(NO_RESULTS_TEXT)"],
     ["empty results grid failure", "results grid rendered without rows; refusing to report not-found"],
