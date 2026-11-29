@@ -16,12 +16,14 @@ import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.j
 import { redactValue, type RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import type { z } from "zod";
 
-function containsPrivateValue(value: JsonValue, privateValues: readonly string[]): boolean {
+type CanaryEvidenceField = z.input<typeof RedactedFieldSchema>;
+
+function containsPrivateValue(value: unknown, privateValues: readonly string[]): boolean {
   if (typeof value === "string") return privateValues.some(secret => value.includes(secret));
-  return value !== null && typeof value === "object" && Object.values(value).some(child => containsPrivateValue(child, privateValues));
+  return value !== null && typeof value === "object" && Object.values(value).some((child: unknown) => containsPrivateValue(child, privateValues));
 }
 
-export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field: z.output<typeof RedactedFieldSchema>) => z.output<typeof RedactedFieldSchema> {
+export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field: CanaryEvidenceField) => CanaryEvidenceField {
   const privateValues: string[] = [];
   for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
     if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow") continue;
@@ -47,8 +49,9 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
       if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
     }
   }
-  return field => privateValues.length > 0 && field.state !== "redacted" && containsPrivateValue(field.value, privateValues)
-    ? { key: field.key, ...redactValue("direct-identifier", "drop", field.value) }
+  return field => privateValues.length > 0 && (containsPrivateValue(field.rawValue, privateValues)
+    || ("value" in field && containsPrivateValue(field.value, privateValues)))
+    ? { key: field.key, ...redactValue("direct-identifier", "drop", null) }
     : field;
 }
 
