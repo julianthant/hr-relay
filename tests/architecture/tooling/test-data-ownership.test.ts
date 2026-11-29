@@ -558,9 +558,16 @@ describe("test-data ownership", () => {
     assert.equal(isIgnored(TEST_DATA_CONFIG_PATH), false);
     assert.equal(isIgnored(TEST_DATA_LOCAL_EXAMPLE_PATH), false);
 
-    const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: unknown }>; files: Record<string, string> };
+    const example = JSON.parse(readFileSync(join(REPO_ROOT, TEST_DATA_LOCAL_EXAMPLE_PATH), "utf8")) as { inputs: Record<string, { value: string | Record<string, string> }>; files: Record<string, string> };
     for (const [name, entry] of Object.entries(example.inputs)) {
-      assert.match(String(entry.value), /^<[^<>]+>$/u, `example input ${name} must be a <placeholder>`);
+      if (name === "onboardingCanaryRosterRow") {
+        assert.equal(typeof entry.value, "object");
+        assert.deepEqual(Object.keys(entry.value).sort(), ["libraryId", "rowId", "sheetId", "versionId"]);
+        for (const value of Object.values(entry.value)) assert.match(value, /^<[^<>]+>$/u);
+      } else {
+        assert.equal(typeof entry.value, "string");
+        assert.match(entry.value, /^<[^<>]+>$/u, `example input ${name} must be a <placeholder>`);
+      }
     }
     for (const [name, path] of Object.entries(example.files)) {
       assert.match(path, /^<[^<>]+>$/u, `example file ${name} must be a <placeholder>`);

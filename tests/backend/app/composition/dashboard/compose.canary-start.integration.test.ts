@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { it, vi } from "vitest";
+import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
+import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
+import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
+import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
+import { I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
+import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
+
+vi.mock("../../../../../src/backend/runs/start/ocr-readiness.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../../src/backend/runs/start/ocr-readiness.js")>(),
+  createOcrStartReadiness: () => ({ ocrProviderAvailable: () => true, prepareOcrProvider: async () => {} }),
+}));
+
+it("admits four canaries through signed-in dry-run Start and withholds private inputs", async () => {
+  const f = await startAdmissionFixture();
+  try {
+    const root = f.profile.workspace;
+    const sharedPath = join(root, "config", "test-data.json"), localPath = join(root, "config", "test-data.local.json");
+    mkdirSync(dirname(sharedPath), { recursive: true });
+    const sample = "tests/support/fixtures/documents/synthetic-sample.pdf";
+    mkdirSync(dirname(join(root, sample)), { recursive: true });
+    copyFileSync(sample, join(root, sample));
+    copyFileSync("config/test-data.json", sharedPath);
+    writeFileSync(localPath, "{malformed", { mode: 0o600 });
+    const request = (workflowId: string, testSubject: string, submission: unknown, extra = {}) =>
+      f.post("start-plans", { workflowId, testSubject, dryRun: true, submissions: [submission], ...extra });
+    const pending = await request("work-study", "work-study-canary", { effectiveDate: "01/02/2026" });
+    assert.equal(pending.status, 409);
+    assert.match(await pending.text(), /registry says pending/u);
+    const real = await request("work-study", "work-study-canary", { effectiveDate: "01/02/2026" }, { dryRun: false });
+    assert.equal(real.status, 409);
+    assert.match(await real.text(), /requires one new dry-run submission/u);
+    const deferred = await request("crm-doc-download", "crm-doc-download-canary", {});
+    assert.equal(deferred.status, 409);
+    assert.match(await deferred.text(), /has no transaction node/u);
+
+    const db = f.context.database;
+    const workbooks = createWorkbookLibraryService({ repository: db.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
+    const makeReference = (typeId: string, fields: readonly string[], keyFieldId: string, sheet: string, values: readonly string[]) => {
+      workbooks.putType({ id: typeId, name: typeId, keyFieldId, fields: [...fields], defaultWorkbookId: null });
+      const record = workbooks.create({ name: typeId, themes: [], hasFormulas: false, sheets: [{
+        id: sheet, name: sheet, width: fields.length, hidden: [], headerRow: 1,
+        columnBindings: fields.map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
+        rows: [{ id: "header", cells: fields.map(value => ({ value })) },
+          { id: `${sheet}-private-row`, cells: values.map(value => ({ value })) }],
+      }] });
+      workbooks.operatorOperation(record.libraryId, randomUUID(), { kind: "metadata", expectedVersion: record.version, metadata: { typeId, sharePoint: null } });
+      return { entry: 1, libraryId: record.libraryId, versionId: workbooks.libraryVersion(record.libraryId).version.id,
+        sheetId: sheet, expectedVersion: workbooks.read(record.libraryId).version };
+    };
+    const workStudyEid = "10000002", email = "canary-roster@example.test";
+    const rosterFields = [...ONBOARDING_ROSTER_FIELDS];
+    const roster = makeReference(ONBOARDING_ROSTER_TYPE_ID, rosterFields, "email", "private-roster",
+      rosterFields.map(field => field === "email" ? email : field === "fullName" ? "Synthetic Canary" : ""));
+    const contact = makeReference("ocr-roster", ["eid", "fullName"], "eid", "private-contact", ["10000001", "Synthetic Contact"]);
+    const historyFields = [...I9_CHECK_REFERENCE.fields], historyValues = ["10000001", "000012345", "2026-01-01", "TER"];
+    const history = makeReference(I9_CHECK_REFERENCE.typeId, historyFields, "eid", "Sheet 1", historyValues);
+    const referenceWorkbookPath = join(root, "canary-private-history.csv");
+    writeFileSync(referenceWorkbookPath, [historyFields.join(","), historyValues.join(",")].join("\n"));
+    const contactPath = join(root, "canary-private-contact.pdf"), packetPath = join(root, "canary-private-packet.pdf");
+    copyFileSync(sample, contactPath); copyFileSync(sample, packetPath);
+    const rowId = `${roster.sheetId}-private-row`;
+    const values = {
+      emergencyContactCanaryPdf: contactPath, onboardingCanaryRosterRow: { libraryId: roster.libraryId, versionId: roster.versionId, sheetId: roster.sheetId, rowId },
+      workStudyCanaryEid: workStudyEid, i9CheckCanaryPdf: packetPath, i9CheckCanaryActionHistory: referenceWorkbookPath,
+    };
+    const shared = JSON.parse(readFileSync(sharedPath, "utf8")) as { subjects: { targets: { label: string; availability: { state: string } }[] } };
+    for (const target of shared.subjects.targets) if (target.label !== "crm-doc-download-canary" && target.availability.state === "pending")
+      target.availability.state = "available";
+    writeFileSync(sharedPath, JSON.stringify(shared));
+    writeFileSync(localPath, JSON.stringify({ schemaVersion: 1, files: {}, inputs: Object.fromEntries(Object.entries(values).map(([name, value]) =>
+      [name, { value, valueId: randomUUID(), updatedAt: f.clock.now().toISOString() }])) }));
+
+    for (const [workflow, label, submission, refs, expectedField] of [
+      ["work-study", "work-study-canary", { effectiveDate: "01/02/2026" }, [], "emplId"],
+      ["onboarding", "onboarding-canary", { mode: "new-hire" }, [], "email"],
+      ["emergency-contact", "emergency-contact-canary", { extractWithOcr: false, onbaseFiling: "skip" }, [contact], "document"],
+      ["i9-check-start", "i9-check-canary", { asOf: "2026-01-02", reviewerName: "Fixture Reviewer" }, [history], "documents"],
+    ] as const) {
+      const response = await request(workflow, label, submission, { workbookReferences: refs });
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      const plan = StartPlanWireSchema.parse(JSON.parse(body));
+      assert.deepEqual(plan.refused, []);
+      assert.equal(plan.planned.length, 1);
+      assert.equal(plan.planned[0].title, "Protected test subject");
+      assert.equal(plan.planned[0].outputs, undefined);
+      for (const privateValue of [workStudyEid, email, contactPath, packetPath, referenceWorkbookPath, roster.libraryId, rowId])
+        assert.equal(body.includes(privateValue), false, "Start exposed a private input");
+      const entry = db.authority.startPlans.get(plan.startPlanId)?.planned[0];
+      assert.ok(entry);
+      assert.equal(entry.input.protectedBindings?.[0]?.inputPath, expectedField);
+      assert.ok(Object.hasOwn(entry.input.value as object, expectedField));
+      if (expectedField === "document" || expectedField === "documents") {
+        const input = entry.input.value as { document?: { id: string }; documents?: { document: { id: string } }[] };
+        const artifact = input.document ?? input.documents?.[0]?.document;
+        assert.ok(artifact);
+        assert.equal(db.authority.ocrReviews.source(artifact.id)?.artifact.id, artifact.id);
+      }
+      assert.deepEqual(db.authority.runs.listByWorkflow(workflow), []);
+    }
+    assert.equal(f.spawns(), 0);
+  } finally { await f.close(); }
+});

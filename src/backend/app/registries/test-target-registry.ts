@@ -488,7 +488,7 @@ export function resolveWorkflowDryRunCanary(
     ? workflowCanaryArms[workflow].parse(workflowArm(target, workflow))
     : undefined;
   if (arm === undefined) throw new TestTargetRegistryDefectError(missingArmMessage(target, workflow));
-  if (target.availability.state !== "available" && target.availability.state !== "pending") {
+  if (target.availability.state !== "available") {
     return blocked(label, unavailableReason(target));
   }
 
@@ -500,7 +500,7 @@ export function resolveWorkflowDryRunCanary(
     registryDefect(target, `Start inputs are invalid in ${TEST_DATA_LOCAL_CONFIG_PATH}`, inputFailureDetail(error));
   }
   if (missing.length > 0) {
-    return blocked(label, `blocked: needs ${label}; pending ${missing.join(", ")} in ${TEST_DATA_LOCAL_CONFIG_PATH}`);
+    return blocked(label, `blocked: needs ${label}; missing ${missing.join(", ")} in ${TEST_DATA_LOCAL_CONFIG_PATH}`);
   }
   const read = <Name extends TestDataInputName>(reference: { name: Name }) => {
     const input = resolveConfiguredInput(target, reference, source, "Start input");
@@ -510,26 +510,32 @@ export function resolveWorkflowDryRunCanary(
   const ready = { state: "ready", label, workflow } as const;
 
   switch (arm.kind) {
-    case "scanned-form":
-      return { ...ready, kind: arm.kind, startInput: { documentPath: read(arm.publicInput.documentPath).value } };
-    case "saved-roster-row":
-      return { ...ready, kind: arm.kind, startInput: { rosterRow: read(arm.publicInput.rosterRow).value } };
+    case "scanned-form": {
+      const { value, valueId } = read(arm.publicInput.documentPath);
+      return { ...ready, kind: arm.kind, sourceId: valueId, startInput: { documentPath: value } };
+    }
+    case "saved-roster-row": {
+      const { value, valueId } = read(arm.publicInput.rosterRow);
+      return { ...ready, kind: arm.kind, sourceId: valueId, startInput: { rosterRow: value } };
+    }
     case "paypath-employee": {
-      const input = WorkStudyInput.shape.emplId.safeParse(read(arm.publicInput.subject).value);
+      const { value, valueId } = read(arm.publicInput.subject);
+      const input = WorkStudyInput.shape.emplId.safeParse(value);
       if (!input.success) registryDefect(target, "configured employee ID does not form a valid Work-Study submission");
-      return { ...ready, kind: arm.kind, startInput: { emplId: input.data } };
+      return { ...ready, kind: arm.kind, sourceId: valueId, startInput: { emplId: input.data } };
     }
     case "document-search-by-eid": {
-      const people = read(arm.publicInput.people).value;
+      const { value: people, valueId } = read(arm.publicInput.people);
       if (!CrmDocDownloadInput.safeParse({ people }).success) {
         registryDefect(target, "configured employee ID does not form a valid CRM Document Download submission");
       }
-      return { ...ready, kind: arm.kind, startInput: { people } };
+      return { ...ready, kind: arm.kind, sourceId: valueId, startInput: { people } };
     }
     case "packet-and-action-history": {
       const input = arm.publicInput;
-      return { ...ready, kind: arm.kind, startInput: {
-        documentPath: read(input.documentPath).value, referenceWorkbookPath: read(input.referenceWorkbookPath).value,
+      const { value: documentPath, valueId } = read(input.documentPath);
+      return { ...ready, kind: arm.kind, sourceId: valueId, startInput: {
+        documentPath, referenceWorkbookPath: read(input.referenceWorkbookPath).value,
       } };
     }
   }

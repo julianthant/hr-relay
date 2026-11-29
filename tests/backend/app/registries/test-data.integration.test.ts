@@ -557,10 +557,25 @@ afterEach(_afterEachFixture0);
     const args = ["check", "--json", "--subject", label, "--workflow", workflow];
     assert.equal(TEST_TARGET_REGISTRY.targets.find((target) => target.label === label)?.availability.state,
       workflow === "emergency-contact" ? "available" : "pending");
+    if (workflow !== "emergency-contact") {
+      writeFileSync(path, "{malformed", { mode: 0o600 });
+      const pending = await run(root, args);
+      assert.equal(pending.exitCode, 1);
+      assert.deepEqual(pending.report.local, { path: "config/test-data.local.json", state: "not-read" });
+      assert.match(JSON.stringify(pending.report.subjects), /registry says pending/u);
+      const shared = join_m0(root, TEST_DATA_CONFIG_PATH);
+      const document = JSON.parse(readFileSync(shared, "utf8")) as { subjects: { targets: { label: string; availability: { state: string } }[] } };
+      const target = document.subjects.targets.find((target) => target.label === label);
+      assert.ok(target);
+      target.availability.state = "available";
+      writeFileSync(shared, JSON.stringify(document));
+      rmSync(path);
+    }
+    const registry = readTestDataShared(root).subjects;
     const missing = await run(root, args);
     assert.equal(missing.exitCode, 1);
     assert.deepEqual(missing.report.subjects, [{ label, workflow, state: "blocked",
-      reason: `blocked: needs ${label}; pending ${Object.keys(values).join(", ")} in config/test-data.local.json` }]);
+      reason: `blocked: needs ${label}; missing ${Object.keys(values).join(", ")} in config/test-data.local.json` }]);
 
     const entries = Object.entries<string | typeof rosterRow>(values);
     const writeInputs = (configured: typeof entries) => writeFileSync(path, JSON.stringify({ schemaVersion: 1,
@@ -570,16 +585,18 @@ afterEach(_afterEachFixture0);
     }), { mode: 0o600 });
     writeInputs(entries.slice(0, -1));
     const incomplete = createTestDataInputSource(path);
-    const pending = resolveWorkflowDryRunCanary(TEST_TARGET_REGISTRY, label, workflow, {
+    const pending = resolveWorkflowDryRunCanary(registry, label, workflow, {
       has: incomplete.has,
       read: () => assert.fail("pending subjects must not read private values"),
     });
     assert.deepEqual(pending, { state: "blocked", label,
-      reason: `blocked: needs ${label}; pending ${entries.at(-1)?.[0]} in config/test-data.local.json` });
+      reason: `blocked: needs ${label}; missing ${entries.at(-1)?.[0]} in config/test-data.local.json` });
 
     writeInputs(entries);
-    assert.deepEqual(resolveWorkflowDryRunCanary(TEST_TARGET_REGISTRY, label, workflow, createTestDataInputSource(path)),
-      { state: "ready", label, workflow, kind, startInput });
+    const resolved = resolveWorkflowDryRunCanary(registry, label, workflow, createTestDataInputSource(path));
+    assert.equal(resolved.state, "ready");
+    if (resolved.state === "ready") assert.deepEqual({ label: resolved.label, workflow: resolved.workflow, kind: resolved.kind, startInput: resolved.startInput },
+      { label, workflow, kind, startInput });
     const ready = await run(root, args.slice(0, -2));
     assert.equal(ready.exitCode, 0);
     assert.deepEqual(ready.report.subjects, [{ label, workflow, state: "ready" }]);
@@ -592,11 +609,11 @@ afterEach(_afterEachFixture0);
     }
   });
 
-  it("refuses an unavailable canary before checking its local input", () => {
+  it.each(["gone", "pending"] as const)("refuses a %s canary before checking its local input", (state) => {
     const target = TEST_TARGET_REGISTRY.targets.find(({ label }) => label === "emergency-contact-canary");
     assert.ok(target);
     const registry = { schemaVersion: 2 as const,
-      targets: [{ ...target, availability: { ...target.availability, state: "gone" as const } }] };
+      targets: [{ ...target, availability: { ...target.availability, state } }] };
     const result = resolveWorkflowDryRunCanary(registry, target.label, "emergency-contact", {
       has: () => assert.fail("unavailable subjects must not check private input presence"),
       read: () => assert.fail("unavailable subjects must not read private values"),

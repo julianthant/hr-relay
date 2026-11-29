@@ -157,7 +157,7 @@
         "availability": {
           "state": "pending",
           "lastObserved": "2026-11-29",
-          "reason": "Start admission is pending until the operator configures the employee ID."
+          "reason": "Start admission awaits an archive publication preview boundary and operator provisioning."
         },
         "provenance": {
           "document": "HR Relay issue 1203",

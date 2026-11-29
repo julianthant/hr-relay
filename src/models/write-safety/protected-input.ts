@@ -10,18 +10,23 @@ export const ProtectedInputDeclarationSchema = z.strictObject({
   inputPath: z.literal("timekeeperName"),
   name: z.literal("timekeeperName"),
 });
-const ProtectedInputPathSchema = z.enum(["timekeeperName", "documentNumber", "emplId"]);
-const ProtectedInputNameSchema = z.enum(["timekeeperName", "separationsKualiFinalizationCanaryDocumentNumber", "personLookupCanaryEid"]);
+const TestDataProtectedPathSchema = z.enum(["documentNumber", "emplId", "email", "document", "documents"]);
+const TestDataProtectedNameSchema = z.enum(["separationsKualiFinalizationCanaryDocumentNumber", "personLookupCanaryEid",
+  "workStudyCanaryEid", "onboardingCanaryRosterRow", "emergencyContactCanaryPdf", "i9CheckCanaryPdf"]);
 /** Where a protected input's VALUE came from; no member ever carries a value or a value-derived surrogate. */
 export const EvidenceProtectedInputBindingSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("protected-store"), inputPath: z.literal("timekeeperName"),
     name: z.literal("timekeeperName"), valueId: z.uuid() }),
-  z.strictObject({ kind: z.literal("test-data-local"), inputPath: z.enum(["documentNumber", "emplId"]),
-    name: z.enum(["separationsKualiFinalizationCanaryDocumentNumber", "personLookupCanaryEid"]), sourceId: z.uuid() }),
+  z.strictObject({ kind: z.literal("test-data-local"), inputPath: TestDataProtectedPathSchema,
+    name: TestDataProtectedNameSchema, sourceId: z.uuid() }),
 ]).superRefine((binding, ctx) => {
-  const expected = { timekeeperName: "timekeeperName", documentNumber: "separationsKualiFinalizationCanaryDocumentNumber",
-    emplId: "personLookupCanaryEid" };
-  if (expected[binding.inputPath] !== binding.name) ctx.addIssue({ code: "custom", message: "protected input path/name mismatch" });
+  if (binding.kind === "protected-store") return;
+  const expected: Record<z.infer<typeof TestDataProtectedPathSchema>, readonly z.infer<typeof TestDataProtectedNameSchema>[]> = {
+    documentNumber: ["separationsKualiFinalizationCanaryDocumentNumber"], emplId: ["personLookupCanaryEid", "workStudyCanaryEid"],
+    email: ["onboardingCanaryRosterRow"],
+    document: ["emergencyContactCanaryPdf"], documents: ["i9CheckCanaryPdf"],
+  };
+  if (!expected[binding.inputPath].includes(binding.name)) ctx.addIssue({ code: "custom", message: "protected input path/name mismatch" });
 });
 export const EvidenceProtectedInputBindingsSchema = z.array(EvidenceProtectedInputBindingSchema).max(3).superRefine((bindings, ctx) => {
   if (new Set(bindings.map(({ inputPath }) => inputPath)).size !== bindings.length)
@@ -78,8 +83,9 @@ export function valueFreeProtectedInput(value: unknown, bindings?: readonly Prot
   return JsonValueSchema.parse(Object.fromEntries(copy));
 }
 
-const PublicProtectedInputMarkerSchema = z.strictObject({ kind: z.literal("legacy-protected-input"),
-  inputPath: ProtectedInputPathSchema, name: ProtectedInputNameSchema });
+export const PublicProtectedInputMarkerSchema = z.strictObject({ kind: z.literal("legacy-protected-input"),
+  inputPath: z.enum(["timekeeperName", ...TestDataProtectedPathSchema.options]),
+  name: z.enum(["timekeeperName", ...TestDataProtectedNameSchema.options]) });
 
 /** Closed protected fields that can occur in the admitted Separations input/output graph. */
 const PROTECTED_COMMENT_FIELDS = new Set(["timekeeperComments", "dateChangeComments", "observedExistingComments"]);

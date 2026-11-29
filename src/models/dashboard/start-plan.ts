@@ -22,6 +22,7 @@ import { WorkbookNamedReferenceSnapshotSchema } from "./workbooks.js";
 /** The leaves both sides agree on verbatim. */
 const SHARED_REQUEST_LEAVES = {
   workflowId: WorkflowIdSchema,
+  testSubject: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u).max(64).optional(),
   rerunSource: RerunSourceSchema.optional(),
   warningAcknowledgment: FingerprintSchema.optional(),
   submissions: z.array(JsonValueSchema),

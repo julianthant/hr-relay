@@ -203,6 +203,12 @@ export async function composeTestDataCommand(
     files: shared.files.map((file) => ({ name: file.name, kind: file.kind, state: readPdfHead(file.path) })),
     samples: Object.fromEntries(Object.entries(shared.samples).map(([key, values]) => [key, values.length])),
   };
+  if (parsed.subject !== undefined && shared.subjects.targets.some(target => target.label === parsed.subject && target.availability.state === "pending")) {
+    const subjects = subjectReports(shared, parsed.subject, parsed.workflow, absentTestDataInputSource());
+    const defect = subjects.some(subject => subject.state === "defect") || sharedReport.files.some(file => file.state !== "readable");
+    return { output: `${JSON.stringify({ command: "test-data check", status: defect ? "defect" : "blocked", shared: sharedReport,
+      local: { path: TEST_DATA_LOCAL_CONFIG_PATH, state: "not-read" }, subjects }, null, 2)}\n`, exitCode: defect ? 2 : 1 };
+  }
   let local: TestDataLocalReadOutcome;
   let localReport: Record<string, unknown>;
   let localDefect: string | undefined;
