@@ -411,6 +411,54 @@ it('admits no assistant command outside a claimed proposal row or session claim'
   });
 });
 
+it('serves chain progress and stops the whole chain through the chip’s guarded Cancel', async () => {
+  await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
+    const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), abort = new AbortController();
+    assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
+    let calls = 0;
+    transport.setResponse(init => {
+      assert.equal(typeof init.body, 'string');
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(String(init.body)));
+      assert.ok(request.tools[0]?.tools.some(tool => tool.name === 'propose_chain'));
+      calls++;
+      const output = [{ type: 'function_call', namespace: 'relay', name: 'propose_chain', call_id: 'chain', status: 'completed',
+        arguments: JSON.stringify({ steps: [{ kind: 'session', workflow: 'person-lookup', entry: EXECUTOR_EID },
+          { kind: 'lookup', query: 'Second synthetic lookup' }] }) }];
+      return new Response(completedResponseStream(output, request.model, 'resp_chain'), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    const sending = client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message: `Look up ${EXECUTOR_EID} and then look up someone else.` }, abort.signal);
+    try {
+      const chip = await vi.waitFor(async () => {
+        const view = await client.assistantConversation?.(conversationId);
+        assert.equal(view?.chain?.state, 'running');
+        const chip = view.sessions[0];
+        assert.ok(chip?.stop);
+        assert.match(chip.meta, /^Step 1 of 2 · /u);
+        return chip;
+      }, { timeout: 30_000, interval: 50 });
+      const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+        source: 'queue', family: 'run', type: 'cancel', target: { runId: chip.runId, expectedVersion: chip.rowRevision } };
+      const foreign = await originalFetch(`${origin}/api/v1/commands`, { method: 'POST', headers: { Origin: 'https://foreign.invalid', 'Content-Type': 'application/json' },
+        body: JSON.stringify(command) });
+      assert.equal(foreign.status, 403);
+      assert.equal(context.database.authority.assistantChains.latest(conversationId)?.state, 'running');
+      assert.equal(CommandResultSchema.parse(await post('commands', command)).state, 'applied');
+      const stopped = await sending;
+      assert.ok(stopped.kind === 'result' && stopped.result.state === 'answered');
+      assert.match(replyText(stopped.result.reply.parts), /Step 1 .*Stopped/iu);
+      const chain = context.database.authority.assistantChains.latest(conversationId);
+      assert.equal(chain?.state, 'stopped');
+      assert.deepEqual(chain.steps.map(step => step.state), ['stopped', 'pending']);
+      assert.equal(calls, 1);
+      const record = context.database.authority.runs.get(chip.runId);
+      assert.ok(record?.lifecycle.state === 'terminal' && record.lifecycle.outcome === 'cancelled');
+    } finally {
+      abort.abort();
+      await sending.catch(() => undefined);
+    }
+  }, { spawn: request => new ScriptedWorkerChild(7002, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+}, 45_000);
+
 it('recovers a served read-only session after a lost reply, serves it in Queue and Logs, and cancels it with Stop', async () => {
   // A worker that never becomes ready keeps the started run queued, so Stop has a live run to cancel.
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock }) => {
