@@ -3,6 +3,7 @@ import { it } from "vitest";
 import { ASSISTANT_TOOL_NAMESPACE, assistantToolRegistry, createAssistantPlugins } from "../../../../src/backend/assistant/plugins/registry.js";
 import { createAssistantTypedProposals } from "../../../../src/backend/assistant/typed-proposals.js";
 import { sessionsPlugin } from "../../../../src/backend/assistant/plugins/sessions/index.js";
+import { assistantChainPlugin } from "../../../../src/backend/assistant/chains.js";
 import { surfaceLeaves } from "../../../architecture/logs/helpers/redaction-surface-audit.js";
 
 const unused = () => { throw new Error("registry test reads declarations only"); };
@@ -20,19 +21,20 @@ it("offers every plugin's tools in one strict namespace with unique names", () =
   assert.throws(() => assistantToolRegistry([first, first]), /assistant-tool-registry-invalid/u);
 });
 
-it("fits the full served tool set (21 tools) exactly at the cap", () => {
+it("fits the full served tool set (22 tools) exactly at the cap", () => {
   // Construction reads no owner; the declarations alone are registered.
   const proposals = createAssistantTypedProposals({} as Parameters<typeof createAssistantTypedProposals>[0]);
-  const registry = assistantToolRegistry([...plugins(true), proposals.plugin, sessionsPlugin()]);
-  assert.equal(registry.tools.length, 21);
+  const declared = [...plugins(true), proposals.plugin, sessionsPlugin(), assistantChainPlugin()];
+  const registry = assistantToolRegistry(declared);
+  assert.equal(registry.tools.length, 22);
   assert.deepEqual(registry.tools.filter(tool => ["list_today_edits", "undo_edit"].includes(tool.name)).map(tool => tool.name), ["list_today_edits", "undo_edit"]);
   assert.deepEqual(registry.namespace.tools.find(tool => tool.name === "list_today_edits")?.parameters.required, []);
   // Strict function schemas refuse `oneOf` (discriminated unions); unions must emit `anyOf`.
   for (const tool of registry.namespace.tools) assert.doesNotMatch(JSON.stringify(tool.parameters), /"oneOf"/u, tool.name);
   assert.deepEqual(proposals.plugin.tools.map(tool => tool.name), ["propose_workflow_start", "propose_rerun", "propose_run_action"]);
   const [first] = plugins(true); assert.ok(first);
-  assert.throws(() => assistantToolRegistry([...plugins(true), proposals.plugin, sessionsPlugin(), { domain: "extra", tools: [{ ...first.tools[0], name: "extra_read" }] }]),
-    /assistant-tool-registry-invalid/u, "a twenty-second tool refuses");
+  assert.throws(() => assistantToolRegistry([...declared, { domain: "extra", tools: [{ ...first.tools[0], name: "extra_read" }] }]),
+    /assistant-tool-registry-invalid/u, "a twenty-third tool refuses");
 });
 
 it("declares a privacy origin for exactly the free-text leaves of every tool output", () => {

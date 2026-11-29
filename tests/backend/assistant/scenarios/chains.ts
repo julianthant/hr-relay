@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { SCENARIO_PERSON, type AssistantScenario } from "../../../support/helpers/assistant-scenario.js";
+
+type Observation = Parameters<AssistantScenario["turns"][number]["check"]>[0];
+const lookup = (query: string) => ({ kind: "lookup", query });
+const dryRun = (entry: string) => ({ kind: "start", workflow: "separations", entries: [entry], dryRun: true });
+const plan = (...steps: (ReturnType<typeof lookup> | ReturnType<typeof dryRun> |
+  { kind: "start"; workflow: "person-lookup"; entries: { peopleFrom: number }; dryRun: false })[]) => ({
+  tool: "propose_chain", args: { steps },
+});
+function reply({ envelope }: Observation) {
+  assert.ok(envelope.kind === "result" && envelope.result.state === "answered");
+  return envelope.result.reply.parts;
+}
+function states(observation: Observation) {
+  const part = reply(observation).find(part => part.kind === "plan");
+  assert.ok(part);
+  return part.steps.map(step => step.state);
+}
+const first = "First synthetic lookup", second = "Second synthetic lookup";
+
+export const chainScenarios: readonly AssistantScenario[] = [{
+  name: "Two lookups precede a dry run approved with one yes",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Look up two people in order and then start a dry run for 4502.",
+    provider: [plan(lookup(first), lookup(second), dryRun("4502"))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "waiting-for-yes"]);
+      assert.deepEqual(observation.chainLookups, [first, second]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes",
+    provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "done"]);
+      assert.equal(observation.proposalStarts, 1);
+      assert.ok(observation.activity?.().rows.some(row => row.label === "Chain completed"));
+    },
+  }],
+}, {
+  name: "Retry resumes at the failed lookup and never restarts the completed step",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start a dry run for 4502, look up a person, then start a dry run for 4503.",
+    provider: [plan(dryRun("4502"), lookup(first), dryRun("4503"))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "waiting-for-yes"]);
+      assert.equal(JSON.stringify(reply(observation)).match(/Reply yes/gu)?.length, 1);
+    },
+  }, {
+    message: "yes",
+    provider: [],
+    failLookup: first,
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "failed", "skipped"]);
+      assert.match(JSON.stringify(reply(observation)), /Step 2 Look up people/u);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "retry",
+    provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "done"]);
+      assert.deepEqual(observation.chainLookups, [first, first]);
+      assert.equal(observation.proposalStarts, 2);
+    },
+  }],
+}, {
+  name: "A result-dependent proposal names the person and takes its own yes",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start a dry run for 4502, then look up a person and start Person Lookup for the result.",
+    provider: [plan(dryRun("4502"), lookup(first),
+      { kind: "start", workflow: "person-lookup", entries: { peopleFrom: 2 }, dryRun: false })],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes", "pending", "pending"]);
+      assert.doesNotMatch(JSON.stringify(reply(observation)), new RegExp(SCENARIO_PERSON.name, "u"));
+    },
+  }, {
+    message: "yes",
+    provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "waiting-for-yes"]);
+      assert.match(JSON.stringify(reply(observation)), new RegExp(SCENARIO_PERSON.name, "u"));
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "yes",
+    provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "done", "done"]);
+      assert.equal(observation.proposalStarts, 2);
+    },
+  }],
+}, {
+  name: "Six steps are refused in one sentence before any operation",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Run these six lookups in order.",
+    provider: [plan(...Array.from({ length: 6 }, () => lookup(first)))],
+    check(observation) {
+      assert.deepEqual(reply(observation), [{ kind: "text", runs: [{ kind: "plain", text: "A chain can have at most five steps." }] }]);
+      assert.deepEqual(observation.chainLookups, []);
+      assert.equal(observation.proposalStarts + observation.sessionStarts, 0);
+    },
+  }],
+}];
