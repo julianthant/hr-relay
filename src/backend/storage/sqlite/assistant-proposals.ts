@@ -131,11 +131,14 @@ export function createAssistantProposalRepository(ports: Ports) {
         return raw === undefined ? undefined : claimRecord(raw);
       });
     },
-    startedSince(since: string, now: string) {
+    startedForActivity(day: string, now: string) {
+      const since = `${z.iso.date().parse(day)}T00:00:00.000Z`;
       return ports.read(() => database.prepare(`SELECT s.state,s.claim_json,s.outcome_json FROM assistant_session_claims s
         JOIN assistant_conversations c ON c.id=s.conversation_id
-        WHERE c.profile_id=? AND c.expires_at>? AND s.state='started' AND json_extract(s.claim_json,'$.claimedAt')>=?`)
-        .all(ports.profileId(), z.iso.datetime().parse(now), z.iso.datetime().parse(since)).map(claimRecord));
+        WHERE c.profile_id=? AND c.expires_at>? AND s.state='started'
+          AND (json_extract(s.claim_json,'$.claimedAt')>=? OR EXISTS (
+            SELECT 1 FROM json_each(s.outcome_json,'$.runIds') ids JOIN runs r ON r.id=ids.value WHERE r.local_day=?
+          ))`).all(ports.profileId(), z.iso.datetime().parse(now), since, day).map(claimRecord));
     },
   };
   return Object.freeze({

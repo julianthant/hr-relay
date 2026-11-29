@@ -103,36 +103,39 @@ it("serves every Activity row across bounded model tool pages", async () => {
   assert.deepEqual(second, { day, total: 21, nextOffset: null, rows: rows.slice(20) });
 });
 
-it("opens a started read-only session from today's Activity for the owning profile", async () => {
+it("opens a started read-only session for its owning profile on the Pacific day it was enqueued", async () => {
   const w = await world();
-  const at = "2026-11-06T08:00:00.000Z", conversationId = randomUUID(), messageId = randomUUID(), actionId = randomUUID();
-  const run = runRecordOf({ seed: 72, enqueuedAt: at, displayName: "Private person and session title" });
+  const claimedAt = "2026-11-05T23:59:00.000Z", enqueuedAt = "2026-11-06T08:00:00.000Z";
+  const conversationId = randomUUID(), messageId = randomUUID(), actionId = randomUUID();
+  const run = runRecordOf({ seed: 72, enqueuedAt, displayName: "Private person and session title" });
   seedSyntheticRuntimeConfig(w.database);
   w.database.authority.configSnapshots.insert(CONFIG_SNAPSHOT);
   testWorkerPorts(w.database, w.clock, { path: w.path, descriptor: personLookupDescriptor, poolIndex: 1 });
-  w.database.authority.runs.enqueue(run);
-  w.history.apply({ operation: "create", conversationId, title: "Private chat title" }, at);
-  const { acceptedTurn } = accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private model text", now: at });
+  w.history.apply({ operation: "create", conversationId, title: "Private chat title" }, claimedAt);
+  const { acceptedTurn } = accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private model text", now: claimedAt });
   const fingerprint = "a".repeat(64), sessions = w.database.authority.assistantProposals.sessions;
   assert.equal(sessions.claim({ actionId, acceptedTurn, approvalMode: "ask", dryRun: false,
-    contractFingerprint: fingerprint, requestDigest: fingerprint, claimedAt: at,
-    command: { commandId: randomUUID(), requestedAt: at, requestedBy: "local-operator", source: "assistant", family: "start", type: "start-run",
+    contractFingerprint: fingerprint, requestDigest: fingerprint, claimedAt,
+    command: { commandId: randomUUID(), requestedAt: claimedAt, requestedBy: "local-operator", source: "assistant", family: "start", type: "start-run",
       target: { workflowId: "person-lookup", startPlanId: randomUUID(), expectedVersion: 1 },
       payload: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
         canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint } } }), true);
+  w.database.authority.runs.enqueue(run);
   assert.deepEqual(w.query.read().rows, []);
   sessions.settle(actionId, { state: "started", runIds: [run.envelope.runId] });
 
   const { rows } = w.query.read();
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.label, "Started Person Lookup");
-  assert.equal(rows[0]?.at, at);
+  assert.equal(rows[0]?.at, enqueuedAt);
   assert.deepEqual(rows[0]?.target, { kind: "run", runId: run.envelope.runId, day: "2026-11-06", section: "logs" });
   assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, nextOffset: null,
-    rows: [{ label: "Started Person Lookup", at, run: "[[R1.g1]]" }] });
+    rows: [{ label: "Started Person Lookup", at: enqueuedAt, run: "[[R1.g1]]" }] });
   const foreign = await world();
   assert.notEqual(foreign.database.getMeta().profileId, w.database.getMeta().profileId);
   assert.deepEqual(foreign.query.read().rows, []);
+  w.clock.setWall(new Date("2026-11-06T07:59:59.999Z"));
+  assert.deepEqual(w.query.read(), { day: "2026-11-05", rows: [] });
   w.clock.setWall(new Date("2026-11-07T08:00:00.000Z"));
   assert.deepEqual(w.query.read().rows, []);
 });

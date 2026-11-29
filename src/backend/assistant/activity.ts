@@ -76,14 +76,15 @@ export function createAssistantActivityQuery(options: Readonly<{
         rows.push({ id: activity.id, label, at: activity.completedAt });
       }
       const since = `${day}T00:00:00.000Z`;
-      for (const { claim, outcome } of options.database.authority.assistantProposals.sessions.startedSince(since, now)) {
-        if (outcome.state !== "started" || dayOf(claim.claimedAt) !== day) continue;
+      for (const { claim, outcome } of options.database.authority.assistantProposals.sessions.startedForActivity(day, now)) {
+        if (outcome.state !== "started") continue;
         const workflowId = claim.command.target.workflowId;
         const label = `Started ${options.workflowLabel(workflowId)}${claim.dryRun ? " dry run" : ""}`;
         for (const runId of outcome.runIds) {
           const run = options.database.authority.runs.get(runId);
           if (run !== undefined && run.envelope.workflow !== workflowId) throw new Error("assistant-activity-session-workflow-mismatch");
-          rows.push({ id: runId, label, at: claim.claimedAt, ...(run === undefined ? {} : { target: runTarget(run) }) });
+          const at = run?.envelope.enqueuedAt ?? claim.claimedAt;
+          if (dayOf(at) === day) rows.push({ id: runId, label, at, ...(run === undefined ? {} : { target: runTarget(run) }) });
         }
       }
       for (const edit of options.database.authority.assistantAppliedEdits.list(since)) {
