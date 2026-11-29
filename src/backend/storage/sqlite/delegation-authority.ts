@@ -11,7 +11,7 @@ import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { ChildTerminalDependencySchema, RunResultRecordSchema, readRunPreviewResult, terminalEvidenceResult, DelegationTerminalDependencySchema, DelegationTerminalEvidenceSchema, delegationDependencyRecord } from "../../../models/run/result.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { delegationChildInputFingerprint, delegationPlanFingerprint } from "../../../models/workflow/delegation.js";
-import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
+import { delegatedStepOmissions, type StepOmissionEntry } from "../../../models/workflow/step-omission.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -640,6 +640,19 @@ function readAppliedDelegationResume(repositories: AuthorityRepositories, parent
   return { commandId: request.commandId, evidence };
 }
 
+export function allowsMultiChildStepOmissions(descriptor: AnyWorkflowDescriptor, target: AnyWorkflowDescriptor,
+  omissions: readonly StepOmissionEntry[] | undefined): boolean {
+  return (omissions ?? []).every(({ workflow, step, facts }) => {
+    if (workflow === undefined) return descriptor.stepOmissions.some(spec => spec.step === step
+      && (spec.allowsChildFanOut === true || Object.keys(facts).length === 0 && (spec.stop !== undefined || spec.off === "manual")));
+    return workflow !== target.id || (Object.keys(facts).length === 0
+      && descriptor.startRows.some(({ target: rowTarget }) => rowTarget?.workflow === target.id && rowTarget.step === step)
+      && target.stepOmissions.some(spec => spec.step === step && spec.ownStartOnly !== true
+        && spec.off === "manual" && spec.bindInput === undefined
+        && spec.form.fields.length === 0 && Object.keys(spec.produces).length === 0));
+  });
+}
+
 export function delegationAccountingExecution(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, parent: RunRecord) {
   const retainedGroups = repositories.dependencies.groups(parent.envelope.runId);
   if (!retainedGroups.some(({ group }) => group.children.some(member => member.attempt === "retry"))) return;
@@ -649,7 +662,9 @@ export function delegationAccountingExecution(repositories: AuthorityRepositorie
   const groups = retainedGroups.filter(({ group }) => group.invocation.nodeId === plan.joinNodeId);
   if (!groups.some(({ group }) => group.children.some(member => member.attempt === "retry"))) return;
   if (groups.length !== 1 || parent.envelope.startAt !== undefined || parent.envelope.injected !== undefined
-    || ((parent.envelope.stepOmissions?.length ?? 0) > 0 && groups.some(({ group }) => group.children.length > 1))) throw new RunContinuationRefusedError("delegation-accounting-scope-unavailable");
+    || (groups.some(({ group }) => group.children.length > 1)
+      && !allowsMultiChildStepOmissions(descriptor, plan.target, parent.envelope.stepOmissions)))
+    throw new RunContinuationRefusedError("delegation-accounting-scope-unavailable");
   const retainedScope = groups.flatMap(({ group }) => readDelegationScopeEvidence(repositories, parent, group.invocation.scopeEvidence));
   const snapshot = () => {
     const current = repositories.runs.get(parent.envelope.runId);
