@@ -36,6 +36,11 @@ export const ASSISTANT_CHAIN_STATEMENTS = Object.freeze([
   ) STRICT`,
   "CREATE INDEX assistant_chain_steps_proposal_idx ON assistant_chain_steps(proposal_id)",
   "CREATE INDEX assistant_chain_steps_claim_idx ON assistant_chain_steps(session_claim_id)",
+  `CREATE TRIGGER assistant_chain_steps_confirmation_immutable
+    BEFORE UPDATE OF proposal_id,session_claim_id ON assistant_chain_steps
+    WHEN (OLD.proposal_id IS NOT NULL OR OLD.session_claim_id IS NOT NULL)
+      AND (OLD.proposal_id IS NOT NEW.proposal_id OR OLD.session_claim_id IS NOT NEW.session_claim_id)
+    BEGIN SELECT RAISE(ABORT,'assistant-chain-step-confirmation-immutable'); END`,
 ]);
 
 export const AssistantChainRowSchema = z.strictObject({

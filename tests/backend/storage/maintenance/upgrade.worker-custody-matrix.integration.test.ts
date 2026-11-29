@@ -1,5 +1,6 @@
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
-import { CHANGE_LOG_OBJECTS, changeLogTriggers } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
+import { ASSISTANT_CHAIN_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
+import { ASSISTANT_CHAIN_OWNERS, ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_OBJECTS, changeLogTriggers } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { ASSISTANT_PROPOSAL_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-proposals.js";
 import assert from "node:assert/strict";
 import { createHash,randomUUID } from "node:crypto";
@@ -263,11 +264,13 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
     ...WORKBOOK_PAYLOAD_MIGRATION.statements.filter(sql => sql.startsWith("CREATE TRIGGER workbook_payloads_")),
     ...DEBUG_EVENTS_MIGRATION.statements.filter(sql => sql.startsWith("CREATE TRIGGER debug_events_")),
     ...ASSISTANT_PROPOSAL_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
-    ...ASSISTANT_PHASE_ONE_TABLES.flatMap(changeLogTriggers),
+    ...ASSISTANT_PHASE_ONE_TABLES.flatMap(changeLogTriggers).filter(sql => !ASSISTANT_CHAIN_OWNERS.some(([table]) => sql === changeLogTriggers(table)[1])),
     ...RUN_SEARCH_FTS_MIGRATION.statements.filter(sql => sql.startsWith("CREATE TRIGGER ")),
     ...ASSISTANT_APPLIED_EDITS_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
     ...changeLogTriggers("assistant_applied_edits"),
+    ...ASSISTANT_CHAIN_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
     ...ASSISTANT_CHAIN_TABLES.flatMap(changeLogTriggers),
+    ...ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
   ];
   const isAddedTrigger = (row: Record<string, unknown>) => addedTriggers.includes(String(row.sql));
   assert.deepEqual(after.triggers.filter(isAddedTrigger).map(row => String(row.sql)).sort(), addedTriggers.sort());

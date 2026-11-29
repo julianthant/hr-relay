@@ -16,14 +16,18 @@ it("persists ordered chain steps and the exact confirmation binding across progr
   `);
   for (const statement of ASSISTANT_CHAIN_STATEMENTS) database.exec(statement);
   const profileId = randomUUID(), conversationId = randomUUID(), otherConversationId = randomUUID();
-  const proposalId = randomUUID(), otherProposalId = randomUUID(), sessionClaimId = randomUUID();
+  const proposalId = randomUUID(), replacementProposalId = randomUUID(), otherProposalId = randomUUID();
+  const sessionClaimId = randomUUID(), replacementClaimId = randomUUID();
   const insertConversation = database.prepare("INSERT INTO assistant_conversations VALUES (?,?)");
   insertConversation.run(conversationId, profileId);
   insertConversation.run(otherConversationId, profileId);
   const insertProposal = database.prepare("INSERT INTO assistant_proposals VALUES (?,?)");
   insertProposal.run(proposalId, conversationId);
+  insertProposal.run(replacementProposalId, conversationId);
   insertProposal.run(otherProposalId, otherConversationId);
-  database.prepare("INSERT INTO assistant_session_claims VALUES (?,?)").run(sessionClaimId, conversationId);
+  const insertClaim = database.prepare("INSERT INTO assistant_session_claims VALUES (?,?)");
+  insertClaim.run(sessionClaimId, conversationId);
+  insertClaim.run(replacementClaimId, conversationId);
 
   const ports = {
     database,
@@ -62,9 +66,17 @@ it("persists ordered chain steps and the exact confirmation binding across progr
   assert.throws(() => repository.recordProgress({ ...waiting,
     step: { id: saveId, state: "waiting-for-yes", proposalId: otherProposalId } }), /assistant-chain-step-confirmation-owner-mismatch/u);
   repository.recordProgress({ ...waiting, step: { id: saveId, state: "waiting-for-yes", proposalId } });
+  const writeBinding = database.prepare("UPDATE assistant_chain_steps SET proposal_id=?,session_claim_id=? WHERE id=?");
+  const immutable = /assistant-chain-step-confirmation-immutable/u;
+  assert.throws(() => writeBinding.run(null, null, saveId), immutable);
+  assert.throws(() => writeBinding.run(replacementProposalId, null, saveId), immutable);
+  assert.throws(() => writeBinding.run(null, sessionClaimId, saveId), immutable);
+  assert.throws(() => writeBinding.run(null, null, readId), immutable);
+  assert.throws(() => writeBinding.run(null, replacementClaimId, readId), immutable);
+  assert.throws(() => writeBinding.run(proposalId, null, readId), immutable);
   assert.throws(() => repository.recordProgress({ id, expectedRevision: 2, state: "stopped" }), /assistant-chain-revision-conflict/u);
   assert.throws(() => repository.recordProgress({ id, expectedRevision: 3, state: "running",
-    step: { id: saveId, state: "running", sessionClaimId } }), /assistant-chain-step-confirmation-immutable/u);
+    step: { id: saveId, state: "running", sessionClaimId } }), immutable);
   const failed = repository.recordProgress({ id, expectedRevision: 3, state: "failed",
     step: { id: saveId, state: "failed", failureReason: "synthetic refusal" } });
 

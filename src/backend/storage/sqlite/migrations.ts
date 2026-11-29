@@ -8,7 +8,7 @@ import { ASSISTANT_EFFORT_SCALE_MIGRATION } from "./assistant-effort-migration.j
 import { FAILURE_NOTE_REMOVAL_MIGRATION } from "./failure-note-removal-migration.js";
 import { ASSISTANT_ATTACHMENTS_MIGRATION } from "./assistant-attachments.js";
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
-import { CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
+import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
@@ -1225,6 +1225,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: ASSISTANT_CHAIN_SCHEMA_VERSION, statements: [
     ...ASSISTANT_CHAIN_STATEMENTS,
     ...ASSISTANT_CHAIN_TABLES.flatMap(changeLogTriggers),
+    ...ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS,
   ] },
 ]);
 

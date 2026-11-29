@@ -111,6 +111,9 @@ describe("authority check closure", () => {
     raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,proposal_id)
       SELECT ?,?,1,'saving','running',id FROM assistant_proposals WHERE conversation_id=?`)
       .run(randomUUID(), chainId, conversationId);
+    raw.prepare(`INSERT INTO assistant_chain_steps(id,chain_id,ordinal,kind,state,session_claim_id)
+      SELECT ?,?,2,'read-only','pending',action_id FROM assistant_session_claims WHERE conversation_id=?`)
+      .run(randomUUID(), chainId, conversationId);
     // Another process's raw writer: no foreign keys and no guard triggers, inside a transaction this test rolls back. The
     // capture triggers stay, as they do for every writer that has not changed the schema.
     raw.exec("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE");
@@ -124,6 +127,22 @@ describe("authority check closure", () => {
 
   it("starts from a store the whole-store check accepts", () => {
     expect(verdict(() => validateAuthorityStore(raw))).toBeUndefined();
+  });
+
+  it.each([
+    ["assistant_conversations", "id", "conversation"],
+    ["assistant_proposals", "id", "proposal"],
+    ["assistant_session_claims", "action_id", "session-claim"],
+  ] as const)("rechecks chain dependents of the old key when %s changes identity", (table, column, kind) => {
+    raw.exec("SAVEPOINT chain_owner_key");
+    try {
+      const oldId = z.object({ id: z.uuid() }).parse(raw.prepare(`SELECT ${column} AS id FROM ${table}`).get()).id;
+      const newId = randomUUID(), cursor = logCursor(raw);
+      raw.prepare(`UPDATE ${table} SET ${column}=? WHERE ${column}=?`).run(newId, oldId);
+      const changes = readAuthorityChanges(raw, cursor);
+      expect(changes).toMatchObject([{ table, op: "update", keys: [`${kind}:${oldId}`, `${kind}:${newId}`] }]);
+      expect(() => validateAuthorityChanges(raw, changes, [])).toThrow();
+    } finally { raw.exec("ROLLBACK TO chain_owner_key; RELEASE chain_owner_key"); }
   });
 
   it.each(AuthorityTableNameSchema.exclude(["debug_events"]).options)("refuses through the scoped check exactly when the whole check refuses an edit of %s", table => {

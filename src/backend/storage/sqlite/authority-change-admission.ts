@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { z } from "zod";
-import { CHANGE_LOG_SCHEMA_VERSION, ChangeEntrySchema, RUN_REFERENCE_SOURCES, RunReferenceSourceSchema, SingletonImageSchema, currentRowKey, expectedRunReferences, singletonChangeKeys, sourceRowWhere, type ChangeEntry, type DependencyKey, type RunReferenceSource, type SingletonImage } from "./authority-change-log.js";
-import { ASSISTANT_CHAIN_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
+import { ASSISTANT_CHAIN_OWNERS, CHANGE_LOG_SCHEMA_VERSION, ChangeEntrySchema, RUN_REFERENCE_SOURCES, RunReferenceSourceSchema, SingletonImageSchema, currentRowKey, expectedRunReferences, singletonChangeKeys, sourceRowWhere, type ChangeEntry, type DependencyKey, type RunReferenceSource, type SingletonImage } from "./authority-change-log.js";
+import { AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
 import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { createRunSearchIndex } from "./run-search-index.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -17,7 +17,7 @@ function selectRows(database: DatabaseSync, sql: string, ...values: SQLInputValu
   return RowsSchema.parse(database.prepare(sql).all(...values));
 }
 
-const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain"] as const;
+const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim"] as const;
 type ColumnKeys = Readonly<Partial<Record<typeof COLUMN_KEY_KINDS[number], string>>>;
 
 /** Rows of `table` whose column equals the key's value, for each key kind listed. */
@@ -46,8 +46,8 @@ function tableDependents(database: DatabaseSync, table: AuthorityTableName, key:
     case "command_audits": return [...byColumn(table, { command: "command_id" })(database, key), ...byRunReference(table)(database, key)];
     case "write_intents": return [...byColumn(table, { run: "run_id", intent: "id" })(database, key), ...byRunReference(table)(database, key)];
     case "assistant_actions": return byColumn(table, { chat: "chat_id" })(database, key);
-    case "assistant_chains": return byColumn(table, { chain: "id" })(database, key);
-    case "assistant_chain_steps": return byColumn(table, { chain: "chain_id" })(database, key);
+    case "assistant_chains": return byColumn(table, { chain: "id", conversation: "conversation_id" })(database, key);
+    case "assistant_chain_steps": return byColumn(table, { chain: "chain_id", proposal: "proposal_id", "session-claim": "session_claim_id" })(database, key);
     case "run_results": case "run_receipts": case "timeline_events": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
     default: return [];
   }
@@ -92,7 +92,7 @@ export function changeLogHighWater(database: DatabaseSync): number {
 
 function authorityChangeClosure() {
   return { keys: new Set<DependencyKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
-    payloads: new Set<string>(), assistantChainOwnersChanged: false };
+    payloads: new Set<string>() };
 }
 
 function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosure>, entry: ChangeEntry): void {
@@ -100,9 +100,8 @@ function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosur
   for (const key of entry.keys) closure.keys.add(key);
   if (table === "run_search") closure.searchRuns.add(String(rowKey[0]));
   if (table === "workbook_payloads" && entry.op !== "delete") closure.payloads.add(String(rowKey[0]));
-  if (entry.op !== "insert" && (table === "assistant_conversations" || table === "assistant_proposals" || table === "assistant_session_claims")) {
-    closure.assistantChainOwnersChanged = true;
-  }
+  const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
+  if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
   if (entry.op !== "delete" && table !== RUN_REFERENCES_TABLE && validatedRowByRow(table)) {
     closure.rows.set(`${table}:${JSON.stringify(rowKey)}`, { table, rowKey });
   }
@@ -263,10 +262,6 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
   }
   for (const key of keys) for (const table of AuthorityTableNameSchema.options) {
     if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
-  }
-  // Parent captures lack old owner keys, so their edits recheck the two dependent tables.
-  if (closure.assistantChainOwnersChanged) for (const table of ASSISTANT_CHAIN_TABLES) {
-    for (const row of selectRows(database, `SELECT * FROM ${table}`)) addUnit(table, row);
   }
   for (const [table, rows] of units) {
     if (table === "run_search" && (search !== "all" || !searchReady)) continue;

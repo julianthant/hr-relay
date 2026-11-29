@@ -15,7 +15,7 @@ export const CHANGE_LOG_SCHEMA_VERSION = 31;
  * reference was derived from; the others find the rows whose validator reads the changed row.
  */
 export const DependencyKeySchema = z.union([
-  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "family", "source"]), ":", z.string().min(1)]),
+  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "family", "source"]), ":", z.string().min(1)]),
   z.enum(["profile", "search-publication"]),
 ]);
 export type DependencyKey = z.infer<typeof DependencyKeySchema>;
@@ -67,7 +67,7 @@ export function currentRowKey(table: AuthorityTableName): readonly string[] {
 }
 
 type Image = "OLD" | "NEW";
-const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain"] as const;
+const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim"] as const;
 type KeyColumns = Readonly<Partial<Record<typeof KEY_COLUMN_KINDS[number], string>>>;
 
 /** SQL for the keys a column emits: a text value becomes `<kind>:<value>`; anything else emits NULL, which readers drop. */
@@ -190,17 +190,33 @@ export function sourceRowWhere(table: RunReferenceSource): string {
   return currentRowKey(table).map(column => `source.${column}=?`).join(" AND ");
 }
 
-/** The capture triggers one authority table carries; a table created after migration 31 adds its own with its migration. */
-export function changeLogTriggers(table: CapturedTable): string[] {
+function captureTriggers(table: CapturedTable, updateColumns?: KeyColumns): readonly [string, string, string] {
   const keys = (image: Image) => [...TABLE_KEYS[table](image), ...(isRunReferenceSource(table) ? [sourceKey(table, image)] : [])];
+  const updateKeys = updateColumns === undefined ? keys : all(keys, columns(updateColumns));
   const entry = (op: "insert" | "update" | "delete", image: Image, keySql: readonly string[]) =>
     `INSERT INTO ${CHANGE_LOG_TABLE}(table_name,row_key,op,keys_json) VALUES('${table}',${rowKey(table, image)},'${op}',json_array(${keySql.join(",")}))`;
   return [
     `CREATE TRIGGER ${table}_change_insert AFTER INSERT ON ${table} BEGIN ${entry("insert", "NEW", keys("NEW"))}; END`,
-    `CREATE TRIGGER ${table}_change_update AFTER UPDATE ON ${table} BEGIN ${entry("update", "NEW", [...keys("OLD"), ...keys("NEW")])}; END`,
+    `CREATE TRIGGER ${table}_change_update AFTER UPDATE ON ${table} BEGIN ${entry("update", "NEW", [...updateKeys("OLD"), ...updateKeys("NEW")])}; END`,
     `CREATE TRIGGER ${table}_change_delete AFTER DELETE ON ${table} BEGIN ${entry("delete", "OLD", keys("OLD"))}; END`,
   ];
 }
+
+/** The capture triggers one authority table carries; a table created after migration 31 adds its own with its migration. */
+export function changeLogTriggers(table: CapturedTable): readonly [string, string, string] {
+  return captureTriggers(table);
+}
+
+export const ASSISTANT_CHAIN_OWNERS = deepFreeze([
+  ["assistant_conversations", "conversation", "id"],
+  ["assistant_proposals", "proposal", "id"],
+  ["assistant_session_claims", "session-claim", "action_id"],
+] as const);
+
+export const ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS = deepFreeze(ASSISTANT_CHAIN_OWNERS.flatMap(([table, kind, id]) => [
+  `DROP TRIGGER ${table}_change_update`,
+  captureTriggers(table, { [kind]: id })[1],
+]));
 
 function runReferenceTriggers(table: RunReferenceSource): string[] {
   const links = (image: Image) => `INSERT OR IGNORE INTO ${RUN_REFERENCES_TABLE}(run_id,table_name,row_key) SELECT value,'${table}',${rowKey(table, image)} FROM (${runReferenceSelect(table, image)})`;
