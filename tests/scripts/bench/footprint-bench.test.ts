@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyProcesses, footprintRepeatability, hasSettled, parseFootprints, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
+import { classifyProcesses, footprintRepeatability, parseFootprints, settleBlocker, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
   it("attributes dashboard and workflow Chromium trees, including reparented crash handlers", () => {
@@ -69,10 +69,14 @@ Auxiliary data:
       atMs,
       processes: [{ pid, role: "dashboard backend", privateBytes }],
     });
-    expect(hasSettled([reading(0, 100), reading(29_999, 101)])).toBe(false);
-    expect(hasSettled([reading(0, 100), reading(15_000, 101), reading(30_000, 100)])).toBe(true);
-    expect(hasSettled([reading(0, 100), reading(15_000, 102), reading(30_000, 100)])).toBe(false);
-    expect(hasSettled([reading(0, 100), reading(15_000, 100, 11), reading(30_000, 100)])).toBe(false);
+    expect(settleBlocker([reading(0, 100), reading(29_999, 101)])).toEqual({ kind: "duration", detail: "fewer than 30 seconds of readings" });
+    expect(settleBlocker([reading(0, 100), reading(15_000, 101), reading(30_000, 100)])).toBeUndefined();
+    expect(settleBlocker([reading(0, 100), reading(15_000, 102), reading(30_000, 100)])).toEqual({
+      kind: "charge", detail: "dashboard backend (PID 10) 100–102 bytes (2.00%)",
+    });
+    expect(settleBlocker([reading(0, 100), reading(15_000, 100, 11), reading(30_000, 100)])).toEqual({
+      kind: "inventory", detail: "removed dashboard backend (PID 10), added dashboard backend (PID 11)",
+    });
   });
 
   const browserTrial = (readyMs: number, rssBytes: number, rendererBytes: number) => ({

@@ -125,17 +125,35 @@ export function spreadPercent(values: readonly number[]): number {
 
 type ProcessIdentity = Pick<Classified, "pid" | "role" | "browserPid">;
 
-function sameInventory(first: readonly ProcessIdentity[], second: readonly ProcessIdentity[]): boolean {
-  return first.length === second.length && first.every(row => second.some(current =>
-    current.pid === row.pid && current.role === row.role && current.browserPid === row.browserPid));
+function processLabel(row: ProcessIdentity): string {
+  return `${row.role} (PID ${row.pid}${row.browserPid === undefined ? "" : `, Chromium root PID ${row.browserPid}`})`;
 }
 
-export function hasSettled(window: readonly ChargeReading[]): boolean {
+function inventoryChanges(first: readonly ProcessIdentity[], second: readonly ProcessIdentity[]): string[] {
+  const missingFrom = (rows: readonly ProcessIdentity[], other: readonly ProcessIdentity[]) =>
+    rows.filter(row => !other.some(current =>
+      current.pid === row.pid && current.role === row.role && current.browserPid === row.browserPid));
+  return [
+    ...missingFrom(first, second).map(row => `removed ${processLabel(row)}`),
+    ...missingFrom(second, first).map(row => `added ${processLabel(row)}`),
+  ];
+}
+
+export function settleBlocker(window: readonly ChargeReading[]): { kind: "duration" | "charge" | "inventory"; detail: string } | undefined {
   const first = window[0], latest = window.at(-1);
-  if (first === undefined || latest === undefined || latest.atMs - first.atMs < settleWindowMs) return false;
-  if (!window.every(reading => sameInventory(first.processes, reading.processes))) return false;
-  return first.processes.every(row => spreadPercent(window.flatMap(reading =>
-    reading.processes.filter(current => current.pid === row.pid).map(current => current.privateBytes))) < 2);
+  if (first === undefined || latest === undefined || latest.atMs - first.atMs < settleWindowMs) {
+    return { kind: "duration", detail: "fewer than 30 seconds of readings" };
+  }
+  for (const reading of window.slice(1)) {
+    const changes = inventoryChanges(first.processes, reading.processes);
+    if (changes.length > 0) return { kind: "inventory", detail: changes.join(", ") };
+  }
+  const drifting = first.processes.flatMap(row => {
+    const values = window.flatMap(reading => reading.processes.filter(current => current.pid === row.pid).map(current => current.privateBytes));
+    const spread = spreadPercent(values);
+    return spread < 2 ? [] : [`${processLabel(row)} ${Math.min(...values)}–${Math.max(...values)} bytes (${spread.toFixed(2)}%)`];
+  });
+  return drifting.length > 0 ? { kind: "charge", detail: drifting.join(", ") } : undefined;
 }
 
 async function processes(backendPid: number, dashboardDirectory: string, workspace: string, signal: AbortSignal) {
@@ -456,7 +474,8 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       const load = loadavg();
       const [measured] = await Promise.allSettled([measure(inventory, signal)]);
       const after = await processes(pid, dashboardDirectory, workspace, signal);
-      if (!sameInventory(inventory, after)) throw new UnstableProcessSampleError("footprint-process-inventory-changed");
+      const changes = inventoryChanges(inventory, after);
+      if (changes.length > 0) throw new UnstableProcessSampleError(changes.join(", "));
       if (measured.status === "rejected") throw measured.reason;
       assertWindow();
       return { checkpoint, processes: measured.value, load };
@@ -466,6 +485,8 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       const deadline = AbortSignal.timeout(settleTimeoutMs);
       const signal = AbortSignal.any([active, deadline]);
       const window: ChargeReading[] = [];
+      let lastInventory = "none observed";
+      let lastCharge = "none observed";
       try {
         for (;;) {
           try {
@@ -474,12 +495,16 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
             const atMs = systemClock.monotonicMs();
             window.push({ atMs, processes: reading.processes });
             while (window[1] !== undefined && window[1].atMs <= atMs - settleWindowMs) window.shift();
-            if (hasSettled(window)) {
+            const blocker = settleBlocker(window);
+            if (blocker === undefined) {
               process.stderr.write(`Checkpoint settled: ${checkpoint} after ${(atMs - started).toFixed(0)} ms\n`);
               return reading;
             }
+            if (blocker.kind === "inventory") lastInventory = blocker.detail;
+            if (blocker.kind === "charge") lastCharge = blocker.detail;
           } catch (error) {
             if (!(error instanceof UnstableProcessSampleError)) throw error;
+            lastInventory = error.message;
             window.length = 0;
           }
           await delay(settlePollMs, undefined, { signal });
@@ -491,6 +516,7 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
           throw error;
         }
         process.stderr.write(`Checkpoint did not settle: ${checkpoint} within ${String(settleTimeoutMs)} ms\n`);
+        process.stderr.write(`Last inventory instability: ${lastInventory}\nLast private-charge drift: ${lastCharge}\n`);
         throw new IncompleteTrialError("footprint-checkpoint-settle-timeout");
       }
     };
