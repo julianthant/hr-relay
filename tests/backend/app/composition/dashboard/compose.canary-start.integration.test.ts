@@ -10,8 +10,9 @@ import { createWorkbookLibraryService } from "../../../../../src/backend/workboo
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
-import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { decodeEditableWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
+import { CrmReadHireData } from "../../../../../src/models/systems/crm/read-hire-data.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
@@ -61,7 +62,8 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         sheetId: sheet, expectedVersion: workbooks.read(record.libraryId).version };
     };
     const workStudyEid = "10000002", email = "canary-roster@example.test";
-    const rosterName = "Synthetic Canary";
+    const firstName = "Synthetic", lastName = "Canary";
+    const rosterName = `${firstName} ${lastName}`;
     const rosterFields = [...ONBOARDING_ROSTER_FIELDS];
     const roster = makeReference(ONBOARDING_ROSTER_TYPE_ID, rosterFields, "email", "private-roster",
       rosterFields.map(field => field === "email" ? email : field === "fullName" ? rosterName : ""));
@@ -90,6 +92,15 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       [name, { value, valueId: randomUUID(), updatedAt: f.clock.now().toISOString() }])) }));
 
     const i9Choices = { asOf: "2026-01-02", reviewerName: "Fixture Reviewer" };
+    const onboarding = workflowModuleOf("onboarding");
+    assert.ok(onboarding);
+    const { fields, department, recruitmentNumber, recordUrl } = CrmReadHireData.example;
+    const crmFacts = { ...fields, department, recruitmentNumber, recordUrl, firstName, lastName, email,
+      personalEmail: email, workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
+    const manualCrm = {
+      selectedStepKeys: onboarding.descriptor.timeline.map(step => step.key).filter(key => key !== "crm-data"),
+      stepOmissions: [{ step: "crm-data", facts: crmFacts }],
+    };
     const extraHistory = await request("i9-check-start", "i9-check-canary", i9Choices, {
       workbookReferences: [history, { ...unverifiedHistory, typeId: I9_CHECK_REFERENCE.typeId }],
     });
@@ -123,7 +134,9 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       ["i9-check-start", "i9-check-canary", i9Choices, [{ ...activeHistory, typeId: I9_CHECK_REFERENCE.typeId }], "documents"],
     ] as const) {
       const previousRuns = db.authority.runs.listByWorkflow(workflow);
-      const response = await request(workflow, label, submission, { workbookReferences: refs });
+      const response = await request(workflow, label, submission, { workbookReferences: refs,
+        ...(workflow === "onboarding" ? manualCrm : {}),
+      });
       const body = await response.text();
       assert.equal(response.status, 200, body);
       const plan = StartPlanWireSchema.parse(JSON.parse(body));
@@ -198,6 +211,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       }
       if (workflow === "onboarding") {
         const run = await start(plan);
+        assert.partialDeepStrictEqual(run.envelope.stepOmissions?.find(entry => entry.step === "crm-data")?.facts, { firstName, lastName });
         assert.ok(run.input.workbookReferences?.[0]);
         const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
         const [check] = run.input.workbookReferences.slice(1).map(parseRunWorkbookReference);
@@ -222,6 +236,20 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.ok(interrupted.state === "applied");
         const settled = interrupted.run;
         const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
+        const detailResponse = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}`, { headers: { origin } });
+        assert.equal(detailResponse.status, 200);
+        const detailBody = await detailResponse.text();
+        const detail = RunDetailWireSchema.parse(JSON.parse(detailBody));
+        const typedFields = detail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
+        assert.ok(typedFields);
+        assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
+          { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
+          { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
+        ]);
+        assert.deepEqual(typedFields.find(field => field.key === "city"),
+          { key: "city", label: "City", value: crmFacts.city, mark: "Typed by hand" });
+        for (const name of [firstName, lastName]) assert.equal(detailBody.includes(JSON.stringify(name)), false);
+
         const rerun = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}/rerun-values?expectedVersion=${String(settled.version)}`, { headers: { origin } });
         assert.equal(rerun.status, 200);
         const rerunBody = await rerun.text();
