@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { lstatSync, linkSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import fsPromises from "node:fs/promises";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { describe, it, vi } from "vitest";
 import { createWindowsPrivateFixture, setWindowsFixtureAcl } from "../../support/helpers/windows-private-path-fixture.js";
@@ -36,11 +37,29 @@ describe.skipIf(process.platform !== "win32")("Windows shared native privacy fai
     const fixture = createWindowsPrivateFixture();
     try {
       const { windowsPathSecurityWitness } = await import("../../../src/backend/storage/windows-private-path.js");
-      const identity = lstatSync(fixture.root, { bigint: true });
-      const before = await windowsPathSecurityWitness(fixture.root, identity);
-      assert.equal(await windowsPathSecurityWitness(fixture.root, identity), before);
+      const before = await windowsPathSecurityWitness(fixture.root);
+      assert.equal((await windowsPathSecurityWitness(fixture.root)).security, before.security);
       setWindowsFixtureAcl(fixture.root, true);
-      assert.notEqual(await windowsPathSecurityWitness(fixture.root, identity), before);
+      const after = await windowsPathSecurityWitness(fixture.root);
+      assert.equal(after.stat.ino, before.stat.ino);
+      assert.notEqual(after.security, before.security);
+    } finally { fixture.close(); }
+  });
+
+  it("serves a warmed burst larger than the native async queue", async () => {
+    const fixture = createWindowsPrivateFixture();
+    try {
+      const { windowsPathSecurityWitness } = await import("../../../src/backend/storage/windows-private-path.js");
+      const before = await windowsPathSecurityWitness(fixture.root);
+      // Release all metadata reads in one turn so an unbounded bridge would enqueue 257 real opens.
+      const metadata = vi.spyOn(fsPromises, "lstat").mockResolvedValue(before.stat);
+      syncBuiltinESMExports();
+      const results = await Promise.allSettled(Array.from({ length: 257 }, () => windowsPathSecurityWitness(fixture.root)))
+        .finally(() => { metadata.mockRestore(); syncBuiltinESMExports(); });
+      for (const result of results) {
+        assert.equal(result.status, "fulfilled");
+        assert.equal(result.value.security, before.security);
+      }
     } finally { fixture.close(); }
   });
 

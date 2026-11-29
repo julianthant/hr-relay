@@ -56,8 +56,13 @@ it("checks mounted dashboard registry evidence without synchronous filesystem re
       return Reflect.apply(read, fs, args);
     });
     syncBuiltinESMExports();
-    try { await f.machine.withDashboardRegistryProof(check); }
-    finally { statSpy.mockRestore(); readSpy.mockRestore(); syncBuiltinESMExports(); }
+    // The fixture has more than eight present evidence paths per request, so 32 requests exceed Koffi's 256-call capacity.
+    const reads = Array.from({ length: 32 }, () => f.machine.withDashboardRegistryProof(check));
+    try { await Promise.all(reads); }
+    finally {
+      await Promise.allSettled(reads);
+      statSpy.mockRestore(); readSpy.mockRestore(); syncBuiltinESMExports();
+    }
 
     writeFileSync(path, "{}");
     let ran = false;

@@ -1211,10 +1211,10 @@ async function asyncRegistryWitness(control: string, locator: RuntimeLocator, ca
   const machine = join(locator.stateRoot, "machine");
   const observations = await Promise.allSettled(capture.paths.map(async path => {
     try {
-      const stat = await lstat(path, { bigint: true });
+      const { stat, security } = capture.nativePaths?.has(path) === true
+        ? await windowsPathSecurityWitness(path) : { stat: await lstat(path, { bigint: true }), security: "" };
       const metadata = registryPathWitness(stat, registryIdentityOnly(path, control, capture.ancestry),
         path === machine && stat.isDirectory() ? registryMembers(await readdir(path)) : undefined);
-      const security = capture.nativePaths?.has(path) === true ? await windowsPathSecurityWitness(path, stat) : "";
       return { metadata, security };
     } catch (error) {
       if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return { metadata: "absent", security: "" };

@@ -1,4 +1,5 @@
 import { lstatSync, realpathSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, win32 } from "node:path";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
@@ -327,5 +328,22 @@ export function assertWindowsPrivateParent(path: string): void {
 export function createWindowsPrivateDirectory(path: string): void { bridge().createDirectory(path); }
 export function flushWindowsPath(path: string): void { bridge().flush(path); }
 export function assertWindowsNoReparse(path: string): void { bridge().rejectReparse(path); }
-export function windowsPathSecurityWitness(path: string, expected: PathStat): Promise<string> { return bridge().securityWitness(path, expected); }
+
+// Each witness holds its slot through native close and uses at most one Koffi async call at a time.
+const WINDOWS_WITNESS_CONCURRENCY = 8;
+const witnessWaiters: (() => void)[] = [];
+let activeWitnesses = 0;
+
+export async function windowsPathSecurityWitness(path: string) {
+  if (activeWitnesses < WINDOWS_WITNESS_CONCURRENCY) activeWitnesses += 1;
+  else await new Promise<void>(resolve => { witnessWaiters.push(resolve); });
+  try {
+    const stat = await lstat(path, { bigint: true });
+    return { stat, security: await bridge().securityWitness(path, stat) };
+  } finally {
+    const next = witnessWaiters.shift();
+    if (next === undefined) activeWitnesses -= 1;
+    else next();
+  }
+}
 export function publishWindowsPrivateFile(stage: string, path: string): void { bridge().publish(stage, path); }
