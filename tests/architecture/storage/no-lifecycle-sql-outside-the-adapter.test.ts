@@ -1,4 +1,3 @@
-import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,6 +13,9 @@ const ALLOWLIST = [AUTHORITY_DATABASE, "src/backend/runs/lifecycle/run-record-se
 const RUN_MUTATORS = new Set(["enqueue", "claimNext", "claimEligible", "renewClaim", "transition", "resume", "requeue",
   "requestCancellation", "advanceRevision", "bumpPriority", "updatePresentation", "injectCheckpointPatches",
   "delete", "terminalizeFailure", "terminalizeSuccess"]);
+const MUTATOR_NAMES = new Set([...RUN_MUTATORS, "purge", "insert"]);
+const LIFECYCLE_SQL = /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+["`[]?(?:workflow_runs|tasks|workflow_workers|leases|archived_runs|deleted_runs|run_results|archive_relaunches)\b/iu;
+const RUNS_VIEW_SQL = /\bFROM\s+["`[]?runs_view\b/iu;
 function owner(node: ts.Node, name: string): boolean {
   for (let current: ts.Node | undefined = node; current !== undefined; current = current.parent) {
     if ((ts.isTypeAliasDeclaration(current) || ts.isClassDeclaration(current)) && current.name?.text === name) return true;
@@ -127,7 +129,10 @@ function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners
       }
       ts.forEachChild(node, visit);
     }
-    visit(source);
+    for (const statement of source.statements) {
+      if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+        || /\b(?:import|require|module|namespace|global)\b|\\u/u.test(statement.getFullText(source))) visit(statement);
+    }
   }
   for (const source of reachable) {
     // Ambient declarations can expose a mutator without an import at the call site.
@@ -144,7 +149,12 @@ function collectAudit(): readonly string[] {
   const options: ts.CompilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext, jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true };
   const files = [...roots.map((file) => resolve(REPO_ROOT, file)), ...extras.keys()];
-  const program = createGuardProgram(files, options, extras); const checker = program.getTypeChecker();
+  const host = ts.createCompilerHost(options);
+  const readFile = host.readFile.bind(host);
+  host.readFile = (file) => extras.get(file) ?? readFile(file);
+  host.jsDocParsingMode = ts.JSDocParsingMode.ParseForTypeErrors;
+  const program = ts.createProgram(files, options, host);
+  const checker = program.getTypeChecker();
   const owners = new Set([AUTHORITY_DATABASE, AUTHORITY_REPOSITORIES].map(file => {
     const source = program.getSourceFile(resolve(REPO_ROOT, file));
     assert.ok(source, file);
@@ -190,21 +200,28 @@ function collectAudit(): readonly string[] {
     const relative = repoRelative(file); if (ALLOWLIST.includes(relative)) continue;
     const source = program.getSourceFile(file); assert.ok(source, relative);
     const checkMutators = mutatorSources.has(source);
+    const checkLifecycleSql = LIFECYCLE_SQL.test(source.text);
+    const checkViewSql = RUNS_VIEW_SQL.test(source.text);
+    const checkViewReads = /\b(?:get|list)\b|\\u/u.test(source.text);
+    if (!checkMutators && !checkLifecycleSql && !checkViewSql && !checkViewReads) continue;
+    const report = (arm: string, node: ts.Node) => violations.push(`${relative}:${arm}:${node.getText().slice(0, 100)}`);
     function visit(node: ts.Node): void {
       visited++;
-      const report = (arm: string) => violations.push(`${relative}:${arm}:${node.getText().slice(0, 100)}`);
-      if ((ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))
-        && /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+["`[]?(?:workflow_runs|tasks|workflow_workers|leases|archived_runs|deleted_runs|run_results|archive_relaunches)\b/iu.test(node.getText())
-        && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeDeletionSql(relative, node)
-        && !allowedSettlementMigrationSql(relative,node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql");
-      if ((ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) && /\bFROM\s+["`[]?runs_view\b/iu.test(node.getText())) report("runs-view");
-      if (checkMutators) {
-        const signature = ts.isCallExpression(node) && mayCallMutator(node.expression)
-          ? checker.getResolvedSignature(node)?.declaration : undefined;
-        const symbol = ts.isPropertyAccessExpression(node) ? checker.getSymbolAtLocation(node.name) : undefined;
-        if (isMutator(signature) || symbol?.declarations?.some(isMutator)) report("mutator");
+      if (ts.isPropertyAccessExpression(node)) {
+        // Renamed callables are checked by signature. A property symbol keeps its declared key.
+        if (checkMutators && MUTATOR_NAMES.has(node.name.text)
+          && checker.getSymbolAtLocation(node.name)?.declarations?.some(isMutator)) report("mutator", node);
+        if (checkViewReads && (node.name.text === "get" || node.name.text === "list")
+          && fromView(node.expression)) report("runs-view", node);
+      } else if (checkMutators && ts.isCallExpression(node) && mayCallMutator(node.expression)) {
+        if (isMutator(checker.getResolvedSignature(node)?.declaration)) report("mutator", node);
+      } else if ((checkLifecycleSql || checkViewSql) && (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) {
+        const text = node.getText();
+        if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
+          && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeDeletionSql(relative, node)
+          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql", node);
+        if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
       }
-      if (ts.isPropertyAccessExpression(node) && ["get", "list"].includes(node.name.text) && fromView(node.expression)) report("runs-view");
       ts.forEachChild(node, visit);
     }
     visit(source);
