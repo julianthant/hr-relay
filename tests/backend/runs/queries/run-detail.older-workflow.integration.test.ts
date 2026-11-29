@@ -184,9 +184,8 @@ it.each(["version", "fingerprint", "current"] as const)("reads removed task memb
   if (drift === "fingerprint") descriptor.contractFingerprint = FingerprintSchema.parse(HASH_B);
   if (drift === "version") descriptor.version++;
   taskEventsOf(w, 81, "searching", "done");
-  w.projection.ingestFromTimeline();
   const search = descriptor.timeline.find(category => category.key === "searching");
-  assert.ok(search?.nodes.some(node => node.id === "searching"));
+  assert.ok(search !== undefined && search.nodes.some(node => node.id === "searching"));
   search.nodes = search.nodes.filter(node => node.id !== "searching");
   if (drift === "current") {
     assert.throws(() => buildRunDetail(deps, run.envelope.runId), LogIdentityRefusedError);
@@ -248,10 +247,9 @@ it.each([false, true])("retains an unmapped action-only node (declared operation
 it("refuses ambiguous recorded membership while preserving the explicit no-timeline mode", async () => {
   const { w, run, descriptor, deps } = await fixture();
   taskEventsOf(w, 81, "searching", "done");
-  w.projection.ingestFromTimeline();
   descriptor.version++;
   const search = descriptor.timeline.find(category => category.key === "searching");
-  assert.ok(search?.nodes.some(node => node.id === "searching"));
+  assert.ok(search !== undefined && search.nodes.some(node => node.id === "searching"));
   descriptor.timeline.push({ ...search, key: "duplicate" });
   assert.throws(() => buildRunDetail(deps, run.envelope.runId), LogIdentityRefusedError);
   const detail = buildRunDetail({ ...deps, descriptors: { resolve: () => undefined } }, run.envelope.runId);
