@@ -18,6 +18,8 @@ import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import type { JsonValue } from "../../../src/rules/validation/canonical-json.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { emergencyContactWorkflow } from "../../../src/workflows/emergency-contact/workflow.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "./admission-fixture.js";
 import { createSettingsAuthorityTestWorld } from "./backend/settings-authority-world.js";
 import { assistantM1HistoryFixture } from "./assistant-m1-history-fixture.js";
@@ -179,6 +181,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         const chainLookups: string[] = [];
         const pdfUploads: string[] = [];
         const hasPdfs = scenario.turns.some(turn => turn.pdfs !== undefined);
+        const pdfDescriptor = hasPdfs ? compileWorkflow({ ...emergencyContactWorkflow,
+          requiredWorkbookFields: [], workbookReference: undefined, workbookCheck: undefined }).descriptor : undefined;
         const pdfPlan = z.object({ submissions: z.array(z.object({ document: z.object({ sha256: z.string() }) })) });
         const personRun = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
         const personQuery = z.strictObject({ query: z.string().min(1) });
@@ -210,11 +214,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           runtimeConfig: settings?.database.authority.runtimeConfig ?? { get: () => ({ configSnapshotId: "scenario", configFingerprint: "scenario" }) },
           configSnapshots: settings?.database.authority.configSnapshots ?? { get: () => ({ fingerprint: "scenario", config: { browser: { headless: true } } }) } };
         const retainedRuns = new Map<string, z.infer<typeof RunRecordSchema>>();
-        const starts = { ...proposals.ports, ...(hasPdfs ? {
-          descriptors: { resolve(id: string) {
-            const descriptor = proposals.ports.descriptors.resolve(id);
-            return id === "emergency-contact" && descriptor !== undefined ? { ...descriptor, workbookReference: undefined } : descriptor;
-          } },
+        const starts = { ...proposals.ports, ...(pdfDescriptor === undefined ? {} : {
+          descriptors: { resolve: (id: string) => id === pdfDescriptor.id ? pdfDescriptor : proposals.ports.descriptors.resolve(id) },
           attachment: (conversationId: string, id: string) => store.history.attachment(conversationId, id, at),
           ocrSources: () => ({ async upload({ bytes, fileName, mediaType }: Parameters<ReturnType<typeof proposals.ports.ocrSources>["upload"]>[0]) {
             pdfUploads.push(new TextDecoder().decode(bytes));
@@ -226,7 +227,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
               throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
             return proposals.ports.plans.plan(...args);
           } },
-        } : {}), runs: { read(id: string) {
+        }), runs: { read(id: string) {
           const completed = scenario.chain === true ? retainedRuns.get(id) : undefined;
           return completed === undefined ? proposals.ports.runs.read(id) : { state: "present" as const, run: completed, disposition: "live" as const };
         } }, submit(command: CommandRequest, attribution: unknown) {

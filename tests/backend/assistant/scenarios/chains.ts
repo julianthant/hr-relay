@@ -52,7 +52,7 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     pdfs: [completedPdf, refusedPdf],
     provider: [plan(pdfBatch)],
     check(observation) {
-      assert.deepEqual(states(observation), ["waiting-for-yes"]);
+      assert.deepEqual(states(observation), ["waiting-for-yes"], JSON.stringify(reply(observation)));
       assert.deepEqual(observation.pdfUploads, [completedPdf, refusedPdf]);
       assert.equal(observation.proposalStarts, 0);
     },
@@ -65,7 +65,7 @@ export const chainScenarios: readonly AssistantScenario[] = [{
   }, {
     message: "retry", provider: [],
     check(observation) {
-      assert.deepEqual(states(observation), ["waiting-for-yes"]);
+      assert.deepEqual(states(observation), ["waiting-for-yes"], JSON.stringify(reply(observation)));
       assert.deepEqual(observation.pdfUploads, [completedPdf, refusedPdf, refusedPdf]);
       assert.equal(observation.proposalStarts, 1);
       const rows = reply(observation).find(part => part.kind === "bullets");
