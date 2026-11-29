@@ -32,6 +32,7 @@ import { ASSISTANT_EFFORT_SCALE_VERSION, convertAssistantEffortRow } from "./ass
 import { FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, convertFailureNoteRow } from "./failure-note-removal-migration.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE, assertAssistantHistoryRetirable } from "./assistant-grant-retirement.js";
 import { assistantAttachmentFromRow } from "./assistant-attachments.js";
+import { assertAssistantChainConfirmationOwner } from "./assistant-chains.js";
 import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
@@ -396,6 +397,21 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
         else if (table === "assistant_session_claims") {
           const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
           if (row.claim_json.acceptedTurn.profileId !== readMetaRow(database).profile_id) throw authorityIntegrityError("assistant-session-claim-profile-mismatch");
+        }
+        else if (table === "assistant_chains") {
+          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
+          const owned = database.prepare("SELECT 1 FROM assistant_conversations WHERE id=? AND profile_id=?")
+            .get(row.conversation_id, readMetaRow(database).profile_id);
+          if (owned === undefined) throw authorityIntegrityError("assistant-chain-profile-mismatch");
+          const ordered = database.prepare("SELECT count(*) FROM assistant_chain_steps WHERE chain_id=? HAVING count(*)=max(ordinal)")
+            .get(row.id);
+          if (ordered === undefined) throw authorityIntegrityError("assistant-chain-step-order-invalid");
+        }
+        else if (table === "assistant_chain_steps") {
+          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
+          const owner = z.strictObject({ conversation_id: z.uuid() }).parse(
+            database.prepare("SELECT conversation_id FROM assistant_chains WHERE id=?").get(row.chain_id));
+          assertAssistantChainConfirmationOwner(database, owner.conversation_id, row.proposal_id, row.session_claim_id);
         }
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ASSISTANT_PHASE_ONE_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
+import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, type AuthorityTableName } from "../../../models/config/authority.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 /**
@@ -111,6 +111,8 @@ const TABLE_KEYS = deepFreeze<Record<CapturedTable, (image: Image) => string[]>>
   assistant_proposal_rows: none,
   assistant_session_claims: none,
   assistant_applied_edits: none,
+  assistant_chains: none,
+  assistant_chain_steps: none,
   run_batches: none,
   deleted_runs: columns({ run: "run_id", command: "command_id" }),
   runs: columns({ run: "id", worker: "owner_worker_id" }),
@@ -224,7 +226,7 @@ function runReferenceCaptureTriggers(): string[] {
 
 const SOURCES = RunReferenceSourceSchema.options;
 /** Authority tables created after migration 31. */
-const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits"]);
+const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES]);
 
 /**
  * Migration 31. Adds the change log and the run references with their backfill, the capture and reference triggers, and
