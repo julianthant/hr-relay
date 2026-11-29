@@ -325,7 +325,13 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     edits: { apply: (context, work) => composedAssistant.applyEdit(context, work),
       notification: notificationId => database.authority.notifications.get(notificationId), workbooks: () => workbookLibrary } });
   database.bindAssistantEpoch(() => context.profileEpoch);
-  const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command), readPlugins: () => createAssistantPlugins(assistantPluginDeps),
+  const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent, workflowLabel: workflowId => {
+    const descriptor = descriptors.resolve(workflowId);
+    if (descriptor === undefined) throw new Error(`assistant-activity-workflow-missing:${workflowId}`);
+    return descriptor.label;
+  } });
+  const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command),
+    readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       guard: {
         runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
@@ -375,12 +381,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         },
       },
       rerunValues: request => dataQueries.rerunValues(request), attachment, ocrSources: () => ocrSources, submit: command => commands.submit(command) },
-    service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority },
-      activity: createAssistantActivityQuery({ database, clock, assertCurrent, workflowLabel: workflowId => {
-        const descriptor = descriptors.resolve(workflowId);
-        if (descriptor === undefined) throw new Error(`assistant-activity-workflow-missing:${workflowId}`);
-        return descriptor.label;
-      } }),
+    service: { debugEvents, account: { ...chatGptAccount, ...context.accountAuthority }, activity: assistantActivity,
       assertComposition: assertCurrent, actorId: resolved.config.actor.id, facts: assistantFacts,
       owner: () => { assertCurrent(); return { profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }; },
       runReferenceLabel: (runId, version) => assistantPluginDeps.runReferenceLabel(runId, version),
