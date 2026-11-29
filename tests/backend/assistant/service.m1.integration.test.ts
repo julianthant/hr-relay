@@ -390,7 +390,8 @@ it("refuses a mixed-duplicate proposal after an unrecovered read refusal", async
     w.refuseTool();
     w.script.push(call(), body => {
       const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
-      assert.equal(JSON.parse(output.output).error, "ASSISTANT_READ_UNAVAILABLE");
+      const { error } = z.object({ error: z.string() }).parse(JSON.parse(output.output));
+      assert.equal(error, "ASSISTANT_READ_UNAVAILABLE");
       return call("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
     });
     const refusal = result(await w.send(w.request(chat, "Start both Separations runs")));
