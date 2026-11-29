@@ -1,4 +1,3 @@
-import { createGuardProgram } from "../../support/helpers/caching-compiler-host.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,6 +13,9 @@ const ALLOWLIST = [AUTHORITY_DATABASE, "src/backend/runs/lifecycle/run-record-se
 const RUN_MUTATORS = new Set(["enqueue", "claimNext", "claimEligible", "renewClaim", "transition", "resume", "requeue",
   "requestCancellation", "advanceRevision", "bumpPriority", "updatePresentation", "injectCheckpointPatches",
   "delete", "terminalizeFailure", "terminalizeSuccess"]);
+const MUTATOR_NAMES = new Set([...RUN_MUTATORS, "purge", "insert"]);
+const LIFECYCLE_SQL = /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+["`[]?(?:workflow_runs|tasks|workflow_workers|leases|archived_runs|deleted_runs|run_results|archive_relaunches)\b/iu;
+const RUNS_VIEW_SQL = /\bFROM\s+["`[]?runs_view\b/iu;
 function owner(node: ts.Node, name: string): boolean {
   for (let current: ts.Node | undefined = node; current !== undefined; current = current.parent) {
     if ((ts.isTypeAliasDeclaration(current) || ts.isClassDeclaration(current)) && current.name?.text === name) return true;
@@ -89,19 +91,76 @@ function nativeDeletionSqlFixture(path: string, functionName: string, sql: strin
   visit(source);
   return accepted;
 }
+
+function moduleReference(node: ts.StringLiteralLike): boolean {
+  const parent = node.parent;
+  return ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node)
+    || ts.isExternalModuleReference(parent)
+    || (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent))
+    || (ts.isModuleDeclaration(parent) && parent.name === node)
+    || (ts.isCallExpression(parent) && parent.arguments[0] === node && (
+      parent.expression.kind === ts.SyntaxKind.ImportKeyword
+      || (ts.isMetaProperty(parent.expression) && parent.expression.keywordToken === ts.SyntaxKind.ImportKeyword)
+      || (ts.isIdentifier(parent.expression) && parent.expression.text === "require")));
+}
+
+function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners: ReadonlySet<ts.SourceFile>): ReadonlySet<ts.SourceFile> {
+  // Follow type reachability, including renamed methods whose names never appear at the call site.
+  const sources = program.getSourceFiles();
+  const dependents = new Map<ts.SourceFile, Set<ts.SourceFile>>();
+  const ambient = new Set<ts.SourceFile>();
+  const reachable = new Set(owners);
+  for (const source of sources) {
+    if (program.isSourceFileDefaultLibrary(source)) continue;
+    if (!ts.isExternalModule(source)) ambient.add(source);
+    // A custom JSX runtime is an implicit import.
+    if (source.text.includes("@jsxImportSource")) reachable.add(source);
+    function visit(node: ts.Node): void {
+      if (ts.isNamespaceExportDeclaration(node) || (ts.isModuleDeclaration(node)
+        && (ts.isStringLiteral(node.name) || (node.flags & ts.NodeFlags.GlobalAugmentation)))) ambient.add(source);
+      if (ts.isStringLiteralLike(node) && moduleReference(node)) {
+        for (const declaration of checker.getSymbolAtLocation(node)?.declarations ?? []) {
+          const dependency = declaration.getSourceFile();
+          if (dependency === source) continue;
+          const importers = dependents.get(dependency) ?? new Set<ts.SourceFile>();
+          importers.add(source);
+          dependents.set(dependency, importers);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    for (const statement of source.statements) {
+      if (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
+        || /\b(?:import|require|module|namespace|global)\b|\\u/u.test(statement.getFullText(source))) visit(statement);
+    }
+  }
+  for (const source of reachable) {
+    // Ambient declarations can expose a mutator without an import at the call site.
+    if (ambient.has(source)) return new Set(sources);
+    for (const importer of dependents.get(source) ?? []) reachable.add(importer);
+  }
+  return reachable;
+}
+
 function collectAudit(): readonly string[] {
   const roots = gitVisibleFiles(["src"]).filter((path) => /\.tsx?$/u.test(path));
-  const extras = new Map(["sql", "mutator", "view"].map((kind) => [resolve(REPO_ROOT, `src/core/guard-fixtures/${kind}.ts`),
+  const extras = new Map(["sql", "mutator", "view", "transitive"].map((kind) => [resolve(REPO_ROOT, `src/core/guard-fixtures/${kind}.ts`),
     readFileSync(resolve(REPO_ROOT, `tests/architecture/storage/fixtures/lifecycle/${kind}.txt`), "utf8")]));
   const options: ts.CompilerOptions = { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext, jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true };
   const files = [...roots.map((file) => resolve(REPO_ROOT, file)), ...extras.keys()];
-  const program = createGuardProgram(files, options, extras); const checker = program.getTypeChecker();
+  const host = ts.createCompilerHost(options);
+  const readFile = host.readFile.bind(host);
+  host.readFile = (file) => extras.get(file) ?? readFile(file);
+  host.jsDocParsingMode = ts.JSDocParsingMode.ParseForTypeErrors;
+  const program = ts.createProgram(files, options, host);
+  const checker = program.getTypeChecker();
   const owners = new Set([AUTHORITY_DATABASE, AUTHORITY_REPOSITORIES].map(file => {
     const source = program.getSourceFile(resolve(REPO_ROOT, file));
     assert.ok(source, file);
     return source;
   }));
+  const mutatorSources = mutatorSourceFiles(program, checker, owners);
   const isMutator = (declaration: ts.Declaration | undefined) => mutator(declaration, owners);
   // Only lifecycle mutators need overload resolution; resolving every call also infers unrelated arguments.
   const possibleMutators = new WeakMap<ts.Type, boolean>();
@@ -140,19 +199,29 @@ function collectAudit(): readonly string[] {
   for (const file of files) {
     const relative = repoRelative(file); if (ALLOWLIST.includes(relative)) continue;
     const source = program.getSourceFile(file); assert.ok(source, relative);
+    const checkMutators = mutatorSources.has(source);
+    const checkLifecycleSql = LIFECYCLE_SQL.test(source.text);
+    const checkViewSql = RUNS_VIEW_SQL.test(source.text);
+    const checkViewReads = /\b(?:get|list)\b|\\u/u.test(source.text);
+    if (!checkMutators && !checkLifecycleSql && !checkViewSql && !checkViewReads) continue;
+    const report = (arm: string, node: ts.Node) => violations.push(`${relative}:${arm}:${node.getText().slice(0, 100)}`);
     function visit(node: ts.Node): void {
       visited++;
-      const report = (arm: string) => violations.push(`${relative}:${arm}:${node.getText().slice(0, 100)}`);
-      if ((ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))
-        && /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+["`[]?(?:workflow_runs|tasks|workflow_workers|leases|archived_runs|deleted_runs|run_results|archive_relaunches)\b/iu.test(node.getText())
-        && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeDeletionSql(relative, node)
-        && !allowedSettlementMigrationSql(relative,node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql");
-      if ((ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) && /\bFROM\s+["`[]?runs_view\b/iu.test(node.getText())) report("runs-view");
-      const signature = ts.isCallExpression(node) && mayCallMutator(node.expression)
-        ? checker.getResolvedSignature(node)?.declaration : undefined;
-      const symbol = ts.isPropertyAccessExpression(node) ? checker.getSymbolAtLocation(node.name) : undefined;
-      if (isMutator(signature) || symbol?.declarations?.some(isMutator)) report("mutator");
-      if (ts.isPropertyAccessExpression(node) && ["get", "list"].includes(node.name.text) && fromView(node.expression)) report("runs-view");
+      if (ts.isPropertyAccessExpression(node)) {
+        // Renamed callables are checked by signature. A property symbol keeps its declared key.
+        if (checkMutators && MUTATOR_NAMES.has(node.name.text)
+          && checker.getSymbolAtLocation(node.name)?.declarations?.some(isMutator)) report("mutator", node);
+        if (checkViewReads && (node.name.text === "get" || node.name.text === "list")
+          && fromView(node.expression)) report("runs-view", node);
+      } else if (checkMutators && ts.isCallExpression(node) && mayCallMutator(node.expression)) {
+        if (isMutator(checker.getResolvedSignature(node)?.declaration)) report("mutator", node);
+      } else if ((checkLifecycleSql || checkViewSql) && (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) {
+        const text = node.getText();
+        if (checkLifecycleSql && LIFECYCLE_SQL.test(text)
+          && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeDeletionSql(relative, node)
+          && !allowedSettlementMigrationSql(relative, node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql", node);
+        if (checkViewSql && RUNS_VIEW_SQL.test(text)) report("runs-view", node);
+      }
       ts.forEachChild(node, visit);
     }
     visit(source);
@@ -225,19 +294,29 @@ describe("no-lifecycle-sql-outside-the-adapter", () => {
     assert.equal(check("src/backend/storage/sqlite/completion-conversion.ts","convertRunCompletions","DELETE FROM workflow_runs"),false);
   });
   it("limits lifecycle writes to the service/adapter and remaining exact stopped conversions", () => { assert.deepEqual(audit(), []); }, scaledMs(45_000));
-  it("detects checked-in SQL, aliased mutator and runs_view reader violations", () => {
-    const found = audit(true);
-    for (const arm of ["sql", "mutator", "view"]) assert.ok(found.some((entry) => entry.startsWith(`src/core/guard-fixtures/${arm}.ts:`)), arm);
-    assert.ok(found.some((entry) => entry.includes("UPDATE workflow_runs")), "renamed run table remains protected");
-    assert.ok(found.some((entry) => entry.includes("UPDATE archived_runs")), "archive body remains protected");
-    assert.ok(found.some((entry) => entry.includes("UPDATE tasks")), "historical run table remains protected");
-    assert.ok(found.some((entry) => entry.includes("UPDATE workflow_workers")), "renamed worker table remains protected");
-    assert.ok(found.some((entry) => entry.includes("mutate({})")), "destructured mutator is still resolved");
-    assert.ok(found.some((entry) => entry.includes("mutatorFactory(repositories)({})")), "factory-returned mutator is still resolved");
-    assert.ok(found.some((entry) => entry.endsWith(":mutator:repositories.runs.resume")), "bare mutator reference remains protected");
-    assert.ok(!found.some((entry) => entry.includes('overloaded("safe")')), "safe selected overload remains allowed");
-    for (const call of ["facade.move({})", 'indexed["continue"]({})', "overloaded({})", "optional?.({})", "generic({})", "union({})"]) {
-      assert.ok(found.some((entry) => entry.includes(call)), `indirect mutator remains protected: ${call}`);
-    }
+  it("reports the exact SQL, mutator and runs_view fixture violations", () => {
+    const expected = {
+      sql: [
+        "sql:`UPDATE tasks SET record_json = '{}' WHERE record_key = ?`",
+        "sql:`UPDATE workflow_runs SET record_json = '{}' WHERE record_key = ?`",
+        "sql:`UPDATE workflow_workers SET state = 'idle' WHERE record_key = ?`",
+        "sql:`UPDATE archived_runs SET record_json = '{}' WHERE record_key = ?`",
+      ],
+      mutator: [
+        "repositories.runs.resume",
+        "mutate({})",
+        "mutatorFactory(repositories)({})",
+        "facade.move({})",
+        'indexed["continue"]({})',
+        "overloaded({})",
+        "optional?.({})",
+        "generic({})",
+        "union({})",
+      ].map(expression => `mutator:${expression}`),
+      view: ["runs-view:view.get"],
+      transitive: ["mutator:aliases.finish({})"],
+    };
+    assert.deepEqual(audit(true), Object.entries(expected).flatMap(([fixture, entries]) =>
+      entries.map(entry => `src/core/guard-fixtures/${fixture}.ts:${entry}`)));
   });
 });

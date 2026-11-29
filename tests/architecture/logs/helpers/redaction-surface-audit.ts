@@ -709,7 +709,7 @@ export const REDACTION_CANARIES = Object.freeze({
   cookie: "PS_TOKEN=CANARYc0okie9f3a1b7d2e",
   storageState: "CANARYstorageState7d2e0a5c",
   privateKey: "CANARYprivateKey5a8cBEGINPRIVATE",
-  credentialPath: "/Users/canary/.auth-rebuild/duo-credential-CANARY-9f21.json",
+  credentialPath: "/Users/example/.auth-rebuild/duo-credential-CANARY-9f21.json",
   ssn: "666-45-8811",
   dob: "1899-02-30",
   personName: "Qwertzuiop Vbnmasdfghjkl",
@@ -938,7 +938,7 @@ const ASSISTANT_INLINE_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] 
 ];
 export const ASSISTANT_PART_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ["label", "captured-hr-value"], ["meta", "repository-authored"],
-  ...["runs[]", "items[][]"].flatMap(prefix => ASSISTANT_INLINE_LEAF_ORIGINS.map(([path, origin]) => [`${prefix}.${path}`, origin] as const)),
+  ...["runs[]", "items[][]", "steps[].runs[]"].flatMap(prefix => ASSISTANT_INLINE_LEAF_ORIGINS.map(([path, origin]) => [`${prefix}.${path}`, origin] as const)),
 ];
 /* The answered option's label may be a picked row's name; the actor names are the local profile's own display name. */
 const ANSWER_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
@@ -1283,7 +1283,10 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "request/assistant-history", path: "text", origin: "repository-authored" },
   { surface: "request/assistant-history", path: "messages[].text", origin: "external-text" },
   { surface: "wire/assistant-history", path: "chats[].title", origin: "operator-authored" },
-  { surface: "wire/assistant-activity", path: "rows[].label", origin: "repository-authored" },
+  { surface: "wire/assistant-activity", path: "rows[].label", origin: "captured-hr-value" },
+  { surface: "wire/assistant-activity", path: "rows[].target.libraryId", origin: "repository-authored" },
+  { surface: "wire/assistant-activity", path: "rows[].target.query.q", origin: "external-text" },
+  { surface: "wire/assistant-activity", path: "rows[].target.query.facets.subject", origin: "captured-hr-value" },
   { surface: "wire/assistant-conversation", path: "messages[].attachments[].name", origin: "local-filesystem-name" },
   { surface: "egress/assistant-user-message", path: "content", origin: "operator-authored",
     exception: "Operator decision D1 (11-06): the operator's typed assistant message is sent to ChatGPT as typed, after maskOperatorText replaces Employee IDs with references and SSNs, emails, phone numbers and long digit runs with fixed markers." },

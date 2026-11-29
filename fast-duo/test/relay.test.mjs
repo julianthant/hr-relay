@@ -16,7 +16,7 @@ function world() {
   let saved = {};
   let localReads = 0;
   let cleared = false;
-  const scope = { documentId: DOCUMENT, url: `${ORIGIN}/setup`, accountNames: ['alex@example.edu'], accountRevision: 0 };
+  const scope = { documentId: DOCUMENT, url: `${ORIGIN}/setup`, accountNames: ['alex@fixture-mail.example.org'], accountRevision: 0 };
   const tabs = new Map(), windows = new Map(), removed = [];
   const api = {
     windows: {
@@ -49,7 +49,7 @@ function world() {
 }
 const enrollment = (attachment = 'cross-platform') => ({ type: 'DUO_AUTOPILOT_ENROLL', request: {
   origin: ORIGIN, rpId: 'duosecurity.com', requestId: crypto.randomUUID(), challenge: CHALLENGE,
-  username: 'alex@example.edu', userHandle: Buffer.from('synthetic-user').toString('base64'),
+  username: 'alex@fixture-mail.example.org', userHandle: Buffer.from('synthetic-user').toString('base64'),
   pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorAttachment: attachment, residentKey: false,
 } });
 
@@ -242,7 +242,7 @@ test('real software engine waits for native pending ACK and ceremony ACK; sessio
   assert.equal(w.localReads(), 0);
   const sign = w.worker.receive({ type: 'DUO_AUTOPILOT_SIGN', request: {
     origin: ORIGIN, rpId: 'duosecurity.com', requestId: crypto.randomUUID(), challenge: CHALLENGE,
-    allowCredentials: [credential.credentialId], usernames: ['alex@example.edu'],
+    allowCredentials: [credential.credentialId], usernames: ['alex@fixture-mail.example.org'],
   } }, SENDER);
   const exact = await acknowledge(w.worker, 'exact-request', { observed: true });
   assert.equal(exact.data.credentialId, persist.data.credentialId);
@@ -448,7 +448,7 @@ for (const kind of ['bind', 'persist', 'software-created', 'sign', 'exact-reques
     } while (request.kind !== kind);
     if (drift === 'document') w.scope.documentId = crypto.randomUUID().replaceAll('-', '');
     if (drift === 'navigation') w.scope.url = `${ORIGIN}/other`;
-    if (drift === 'account') { w.scope.accountNames = ['other@example.edu']; w.scope.accountRevision++; }
+    if (drift === 'account') { w.scope.accountNames = ['other@fixture-mail.example.org']; w.scope.accountRevision++; }
     if (drift === 'account-returned') w.scope.accountRevision += 2;
     w.worker.reply(request.id, { ok: true, value: kind === 'bind' ? { accountId: ACCOUNT } : kind === 'sign' ? { credentialId: request.data.credentialId, signature: 'AQID' } : { revision: 1 } });
     const unknown = await w.worker.next(); assert.equal(unknown.kind, 'scope-lost'); w.worker.reply(unknown.id, { ok: false });
@@ -473,7 +473,7 @@ async function contentWorld() {
   const headings = [];
   const window = { addEventListener: (type, listener) => listeners.set(type, listener), postMessage: value => output.push(value) };
   const context = { window, location: { origin: ORIGIN, href: `${ORIGIN}/setup` },
-    document: { documentElement: {}, querySelectorAll: () => headings }, DuoUsername: { findUsernames: () => ['alex@example.edu'] },
+    document: { documentElement: {}, querySelectorAll: () => headings }, DuoUsername: { findUsernames: () => ['alex@fixture-mail.example.org'] },
     MutationObserver: class { observe() {} }, AbortController,
     chrome: { runtime: { id: 'owned-extension', onMessage: { addListener() {} }, sendMessage: async message => {
       sent.push(message);
@@ -538,7 +538,7 @@ for (const credentialId of ['+/8=', '-_8']) test(`page realm creates and reads c
     AuthenticatorAttestationResponse: Attestation, AuthenticatorAssertionResponse: Assertion,
   });
   const created = await credentials.create({ publicKey: { rp: { id: 'duosecurity.com' }, challenge: new Uint8Array([8]),
-    user: { name: 'alex@example.edu', id: new Uint8Array([9]) }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } });
+    user: { name: 'alex@fixture-mail.example.org', id: new Uint8Array([9]) }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } });
   const signed = await credentials.get({ publicKey: { rpId: 'duosecurity.com', challenge: new Uint8Array([10]),
     allowCredentials: [{ type: 'public-key', id: created.rawId }] } });
   for (const credential of [created, signed]) {
@@ -582,7 +582,7 @@ test('failed exact acceptance never reaches backend signing or confirms the loca
   }
   const failure = new TypeError('secret-password', { cause: new Error('private-key-material') });
   assert.deepEqual(relayFailureEvent(failure, 5), { stage: 'refused', detail: 'backend', code: 'ONBOARDING_DUO_UNKNOWN', durationMs: 5, exceptionType: 'TypeError' });
-  for (const name of ['person@example.edu', 'X'.repeat(65), 'line\nbreak']) {
+  for (const name of ['staff@example.org', 'X'.repeat(65), 'line\nbreak']) {
     failure.name = name;
     assert.equal(relayFailureEvent(failure, 0).exceptionType, undefined);
   }

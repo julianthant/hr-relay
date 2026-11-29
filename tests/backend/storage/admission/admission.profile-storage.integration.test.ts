@@ -499,7 +499,7 @@ it("refuses actual pending profile operation publication crossing a healthy obse
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
     const profilesPath = join(f.machine.stateRoot, "machine", "profiles.json");
     const verifiers = createProfileVerifiers(f.machine.stateRoot);
-    const emailKey = verifiers.emailKeyFor("second@example.edu");
+    const emailKey = verifiers.emailKeyFor("second@fixture-mail.example.org");
     const realOpen = fs.openSync;
     let reads = 0, changed = false;
     vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
@@ -522,7 +522,7 @@ it("refuses profile publication crossing the captured operations listing", async
   try {
     const active = await finishProfileOnboarding(f.session, f.session.signUp(withFixtureUcpath(f.fields))); assert.equal(active.state, "active");
     const directory = join(f.machine.stateRoot, "machine", "operations");
-    const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor("second@example.edu");
+    const emailKey = createProfileVerifiers(f.machine.stateRoot).emailKeyFor("second@fixture-mail.example.org");
     const read = fs.readdirSync;
     let changed = false;
     vi.spyOn(fs, "readdirSync").mockImplementation((path, options) => {

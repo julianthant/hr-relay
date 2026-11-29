@@ -81,7 +81,7 @@ const OUTCOME = {
   renamed: scene("A spreadsheet renamed", { play: done(menu("Rename"), fill("Name", "Onboarding 2026.xlsx"), click("Rename")), story: { ready: 'text="Onboarding 2026.xlsx"' } }),
   tagged: scene("A tag created from a row's tag menu", { play: done(tagMenu(TAGLESS), fill("Find or create a tag", "Priority"), async page => { await page.getByLabel("Find or create a tag", { exact: true }).press("Enter"); }),
     story: { ready: `li[aria-label="${TAGLESS}"] >> text="Priority" >> visible=true` } }),
-  linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), async page => { await page.getByPlaceholder("https://…sharepoint.com/…").fill("https://tenant.sharepoint.com/sites/people/Roster.xlsx"); }, click("Link")), story: { ready: 'text=/Linked/' } }),
+  linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), async page => { await page.getByPlaceholder("https://…sharepoint.com/…").fill("https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx"); }, click("Link")), story: { ready: 'text=/Linked/' } }),
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   "version-used": scene("A version put in use", { play: done(loaded, click(/^Versions of Department roster/), click(/Version 2|v2/, "radio"), click("Use version"), click("Use version")), story: { ready: 'ul[aria-label="Pinned"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Couldn\'t save the change/' } }),
@@ -115,7 +115,7 @@ const pickFile = then(loaded, async page => {
   await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
 });
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
-const LINK = "https://tenant.sharepoint.com/sites/people/Roster.xlsx";
+const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),

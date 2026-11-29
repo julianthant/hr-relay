@@ -254,7 +254,7 @@ export function createOnboardingRunWorld() {
         if (fault !== "legal-name" && fault !== "lived-name") return gate;
         const selected = OnboardingRosterChoiceSchema.parse(gate.result.value);
         const row = { ...selected.row, references: { ...selected.row.references,
-          ...(fault === "legal-name" ? { legalName: "Injected Hire" } : { livedName: "Injected Hire" }) } };
+          ...(fault === "legal-name" ? { legalName: "Tampered Applicant" } : { livedName: "Tampered Applicant" }) } };
         const result = { ...gate.result, value: { ...selected, row } };
         return { ...gate, result, checkpointFingerprint: FingerprintSchema.parse(deriveGateResultCheckpointFingerprint(result)) };
       };

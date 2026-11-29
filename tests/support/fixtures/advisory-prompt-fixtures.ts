@@ -4,7 +4,7 @@ import { RUN_ID } from "./phase1f-run-fixtures.js";
 export const ADVISORY_NOW = "2026-08-09T09:00:00.000Z";
 
 /** The values a leak would surface. Neither may appear in a prepared prompt. */
-export const LEAKY_NAME = "Battistessa, Johnnie";
+export const LEAKY_NAME = "Sampleworker, Casefixture";
 export const LEAKY_EID = "10456789";
 
 export const MAXIMAL_FAILURE = FailureRecordSchema.parse({

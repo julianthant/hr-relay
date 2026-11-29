@@ -907,10 +907,10 @@ approved account surface is wired.
 ### Private onboarding custody
 
 Show setup browser opens one draft-owned full bundled Chromium window on macOS and Windows on the Relay Fast Duo extension's
-existing setup page. Open duo.ucsd.edu opens a separate tab in that same context, acquires the
+existing setup page. The sign-in action opens a separate tab in that same context, acquires the
 original protected Details only after verifying the exact UCSD SSO document and form controls,
 then submits that pinned POST form once. A direct HTTPS `duosecurity.com` landing opens the tab without
-acquiring credentials; the starting `duo.ucsd.edu` URL is not landing evidence. Navigation and pinned
+acquiring credentials; the flow verifies the landing independently of its starting URL. Navigation and pinned
 submission timeouts have distinct closed diagnostic codes. Successful opening is reused in that context;
 a failed portal opening can be retried in the same tab. Login does not prove either enrollment method or MFA completion.
 The provider sends a closed recovery hint through the existing extension broker. Manual sign-in

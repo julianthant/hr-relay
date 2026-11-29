@@ -12,7 +12,7 @@ import type { ProfileOnboardingMethodState } from "../../../../src/models/profil
 describe("onboarding validation", () => {
   const details = { firstName: "Alex", lastName: "Rivera", email: "alex.rivera@ucsd.edu", password: "Relay-demo-42", ucpathUsername: "alex-sso", ucpathPassword: "ucpath-demo-42" };
   it("validates every signup field and accepts only UCSD email", () => {
-    assert.deepEqual(Object.keys(validateOnboarding("signup", { firstName: " ", lastName: "", email: "alex@example.edu", password: "short" })), ["firstName", "lastName", "ucpathUsername", "ucpathPassword", "email", "password"]);
+    assert.deepEqual(Object.keys(validateOnboarding("signup", { firstName: " ", lastName: "", email: "alex@fixture-mail.example.org", password: "short" })), ["firstName", "lastName", "ucpathUsername", "ucpathPassword", "email", "password"]);
     assert.deepEqual(validateOnboarding("signup", details), {});
     for (const email of ["alex@ucsd.edu.evil", "a@b@ucsd.edu", "a b@ucsd.edu"]) assert.ok(validateOnboarding("login", { ...details, email }).email);
   });

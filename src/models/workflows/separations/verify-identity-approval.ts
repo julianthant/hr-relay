@@ -50,7 +50,7 @@ export const SeparationsVerifyIdentityApproval = defineTaskContract({
       emplId: "10873698",
       chosenFrom: "checked",
       evidenceDigest: "0".repeat(64),
-      ucpathName: "Battistessa, Johnnie",
+      ucpathName: "Sampleworker, Casefixture",
       nameTier: "same",
       approvalShape: "one-click",
     },

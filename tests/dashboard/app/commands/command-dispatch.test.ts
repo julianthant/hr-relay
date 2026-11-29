@@ -155,14 +155,14 @@ function packet(): IdentityEvidencePacket {
   ], 0)];
   return buildIdentityEvidencePacket({
     documentNumber: "4510",
-    documentName: "Hernandez, Jose Santos",
+    documentName: "Exampleperson, Identity Middle",
     documentEidText: EID,
     emplIdSource: "document-eid",
     documentEidConflicts: false,
     jobSummary: {
       pageStateId: "ucpath.workforce-job-summary.detail-ready",
       emplId: EID as never,
-      displayedName: "Hernandez, Jose Santos",
+      displayedName: "Exampleperson, Identity Middle",
       jobRows: rows,
       rowCount: rows.length,
       renderContext: { entry: "auto-detail", searchResultRows: 0, employmentInstances: "already-complete" },
@@ -173,7 +173,7 @@ function packet(): IdentityEvidencePacket {
       status: "resolved",
       selected: {
         emplId: EID as never,
-        name: "Hernandez, Jose Santos",
+        name: "Exampleperson, Identity Middle",
         department: "Housing Dining Hospitality",
         jobTitle: "STDT 3",
         employeeStatus: "active",

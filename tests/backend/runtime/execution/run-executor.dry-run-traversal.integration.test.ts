@@ -95,7 +95,7 @@ describe("publication preview boundary", () => {
     const queued = queuedRunFor(descriptor);
     const execute = async (envelope: Partial<typeof queued.envelope>, commandId: string) => {
       database.authority.runs.enqueue({ ...queued, envelope: { ...queued.envelope, ...envelope },
-        input: { ...queued.input, parsed: { ...queued.input.parsed, value: { name: options.name ?? "Battistessa, Johnnie" } } } });
+        input: { ...queued.input, parsed: { ...queued.input.parsed, value: { name: options.name ?? "Sampleworker, Casefixture" } } } });
       return executeClaimedRun({ ...harness.deps,
         taskNotes: { ...notes, emitRunLog(input, current) { logs.push(input); return notes.emitRunLog(input, current); } },
         providers: Object.freeze({ adapters: { "geocode.census": adapter.adapter }, configSnapshots: database.authority.configSnapshots,
@@ -184,9 +184,9 @@ describe("publication preview boundary", () => {
       const deps = { ...harness.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }),
         providers: Object.freeze({ adapters: { "geocode.census": adapter.adapter }, configSnapshots: database.authority.configSnapshots, idFactory: { next: uuid } }) };
       const base = queuedRunFor(descriptor);
-      const queued = { ...base, envelope: { ...base.envelope, itemId: deriveItemId(descriptor.id, "name:Battistessa, Johnnie") } };
+      const queued = { ...base, envelope: { ...base.envelope, itemId: deriveItemId(descriptor.id, "name:Sampleworker, Casefixture") } };
       const now = () => clock.now().toISOString();
-      const enqueue = (n: number, envelope: Record<string, unknown>, name = "Battistessa, Johnnie") => database.authority.runs.enqueue({ ...queued,
+      const enqueue = (n: number, envelope: Record<string, unknown>, name = "Sampleworker, Casefixture") => database.authority.runs.enqueue({ ...queued,
         envelope: { ...queued.envelope, runId: runIdOf(n), attempt: n, traceId: TraceIdSchema.parse(`${descriptor.code}-170000-${String(2300 + n)}`), ...envelope },
         input: { ...queued.input, parsed: { ...queued.input.parsed, value: { name } } } });
       const claimNext = () => claim(harness.authority, descriptor, uuid());
@@ -335,7 +335,7 @@ describe("publication preview boundary", () => {
       assert.equal((await w.runNext()).state, "failed");
       const failed = w.database.authority.runs.get(runIdOf(1)); assert.ok(failed);
       const lifecycle = new RunRecordService({ database: w.database, clock: w.clock, ids: sequentialIdFactory("f"), publishQueued: () => undefined });
-      const recovered = requireLifecycleApplied(lifecycle.create({ commandId: w.uuid(), code: w.descriptor.code, matchKey: "name:Battistessa, Johnnie",
+      const recovered = requireLifecycleApplied(lifecycle.create({ commandId: w.uuid(), code: w.descriptor.code, matchKey: "name:Sampleworker, Casefixture",
         workflow: w.descriptor.id, descriptorVersion: failed.envelope.descriptorVersion, contractFingerprint: failed.envelope.contractFingerprint,
         configFingerprint: failed.envelope.configFingerprint, configSnapshotId: failed.envelope.configSnapshotId, resolvedInstance: failed.envelope.resolvedInstance,
         priority: failed.envelope.priority, shape: failed.envelope.shape, dryRun: true, input: failed.input, retryOf: failed.envelope.runId,

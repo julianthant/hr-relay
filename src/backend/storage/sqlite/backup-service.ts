@@ -239,16 +239,20 @@ async function verifyManifest(
   offThread?: Readonly<{ signal?: AbortSignal }>,
 ): Promise<VerifiedBackup> {
   const admission = requireRuntimeAdmission(admissionInput);
-  const manifestPath = resolve(z.string().min(1).parse(manifestPathInput));
-  if (!existsSync(manifestPath)) throw new Error(`backup manifest ${manifestPath} does not exist`);
-  const expected = admission.authorityBackupExpectedSource();
-  if (expected.kind !== "profile") throw new Error("profile-backup-binding-required");
-  const manifest = parseBackupManifestFile(manifestPath);
-  if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) {
-    throw new Error(`backup manifest ${basename(manifestPath)} belongs to a different authority database`);
-  }
-  assertExpectedBackupSource(expected, manifest);
-  const backupPath = join(dirname(manifestPath), manifest.backupFileName);
+  const prepare = () => {
+    const manifestPath = resolve(z.string().min(1).parse(manifestPathInput));
+    if (!existsSync(manifestPath)) throw new Error(`backup manifest ${manifestPath} does not exist`);
+    const expected = admission.authorityBackupExpectedSource();
+    if (expected.kind !== "profile") throw new Error("profile-backup-binding-required");
+    const manifest = parseBackupManifestFile(manifestPath);
+    if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) {
+      throw new Error(`backup manifest ${basename(manifestPath)} belongs to a different authority database`);
+    }
+    assertExpectedBackupSource(expected, manifest);
+    return { manifestPath, expected, manifest, backupPath: join(dirname(manifestPath), manifest.backupFileName) };
+  };
+  const { manifestPath, expected, manifest, backupPath } = offThread === undefined
+    ? prepare() : await admission.withDashboardReadProof(prepare);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
   const copyAdmission = offThread === undefined ? admission.verifiedReadOnlyCopy(backupPath, manifest.sha256)
@@ -257,8 +261,8 @@ async function verifyManifest(
   try {
     if (offThread === undefined) inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion);
     else {
-      inspection = await inspectAuthorityBackupOffThread(copyAdmission, backupPath, manifest.schemaVersion, offThread);
-      copyAdmission.assertLive();
+      inspection = await admission.withDashboardReadProof(() => inspectAuthorityBackupOffThread(copyAdmission, backupPath, manifest.schemaVersion, offThread));
+      await admission.withDashboardReadProof(() => copyAdmission.assertLive());
     }
   }
   finally { copyAdmission.release(); }

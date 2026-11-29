@@ -13,7 +13,7 @@ const hex = (digit: string) => digit.repeat(64);
 
 /** The real typed-proposal owner over the real M2 store and fake plan/submit/run ports; `submit` runs the effect hook before its effect, like the command kernel.
  * Like the real planner, each fake plan binds its own capture instant into the canonical input (and so its input fingerprint); `knobs` change config and workbook bindings. */
-export function typedProposalFixture(storage: ReturnType<typeof assistantM1HistoryFixture>, at: string) {
+export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1HistoryFixture>, "proposals" | "profileId" | "epoch">, at: string) {
   const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
   const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown } = { configFingerprint: hex("b"), workbookVersion: 1 };
   const clock = manualClock(new Date(at));

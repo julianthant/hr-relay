@@ -31,7 +31,7 @@ const FixtureInput = z.strictObject({ name: z.string().min(1) });
 const FixtureCanonicalInput = defineCanonicalInput(
   FixtureInput,
   z.strictObject({ name: z.string().min(1) }),
-  [{ name: "Battistessa, Johnnie" }],
+  [{ name: "Sampleworker, Casefixture" }],
 );
 const SCENARIO = ScenarioIdSchema.parse("ocr/capability-wiring-happy");
 

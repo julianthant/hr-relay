@@ -428,11 +428,11 @@ describe("run claim store", () => {
     const renamed = database.authority.runs.updatePresentation({
       runId: RUN_ID,
       expectedVersion: 1,
-      displayName: "Battistessa, Johnnie",
+      displayName: "Sampleworker, Casefixture",
       now: LATER,
     });
     if (renamed.state !== "applied") throw new Error("rename should apply");
-    assert.equal(renamed.run.displayName, "Battistessa, Johnnie");
+    assert.equal(renamed.run.displayName, "Sampleworker, Casefixture");
     // The rename advanced the version, so the SAME expected version is stale.
     assert.equal(
       database.authority.runs.updatePresentation({
