@@ -34,6 +34,7 @@ const usage = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
 const [RUN, PERSON] = FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId);
 const DAY = FIXTURE_DAY_WIRE.day, HASH = "a".repeat(64);
+const PREVIOUS_DAY = "2026-08-02";
 const BOOK = "separations-tracker", BOOK_NAME = "Separations Tracker";
 const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
 const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
@@ -60,12 +61,16 @@ async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
       runNumber: { state: "absent", reason: "not recorded" }, retryOf: { state: "absent", reason: "first" }, enqueuedAt: `${DAY}T12:00:00Z`, endedAt: { state: "absent", reason: "not recorded" }, match: { field: "run", strength: "exact" },
       metadata: { subject: { state: "unavailable", reason: "not-recorded" }, actor: { state: "unavailable", reason: "not-recorded" }, version: 1, failureCode: null, evidence: { receipt: false, failure: false, diagnostic: false } } }] });
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
-    const path = new URL(String(url)).pathname, get = (init?.method ?? "GET") === "GET";
+    const requestUrl = new URL(String(url));
+    const path = requestUrl.pathname, get = (init?.method ?? "GET") === "GET";
     if (path === "/api/v1/settings/chatgpt-account" || path === "/api/v1/settings/chatgpt-account/check") return json(connected);
     if (path === "/api/v1/assistant/history") {
       if (get) return json(await server.client.assistantHistory());
       assert.ok(typeof init?.body === "string");
       return json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
+    }
+    if (get && path === "/api/v1/dashboard" && requestUrl.searchParams.get("day") === PREVIOUS_DAY) {
+      return json({ ...FIXTURE_DAY_WIRE, day: PREVIOUS_DAY, queueSurfaces: [], attemptHistory: [], monthCounts: [], statusCounts: [], workflowCounts: [] });
     }
     if (get && path.startsWith("/api/v1/assistant/conversations/")) return json(await server.client.assistantConversation(CHAT));
     if (path === "/api/v1/assistant/respond" && navigation !== undefined) {
@@ -147,7 +152,7 @@ it.each([
   { name: "person", target: { kind: "person", identityRef: { runId: PERSON, inputSchemaHash: HASH, inputFingerprint: HASH } }, params: { run: PERSON, day: DAY, section: "logs" } },
   { name: "filtered Queue", target: { kind: "queue", query: { q: "" }, filter: "failed" }, view: { queueFilter: ["failed"], search: false } },
   { name: "workbook", target: { kind: "workbook", libraryId: BOOK }, params: { settings: "spreadsheets" }, view: { spreadsheet: BOOK } },
-  { name: "day", target: { kind: "day", day: "2026-10-11" }, params: { day: "2026-10-11" } },
+  { name: "day", target: { kind: "day", day: PREVIOUS_DAY }, params: { day: PREVIOUS_DAY } },
   { name: "Spreadsheets", target: { kind: "page", page: "spreadsheets" }, params: { settings: "spreadsheets" }, view: { spreadsheet: null } },
   { name: "Explorer", target: { kind: "page", page: "explorer" }, page: "explore" },
   { name: "Analytics", target: { kind: "page", page: "analytics" }, params: { activity: "" } },
@@ -174,9 +179,9 @@ it.each([
   });
 
 it("reads the chat again without reopening its last destination", async () => {
-  const target = { kind: "day", day: "2026-10-11" } as const;
+  const target = { kind: "day", day: PREVIOUS_DAY } as const;
   const first = await mount(target);
-  await first.send("Open October 11.");
+  await first.send("Open August 2.");
   assert.equal(first.params().get("day"), target.day);
   await act(async () => window.history.back());
   await settle();
