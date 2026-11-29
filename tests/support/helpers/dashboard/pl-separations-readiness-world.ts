@@ -35,7 +35,7 @@ export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<ty
           gates: h.database.authority.gateResults.listByRun(run.envelope.runId),
         };
       },
-      async failedSource(submission: unknown, dryRun: boolean) {
+      async failedSource(submission: unknown, dryRun: boolean, expectedNode: string) {
         const plan = await h.client.submitStartPlan({ workflowId, submissions: [submission], dryRun,
           browserMode: "headless", captureBrowserScreenshots: false });
         assert.deepEqual(plan.refused, []);
@@ -43,7 +43,7 @@ export function createPlSeparationsReadinessWorld(profileFixture?: Parameters<ty
         const outcome = await h.execute(queued);
         assert.ok(outcome.state === "failed");
         const failed = h.fresh(queued);
-        const node = descriptorRuntimeNodes(module.descriptor).find(node => node.kind === "task");
+        const node = descriptorRuntimeNodes(module.descriptor).find(node => node.id === expectedNode);
         assert.ok(node?.kind === "task");
         const failure = h.database.authority.failures.get(outcome.failureId); assert.ok(failure);
         assert.equal(failure.nodeId, node.id);
