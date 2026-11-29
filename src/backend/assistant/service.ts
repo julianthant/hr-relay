@@ -59,7 +59,7 @@ function developerPrompt(facts: AssistantWorkflowFacts, selectedRun: string | un
     "Use change tools only for an edit the operator explicitly requests, one per turn. Read its target first and pass the exact source for a manual value. Run proposals require typed yes; you can never approve one.",
     ...(chains ? ["For several ordered operations use only propose_chain. Relay runs the plan, handles yes and retry, and stops on failure."] : []),
     `Today is ${today}.${selectedRun === undefined ? "" : ` The operator has selected the run ${selectedRun}.`}`,
-    `Served workflows:\n${facts.facts.map(entry => `- ${entry.id}: ${entry.label}${entry.summary === null ? "" : ` — ${entry.summary}`}`).join("\n")}`,
+    `Served workflows (use describe_workflow for details):\n${facts.facts.map(entry => `- ${entry.id}: ${entry.label}`).join("\n")}`,
   ].join("\n\n");
 }
 

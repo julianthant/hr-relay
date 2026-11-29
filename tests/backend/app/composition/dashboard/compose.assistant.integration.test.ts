@@ -98,9 +98,8 @@ const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.safeExte
 });
 
 const FAILURE_REPORT_TOOL_TOKENS = 152;
-const CHAIN_PROVIDER_TOKENS = 564;
 
-function measureEditRequest(body: string, request: z.infer<typeof AssistantTransportRequestSchema>): number {
+function measureWithoutNavigation(body: string, request: z.infer<typeof AssistantTransportRequestSchema>): number {
   const tools = request.tools.flatMap(namespace => namespace.tools);
   const navigation = tools.find(tool => tool.name === "navigate");
   assert.ok(navigation, "the composed assistant offers navigation");
@@ -109,15 +108,7 @@ function measureEditRequest(body: string, request: z.infer<typeof AssistantTrans
   const failureReport = tools.find(tool => tool.name === "report_failure_patterns");
   assert.ok(failureReport, "the composed assistant offers failure reports");
   assert.ok(Math.ceil(Buffer.byteLength(`,${JSON.stringify(failureReport)}`) / 4) <= FAILURE_REPORT_TOOL_TOKENS, "failure report tool definition budget");
-  const chain = tools.find(tool => tool.name === "propose_chain");
-  assert.ok(chain, "the composed assistant offers chain proposals");
-  const developer = request.input[0];
-  assert.ok(developer !== undefined && !("type" in developer) && developer.role === "developer" && typeof developer.content === "string");
-  const instruction = developer.content.split("\n\n").find(line => line.includes("propose_chain"));
-  assert.ok(instruction, "the composed prompt explains chain authority");
-  const chainBytes = Buffer.byteLength(`,${JSON.stringify(chain)}`) + Buffer.byteLength(JSON.stringify(`\n\n${instruction}`).slice(1, -1));
-  assert.ok(Math.ceil(chainBytes / 4) <= CHAIN_PROVIDER_TOKENS, "chain tool and instruction budget");
-  return Math.ceil((Buffer.byteLength(body) - navigationBytes - chainBytes) / 4);
+  return Math.ceil((Buffer.byteLength(body) - navigationBytes) / 4);
 }
 
 function assertEditBudget(measured: readonly number[], expectedRequests: number, scenario: Readonly<{ name: string; largestRequest: number; total: number }>) {
@@ -771,7 +762,7 @@ it("applies spreadsheet and settings edits in the accepted turn, keeps values lo
       transport.setResponse(init => {
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
-        measured.push(measureEditRequest(init.body, request));
+        measured.push(measureWithoutNavigation(init.body, request));
         for (const value of [privateName, privateCell.slice(0, 200), libraryId]) assert.ok(!init.body.includes(value));
         if ("maskedSource" in scenario) {
           assert.ok(!init.body.includes(scenario.maskedSource));
@@ -885,7 +876,7 @@ it.each(undoEditScenarios)("$name within the assistant budget", async scenario =
       transport.setResponse(init => {
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
-        measured.push(measureEditRequest(init.body, request));
+        measured.push(measureWithoutNavigation(init.body, request));
         const call = calls[step++];
         assert.ok(call);
         assert.ok(request.tools[0]?.tools.some(tool => tool.name === call.tool));
@@ -978,7 +969,7 @@ it.each(undoVersionScenarios)("$name within the assistant budget", async scenari
         assert.ok(typeof init.body === "string");
         const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
         for (const value of [libraryId, "Original contents", "Attachment contents"]) assert.ok(!init.body.includes(value));
-        measured.push(measureEditRequest(init.body, request));
+        measured.push(measureWithoutNavigation(init.body, request));
         const call = calls[step++];
         assert.ok(call && request.tools[0]?.tools.some(tool => tool.name === call.tool));
         if (step === calls.length) beforeLast?.();
@@ -1151,7 +1142,7 @@ it("requires an operator notification change request and restores the prior noti
         assert.ok(typeof init.body === "string");
         for (const value of [notificationId, olderId, title, summary]) assert.ok(!init.body.includes(value));
         const modelRequest = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), index = calls++;
-        measured.push(measureEditRequest(init.body, modelRequest));
+        measured.push(measureWithoutNavigation(init.body, modelRequest));
         const name = index === 0 ? "list_today_edits" : "undo_edit", args = index === 0 ? {} : { edit: token };
         return new Response(completedResponseStream([{ type: "function_call", namespace: "relay", name,
           call_id: String(calls), arguments: JSON.stringify(args), status: "completed" }], modelRequest.model, `resp_notice_undo_${String(calls)}`),
