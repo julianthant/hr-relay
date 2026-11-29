@@ -4,6 +4,7 @@ import { readRunPreviewResult } from "../../../models/run/result.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
 import { readTimelineRecords, timelineNoteLocation } from "../../storage/events/timeline-reader.js";
+import { isLiveRunNote } from "../../storage/events/log-mutations.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { maskObservedOcrSsn } from "../../../models/trust/evidence-classification.js";
 import { z } from "zod";
@@ -220,6 +221,35 @@ function producerOf(
   };
 }
 
+function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefined, authority: RunRecord, runId: string): Extract<RunLogScanEntry, { kind: "note" }> | undefined {
+  if (record.payload.kind !== "note") return undefined;
+  const line = timelineNoteLocation(record);
+  const note = parseNoteLine(line);
+  if (note.workflow !== line.file.workflow) {
+    throw new Error(
+      `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
+      + `workflow ${note.workflow}; refusing a note whose durable partition and identity disagree`,
+    );
+  }
+  if (!("runId" in note) || note.runId !== runId) return undefined;
+  assertRunLogIdentity("note", note, line, runId, row, authority);
+  const projected = projectNoteForOperator(note);
+  if (!("runId" in projected)) throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
+  // Lease-end captures have no step to anchor in Logs.
+  if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) return undefined;
+  return { kind: "note", line, note: projected };
+}
+
+export function projectCommittedRunNotes(authority: RunRecord, notes: readonly TimelineEventRecord[]) {
+  return notes.map(record => {
+    const entry = runNoteEntry(record, undefined, authority, authority.envelope.runId);
+    if (entry === undefined || !isLiveRunNote(record)) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
+    const row = LogRowWireSchema.parse(logRowOf(entry, record.cursor));
+    if (row.kind !== "note") throw new LogIdentityRefusedError("committed run note projected as a different row");
+    return row.note;
+  });
+}
+
 function logLinesForRun(
   deps: RunDetailQueryDeps,
   row: RunFoldRecord | undefined,
@@ -230,40 +260,8 @@ function logLinesForRun(
     const matches: RunLogScanEntry[] = [];
 
     for (const record of readTimelineRecords(deps.timeline, 0, runId).records) {
-      if (record.payload.kind !== "note") continue;
-      const line = timelineNoteLocation(record);
-      const note = parseNoteLine(line);
-      if (note.workflow !== line.file.workflow) {
-        throw new Error(
-          `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
-          + `workflow ${note.workflow}; refusing a note whose durable partition and identity disagree`,
-        );
-      }
-      if ("runId" in note && note.runId === runId) {
-        assertRunLogIdentity("note", note, line, runId, row, authority);
-        const projected = projectNoteForOperator(note);
-        if (!("runId" in projected)) {
-          throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
-        }
-        // A lease-end capture is saved with the run's diagnostics but anchors no step, so it has no place in a step's log.
-        if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) continue;
-        matches.push({
-          kind: "note",
-          line,
-          note: {
-            runId: projected.runId,
-            attempt: projected.attempt,
-            traceId: projected.traceId,
-            spanPath: projected.spanPath,
-            ts: projected.ts,
-            level: projected.level,
-            message: projected.message,
-            fields: projected.fields,
-            action: projected.action,
-            confirmedAction: projected.confirmedAction,
-          },
-        });
-      }
+      const entry = runNoteEntry(record, row, authority, runId);
+      if (entry !== undefined) matches.push(entry);
     }
     const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
     const historical = hasRunDescriptorDrift(authority, descriptor);

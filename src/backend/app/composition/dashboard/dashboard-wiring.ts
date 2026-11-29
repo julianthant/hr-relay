@@ -71,7 +71,7 @@ import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
-import { readRunPanel } from "../../../runs/queries/run-detail.js";
+import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 
 
 const DASHBOARD_WORKFLOW_SOURCES = ["served", "hidden"] as const;
@@ -387,7 +387,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors, runDetailDeps, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal) },
+    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal),
+      notes: (runId, records) => readCommittedRunNotes(runDetailDeps, runId, records) },
     settings: { read: settingsBoundary.editable, onChange: listener => {
       settingsChanges.add(listener);
       const stop = settingsBoundary.onChange(listener);

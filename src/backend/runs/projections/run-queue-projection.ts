@@ -8,6 +8,7 @@ import { workerPoolMember, type WorkerSlotRecord } from "../../../models/run/wor
 import { displayScalar } from "../queries/data.js";
 import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
 import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
@@ -340,6 +341,7 @@ export type RunQueueProjectionChange =
   | { readonly kind: "snapshot"; readonly cursor: ProjectionCursor; readonly position: number;
       readonly statusCandidate?: { readonly day: string; readonly replacement: QueueSurfaceWire } }
   | { readonly kind: "generation"; readonly cursor: ProjectionCursor }
+  | { readonly kind: "committed-notes"; readonly notes: readonly TimelineEventRecord[] }
   /** Runs whose timeline records an ingest folded, notes included, that no patch or snapshot of that ingest carried. */
   | { readonly kind: "runs"; readonly runIds: readonly RunId[]; readonly position: number };
 
@@ -472,6 +474,7 @@ export class RunQueueProjection {
   #dayBuilds = 0;
 
   #timelineCursor = 0;
+  readonly #publishedNotes = new Map<string, number>();
 
   #workerAuthorityFingerprint: string;
   #backgroundWorkers?: BackgroundWorkerFacts;
@@ -496,6 +499,20 @@ export class RunQueueProjection {
   onChange(listener: (change: RunQueueProjectionChange) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  publishCommittedNotes(notes: readonly TimelineEventRecord[]): void {
+    if (notes.length === 0 || this.#health.state !== "live") return;
+    for (const note of notes) {
+      if (note.cursor > this.#timelineCursor) this.#publishedNotes.set(note.eventId, note.cursor);
+    }
+    // An observer that falls behind can refresh the full panel for uncovered notes.
+    while (this.#publishedNotes.size > FOLD_MARK_LIMIT) {
+      const oldest = this.#publishedNotes.keys().next().value;
+      if (oldest === undefined) break;
+      this.#publishedNotes.delete(oldest);
+    }
+    this.#emit({ kind: "committed-notes", notes });
   }
 
   health(): RunQueueProjectionHealth {
@@ -595,9 +612,12 @@ export class RunQueueProjection {
 
   #foldTail(tail: ReturnType<typeof readTimelineRecords>, workerFactsCaptured: boolean): void {
     this.#timelineCursor = tail.cursor;
-    if (tail.records.length === 0) return;
     const touched = new Set<RunId>();
-    for (const record of tail.records) if (record.scope.kind === "run") touched.add(record.scope.runId);
+    for (const record of tail.records) {
+      if (!this.#publishedNotes.delete(record.eventId) && record.scope.kind === "run") touched.add(record.scope.runId);
+    }
+    for (const [id, cursor] of this.#publishedNotes) if (cursor <= tail.cursor) this.#publishedNotes.delete(id);
+    if (tail.records.length === 0) return;
     const events = projectionEvents(tail.records.filter(isProjectionSpan));
     let queueRevisions = 0;
     const runIds = new Set<string>();

@@ -58,7 +58,8 @@ import { readDelegationCancellation } from "../../storage/sqlite/delegation-auth
 import type { RunPanel } from "../../../models/dashboard/subscription.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { requireTrustRun } from "../trust/run-reader.js";
-import { buildRunLogsWhole, createRunNoteScanCache, searchRunStepNotes, type RunNoteScanCache } from "./run-logs.js";
+import { buildRunLogsWhole, createRunNoteScanCache, projectCommittedRunNotes, searchRunStepNotes, type RunNoteScanCache } from "./run-logs.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { buildRunSection, readRunSection } from "./run-sections.js";
 import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
 import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
@@ -620,7 +621,8 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         if (request.kind === "log-search") {
           return RunLogSearchResponseSchema.parse(searchRunStepNotes(requireTrustRun(deps.runReader, request.runId), request.query, timeline));
         }
-        resources.update(facts, timeline.highWaterMark());
+        const logsPosition = timeline.highWaterMark();
+        resources.update(facts, logsPosition);
         if (request.kind === "section") {
           return buildRunSection(deps, request.runId, request.section, request.cursor, noteScanCache);
         }
@@ -629,7 +631,7 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         const logs = readWholePanelLogs(deps, request.runId, detail);
         const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
           .map(name => buildRunSection(deps, request.runId, name));
-        return { detail, logs, sections };
+        return { detail, logs, logsPosition, sections };
       }));
     },
   });
@@ -718,8 +720,12 @@ function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: Run
 }
 
 const LanePanelSchema = z.strictObject({
-  detail: RunDetailWireSchema, logs: NotePageSchema, sections: z.array(RunDetailSectionResponseSchema),
+  detail: RunDetailWireSchema, logs: NotePageSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
 });
+
+export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
+  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes);
+}
 
 /** Everything the run panel holds, read by the same queries its routes serve. A refusal throws as the route's would. */
 export async function readRunPanel(
@@ -736,7 +742,7 @@ export async function readRunPanel(
     const sections = panel.detail.captures?.state === "available"
       ? [await readRunSection(deps, runId, "captures", undefined, signal), ...panel.sections] : panel.sections;
     signal.throwIfAborted();
-    return { state: "available", detail: panel.detail, logs: panel.logs, sections };
+    return { state: "available", detail: panel.detail, logs: panel.logs, logsPosition: panel.logsPosition, sections };
   }
   const detail = await readRunDetail(deps, runId, signal);
   signal.throwIfAborted();

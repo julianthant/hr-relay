@@ -4,6 +4,7 @@ import { ArtifactRefSchema } from "../../../../models/artifacts/artifacts.js";
 import { localDatePart } from "../../../../rules/time/clock.js";
 import type { createOperatorProjection } from "./queue.js";
 import type { Clock } from "../../../../rules/time/clock.js";
+import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
 import { createNoteTimelineWriter } from "../../../storage/events/note-timeline-writer.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
 import { createDashboardBackgroundReader } from "../../../storage/sqlite/dashboard-background-read-worker.js";
@@ -139,9 +140,10 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
     });
     return pending;
   };
-  function check() {
+  function check(notes: readonly TimelineEventRecord[] = []) {
     if (stopped) return;
     try {
+      projection.publishCommittedNotes(notes);
       const now = clock.nowMs(), elapsed = clock.monotonicMs();
       const safety = elapsed >= safetyAt;
       const leaseDue = now >= leaseExpiry || now < lastWall;

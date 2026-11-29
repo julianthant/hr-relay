@@ -1,6 +1,6 @@
 import { TimelineDiagnosticBudgetError, TimelinePageRequestSchema, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { assertSameClientDebugReport, DebugAppendRefusalSchema, type DebugAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
+import { assertSameClientDebugReport, DebugAppendRefusalSchema, isLiveRunNote, LOG_BATCH_SIZE, type DebugAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
 import { createTimelineRepository, debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
 import { configureWritableConnection, existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import { requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
@@ -643,16 +643,22 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
         }
       }),
       apply: (mutations: readonly LogMutation[]) => inTransaction(state, "BEGIN", () => {
+        const notes: TimelineEventRecord[] = [];
         for (const { db, table, sourceRow, sourceRange, append, read, remove, removeRun, position, advance, cursorOffset } of tables) {
           const relevant = mutations.filter(mutation => mutation.kind === "purge-runs"
             || (mutation.kind === "remove" ? mutation.table === table : (mutation.row.payload.kind === "debug") === (table === "debug_events")));
           if (!relevant.length) continue;
+          const publishesNotes = table === "timeline_events" && relevant.every(mutation => mutation.kind === "append");
           inTransaction(db, "BEGIN IMMEDIATE", () => {
             const { cursor: after } = LogPositionSchema.extend({ history: z.string() }).parse(position.get());
             const through = relevant.reduce((cursor, mutation) => mutation.kind === "append" ? Math.max(cursor, mutation.row.cursor + cursorOffset) : cursor, after);
             // Different workers can publish their SQLite cursors out of order. Close the range before advancing the tail.
             if (through > after) {
-              for (const row of sourceRange.iterate(after, through)) append(read(row), row.payload_json);
+              for (const row of sourceRange.iterate(after, through)) {
+                const record = read(row);
+                append(record, row.payload_json);
+                if (publishesNotes && notes.length <= LOG_BATCH_SIZE && isLiveRunNote(record)) notes.push(record);
+              }
               advance.run(through);
             }
             for (const mutation of relevant) {
@@ -668,6 +674,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
             }
           });
         }
+        return notes.length <= LOG_BATCH_SIZE ? notes : [];
       }),
       commitDebug(records: readonly DebugTimelineAppend[]): readonly { result: DebugAppendResult; row?: TimelineEventRecord }[] {
         if (debugRepository === undefined) throw new Error("debug-log-writer-thread-required");

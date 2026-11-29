@@ -84,7 +84,7 @@ it("closes the timeline on an operator-sized synthetic store without using its c
   }
 });
 
-it("publishes a committed worker note before the next authority poll", async () => {
+it("publishes a committed worker note while the timeline read is in flight", async () => {
   const f = await trustWorld();
   const { database, world: { clock }, profile } = f;
   const loggingRepository = database.authority.timelineEvents;
@@ -98,6 +98,14 @@ it("publishes a committed worker note before the next authority poll", async () 
   const receiver = createWorkerLogReceiver(logs, message => child.receive(message), child.fail);
   child.attach(message => receiver.receive(message));
   const unbind = database.bindLogPublisher(child.publish);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const poll = projection.pollBackground.bind(projection);
+  vi.spyOn(projection, "pollBackground").mockImplementationOnce((read, now, revisions) => poll(async request => {
+    const page = await read(request);
+    entered.resolve();
+    await release.promise;
+    return page;
+  }, now, revisions));
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     const run = f.create(824), { runId, traceId, attempt, workflow } = run.envelope;
@@ -107,21 +115,27 @@ it("publishes a committed worker note before the next authority poll", async () 
     await child.flush();
     const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: profile.admission,
       lifecycle: f.service, loggingRepository, logs, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
-    await runtime.settled();
+    await entered.promise;
     const published: string[] = [];
     const unsubscribe = projection.onChange(change => {
       if (change.kind === "runs") published.push(...change.runIds);
+      if (change.kind === "committed-notes") for (const { payload } of change.notes) {
+        if (payload.kind === "note") published.push(payload.note.message);
+      }
     });
     try {
       runtime.noteWriter.emitNote({ workflow, address: { runId, attempt, traceId, spanPath: traceId },
         level: "step", message: "Worker note committed while Logs is open" });
       expect(published).toEqual([]);
       await logs.waitForPending();
+      expect(published).toEqual(["Worker note committed while Logs is open"]);
+      release.resolve();
       await runtime.settled();
-      expect(published).toEqual([runId]);
+      expect(published).toEqual(["Worker note committed while Logs is open"]);
       expect(faults).toEqual([]);
     } finally { unsubscribe(); }
   } finally {
+    release.resolve();
     vi.useRealTimers();
     unbind();
     try {

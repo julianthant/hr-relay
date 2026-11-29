@@ -3,6 +3,7 @@ import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { SectionUnavailableError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
+import { readCommittedRunNotes } from "../../../../../src/backend/runs/queries/run-detail.js";
 import {
   createDashboardStreamHub,
   type DashboardStreamConnection,
@@ -51,7 +52,7 @@ function panelOf(runId: string, rowRevision: number): AvailablePanel {
     context: { dataFacts: 0, evidenceFacts: 0, attempts: 1 }, availableSections: ["logs"],
   });
   const logs = NotePageSchema.parse({ runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } });
-  return { state: "available", detail, logs, sections: [] };
+  return { state: "available", detail, logs, logsPosition: 0, sections: [] };
 }
 
 interface HeldRead {
@@ -114,7 +115,7 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
   const clock = { ms: 0 };
   const hub = createDashboardStreamHub({
     projection: w.projection,
-    runPanels: reader,
+    runPanels: { read: reader.read, notes: (runId, records) => readCommittedRunNotes({ runReader: w.runReader }, runId, records) },
     schedule: timers.schedule,
     clock: { monotonicMs: () => clock.ms },
     ...(options.maxPending === undefined ? {} : { maxPending: options.maxPending }),
@@ -179,6 +180,36 @@ function rowOf(day: DashboardDayWire | undefined, runId: string) {
 }
 
 describe("dashboard stream run panel rows", () => {
+  it("delivers a committed note past an unfinished panel read on the open run", async () => {
+    const { w, hub, reader } = await harness();
+    seedTwoRuns(w);
+    const open = await hub.connect({ day: DAY, run: R });
+    reader.reads[0]?.resolve(3);
+    const [initial] = await take(open, 2);
+
+    taskEventsOf(w, 2, "a");
+    await vi.waitFor(() => assert.equal(reader.reads.length, 2), { timeout: 500 });
+    const other = await hub.connect({ day: DAY });
+    const records = w.timeline;
+    createNoteTimelineWriter({ repository: records, clock: w.clock }).emitNote({
+      workflow: "person-lookup", address: { runId: R, traceId: traceOf(2), attempt: 1, spanPath: traceOf(2) },
+      level: "step", message: "Committed while the panel is reading",
+    });
+    const note = records.page({ runId: R }).findLast(record => record.payload.kind === "note");
+    assert.ok(note);
+    const next = open.next(), unrelated = other.next();
+    w.projection.publishCommittedNotes([note]);
+    const update = await settledWithin(next);
+    assert.ok(typeof update === "object" && update.type === "run-notes");
+    assert.deepEqual(update.notes.map(row => row.message), ["Committed while the panel is reading"]);
+    assert.equal(await settledWithin(unrelated), "waiting");
+
+    reader.reads[1]?.resolve(4);
+    const [after] = await take(open, 1);
+    assert.equal(changeOf(after).after, snapshotOf(initial).cursor);
+    assert.deepEqual(panelRevisions(changeOf(after).rows), [4]);
+  });
+
   it("holds a fresh connection's snapshot for its panel and carries the panel in it", async () => {
     const { w, hub, reader } = await harness();
     seedTwoRuns(w);

@@ -1,6 +1,7 @@
 import { Worker, type WorkerOptions } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { TimelineDiagnosticBudgetError } from "../../../models/events/timeline.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { workerExecArgv } from "../sqlite/backup-inspection-worker.js";
 import { LogWriterReplySchema, type DebugAppendResult, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 
@@ -18,7 +19,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
   const exited = Promise.withResolvers<void>();
   const pending = new Map<number, Pending>();
   const waiters = new Set<{ through: number; committed(): void; failed(error: Error): void }>();
-  const timelineListeners = new Set<() => void>();
+  const timelineListeners = new Set<(notes: readonly TimelineEventRecord[]) => void>();
   const samples = new Map<number, (version: string | undefined) => void>();
   let sent = 0, through = 0, generation = 0, sampleId = 0, retried = false;
   let failure: Error | undefined, closure: Promise<void> | undefined;
@@ -114,7 +115,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
           return mutation.kind === "purge-runs" || (mutation.kind === "remove" && mutation.table === "timeline_events")
             || (mutation.kind === "append" && mutation.row.payload.kind !== "debug");
         })) {
-          for (const listener of timelineListeners) queueMicrotask(listener);
+          for (const listener of timelineListeners) queueMicrotask(() => listener(reply.notes));
         }
         for (const waiter of waiters) {
           if (waiter.through > through) continue;
@@ -145,7 +146,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
       if (failure !== undefined) throw failure;
       return through;
     },
-    onTimelineCommitted(listener: () => void): () => void {
+    onTimelineCommitted(listener: (notes: readonly TimelineEventRecord[]) => void): () => void {
       timelineListeners.add(listener);
       return () => { timelineListeners.delete(listener); };
     },
