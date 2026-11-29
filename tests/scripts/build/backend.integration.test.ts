@@ -25,7 +25,7 @@ it("emits one runnable bundle per entry that loads without tsx and keeps source 
   for (const name of Object.keys(BACKEND_ENTRIES)) {
     // Importing (not starting) an entry proves its module graph loads under plain node with no loader.
     const loaded = spawnSync(process.execPath, ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(join(outdir, `${name}.js`)).href)});`],
-      { cwd: tmpdir(), encoding: "utf8", env: { PATH: process.env.PATH } });
+      { cwd: tmpdir(), encoding: "utf8" });
     assert.equal(loaded.status, 0, `${name}: ${loaded.stderr}`);
   }
   const files = () => readdirSync(outdir, { recursive: true, encoding: "utf8" }).sort()
