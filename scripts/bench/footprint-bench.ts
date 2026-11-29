@@ -274,47 +274,39 @@ async function serveClone(workspace: string) {
 }
 
 async function readDashboard(page: Page, origin: string, target: { runId: string; day: string }): Promise<void> {
-  const { DashboardDayWireSchema } = await import("../../src/models/dashboard/projection.js");
-  const { RunDetailSectionResponseSchema } = await import("../../src/models/dashboard/run-detail.js");
   const { CrossDateSearchPageSchema } = await import("../../src/models/dashboard/search.js");
   const { EditableSettingsWireSchema } = await import("../../src/models/dashboard/settings-editor.js");
-  const responseFor = (path: string, query?: [string, string]) => page.waitForResponse(response => {
+  const responseFor = (path: string, topics?: string) => page.waitForResponse(response => {
     const url = new URL(response.url());
     return url.origin === origin && url.pathname === path && response.request().method() === "GET"
-      && (query === undefined || url.searchParams.get(query[0]) === query[1]);
-  }).then(async response => {
+      && (topics === undefined || url.searchParams.get("topics") === topics);
+  }).then(response => {
     if (!response.ok()) throw new Error("footprint-dashboard-read-http-failed");
-    const body: unknown = await response.json();
-    return body;
+    return response;
   });
+  const open = async (url: URL, topics: string) => {
+    await Promise.all([
+      responseFor("/events/v1", topics),
+      page.goto(url.href, { waitUntil: "domcontentloaded" }),
+    ]);
+  };
   const url = new URL(origin);
+  const dayTopic = `dashboard-day:${target.day}`;
   url.searchParams.set("day", target.day);
-  const [queue] = await Promise.all([
-    responseFor("/api/v1/dashboard", ["day", target.day]),
-    page.goto(url.href, { waitUntil: "domcontentloaded" }),
-  ]);
-  const day = DashboardDayWireSchema.parse(queue);
-  if (day.day !== target.day || !day.queueSurfaces.some(row => row.runId === target.runId)) {
-    throw new Error("footprint-dashboard-queue-target-missing");
-  }
-  await page.getByRole("region", { name: "Queue", exact: true }).waitFor();
+  await open(url, dayTopic);
+  await page.getByRole("region", { name: "Queue", exact: true }).locator("[data-queue-scroll]").waitFor();
   process.stderr.write("Queue read verified\n");
 
   url.searchParams.set("run", target.runId);
-  const [logs] = await Promise.all([
-    responseFor(`/api/v1/runs/${target.runId}/logs`),
-    page.goto(url.href, { waitUntil: "domcontentloaded" }),
-  ]);
-  const section = RunDetailSectionResponseSchema.parse(logs);
-  if (section.section !== "logs" || section.payload.runId !== target.runId) throw new Error("footprint-dashboard-logs-target-mismatch");
-  await page.getByRole("region", { name: "Selected run logs" }).getByRole("heading", { level: 2 }).waitFor();
+  await open(url, `${dayTopic},run:${target.runId}`);
+  await page.getByRole("region", { name: "Selected run logs" }).getByRole("button", { name: "Search logs", exact: true }).waitFor();
   process.stderr.write("Logs read verified\n");
 
   const [search] = await Promise.all([
     responseFor("/api/v1/search"),
     page.getByRole("button", { name: "Search", exact: true }).click(),
   ]);
-  CrossDateSearchPageSchema.parse(search);
+  CrossDateSearchPageSchema.parse(await search.json());
   const dialog = page.getByRole("dialog", { name: "Search Relay" });
   await dialog.waitFor();
   await page.keyboard.press("Escape");
@@ -325,7 +317,7 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
     responseFor("/api/v1/settings/editable"),
     page.getByRole("button", { name: "Settings", exact: true }).click(),
   ]);
-  EditableSettingsWireSchema.parse(settings);
+  EditableSettingsWireSchema.parse(await settings.json());
   await page.getByRole("navigation", { name: "Settings sections" }).waitFor();
   process.stderr.write("Settings read verified\n");
 }
@@ -434,6 +426,7 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
 
     await delay(60_000, undefined, { signal: active });
     const idle = await sample(checkpoints[0]);
+    process.stderr.write("Idle sample captured; opening dashboard reads\n");
     await readDashboard(page, origin, logTarget);
     const idleUntil = systemClock.monotonicMs() + 300_000;
     process.stderr.write("Dashboard reads complete; starting the five-minute idle window\n");
