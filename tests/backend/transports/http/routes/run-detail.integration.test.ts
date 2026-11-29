@@ -116,7 +116,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
       envelope: { ...onboardingSeed.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId,
         stepOmissions: [{ step: "crm-data", facts }],
       },
-      input: { raw: { email, mode }, workbookReferences: [], ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"), parsed: {
+      input: { raw: { email, mode }, ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"), parsed: {
         schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
         value: { ...ONBOARDING_INPUT_EXAMPLE, roster: { ...roster, row: { ...roster.row,
           references: { ...roster.row.references, legalName: `${firstName} ${lastName}` },
@@ -170,14 +170,14 @@ it("serves run routes and the stream panel through the composed navigation lane"
     const context = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/context-attempts", canaryPath)));
     assert.ok(context.section === "context-attempts");
     assert.deepEqual(context.payload.entries.map(entry => entry.label), ["current-attempt", "requeues", "enqueued-day"]);
-    for (const section of ["context-data", "workbook-writes", "receipt", "failure"] as const) {
+    for (const section of ["context-data", "receipt", "failure"] as const) {
       const response = RunDetailSectionResponseSchema.parse(JSON.parse(await get(`/${section}`, canaryPath)));
       assert.equal(response.section, section);
       const body = JSON.stringify(response).replaceAll(canary.envelope.runId, "run-id");
       if (index === 0) refusalCopy.set(section, body);
       else assert.equal(body, refusalCopy.get(section), section);
     }
-    for (const suffix of ["captures", "review", "parked-write", "identity-gate", "people", "context-evidence", `rerun-values?expectedVersion=${canary.version}`,
+    for (const suffix of ["captures", "review", "parked-write", "identity-gate", "workbook-writes", "people", "context-evidence", `rerun-values?expectedVersion=${canary.version}`,
       `ocr/commands/${UUID_5}`, "ocr/pages/1?revision=1"]) {
       const response = await fetch(`${canaryPath}/${suffix}`);
       assert.ok(response.status >= 400 && response.status < 500, `${suffix}: ${response.status}`);
