@@ -121,7 +121,7 @@ export function compareReferenceCapture(input: z.output<typeof CompareReferenceF
   const manual = parentReview === "manual";
   const accepted = manual ? undefined : parentReview;
   const approved = new Set(accepted?.mismatches.map(mismatch => canonicalJsonStringify(mismatch)));
-  const differencesNeedReview = !manual && compared.mismatches.some(mismatch => !approved.has(canonicalJsonStringify(mismatch)));
+  const differencesNeedReview = compared.mismatches.some(mismatch => !approved.has(canonicalJsonStringify(mismatch)));
   const missingKey = input.reviewMissing === true && unavailable ? input.keyField : undefined;
   const missingRows = input.reviewMissing === true && !manual ? missing.filter(sheet => !accepted?.missingSources.includes(sheet.source)) : [];
   const review = differencesNeedReview || missingKey !== undefined || missingRows.length > 0 ? true as const : null;

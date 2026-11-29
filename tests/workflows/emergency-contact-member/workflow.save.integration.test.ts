@@ -17,7 +17,7 @@ import { interpretContactPage } from "../../../src/backend/systems/ucpath/driver
 import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
-import { GateArmAnswerRequestSchema } from "../../../src/rules/commands/commands.js";
+import { GateArmAnswerRequestSchema, type GateArmAnswerRequest } from "../../../src/rules/commands/commands.js";
 import { approvedEmergencyContact,contactEffect } from "../../../src/rules/ucpath/emergency-contact.js";
 import fixture from "../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -211,10 +211,11 @@ it("turns off the UCPath Save without preparing, fencing or clicking it and logs
 });
 
 it.each([
-  { selection: "with no sheet", picked: false },
-  { selection: "with a selected sheet that OnBase misses", picked: true },
-])("opens the typed reference review before Save $selection", async ({ picked }) => {
-  const f = await memberFixture({ ...(picked ? { referenceMiss: true } : {}), stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Unconfirmed" } }] });
+  { selection: "with no sheet", reference: undefined },
+  { selection: "with a selected sheet that OnBase misses", reference: "missing" },
+  { selection: "with a matching Employee ID and a different name in OnBase", reference: "name-mismatch" },
+] as const)("opens the typed reference review before Save $selection", async ({ reference }) => {
+  const f = await memberFixture({ ...(reference === undefined ? {} : { reference }), stepOmissions: [{ step: "reference-check", facts: { referenceResult: "Unconfirmed" } }] });
   const runId = f.run.envelope.runId;
   const blocked = f.database.authority.runs.get(runId);
   assert.ok(blocked?.lifecycle.state === "parked-gate");
@@ -238,26 +239,41 @@ it.each([
   assert.ok(gate.state === "open" && gate.decision !== undefined);
   assert.ok(gate.decision.options.some(option => option.id === "continue"));
   assert.equal(gate.decision.context, "Reference spreadsheet result: Unconfirmed");
-  if (!picked) return;
+  if (reference === undefined) return;
 
-  const answer = resolveGateArmAnswer(detail, GateArmAnswerRequestSchema.parse({
-    commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-    family: "gate", type: "answer-gate-arm", target: { runId, gateId: blocked.lifecycle.gateId, expectedVersion: blocked.version },
-    payload: { arm: "continue" },
-  }), undefined);
-  assert.ok(answer.state === "accepted", JSON.stringify(answer));
-  assert.equal(f.execution.kernel.execute(answer.request).state, "applied");
+  const continueGate = (target: GateArmAnswerRequest["target"]) => {
+    const answer = resolveGateArmAnswer(detail, GateArmAnswerRequestSchema.parse({
+      commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+      family: "gate", type: "answer-gate-arm", target, payload: { arm: "continue" },
+    }), undefined);
+    assert.ok(answer.state === "accepted", JSON.stringify(answer));
+    assert.equal(f.execution.kernel.execute(answer.request).state, "applied");
+  };
+  continueGate({ runId, gateId: blocked.lifecycle.gateId, expectedVersion: blocked.version });
   const { run: settled } = await f.execution.execute(f.run, world.SIGNAL);
   const [filing] = f.children();
-  assert.ok(filing?.lifecycle.state === "terminal" && filing.lifecycle.outcome === "done", JSON.stringify(filing?.lifecycle));
-  assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
+  assert.ok(filing);
   assert.equal(f.run.input.workbookReferences?.length, 1);
   assert.deepEqual(filing.input.workbookReferences, f.run.input.workbookReferences);
   const events = f.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === filing.envelope.runId);
-  assert.deepEqual(referenceCheckLines(events), ["Not in Issued"]);
-  assert.ok(events.some(({ payload }) => payload.kind === "note" && payload.note.message === "Reference review accepted by the parent run"));
   assert.deepEqual(f.database.authority.gateResults.listByRun(runId).map(result => result.gateId), ["reference-field-review-read-contacts"]);
   assert.deepEqual(f.database.authority.gateResults.listByRun(filing.envelope.runId), []);
+  if (reference === "name-mismatch") {
+    assert.ok(filing.lifecycle.state === "parked-gate", JSON.stringify(filing.lifecycle));
+    assert.equal(filing.lifecycle.gateId, "reference-field-review-start");
+    assert.deepEqual(referenceCheckLines(events), ["Issued, row 2: Employee ID matches", "Issued, row 2: Legal name differs"]);
+    assert.equal(f.filing.imports(), 0);
+
+    continueGate({ runId: filing.envelope.runId, gateId: filing.lifecycle.gateId, expectedVersion: filing.version });
+    const resumed = await f.execution.execute(f.run, world.SIGNAL);
+    assert.ok(resumed.run?.lifecycle.state === "terminal" && resumed.run.lifecycle.outcome === "done");
+    assert.equal(f.filing.imports(), 1);
+    return;
+  }
+  assert.ok(filing.lifecycle.state === "terminal" && filing.lifecycle.outcome === "done", JSON.stringify(filing.lifecycle));
+  assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
+  assert.deepEqual(referenceCheckLines(events), ["Not in Issued"]);
+  assert.ok(events.some(({ payload }) => payload.kind === "note" && payload.note.message === "Reference review accepted by the parent run"));
   assert.equal(f.filing.imports(), 1);
 });
 
