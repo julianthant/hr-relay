@@ -95,9 +95,11 @@ export const chainScenarios: readonly AssistantScenario[] = [{
       assert.equal(observation.proposalStarts, 1);
     },
   }],
-}, {
-  name: "Retry re-proposes only the refused PDF when both attachments have the same name",
+}, ...[false, true].map(legacyPdfRows => ({
+  name: legacyPdfRows ? "Retry re-proposes an unfinished PDF beside a legacy completed row without an attachment ID"
+    : "Retry re-proposes only the refused PDF when both attachments have the same name",
   chain: true,
+  legacyPdfRows,
   budget: { largestRequest: 2600, total: 2600 },
   turns: [{
     message: "Start Emergency Contact for both attached PDFs.",
@@ -130,15 +132,15 @@ export const chainScenarios: readonly AssistantScenario[] = [{
       assert.equal(observation.proposalStarts, 2);
     },
   }],
-}, {
-  name: "A follow-up stops the waiting chain and Retry asks for a fresh yes",
+} satisfies AssistantScenario)), {
+  name: "A follow-up stops every group in the proposal and stale yes runs none",
   chain: true,
-  budget: { largestRequest: 2600, total: 5200 },
+  budget: { largestRequest: 2600, total: 7800 },
   turns: [{
-    message: "Look up a person and then start a dry run for 4502.",
-    provider: [plan(lookup(first), separation("4502"))],
+    message: "Look up a person, dry run 4502, look up another person, and dry run 4503.",
+    provider: [plan(lookup(first), separation("4502"), lookup(second), separation("4503"))],
     check(observation) {
-      assert.deepEqual(states(observation), ["done", "waiting-for-yes"]);
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes", "pending", "waiting-for-yes"]);
       assert.deepEqual(observation.chainLookups, [first]);
       assert.deepEqual(observation.activity?.().rows.filter(row => row.label.startsWith("Chain ")).map(row => row.label), ["Chain waiting for yes"]);
     },
@@ -148,20 +150,24 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     check(observation) {
       assert.match(JSON.stringify(reply(observation)), /A dry run checks the workflow/u);
       assert.deepEqual(observation.activity?.().rows.filter(row => row.label.startsWith("Chain ")).map(row => row.label), ["Chain stopped"]);
+      assert.deepEqual(observation.chainStepStates, ["done", "stopped", "pending", "stopped"]);
       assert.equal(observation.proposalStarts, 0);
     },
   }, {
+    message: "yes", provider: ["There is no open proposal."],
+    check(observation) { assert.equal(observation.proposalStarts, 0); },
+  }, {
     message: "retry", provider: [],
     check(observation) {
-      assert.deepEqual(states(observation), ["done", "waiting-for-yes"]);
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes", "pending", "waiting-for-yes"]);
       assert.deepEqual(observation.chainLookups, [first]);
       assert.equal(observation.proposalStarts, 0);
     },
   }, {
     message: "yes", provider: [],
     check(observation) {
-      assert.deepEqual(states(observation), ["done", "done"]);
-      assert.equal(observation.proposalStarts, 1);
+      assert.deepEqual(states(observation), ["done", "done", "done", "done"]);
+      assert.equal(observation.proposalStarts, 2);
     },
   }],
 }, {

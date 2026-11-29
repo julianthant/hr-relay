@@ -165,7 +165,7 @@ export function composeAssistant(options: Readonly<{
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
   const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
   const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
-    runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
+    runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
   let activeEdit: LocalEditCommand | undefined;
   const applyEdit = createAssistantEditApply({ clock: service.clock, transaction: work => database.withAuthorityTransaction(work),

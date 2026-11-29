@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { Clock } from "../../rules/time/clock.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../rules/identity/ids.js";
+import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
@@ -13,6 +13,7 @@ import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js"
 import type { AssistantProposalRepository } from "../storage/sqlite/assistant-proposals.js";
 import { AssistantAuthorizationError, type createAssistantSessionAuthorization } from "./authorization.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext } from "./plugins/plugin.js";
+import type { AssistantPluginDeps } from "./plugins/registry.js";
 import type { AssistantReferenceTable } from "./references.js";
 import { assistantFailurePart, assistantSessionPart } from "./replies.js";
 import { assistantProposalParts, type AssistantTypedProposals } from "./typed-proposals.js";
@@ -51,8 +52,13 @@ const depends = (operation: AssistantChainOperation | undefined) => operation?.k
 type Step = AssistantChain["steps"][number];
 type Row = AssistantProposalDraft["rows"][number];
 const rowKey = ({ operation }: Row) => canonicalJsonStringify(operation.kind === "workflow-start"
-  ? [operation.kind, operation.workflowId, operation.submission] : operation.kind === "rerun"
-    ? [operation.kind, operation.runId] : [operation.kind, operation.runId, operation.action]);
+  ? [operation.kind, operation.workflowId, operation.attachmentId ?? operation.submission] : operation.kind === "rerun"
+    ? [operation.kind, operation.runId, operation.expectedVersion, operation.selectedStepKeys] : [operation.kind, operation.runId, operation.action]);
+export function remainingAssistantChainRows(rows: readonly Row[], applied: readonly Row[]): readonly Row[] {
+  const saved = new Set(applied.map(rowKey));
+  return rows.filter(row => !saved.has(rowKey(row)));
+}
+const FileSubmission = z.object({ document: z.object({ sha256: FingerprintSchema }) });
 type Drafts = readonly Readonly<{ stepId: string; draft: AssistantProposalDraft }>[];
 type ProposalOwner = Pick<AssistantTypedProposals, "issueChain" | "answerChain" | "readChainProposal" | "hasCurrentChainAnswer" | "runChainStep">;
 
@@ -65,6 +71,7 @@ export function createAssistantChains(ports: Readonly<{
   proposals: ProposalOwner;
   session: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
   readClaim: AssistantProposalRepository["sessions"]["byAction"];
+  attachment: AssistantPluginDeps["attachment"];
   runs: Pick<RunRecordService, "read">;
   onRunChange?: (runId: string, listener: () => void) => () => void;
   plugins(): readonly AssistantPlugin[];
@@ -106,9 +113,11 @@ export function createAssistantChains(ports: Readonly<{
   };
   function render(chain: AssistantChain, includeNotice = true): AssistantReplyPart[] {
     const halted = chain.state === "failed" || chain.state === "stopped";
+    const failed = chain.steps.find(step => step.state === "failed" || step.state === "stopped");
     const steps: Extract<AssistantReplyPart, { kind: "plan" }>["steps"] = chain.steps.map(step => ({
       runs: [{ kind: "plain", text: label(step.operation) }],
-      state: step.state === "stopped" ? "failed" : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
+      state: step.state === "stopped" ? step.id === failed?.id ? "failed" : "skipped"
+        : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
     }));
     const parts: AssistantReplyPart[] = [{ kind: "plan", steps }];
     for (const step of chain.steps.filter(step => step.state === "running")) {
@@ -118,7 +127,6 @@ export function createAssistantChains(ports: Readonly<{
           meta: `Step ${String(step.ordinal)} of ${String(steps.length)} · ${label(step.operation)}` });
       }
     }
-    const failed = chain.steps.find(step => step.state === "failed" || step.state === "stopped");
     if (includeNotice && failed !== undefined) {
       const reason = failed.failureReason ?? "Stopped.";
       parts.push(plain(`Step ${String(failed.ordinal)} ${label(failed.operation)}: ${reason}`));
@@ -189,9 +197,11 @@ export function createAssistantChains(ports: Readonly<{
         throw new StepFailure(unknown, "The step outcome is unknown.");
       })));
       const completedAttachments = new Set<string>();
+      const completedFileDigests = new Set<string>();
       for (const { row } of applied) {
-        if (row.operation.kind === "workflow-start" && row.operation.attachmentId !== undefined) completedAttachments.add(row.operation.attachmentId);
-        else if (row.display.kind === "file") throw new StepFailure(unknown, "An earlier attempt already started files in this step.");
+        if (row.operation.kind !== "workflow-start") continue;
+        if (row.operation.attachmentId !== undefined) completedAttachments.add(row.operation.attachmentId);
+        else if (row.display.kind === "file") completedFileDigests.add(FileSubmission.parse(row.operation.submission).document.sha256);
       }
       const name = operation.kind === "start" ? "propose_workflow_start" : operation.kind === "rerun" ? "propose_rerun" : "propose_run_action";
       const tool = ports.plugins().flatMap(plugin => plugin.tools).find(tool => tool.name === name);
@@ -200,10 +210,15 @@ export function createAssistantChains(ports: Readonly<{
       if (operation.kind === "start") {
         const source = Array.isArray(operation.entries) ? undefined : chain.steps[operation.entries.peopleFrom - 1];
         const completed = source === undefined ? undefined : notes(source, "done");
-        const entries = Array.isArray(operation.entries) ? operation.entries.filter(entry => !entry.some(segment =>
-          typeof segment !== "string" && segment.kind === "A" && completedAttachments.has(segment.target))).map(entry => expand(entry, local.references))
+        const entries = Array.isArray(operation.entries) ? operation.entries.filter(entry => !entry.some(segment => {
+          if (typeof segment === "string" || segment.kind !== "A") return false;
+          if (completedAttachments.has(segment.target)) return true;
+          if (completedFileDigests.size === 0) return false;
+          const attachment = ports.attachment(chain.conversationId, segment.target);
+          return attachment !== undefined && completedFileDigests.has(attachment.sha256);
+        })).map(entry => expand(entry, local.references))
           : completed?.phase === "done" ? completed.people?.map(entry => reference(entry, local.references)) : undefined;
-        if (entries?.length === 0 && completedAttachments.size > 0) return undefined;
+        if (entries?.length === 0 && (completedAttachments.size > 0 || completedFileDigests.size > 0)) return undefined;
         if (entries === undefined || entries.length === 0) throw new StepFailure("ASSISTANT_READ_UNAVAILABLE", "No people were found for this step.");
         if (completed?.phase === "done" && completed.people !== undefined) draftParts.push({
           kind: "bullets", items: completed.people.map(person => [{ kind: "value", value: person.display }]),
@@ -215,8 +230,7 @@ export function createAssistantChains(ports: Readonly<{
       }
       const draft = await tool.prepare(input, local);
       check();
-      const saved = new Set(applied.map(({ row }) => rowKey(row)));
-      return { ...draft, rows: draft.rows.filter(row => !saved.has(rowKey(row))) };
+      return { ...draft, rows: remainingAssistantChainRows(draft.rows, applied.map(({ row }) => row)) };
     };
     const review = async (steps: readonly Step[]) => {
       const drafts: { stepId: string; draft: AssistantProposalDraft }[] = [];
@@ -387,10 +401,12 @@ export function createAssistantChains(ports: Readonly<{
     answer: (chain: AssistantChain, attempt: AssistantM1Attempt, context: AssistantToolContext) => advance(chain.id, attempt, context, false),
     retry: (chain: AssistantChain, attempt: AssistantM1Attempt, context: AssistantToolContext) => advance(chain.id, attempt, context, true),
     stopWaitingForAnswer(conversationId: string, expiredProposalId: string) {
-      const chain = ports.store.latest(conversationId);
+      let chain = ports.store.latest(conversationId);
       if (chain?.state !== "waiting-for-yes") return;
-      const step = chain.steps.find(step => step.state === "waiting-for-yes" && proposalId(step) === expiredProposalId);
-      if (step !== undefined) progress(chain, "stopped", step, "stopped", { phase: "stopped" });
+      for (const step of chain.steps) {
+        if (step.state === "waiting-for-yes" && proposalId(step) === expiredProposalId)
+          chain = progress(chain, "stopped", step, "stopped", { phase: "stopped" });
+      }
     },
     issue(chainId: string, drafts: Drafts, at: Parameters<ProposalOwner["issueChain"]>[1]) {
       const proposal = ports.proposals.issueChain(drafts, at);

@@ -13,7 +13,7 @@ import { composeAssistant } from "../../../src/backend/app/composition/dashboard
 import { AssistantCommandAttributionSchema, CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createChatGptCredentialRepository } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
-import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
+import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, assistantProposalDigest, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
@@ -48,6 +48,7 @@ interface TurnObservation {
   readonly activity: ReturnType<typeof createAssistantActivityQuery>["read"] | undefined;
   readonly proposalStarts: number;
   readonly chainLookups: readonly string[];
+  readonly chainStepStates: readonly string[] | undefined;
   readonly pdfUploads: readonly string[];
   readonly sessionStarts: number;
   readonly sessionClaim: Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }> | undefined;
@@ -59,6 +60,7 @@ export interface AssistantScenario {
   readonly activity?: { readonly earlierRefusals: number };
   readonly chain?: boolean;
   readonly exactLookupRuns?: number;
+  readonly legacyPdfRows?: boolean;
   readonly failurePatterns?: Parameters<typeof failurePatternsPlugin>[0];
   readonly plugins?: readonly AssistantPlugin[];
   readonly guard?: Readonly<{
@@ -169,7 +171,16 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
       try {
         assert.ok(store);
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
-        const proposals = typedProposalFixture(store, at), proposalStore = store.proposals();
+        const proposals = typedProposalFixture(store, at), nativeProposals = store.proposals();
+        const proposalStore = scenario.legacyPdfRows === true ? { ...nativeProposals, issue(snapshot: Parameters<typeof nativeProposals.issue>[0]) {
+          const rows = snapshot.rows.map(row => {
+            if (row.operation.kind !== "workflow-start" || row.operation.attachmentId === undefined) return row;
+            const { attachmentId: _attachmentId, ...operation } = row.operation;
+            return { ...row, operation };
+          });
+          const legacy = { ...snapshot, rows };
+          return nativeProposals.issue({ ...legacy, renderedDigest: assistantProposalDigest(legacy) });
+        } } : nativeProposals;
         for (const earlier of scenario.guard?.previous ?? []) proposals.separation(...earlier);
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
         const saveFullAccess = (enabled: boolean) => {
@@ -348,7 +359,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const lastSession = sessionCommands.at(-1);
           const turnRequests = requests.slice(firstRequest);
           turn.check({ envelope, requests: turnRequests.map(({ body }) => body), measurement: measure(turnRequests), activity: service.activity,
-            chainLookups: [...chainLookups], pdfUploads: [...pdfUploads],
+            chainLookups: [...chainLookups], chainStepStates: composed.chains?.latest(conversationId)?.steps.map(step => step.state), pdfUploads: [...pdfUploads],
             proposalStarts: proposals.submitted.length - sessionCommands.length,
             sessionStarts: sessionCommands.length, sessionClaim: lastSession === undefined ? undefined : proposalStore.sessions.byCommand(lastSession.command.commandId) });
         }

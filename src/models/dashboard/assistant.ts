@@ -437,7 +437,7 @@ export const AssistantSessionOutcomeSchema = z.discriminatedUnion("state", [
 ]);
 export type AssistantSessionOutcome = z.infer<typeof AssistantSessionOutcomeSchema>;
 const AdmittedDuplicateRunIdsSchema = z.array(RunIdSchema).refine(ids => new Set(ids).size === ids.length).optional();
-const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "waiting", "queued", "running"]) }))
+const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "completed", "waiting", "queued", "running"]) }))
   .refine(runs => new Set(runs.map(run => run.runId)).size === runs.length).optional();
 const DuplicateReviewFields = { admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema, admittedDuplicates: AdmittedDuplicatesSchema };
 /** One reviewed row's closed operation; Relay issues its command only after typed yes. */
