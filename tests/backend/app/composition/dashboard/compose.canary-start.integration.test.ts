@@ -6,14 +6,19 @@ import { it, vi } from "vitest";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
+import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
+import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { decodeEditableWorkbook, parseRunWorkbookReference } from "../../../../../src/models/dashboard/workbooks.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { CrmReadHireData } from "../../../../../src/models/systems/crm/read-hire-data.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
+import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../../src/models/workflows/i9-check/start.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
 import { REFERENCE_CHECK_ID } from "../../../../../src/models/processing/workbooks/reference-fields.js";
@@ -92,15 +97,6 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       [name, { value, valueId: randomUUID(), updatedAt: f.clock.now().toISOString() }])) }));
 
     const i9Choices = { asOf: "2026-01-02", reviewerName: "Fixture Reviewer" };
-    const onboarding = workflowModuleOf("onboarding");
-    assert.ok(onboarding);
-    const { fields, department, recruitmentNumber, recordUrl } = CrmReadHireData.example;
-    const crmFacts = { ...fields, department, recruitmentNumber, recordUrl, firstName, lastName, email,
-      personalEmail: email, workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
-    const manualCrm = {
-      selectedStepKeys: onboarding.descriptor.timeline.map(step => step.key).filter(key => key !== "crm-data"),
-      stepOmissions: [{ step: "crm-data", facts: crmFacts }],
-    };
     const extraHistory = await request("i9-check-start", "i9-check-canary", i9Choices, {
       workbookReferences: [history, { ...unverifiedHistory, typeId: I9_CHECK_REFERENCE.typeId }],
     });
@@ -134,9 +130,7 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       ["i9-check-start", "i9-check-canary", i9Choices, [{ ...activeHistory, typeId: I9_CHECK_REFERENCE.typeId }], "documents"],
     ] as const) {
       const previousRuns = db.authority.runs.listByWorkflow(workflow);
-      const response = await request(workflow, label, submission, { workbookReferences: refs,
-        ...(workflow === "onboarding" ? manualCrm : {}),
-      });
+      const response = await request(workflow, label, submission, { workbookReferences: refs });
       const body = await response.text();
       assert.equal(response.status, 200, body);
       const plan = StartPlanWireSchema.parse(JSON.parse(body));
@@ -211,7 +205,6 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
       }
       if (workflow === "onboarding") {
         const run = await start(plan);
-        assert.partialDeepStrictEqual(run.envelope.stepOmissions?.find(entry => entry.step === "crm-data")?.facts, { firstName, lastName });
         assert.ok(run.input.workbookReferences?.[0]);
         const held = parseRunWorkbookReference(run.input.workbookReferences[0]);
         const [check] = run.input.workbookReferences.slice(1).map(parseRunWorkbookReference);
@@ -236,20 +229,6 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         assert.ok(interrupted.state === "applied");
         const settled = interrupted.run;
         const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
-        const detailResponse = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}`, { headers: { origin } });
-        assert.equal(detailResponse.status, 200);
-        const detailBody = await detailResponse.text();
-        const detail = RunDetailWireSchema.parse(JSON.parse(detailBody));
-        const typedFields = detail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
-        assert.ok(typedFields);
-        assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
-          { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
-          { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
-        ]);
-        assert.deepEqual(typedFields.find(field => field.key === "city"),
-          { key: "city", label: "City", value: crmFacts.city, mark: "Typed by hand" });
-        for (const name of [firstName, lastName]) assert.equal(detailBody.includes(JSON.stringify(name)), false);
-
         const rerun = await fetch(`${origin}/api/v1/runs/${settled.envelope.runId}/rerun-values?expectedVersion=${String(settled.version)}`, { headers: { origin } });
         assert.equal(rerun.status, 200);
         const rerunBody = await rerun.text();
@@ -287,6 +266,49 @@ it("admits four canaries through signed-in dry-run Start and withholds private i
         for (const privateValue of [email, roster.libraryId, roster.versionId, roster.sheetId, rowId, rosterName]) {
           assert.equal(receiptBody.includes(privateValue), false, "Receipt exposed a private roster value");
         }
+
+        const onboarding = workflowModuleOf(workflow);
+        assert.ok(onboarding);
+        const { fields, department, recruitmentNumber, recordUrl } = CrmReadHireData.example;
+        const crmFacts = { ...fields, department, recruitmentNumber, recordUrl, firstName, lastName, email,
+          personalEmail: email, workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
+        const manualResponse = await request(workflow, label, submission, { workbookReferences: refs,
+          selectedStepKeys: onboarding.descriptor.timeline.map(step => step.key).filter(key => key !== "crm-data"),
+          stepOmissions: [{ step: "crm-data", facts: crmFacts }],
+        });
+        const manualBody = await manualResponse.text();
+        assert.equal(manualResponse.status, 200, manualBody);
+        const manualPlan = StartPlanWireSchema.parse(JSON.parse(manualBody));
+        assert.deepEqual(manualPlan.refused, []);
+        const stepOmissions = db.authority.startPlans.get(manualPlan.startPlanId)?.stepOmissions;
+        assert.partialDeepStrictEqual(stepOmissions?.find(entry => entry.step === "crm-data")?.facts, { firstName, lastName });
+
+        const runId = randomUUID();
+        const typedRun = RunRecordSchema.parse({
+          envelope: { ...run.envelope, runId, traceId: deriveTraceId(onboarding.descriptor.code, runId, f.clock),
+            attempt: db.authority.runs.nextItemAttempt({ workflow, itemId: run.envelope.itemId }), stepOmissions },
+          input: run.input, lifecycle: { state: "queued" }, claimGeneration: 0, version: 1, createdAt: endedAt, updatedAt: endedAt,
+        });
+        assert.equal(db.authority.runs.enqueue(typedRun).state, "inserted");
+        createTimelineEmitter({ repository: db.authority.timelineEvents, clock: f.clock })
+          .emit(runQueuedSpanEvent({ run: typedRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
+        assert.equal(db.authority.runs.transition({ runId, expectedVersion: typedRun.version, now: endedAt,
+          lifecycle: { state: "terminal", outcome: "discarded", endedAt },
+        }).state, "applied");
+
+        const detailResponse = await fetch(`${origin}/api/v1/runs/${runId}`, { headers: { origin } });
+        const detailBody = await detailResponse.text();
+        assert.equal(detailResponse.status, 200, detailBody);
+        const detail = RunDetailWireSchema.parse(JSON.parse(detailBody));
+        const typedFields = detail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
+        assert.ok(typedFields);
+        assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
+          { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
+          { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
+        ]);
+        assert.deepEqual(typedFields.find(field => field.key === "city"),
+          { key: "city", label: "City", value: crmFacts.city, mark: "Typed by hand" });
+        for (const name of [firstName, lastName]) assert.equal(detailBody.includes(JSON.stringify(name)), false);
       }
     }
     assert.equal(f.spawns(), 4);
