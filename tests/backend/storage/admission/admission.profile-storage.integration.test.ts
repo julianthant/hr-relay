@@ -15,7 +15,7 @@ import { ProtectedSettingsApplyInputSchema, PROTECTED_SETTINGS_SCHEMA_HASH } fro
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync, symlinkSync, linkSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
@@ -33,6 +33,43 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 import { withOperationProof, revalidateOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+
+it("checks mounted dashboard registry evidence without synchronous filesystem reads on reuse", async () => {
+  const f = await createBoundProfileFixture();
+  const root = f.machine.stateRoot, machine = join(root, "machine");
+  const check = () => {
+    assert.equal(f.machine.readProfileRegistry().activeProfileId, f.admission.profileBinding.profileId);
+    assert.deepEqual(f.machine.readProfileOperations(), []);
+    f.admission.assertProfileRuntime();
+  };
+  const path = join(machine, "profiles.json"), original = readFileSync(path);
+  try {
+    await f.machine.withDashboardRegistryProof(check);
+    const isRegistryEvidence = (path: fs.PathLike) => typeof path === "string" && (path === machine || path.startsWith(machine + sep));
+    const stat = fs.lstatSync, read = fs.readdirSync;
+    const statSpy = vi.spyOn(fs, "lstatSync").mockImplementation((...args) => {
+      if (isRegistryEvidence(args[0])) throw new Error("synchronous profile witness");
+      return Reflect.apply(stat, fs, args);
+    });
+    const readSpy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
+      if (isRegistryEvidence(args[0])) throw new Error("synchronous profile inventory");
+      return Reflect.apply(read, fs, args);
+    });
+    syncBuiltinESMExports();
+    // The fixture has more than eight present evidence paths per request, so 32 requests exceed Koffi's 256-call capacity.
+    const reads = Array.from({ length: 32 }, () => f.machine.withDashboardRegistryProof(check));
+    try { await Promise.all(reads); }
+    finally {
+      await Promise.allSettled(reads);
+      statSpy.mockRestore(); readSpy.mockRestore(); syncBuiltinESMExports();
+    }
+
+    writeFileSync(path, "{}");
+    let ran = false;
+    await assert.rejects(f.machine.withDashboardRegistryProof(() => { ran = true; }));
+    assert.equal(ran, false);
+  } finally { writeFileSync(path, original); await f.close(); }
+});
 
 for (const change of ["registry-replacement", "native-stage", "unexpected-member"] as const)
   it(`keeps profile authority distinct from browser publication: ${change}`, async () => {
