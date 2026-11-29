@@ -82,15 +82,12 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   budget: { largestRequest: 1733, total: 6449 },
   pdfRoster: "saved",
   turns: [{
-    message: "File these.", uploads: [first], provider: [start(1)],
-    check: asksForWorkflow,
-  }, {
-    message: "File these as Emergency Contact.", provider: [start(1)],
+    message: "File these as Emergency Contact.", uploads: [first], provider: [start(1)],
     check: asksForOnbase,
   }, {
     message: "Do not file to OnBase.", provider: [start(1)], check: asksForWorkflow,
   }, {
-    message: "File these as Emergency Contact. Do not file to OnBase.", provider: [start(1)],
+    message: "File these as Emergency Contact. Do not file to OnBase.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
@@ -117,17 +114,17 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   budget: { largestRequest: 1686, total: 6431 },
   pdfRoster: "saved",
   turns: [{
-    message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
-    check(observation) { assert.match(JSON.stringify(parts(observation)), /File to OnBase.*Reply yes to start this run/u); },
+    message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: ["I see the PDF."],
+    check(observation) { assert.equal(observation.proposalStarts, 0); },
   }, {
     message: "File to OnBase. Actually, skip it.", provider: [start(1)], check: asksForWorkflow,
   }, {
-    message: "File these as Emergency Contact. File to OnBase. Actually, skip it.", provider: [start(1)],
+    message: "File these as Emergency Contact. File to OnBase. Actually, skip it.", provider: [start(1), "Ready for review."],
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "A later operator message clears the earlier OnBase choice until explicitly restated",
-  budget: { largestRequest: 1933, total: 17094 },
+  budget: { largestRequest: 1982, total: 17373 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
@@ -163,13 +160,13 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, {
     message: "Actually, use Person Lookup.", provider: [start(1)], check: asksForWorkflow,
   }, {
-    message: "Actually, use Person Lookup.", provider: [lookup],
+    message: "Actually, use Person Lookup.", provider: [lookup, "Lookup is ready for review."],
     check(observation) {
       assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);
       assert.equal(observation.proposalStarts, 0);
     },
   }, {
-    message: "File these as Emergency Contact. Instead, run Person Lookup.", provider: [lookup],
+    message: "File these as Emergency Contact. Instead, run Person Lookup.", provider: [lookup, "Lookup is ready for review."],
     check(observation) {
       assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);
       assert.equal(observation.proposalStarts, 0);
