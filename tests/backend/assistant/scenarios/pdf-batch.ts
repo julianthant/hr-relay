@@ -161,6 +161,8 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     message: `File these as Emergency Contact, but instead, run Person Lookup. Skip OnBase. For ${SCENARIO_PERSON.eid}.`,
     provider: [start(1)], check: asksForWorkflow,
   }, {
+    message: "Actually, use Person Lookup.", provider: [start(1)], check: asksForWorkflow,
+  }, {
     message: "Actually, use Person Lookup.", provider: [lookup],
     check(observation) {
       assert.match(JSON.stringify(parts(observation)), /Start Person Lookup/u);

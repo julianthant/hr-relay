@@ -129,7 +129,7 @@ export interface AssistantTypedProposalPorts {
   readonly rerunValues: (request: unknown) => RerunValuesResponse;
   readonly attachment: AssistantPluginDeps["attachment"];
   pdfBatch?(conversationId: string): ReturnType<typeof latestAssistantPdfBatch>;
-  workflowChoices(): readonly Pick<AnyWorkflowDescriptor, "id" | "label">[];
+  workflowChoices(): readonly Readonly<{ id: string; label: string }>[];
   pdfRoster?(descriptor: AnyWorkflowDescriptor): PdfRoster | undefined;
   /** Registers an attached PDF as an OCR source; a local write, like preparing a plan. */
   ocrSources(): Pick<OcrSourceService, "upload">;
@@ -192,8 +192,8 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
 
 const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
-const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?)|file to)\s+(?<target>onbase|it)$/u;
-const correctionPrefix = /^(?:actually|instead|correction|no)[,:]?\s+/u;
+const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?)(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
+const correctionPrefix = /^(?:actually|instead|correction|no)(?:[,:]?\s+|(?=[.!;]*$))/u;
 
 function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedProposalPorts["workflowChoices"]>) {
   let workflowId: string | undefined, onbaseFiling: OnbaseFiling | undefined;
@@ -206,7 +206,8 @@ function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedPropo
         .replace(/[.!;]+$/u, "").replace(/\s+(?:instead|please)$/u, "");
       const filing = onbaseRequest.exec(directive)?.groups;
       if (filing !== undefined) {
-        if (filing.target === "onbase" || onbaseFiling !== undefined) onbaseFiling = filing.skip === undefined ? "file" : "skip";
+        const target = filing.filedTarget ?? filing.skippedTarget;
+        if (target?.startsWith("on") || onbaseFiling !== undefined) onbaseFiling = filing.skip === undefined ? "file" : "skip";
         continue;
       }
       const request = workflowRequest.exec(directive);
