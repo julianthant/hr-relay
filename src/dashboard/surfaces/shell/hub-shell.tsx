@@ -1,6 +1,6 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { History, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice, useToasts } from "../../ds/ui.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
@@ -73,7 +73,25 @@ function HubShellBody({ onOpenSettings, onOpenTarget, settingsOpen, onLogout, lo
   const chatList = chatListView(model.chats, query);
   const assistant = useHubAssistant((id, title) => { if (model.chats.some(chat => chat.id === id)) void model.rename(id, title); }, history);
   const { toast } = useToasts();
-  const servedController = useAssistantController(assistant.client, authority, subjectRef, false, model.currentId, commands, { history, preferenceChanged, readModels: assistantOpened, toast });
+  const navigation = useRef({ onOpenTarget, conversationId: model.currentId, list });
+  navigation.current = { onOpenTarget, conversationId: model.currentId, list };
+  const focusComposer = useRef<string | undefined>(undefined);
+  const panel = panelPosition.element;
+  const onNavigation = useCallback((target: AssistantDataTarget, conversationId: string) => {
+    const owner = navigation.current, element = panel.current;
+    if (!assistantOpen.get() || element === null || element.hidden || owner.list || owner.conversationId !== conversationId || owner.onOpenTarget === undefined) return;
+    if (element.contains(document.activeElement) || document.activeElement === document.body) focusComposer.current = conversationId;
+    owner.onOpenTarget(target);
+  }, [panel]);
+  const servedController = useAssistantController(assistant.client, authority, subjectRef, false, model.currentId, commands, { history, preferenceChanged, readModels: assistantOpened, toast, onNavigation });
+  useLayoutEffect(() => {
+    const conversationId = focusComposer.current;
+    if (conversationId === undefined) return;
+    focusComposer.current = undefined;
+    const element = panel.current;
+    if (element === null || element.hidden || list || model.currentId !== conversationId) return;
+    element.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.focus({ preventScroll: true });
+  });
   const { models: catalog, chooseModel } = servedController;
   const choose = useRef(chooseModel);
   choose.current = chooseModel;

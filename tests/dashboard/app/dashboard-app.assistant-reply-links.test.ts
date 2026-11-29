@@ -10,8 +10,11 @@ import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { assistantOpen } from "../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
-import type { AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
+import { AssistantM1RequestSchema, type AssistantDataTargetSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
+import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
@@ -21,16 +24,19 @@ import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-st
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
+let closeServer: (() => void) | undefined;
 beforeEach(() => { vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver); sessionStorage.clear(); });
-afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); assistantOpen.set(false); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+afterEach(async () => { await act(async () => root?.unmount()); root = undefined; closeServer?.(); closeServer = undefined; document.body.replaceChildren(); localStorage.clear(); assistantOpen.set(false); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
-const NOW = new Date().toISOString(), LATER = new Date(Date.now() + 86_400_000).toISOString();
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 const usage = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
 const [RUN, PERSON] = FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId);
 const DAY = FIXTURE_DAY_WIRE.day, HASH = "a".repeat(64);
+const BOOK = "separations-tracker", BOOK_NAME = "Separations Tracker";
+const WORKBOOK_TYPE = { id: "tracker", name: "Tracker", keyFieldId: "eid", fields: ["eid"], defaultWorkbookId: BOOK };
+const WORKBOOK_DATE = "2026-10-10T12:00:00Z";
 
 const link = (label: string, target: object): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "link", label, target } as never] });
 const PARTS: AssistantReplyPart[] = [
@@ -39,15 +45,14 @@ const PARTS: AssistantReplyPart[] = [
   link("Show in Queue", { kind: "queue", query: { q: "Ortega", scope: "all", facets: {} } }),
 ];
 
-async function mount() {
+async function mount(navigation?: z.input<typeof AssistantDataTargetSchema>) {
   const server = assistantHistoryServer();
+  closeServer = server.close;
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Filed forms" });
   const created = await server.client.assistantConversation(CHAT), now = server.now();
   const accepted = server.repository.accept({ conversationId: CHAT, expectedRevision: created.revision, messageId: randomUUID(), text: "Who?", modelText: "Who?", subjectRef: null, attachments: [], proposalAnswer: null, now });
   assert.ok(accepted.state === "accepted");
   assert.ok(server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts: PARTS, modelText: "x" } }, now));
-  const conversation = await server.client.assistantConversation(CHAT);
-  const history = { chats: [{ id: CHAT, title: "Filed forms", revision: conversation.revision, createdAt: NOW, expiresAt: LATER }], selectedId: CHAT, needsYou: 0 };
   const { app } = createFixtureBff();
   const search = CrossDateSearchPageSchema.parse({ ...zeroMatchSearchPage(), totalMatches: 1, coverage: { matched: 1, subjectUnavailable: 0, actorUnavailable: 0, candidateLimit: 10000 }, nextCursor: { state: "absent", reason: "end" },
     results: [{ runId: PERSON, traceId: "pl-120000-0099", workflowId: "person-lookup", partitionDay: DAY, registration: { state: "registered", label: "Person Lookup", code: "pl", categoryId: "people" }, state: "done", shape: "single", dryRun: true, priority: "bulk", systems: [],
@@ -55,21 +60,61 @@ async function mount() {
       metadata: { subject: { state: "unavailable", reason: "not-recorded" }, actor: { state: "unavailable", reason: "not-recorded" }, version: 1, failureCode: null, evidence: { receipt: false, failure: false, diagnostic: false } } }] });
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname, get = (init?.method ?? "GET") === "GET";
-    if (get && path === "/api/v1/assistant/history") return json(history);
-    if (get && path.startsWith("/api/v1/assistant/conversations/")) return json(conversation);
+    if (path === "/api/v1/assistant/history") return json(get ? await server.client.assistantHistory() : await server.client.assistantHistoryWrite(JSON.parse(String(init?.body))));
+    if (get && path.startsWith("/api/v1/assistant/conversations/")) return json(await server.client.assistantConversation(CHAT));
+    if (path === "/api/v1/assistant/respond" && navigation !== undefined) {
+      const input = AssistantM1RequestSchema.parse(JSON.parse(String(init?.body)));
+      const accepted = server.repository.accept({ ...input, text: input.message, modelText: input.message, subjectRef: input.subjectRef ?? null, attachments: input.attachments ?? [],
+        proposalAnswer: null, now: server.now() });
+      assert.ok(accepted.state === "accepted");
+      const parts: AssistantReplyPart[] = [{ kind: "text", runs: [{ kind: "plain", text: "Opened." }] }];
+      const revision = server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "Opened." } }, server.now());
+      assert.ok(revision);
+      return json({ kind: "result", result: { state: "answered", reply: { parts, acceptedTurn: accepted.acceptedTurn, usage, navigation } },
+        receipt: { conversationId: CHAT, messageId: input.messageId, ordinal: accepted.ordinal, revision, delivery: "answered" } });
+    }
     if (get && path === "/api/v1/search") return json(search);
+    if (get && path === "/api/v1/workbooks/catalog") return json([{ libraryId: BOOK, version: 1, name: BOOK_NAME, updatedAt: WORKBOOK_DATE,
+      rowCount: 1, worksheets: [{ id: "sheet-1", name: "Sheet 1" }], metadata: { typeId: "tracker", sharePoint: null }, type: WORKBOOK_TYPE,
+      state: { libraryId: BOOK, revision: 1, selectedVersionId: "current", removed: false, pinned: false, tags: [], origin: { kind: "local" },
+        versions: [{ id: "current", name: "Current", snapshotId: "current", version: 1, savedAt: WORKBOOK_DATE, source: "operator" }] } }]);
+    if (get && path === "/api/v1/workbooks/compatibility") return json({ workflows: [], libraries: [{ libraryId: BOOK, versionId: "current", sheets: [] }] });
+    if (get && path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
+    if (get && path === "/api/v1/workbooks/list") return json([]);
+    if (get && path === `/api/v1/workbooks/${BOOK}`) return json(encodeSavedWorkbook({ libraryId: BOOK, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE,
+      workbook: { ...newEditableWorkbook(), libraryId: BOOK, name: BOOK_NAME } }));
     return app.request(url, init);
   } });
   window.history.replaceState(null, "", `/?day=${DAY}`);
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }) })));
+  const account = createPreviewChatGptAccountPort(); await account.signIn({ usePlan: true });
+  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: { ...account, mode: "live" },
+    children: createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }) }) })));
   await settle();
   await act(async () => assistantOpen.set(true)); await settle(); await settle();
   const click = async (label: string) => {
     const anchor = [...host.querySelectorAll<HTMLAnchorElement>("a.reply-link")].find(item => item.textContent === label); assert.ok(anchor, label);
     await act(async () => anchor.click()); await settle();
   };
-  return { click, params: () => new URLSearchParams(window.location.search) };
+  const composer = () => {
+    const field = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(field && !field.disabled, "assistant composer is ready");
+    return field;
+  };
+  async function send(message: string) {
+    const field = composer();
+    field.focus();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, message);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      const form = field.closest("form"); assert.ok(form);
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await settle(); await settle();
+  }
+  return { host, click, composer, send, params: () => new URLSearchParams(window.location.search) };
 }
 
 it("opens a run link in that run's Logs", async () => {
@@ -89,4 +134,58 @@ it("opens a Queue link in the search palette with its query", async () => {
   await view.click("Show in Queue");
   const route = z.object({ search: z.boolean(), searchQuery: z.string() }).parse(JSON.parse(view.params().get("view") ?? "{}"));
   assert.equal(route.search, true); assert.equal(route.searchQuery, "Ortega");
+});
+
+it.each([
+  { name: "run Logs", target: { kind: "run", runId: RUN, day: DAY, section: "logs" }, params: { run: RUN, day: DAY, section: "logs" } },
+  { name: "person", target: { kind: "person", identityRef: { runId: PERSON, inputSchemaHash: HASH, inputFingerprint: HASH } }, params: { run: PERSON, day: DAY, section: "logs" } },
+  { name: "filtered Queue", target: { kind: "queue", query: { q: "" }, filter: "failed" }, view: { queueFilter: ["failed"], search: false } },
+  { name: "workbook", target: { kind: "workbook", libraryId: BOOK }, params: { settings: "spreadsheets" }, view: { spreadsheet: BOOK } },
+  { name: "day", target: { kind: "day", day: "2026-10-11" }, params: { day: "2026-10-11" } },
+  { name: "Spreadsheets", target: { kind: "page", page: "spreadsheets" }, params: { settings: "spreadsheets" }, view: { spreadsheet: null } },
+  { name: "Explorer", target: { kind: "page", page: "explorer" }, page: "explore" },
+  { name: "Analytics", target: { kind: "page", page: "analytics" }, params: { activity: "" } },
+] satisfies readonly { name: string; target: z.input<typeof AssistantDataTargetSchema>; params?: Record<string, string>; view?: Record<string, unknown>; page?: string }[])(
+  "opens $name from the fresh reply, once, with focus still in the assistant",
+  async test => {
+    const mounted = await mount(test.target);
+    const push = vi.spyOn(window.history, "pushState");
+    await mounted.send(`Open ${test.name}.`);
+    for (const [key, value] of Object.entries(test.params ?? {})) assert.equal(mounted.params().get(key), value);
+    if (test.view !== undefined) {
+      const view = JSON.parse(mounted.params().get("view") ?? "{}");
+      for (const [key, value] of Object.entries(test.view)) assert.deepEqual(view[key], value);
+    }
+    if (test.page !== undefined) assert.ok(mounted.params().has(test.page));
+    if (test.target.kind === "workbook") {
+      const headings = [...mounted.host.querySelectorAll('section[aria-label="Spreadsheets"] :is(h1,h2,h3)')];
+      assert.ok(headings.some(heading => heading.textContent === BOOK_NAME), "the exact workbook opens");
+    }
+    const panel = mounted.host.querySelector<HTMLElement>("#hub-shell-assistant");
+    assert.ok(panel && !panel.hidden && panel.contains(document.activeElement));
+    assert.match(panel.querySelector('[role="log"]')?.textContent ?? "", /Opened\./u);
+    assert.equal(push.mock.calls.length, 1);
+  });
+
+it("reads the chat again without reopening its last destination", async () => {
+  const target = { kind: "day", day: "2026-10-11" } as const;
+  const first = await mount(target);
+  await first.send("Open October 11.");
+  assert.equal(first.params().get("day"), target.day);
+  await act(async () => window.history.back());
+  await settle();
+  assert.equal(first.params().get("day"), DAY);
+  await act(async () => assistantOpen.set(false));
+  await act(async () => assistantOpen.set(true));
+  await settle();
+  const push = vi.spyOn(window.history, "pushState");
+  const history = first.host.querySelector<HTMLButtonElement>('#hub-panel-assistant [aria-label="History"]');
+  assert.ok(history);
+  await act(async () => history.click());
+  const chat = first.host.querySelector<HTMLButtonElement>(".hub-chat-open");
+  assert.ok(chat);
+  await act(async () => chat.click());
+  await settle();
+  assert.equal(push.mock.calls.length, 0);
+  assert.equal(first.params().get("day"), DAY);
 });

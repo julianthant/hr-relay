@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName } from './sheets-v2-writes.js';
 import { EmptyState, FailureNotice, PageHeading, SearchInput, dsIcon, useToasts } from '../../../ds/ui.js';
 import { useSpreadsheetWiringAdapter, type LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
@@ -27,8 +28,8 @@ function unusableRowsNote(count: number) {
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const { toast } = useToasts();
-  const [openId, setOpenId] = useState<string>();
-  const wiring = useSpreadsheetWiringAdapter(true, openId ?? null, true);
+  const [openId, setOpenId] = useViewState("spreadsheet", null);
+  const wiring = useSpreadsheetWiringAdapter(true, openId, true);
   const { adapter, catalog, compatibility, catalogLoading, catalogRefreshing, catalogError, openError, draft, pendingLibraries } = wiring;
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   const [importDraft, setImportDraft] = useState<ImportDraft>();
@@ -79,7 +80,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     const id = openId;
     if (!id) return;
     void closeDraft(adapter, id, warned.current).then(closed => {
-      if (closed) { warned.current = false; setOpenId(undefined); return; }
+      if (closed) { warned.current = false; setOpenId(current => current === id ? null : current); return; }
       warned.current = true;
       toast({ tone: 'danger', title: "Column changes aren't saved", description: 'Edit a column to retry, or choose Back again to discard.' });
     });
@@ -197,7 +198,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
         return entry !== undefined && sheetOf(entry).versions.find(version => version.id === versionId)?.inUse === false;
       },
       deleteVersion: versionId => void change(target.id, { kind: 'delete-version', versionId }, 'Deleted the version', "Couldn't delete the version"),
-      remove: () => void change(target.id, { kind: 'remove' }).then(removed => { if (removed && openId === target.id) setOpenId(undefined); }),
+      remove: () => void change(target.id, { kind: 'remove' }).then(removed => { if (removed) setOpenId(current => current === target.id ? null : current); }),
     }} />}
     {sharePoint && <SharePointImport onClose={() => setSharePoint(false)} onAdd={addSharePoint} />}
   </section>;

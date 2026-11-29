@@ -2,6 +2,27 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { AssistantDataTargetSchema, AssistantInlineSchema, AssistantReplyPartSchema, AssistantAcceptedTurnSchema, AssistantSessionViewSchema, AssistantM1MessagePayloadSchema, AssistantM1RespondEnvelopeSchema, AssistantReplyPartsSchema, assistantReplyDisplayUnits } from "../../../src/models/dashboard/assistant.js";
 
+it("carries a data destination on a fresh reply while history has no navigation field", () => {
+  const id = "00000000-0000-4000-8000-000000000001";
+  const acceptedTurn = { profileId: id, epoch: 1, conversationId: id, messageId: id, ordinal: 1, acceptedRevision: 2, acceptedAt: "2026-11-08T12:00:00.000Z", proposalAnswer: null };
+  const receipt = { conversationId: id, messageId: id, ordinal: 1, revision: 3, delivery: "answered" };
+  const parts = [{ kind: "text", runs: [{ kind: "plain", text: "Opened." }] }];
+  const reply = { acceptedTurn, parts, usage: { state: "measured", callCount: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
+  const serve = (navigation: unknown) => AssistantM1RespondEnvelopeSchema.safeParse({ kind: "result", receipt,
+    result: { state: "answered", reply: { ...reply, navigation } } });
+  for (const target of [{ kind: "day", day: "2026-11-08" }, { kind: "workbook", libraryId: id },
+    ...["spreadsheets", "explorer", "analytics"].map(page => ({ kind: "page", page }))]) {
+    const result = serve(target);
+    assert.ok(result.success);
+    assert.deepEqual(result.data, { kind: "result", receipt, result: { state: "answered", reply: { ...reply, navigation: target } } });
+    assert.equal(AssistantM1MessagePayloadSchema.safeParse({ parts, recording: { kind: "reply", acceptedMessageId: id }, navigation: target }).success, false);
+  }
+  for (const target of [{ kind: "page", page: "settings" }, { kind: "page", page: "unknown" },
+    { kind: "day", day: "2026-02-30" }, { kind: "workbook", libraryId: "[[S1.g1]]" }]) {
+    assert.equal(serve(target).success, false);
+  }
+});
+
 it("admits only stable data targets and inert stored session parts", () => {
   const id = "00000000-0000-4000-8000-000000000001";
   const queue = { kind: "queue", query: { q: "Ortega" } };
