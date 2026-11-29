@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { failurePatternsPlugin, failurePatternReply } from "../../../../src/backend/assistant/plugins/failure-patterns/index.js";
-import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
-import { operatorFailureSentence } from "../../../../src/models/failures/error-catalog.js";
-import { failurePatternResult } from "../../../../src/backend/runs/queries/failure-patterns.js";
+import { failurePatternsPlugin, failurePatternReply } from "../../../../../src/backend/assistant/plugins/failure-patterns/index.js";
+import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
+import { operatorFailureSentence } from "../../../../../src/models/failures/error-catalog.js";
+import { failurePatternResult } from "../../../../../src/backend/runs/queries/failure-patterns.js";
 
 const RUN_ID = "00000000-0000-4000-8000-000000000021";
 const workflow = "separations";

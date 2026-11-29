@@ -4,6 +4,7 @@ import { readAssistantFailurePatterns } from "../../../../../src/backend/app/com
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
@@ -22,7 +23,7 @@ it("reads terminal run state and its published search index on the served read l
       schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output") } } };
     database.authority.runs.enqueue(record);
     world.authority.put(record);
-    world.writer.emit(runQueuedSpanEvent({ run: record, actorId: "local-operator", title: "Private fixture subject" }));
+    world.writer.emit(runQueuedSpanEvent({ run: record, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Private fixture subject" }));
     testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });
     const slot = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === 1);
     assert.ok(slot);
@@ -43,7 +44,7 @@ it("reads terminal run state and its published search index on the served read l
         contractFingerprint: descriptor.contractFingerprint, expectedVersion: run.version, claim, authorizedAt: snapshotTime, failureId },
     });
     assert.equal(database.rebuildRunSearchIndex({ restart: true, limit: 1 }).state, "published");
-    const lanes = createDashboardReadHost({ admission: profile.admission, database, clock, lanes: ["search"], entry: COMPOSED_LANE_ENTRY });
+    const lanes = createDashboardReadHost({ admission: profile.admission, database, clock, entry: COMPOSED_LANE_ENTRY });
     try {
       const before = database.changeKey();
       const result = await readAssistantFailurePatterns(lanes, { workflow: descriptor.id, range: "today" }, new AbortController().signal);

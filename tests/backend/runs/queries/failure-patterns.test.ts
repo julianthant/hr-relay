@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
-import { queryFailurePatterns, readFailurePatternPage, type FailurePatternInput } from "../../../../src/backend/runs/queries/failure-patterns.js";
+import { queryFailurePatterns, type FailurePatternInput } from "../../../../src/backend/runs/queries/failure-patterns.js";
+import { readFailurePatternPage } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";

@@ -11,7 +11,7 @@ import { OcrReviewRevisionSchema, ocrEmployeeIdAnswer, ocrRecordName } from "../
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { TimelineEventRecordSchema } from "../../../models/events/timeline.js";
-import { ActorIdSchema, RunIdSchema } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, ErrorCodeSchema, IsoInstantSchema, LocalDateSchema, NodeIdSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { type PredecessorRunRecord } from "../../../models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
@@ -25,6 +25,34 @@ const JsonRowSchema = z.object({ payload_json: z.string() });
 const CountSchema = z.object({ count: z.number().int().nonnegative() });
 const KeySchema = z.object({ id: z.string() });
 const IndexRowSchema = z.object({ id: z.string(), payload_json: z.string(), match_rank: z.number().int().nonnegative() });
+const FailurePatternIndexRowSchema = z.strictObject({
+  runId: RunIdSchema, day: LocalDateSchema, number: z.number().int().positive().nullable(), version: z.number().int().positive(),
+  workflow: WorkflowIdSchema, dry: z.literal([0, 1]), node: NodeIdSchema.nullable(), code: ErrorCodeSchema, failedAt: IsoInstantSchema,
+});
+type FailurePatternCursor = Readonly<Pick<z.infer<typeof FailurePatternIndexRowSchema>, "day" | "runId">>;
+
+export function readFailurePatternPage(database: DatabaseSync, hasArchive: boolean, through: string, after?: FailurePatternCursor) {
+  const limit = 48;
+  const from = (store: "main" | "history") => database.prepare(`
+    WITH page AS MATERIALIZED (
+      SELECT run_id, local_day, workflow, dry_run, source_version, failure_code FROM ${store}.run_search
+      WHERE state='failed' AND local_day<=? ${after === undefined ? "" : "AND (local_day,run_id)>(?,?)"}
+      ORDER BY local_day,run_id LIMIT ${limit + 1}
+    )
+    SELECT s.run_id AS runId,s.local_day AS day,r.run_number AS number,s.source_version AS version,s.workflow,s.dry_run AS dry,
+      json_extract(f.payload_json,'$.nodeId') AS node,f.code,f.created_at AS failedAt
+    FROM page s LEFT JOIN ${store}.runs r ON r.id=s.run_id AND r.outcome='failed' AND r.workflow=s.workflow
+      AND r.local_day=s.local_day AND r.dry_run=s.dry_run AND r.version=s.source_version
+    LEFT JOIN ${store}.run_failures f ON f.id=json_extract(r.lifecycle_json,'$.failureId') AND f.run_id=r.id AND f.code=s.failure_code
+    ORDER BY s.local_day,s.run_id`).all(through, ...(after === undefined ? [] : [after.day, after.runId])).map(row => FailurePatternIndexRowSchema.parse(row));
+  const rows = from("main");
+  if (hasArchive) {
+    rows.push(...from("history"));
+    rows.sort((a, b) => a.day.localeCompare(b.day) || a.runId.localeCompare(b.runId));
+  }
+  return { rows: rows.slice(0, limit), next: rows.length > limit ? rows[limit - 1] : undefined };
+}
+
 const ActorSourcesSchema = z.array(z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("queued"), event: TimelineEventRecordSchema }),
   z.strictObject({ kind: z.literal("start-audit"), audit: CommandAuditRecordSchema }),
