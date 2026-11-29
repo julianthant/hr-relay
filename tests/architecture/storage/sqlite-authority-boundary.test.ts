@@ -191,7 +191,8 @@ describe("SQLite authority boundary", () => {
     const source = (path: string) => readFileSync(join(REPO_ROOT, "src/backend", path), "utf8");
     const detail = source("runs/queries/run-detail.ts");
     assert.match(detail, /const timeline = context\.logs\.timeline\(\)/u);
-    assert.match(detail, /resources\.update\(facts, timeline\.highWaterMark\(\)\)/u);
+    assert.match(detail, /const logsPosition = timeline\.highWaterMark\(\);\s*resources\.update\(facts, logsPosition\)/u);
+    assert.match(detail, /return \{ detail, logs, logsPosition, sections \}/u);
     assert.doesNotMatch(detail, /context\.(history|native)\.authority\.timelineEvents/u);
     const compose = source("app/composition/dashboard/run-detail.ts");
     assert.match(compose, /page: log\.page, highWaterMark: log\.highWaterMark, withReadSnapshot: log\.withReadSnapshot/u);

@@ -68,7 +68,7 @@ const RunNotesEnvelopeSchema = z.strictObject({
   type: z.literal("run-notes"),
   runId: RunIdSchema,
   projectionGeneration: ProjectionGenerationSchema,
-  notes: z.array(NoteWireSchema.extend({ native: NativeRunEventWireSchema, screenshot: z.never().optional() })).min(1).max(50),
+  notes: z.array(NoteWireSchema.omit({ screenshot: true }).extend({ native: NativeRunEventWireSchema })).min(1).max(50),
 }).superRefine(({ runId, notes }, context) => {
   if (notes.some(note => note.runId !== runId || note.native.runId !== runId || note.operatorAction?.kind === "screenshot")
     || new Set(notes.map(note => note.native.order)).size !== notes.length) {

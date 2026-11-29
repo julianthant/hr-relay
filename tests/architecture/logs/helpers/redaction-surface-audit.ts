@@ -1949,14 +1949,14 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   ]),
 );
 
-/** A `run-panel` stream row carries the run detail, the logs page and the panel sections the routes serve, and a `settings` row the
- * editable settings document, so their leaves keep the routes' origins. */
+/** Streamed panel values, committed notes and settings keep the origins of their route fields. */
 const RUN_PANEL_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
   const carried = new Set(decidableLeaves(DashboardStreamEnvelopeSchema).map(({ path }) => path));
   const prefixes: readonly (readonly [string, string, string])[] = [
     ["wire/run-detail", "", "rows[].value.detail."],
     ["wire/run-detail-section", "", "rows[].value.sections[]."],
     ["wire/run-detail-section", "payload.", "rows[].value.logs."],
+    ["wire/run-detail-section", "payload.notes[].", "notes[]."],
     ["wire/editable-settings", "", "rows[].value.value."],
   ];
   const derived = new Map<string, SurfaceLeafOrigin>();
