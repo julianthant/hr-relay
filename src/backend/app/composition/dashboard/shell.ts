@@ -39,7 +39,7 @@ function withLaneSearch<Result>(context: LaneReadContext, signingKey: string, re
 }
 
 const searchPageRead = defineLaneRead(import.meta.url, "search-page", {
-  lane: "search", priority: "interactive", args: z.strictObject({ ...laneSigningKey, query: CrossDateSearchQuerySchema }),
+  lane: "search", priority: "interactive", sourceProof: "per-read", args: z.strictObject({ ...laneSigningKey, query: CrossDateSearchQuerySchema }),
   run: (context, { signingKey, query }) => withLaneSearch(context, signingKey, ({ search }) => search.search(query)),
 });
 

@@ -546,9 +546,11 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   const timeline: LogTimelineStage[] = categories.map(category => {
     const members = new Set<string | undefined>(category.members.map(member => member.nodeId));
     const first = grouped.find(step => members.has(node.get(step.id)));
+    const stageSystem = systemName(category.system);
     if (category.key === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
     return { id: category.key, label: plainStepLabel(category.label), state: category.state === "replayed" ? "completed" : TIMELINE_STATE[category.state],
       ...(first === undefined ? {} : { stepId: first.id, time: first.time }),
+      ...(stageSystem === undefined ? {} : { system: stageSystem }),
       ...(category.durationSec === undefined ? {} : { durationLabel: formatDuration(category.durationSec) }),
       substeps: category.members.map(member => {
         if (member.nodeId === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");

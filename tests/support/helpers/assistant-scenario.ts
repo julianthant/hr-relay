@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
-import { AssistantToolRefusal, referenceSchema, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
+import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
 import { ASSISTANT_TOOL_NAMESPACE } from "../../../src/backend/assistant/plugins/registry.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
@@ -45,6 +45,7 @@ interface TurnObservation {
 export interface AssistantScenario {
   readonly name: string;
   readonly budget: Budget;
+  readonly plugins?: readonly AssistantPlugin[];
   readonly turns: readonly Readonly<{
     message: string;
     provider: readonly ProviderStep[];
@@ -172,7 +173,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           return Promise.resolve(CommandResultSchema.parse({ state: "applied", commandId: command.commandId, affectedTargets: runIds.map(runId => ({ family: "run", runId })) }));
         } };
         const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(), withAuthorityTransaction: (work: (repositories: unknown) => unknown) => work(authority) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
-          readPlugins: () => [{ domain: "people", tools: [readPerson] }],
+          readPlugins: () => [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])],
           service: { account, clock, actorId: "local-operator", owner,
             selectedModel: () => ({ preference: { slug: MODEL, effort: "medium" }, assertCurrent() {} }),
             facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations")),

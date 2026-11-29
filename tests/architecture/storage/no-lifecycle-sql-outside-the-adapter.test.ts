@@ -106,11 +106,15 @@ function collectAudit(): readonly string[] {
   // Only lifecycle mutators need overload resolution; resolving every call also infers unrelated arguments.
   const possibleMutators = new WeakMap<ts.Type, boolean>();
   function mayCallMutator(expression: ts.Expression): boolean {
-    if (ts.isIdentifier(expression)) {
-      let symbol = checker.getSymbolAtLocation(expression);
+    if (ts.isIdentifier(expression) || ts.isPropertyAccessExpression(expression)) {
+      let symbol = checker.getSymbolAtLocation(ts.isIdentifier(expression) ? expression : expression.name);
       if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
       const declarations = symbol?.declarations;
       if (declarations?.length && declarations.every(ts.isFunctionDeclaration)) return false;
+      // A declared method owns its signatures. Mapped, union and property types still need resolution.
+      if (symbol && !(symbol.flags & ts.SymbolFlags.Transient) && declarations?.length
+        && declarations.every(declaration => (ts.isMethodDeclaration(declaration) || ts.isMethodSignature(declaration))
+          && !isMutator(declaration))) return false;
     }
     const type = checker.getTypeAtLocation(expression);
     const cached = possibleMutators.get(type);

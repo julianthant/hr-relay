@@ -394,6 +394,26 @@ it("keeps zero selections editable and restores only the records selected at foo
   assert.deepEqual(h.commands.map(request => request.type), ["correct-ocr-record", "discard-ocr-record", "discard-ocr-record", "restore-ocr-record", "discard-ocr-record", "restore-ocr-record"]);
 });
 
+it("drops the closed review's empty draft and its undo state after Discard settles", async () => {
+  const h = editorWorld(); let host = await mountEditor(h);
+  await act(async () => button(host, "Discard").click());
+  await saveEdits(); await saveEdits();
+  assert.equal(host.querySelectorAll("input").length, 0);
+  const commands = h.commands.length;
+  assert.ok(commands > 0);
+  await act(async () => root?.unmount()); root = undefined; host.remove();
+
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  await act(async () => root?.render(createElement(h.Harness)));
+  const cards = host.querySelector('[aria-label="Record review cards"]'); assert.ok(cards);
+  await act(async () => cards.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })));
+  await saveEdits();
+  assert.equal(h.commands.length, commands);
+  const selections = [...host.querySelectorAll('[role="checkbox"]')];
+  assert.ok(selections.length > 0);
+  assert.ok(selections.every(selection => selection.getAttribute("aria-checked") === "false"));
+});
+
 it("starts a new draft from a refreshed review after an earlier save has settled", async () => {
   const h = editorWorld(), host = await mountEditor(h);
   await act(async () => changeInput(host, "contact.name", "First Edit")); await saveEdits();

@@ -145,7 +145,12 @@ it("reuses a day after a preferences save and rebuilds it after a runtime config
 
   save({ "preferences.notifications.sound": { set: "none" } });
   assert.equal(database.authority.runtimeConfig.get()?.configFingerprint, fingerprint);
-  assert.equal(warm.buildDashboardDayWire(DAY), before);
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  try {
+    assert.equal(warm.buildDashboardDayWire(DAY), before);
+    assert.ok(!prepare.mock.calls.some(([sql]) => sql.includes("WITH changed_runs(id)")),
+      "a preferences-only save does not require Queue relationship queries");
+  } finally { prepare.mockRestore(); }
   assert.deepEqual(warmSummaries, []);
 
   save({ "browser.headless": { set: false } });
