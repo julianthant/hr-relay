@@ -10,7 +10,7 @@ import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../
 const WITHHELD = "Protected test subject";
 const CONTROL_FIELDS = new Set([
   "state", "kind", "status", "type", "phase", "section", "outcome", "disposition", "direction", "tone", "level", "code", "mark",
-  "runId", "parentRunId", "itemId", "traceId", "workflowId", "workflow", "nodeId", "taskId", "gateId", "spanPath", "fieldPath",
+  "runId", "parentRunId", "itemId", "traceId", "workflowId", "workflow", "nodeId", "taskId", "gateId", "gateNodeId", "spanPath", "fieldPath",
   "surfaceKind", "panelKind", "command", "classification", "transform", "key", "field", "fieldId", "via", "arm", "id", "stepKey", "categoryKey",
   "system", "instance", "intent", "icon", "placement", "availableSections", "result", "writeState", "priority", "approvalShape",
   "cancelledBy", "requestedBy", "originKind", "sourceKind", "mode", "coverage", "i9Status", "declaration", "reasonCode",

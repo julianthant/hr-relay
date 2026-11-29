@@ -32,7 +32,7 @@ describe("the run-detail route at Onboarding's hire review", () => {
     const hit = { emplId: "10800001", name: "Other, Person" };
     const personMatch = SearchPersonMatchOutputSchema.parse({ hits: [hit], confirmed: [], dropped: [{ ...hit, reason: "Last name does not match" }] });
     const f = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, dryRun: true, personMatch,
-      legalName: `${firstName} ${lastName}`, ...(protectedRun ? { protectedSubmissionBindings: [
+      legalName: `${lastName}, ${firstName}`, ...(protectedRun ? { protectedSubmissionBindings: [
         { kind: "test-data-local", inputPath: "email", name: "onboardingCanaryRosterRow", sourceId: randomUUID() },
       ] } : {}) });
     const root = f.start();
