@@ -339,7 +339,7 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 
   const [search] = await Promise.all([
     responseFor("/api/v1/search"),
-    page.getByRole("button", { name: "Search", exact: true }).click(),
+    page.getByRole("button", { name: "Search", exact: true }).press("Enter"),
   ]);
   CrossDateSearchPageSchema.parse(await search.json());
   const dialog = page.getByRole("dialog", { name: "Search Relay" });
@@ -350,7 +350,7 @@ async function readDashboard(page: Page, origin: string, target: { runId: string
 
   const [settings] = await Promise.all([
     responseFor("/api/v1/settings/editable"),
-    page.getByRole("button", { name: "Settings", exact: true }).click(),
+    page.getByRole("button", { name: "Settings", exact: true }).press("Enter"),
   ]);
   EditableSettingsWireSchema.parse(await settings.json());
   await page.getByRole("navigation", { name: "Settings sections" }).waitFor();
