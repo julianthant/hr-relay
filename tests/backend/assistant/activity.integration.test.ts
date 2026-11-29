@@ -10,6 +10,7 @@ import type { AssistantM1HistoryRepository } from "../../../src/backend/storage/
 import { registerAssistantRoutes } from "../../../src/backend/transports/http/routes/assistant.js";
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
 import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantProposalRow } from "../../../src/models/dashboard/assistant.js";
+import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { CommandRequestSchema, NotificationCommandRequestSchema, StartCommandRequestSchema, type CommandResult } from "../../../src/rules/commands/commands.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
@@ -86,7 +87,7 @@ it.each([false, true])("projects start and rerun mode and opens the resulting or
   const started = runRecordOf({ seed: 75, workflow, descriptor: separationsDescriptor, enqueuedAt: at, dryRun });
   const rerun = runRecordOf({ seed: 76, workflow, descriptor: separationsDescriptor, enqueuedAt: at, dryRun });
   for (const run of [source, started, rerun]) w.database.authority.runs.enqueue(run);
-  const reviewed = "a".repeat(64);
+  const reviewed = FingerprintSchema.parse("a".repeat(64));
   const start: AssistantProposalRow["operation"] = { kind: "workflow-start", workflowId: workflow, submission: { documentNumber: "4502" }, reviewed };
   const repeat: AssistantProposalRow["operation"] = { kind: "rerun", runId: source.envelope.runId, expectedVersion: source.version, selectedStepKeys: [], reviewed };
   const suffix = dryRun ? " (dry run)" : "";
@@ -108,7 +109,7 @@ it.each([false, true])("projects start and rerun mode and opens the resulting or
     const snapshot = AssistantProposalSnapshotSchema.parse({ ...draft, renderedDigest: assistantProposalDigest(draft) });
     proposalStore.issue(snapshot);
 
-    const binding = { proposalId: snapshot.id, proposalRevision: revision, renderedMessageId, renderedDigest: snapshot.renderedDigest };
+    const binding = { proposalId: snapshot.id, proposalRevision: snapshot.revision, renderedMessageId, renderedDigest: snapshot.renderedDigest };
     const answeredAt = `${day}T12:00:0${String(index + 1)}.000Z`;
     const attempt = w.history.accept({ conversationId, messageId: randomUUID(), expectedRevision: revision, text: "Yes", modelText: "Yes", now: answeredAt,
       subjectRef: null, attachments: [], proposalAnswer: binding });

@@ -1284,6 +1284,7 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "request/assistant-history", path: "messages[].text", origin: "external-text" },
   { surface: "wire/assistant-history", path: "chats[].title", origin: "operator-authored" },
   { surface: "wire/assistant-activity", path: "rows[].label", origin: "captured-hr-value" },
+  { surface: "wire/assistant-activity", path: "rows[].target.libraryId", origin: "repository-authored" },
   { surface: "wire/assistant-activity", path: "rows[].target.query.q", origin: "external-text" },
   { surface: "wire/assistant-activity", path: "rows[].target.query.facets.subject", origin: "captured-hr-value" },
   { surface: "wire/assistant-conversation", path: "messages[].attachments[].name", origin: "local-filesystem-name" },
