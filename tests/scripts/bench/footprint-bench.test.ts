@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyProcesses, dashboardDayUrl, footprintRepeatability, parseFootprints, settleBlocker, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
+import { classifyProcesses, dashboardDayUrl, footprintRepeatability, parseFootprints, roleChargeDrift, settleBlocker, spreadPercent, UnstableProcessSampleError } from "../../../scripts/bench/footprint-bench.js";
 
 describe("footprint benchmark", () => {
   it("pins the initial dashboard and its read sequence to the recorded run's day", () => {
@@ -68,6 +68,15 @@ Auxiliary data:
     expect(spreadPercent([110, 101, 100])).toBe(10);
     expect(spreadPercent([100, 0, 100])).toBe(Infinity);
     expect(spreadPercent([0, 0, 0])).toBe(0);
+  });
+
+  it("reports drift across summed role charges, including roles that disappeared", () => {
+    const row = (pid: number, role: string, privateBytes: number) => ({ pid, role, privateBytes });
+    expect(roleChargeDrift([
+      [row(10, "renderer", 60), row(11, "renderer", 40), row(12, "loader", 10)],
+      [row(10, "renderer", 80), row(13, "renderer", 30)],
+      [row(10, "renderer", 70), row(13, "renderer", 30)],
+    ])).toEqual(new Map([["renderer", 10], ["loader", Infinity]]));
   });
 
   it("requires 30 seconds of the same processes with less than 2% private-charge spread per PID", () => {

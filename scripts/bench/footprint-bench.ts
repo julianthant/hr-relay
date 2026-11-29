@@ -19,11 +19,12 @@ const usage = `npm run web:build
 node --import tsx scripts/bench/footprint-bench.ts
 Requires macOS, installed Chromium, and custody of the stopped, enrolled isolated development copy
 (prepared with npm run profile:development). Runs three fresh copies. Opens one dashboard window
-per trial on the day of the recorded Logs run: idle 60 s, read Queue, Logs, Search and
+per trial on the day of the recorded Logs run: idle 120 s, read Queue, Logs, Search and
 Settings, then idle five minutes.
-At each checkpoint, wait up to three minutes for the same processes to stay under 2%
-private-charge spread for 30 seconds. The 10% repeatability gate covers private charge
-for the total and each role. RSS and startup time are reported.
+The idle checkpoint records the private-charge spread by role over the preceding 30 s.
+After the reads and after the five-minute idle, wait up to three minutes for the same
+processes to stay under 2% private-charge spread for 30 seconds. The 10% repeatability
+gate covers private charge for the total and each role. RSS and startup time are reported.
 Uses one already-recorded run for the Logs read. Starts no workflows.
 Saved output paths that leave the clone are reset to its defaults.
 RSS sums include shared pages. Private charge is macOS phys_footprint (kernel task accounting).
@@ -31,6 +32,7 @@ The tables exclude the harness and its measurement utilities.`;
 const profile = "development";
 const ports = runtimeProfiles[profile];
 const timeoutMs = 30_000;
+const initialIdleMs = 120_000;
 const settleWindowMs = 30_000;
 const settleTimeoutMs = 180_000;
 const settlePollMs = 5_000;
@@ -41,7 +43,7 @@ const checkpoints = ["idle after ready", "after dashboard reads", "five minutes 
 type ProcessRow = { pid: number; parent: number; rssBytes: number; command: string };
 type Classified = Omit<ProcessRow, "parent" | "command"> & { role: string; browserPid?: number };
 type Measured = Classified & { privateBytes: number };
-type Sample = { checkpoint: typeof checkpoints[number]; processes: Measured[]; load: number[] };
+type Sample = { checkpoint: typeof checkpoints[number]; processes: Measured[]; load: number[]; roleDrift?: ReadonlyMap<string, number> };
 type ChargeReading = { atMs: number; processes: readonly Omit<Measured, "rssBytes">[] };
 type Trial = { readyMs: number; backendReadyMs: number; startLoad: number[]; samples: Sample[]; failure?: string };
 
@@ -122,6 +124,16 @@ export function parseFootprints(output: string, expectedPids: readonly number[])
 export function spreadPercent(values: readonly number[]): number {
   const low = Math.min(...values), high = Math.max(...values);
   return low === high ? 0 : (high - low) / low * 100;
+}
+
+export function roleChargeDrift(readings: readonly (readonly Pick<Measured, "role" | "privateBytes">[])[]): Map<string, number> {
+  const charges = readings.map(rows => {
+    const byRole = new Map<string, number>();
+    for (const row of rows) byRole.set(row.role, (byRole.get(row.role) ?? 0) + row.privateBytes);
+    return byRole;
+  });
+  const roles = new Set(charges.flatMap(byRole => [...byRole.keys()]));
+  return new Map([...roles].map(role => [role, spreadPercent(charges.map(byRole => byRole.get(role) ?? 0))]));
 }
 
 type ProcessIdentity = Pick<Classified, "pid" | "role" | "browserPid">;
@@ -464,8 +476,9 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
     ]);
     FrontendBootstrapWireSchema.parse(await bootstrap.json());
     await page.getByRole("complementary", { name: "Workspace" }).waitFor();
-    const readyMs = systemClock.monotonicMs() - start;
-    process.stderr.write("Dashboard ready; starting the 60-second idle window\n");
+    const readyAt = systemClock.monotonicMs();
+    const readyMs = readyAt - start;
+    process.stderr.write("Dashboard ready; starting the 120-second idle window\n");
     const assertWindow = () => {
       if (browserFailure !== undefined) throw new IncompleteTrialError(browserFailure);
       if (context.pages().length !== 1 || page.isClosed() || new URL(page.url()).origin !== origin) {
@@ -485,6 +498,36 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
       if (measured.status === "rejected") throw measured.reason;
       assertWindow();
       return { checkpoint, processes: measured.value, load };
+    };
+    const idleSample = async (): Promise<Sample> => {
+      const idleAt = readyAt + initialIdleMs;
+      const readings: Measured[][] = [];
+      for (let at = idleAt - settleWindowMs; at < idleAt; at += settlePollMs) {
+        await delay(Math.max(0, at - systemClock.monotonicMs()), undefined, { signal: active });
+        const remaining = idleAt - systemClock.monotonicMs();
+        if (remaining <= 0) break;
+        const deadline = AbortSignal.timeout(Math.ceil(remaining));
+        try {
+          const reading = await sample(checkpoints[0], AbortSignal.any([active, deadline]));
+          if (!deadline.aborted) readings.push(reading.processes);
+        } catch (error) {
+          active.throwIfAborted();
+          if (!deadline.aborted && !(error instanceof UnstableProcessSampleError)) throw error;
+          process.stderr.write("Idle drift reading unavailable: process inventory changed or sample ran past the fixed checkpoint\n");
+        }
+      }
+      await delay(Math.max(0, Math.ceil(idleAt - systemClock.monotonicMs())), undefined, { signal: active });
+      const atMs = systemClock.monotonicMs() - readyAt;
+      try {
+        const reading = await sample(checkpoints[0], AbortSignal.any([active, AbortSignal.timeout(timeoutMs)]));
+        const plannedReadings = Math.ceil(settleWindowMs / settlePollMs) + 1;
+        process.stderr.write(`Fixed idle sample started at ${atMs.toFixed(0)} ms with ${String(readings.length + 1)} of ${String(plannedReadings)} drift readings\n`);
+        return readings.length === 0 ? reading : { ...reading, roleDrift: roleChargeDrift([...readings, reading.processes]) };
+      } catch (error) {
+        if (!(error instanceof UnstableProcessSampleError)) throw error;
+        process.stderr.write(`Fixed idle sample unavailable: ${error.message}\n`);
+        throw new IncompleteTrialError("footprint-fixed-idle-inventory-unstable");
+      }
     };
     const settledSample = async (checkpoint: Sample["checkpoint"]): Promise<Sample> => {
       const started = systemClock.monotonicMs();
@@ -529,8 +572,7 @@ async function trial(workspace: string, { profileId, logTarget }: Awaited<Return
 
     const samples: Sample[] = [];
     try {
-      await delay(60_000, undefined, { signal: active });
-      samples.push(await settledSample(checkpoints[0]));
+      samples.push(await idleSample());
       process.stderr.write("Idle sample captured; opening dashboard reads\n");
       await readDashboard(page, origin, logTarget);
       const idleUntil = systemClock.monotonicMs() + 300_000;
@@ -580,16 +622,19 @@ export function footprintRepeatability(runs: readonly Pick<Trial, "readyMs" | "s
 
 function printTrial(index: number, run: Trial) {
   process.stdout.write(`\nTrial ${String(index)} | ready ${run.readyMs.toFixed(1)} ms | backend ready ${run.backendReadyMs.toFixed(1)} ms | starting load ${run.startLoad.join(", ")}\n`);
-  for (const { checkpoint, processes: rows, load } of run.samples) {
+  for (const { checkpoint, processes: rows, load, roleDrift } of run.samples) {
     const trees = new Set(rows.flatMap(row => row.browserPid ?? []));
-    process.stdout.write(`\n${checkpoint} | load (1m, 5m, 15m) ${load.join(", ")}\nPID\tChromium root\tRole\tRSS bytes\tPrivate charge bytes\n`);
-    for (const row of rows) process.stdout.write(`${row.pid}\t${row.browserPid ?? ""}\t${row.role}\t${row.rssBytes}\t${row.privateBytes}\n`);
+    process.stdout.write(`\n${checkpoint} | load (1m, 5m, 15m) ${load.join(", ")}\nPID\tChromium root\tRole\tRSS bytes\tPrivate charge bytes\tIdle role drift (%)\n`);
+    for (const row of rows) process.stdout.write(`${row.pid}\t${row.browserPid ?? ""}\t${row.role}\t${row.rssBytes}\t${row.privateBytes}\t${roleDrift?.get(row.role)?.toFixed(2) ?? ""}\n`);
+    for (const [role, drift] of roleDrift ?? []) {
+      if (!rows.some(row => row.role === role)) process.stdout.write(`\t\t${role}\t0\t0\t${drift.toFixed(2)}\n`);
+    }
     for (const pid of trees) {
       const total = totals(rows.filter(row => row.browserPid === pid));
-      process.stdout.write(`\t${pid}\tChromium tree subtotal\t${total.rssBytes}\t${total.privateBytes}\n`);
+      process.stdout.write(`\t${pid}\tChromium tree subtotal\t${total.rssBytes}\t${total.privateBytes}\t\n`);
     }
     const total = totals(rows);
-    process.stdout.write(`\t\tRelay total\t${total.rssBytes}\t${total.privateBytes}\n`);
+    process.stdout.write(`\t\tRelay total\t${total.rssBytes}\t${total.privateBytes}\t\n`);
   }
 }
 
