@@ -57,6 +57,46 @@ export const guardScenarios: readonly AssistantScenario[] = [{
     check(observation) { assert.equal(observation.proposalStarts, 1); },
   }],
 }, {
+  name: "Include them anyway after yes proposes only the rows skipped at yes",
+  budget: { largestRequest: 1440, total: 1440 },
+  guard: { previous: [filed] },
+  turns: [{
+    message: "Start Separations for 4502/4503/4504",
+    provider: [start(["4502", "4503", "4504"])],
+    check(observation) {
+      assert.match(JSON.stringify(parts(observation)), /Reply yes to save all 2/u);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }, {
+    message: "yes",
+    separationBeforeTurn: ["4503", filed[1]],
+    provider: [],
+    check(observation) {
+      const reply = parts(observation);
+      assert.ok(reply.some(part => part.kind === "session"));
+      assert.ok(reply.some(part => part.kind === "text" && part.runs.some(run => run.kind === "value" && run.value === "4503")
+        && part.runs.some(run => run.kind === "link" && run.target.kind === "run")));
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "Include them anyway",
+    provider: [],
+    check(observation) {
+      const reply = parts(observation);
+      const bullets = reply.find(part => part.kind === "bullets");
+      assert.deepEqual(bullets?.items.map(row => row[0]?.kind === "value" ? row[0].value : ""), ["4503"]);
+      assert.match(JSON.stringify(reply), /Reply yes to file it/u);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "yes",
+    provider: [],
+    check(observation) {
+      assert.ok(parts(observation).some(part => part.kind === "session"));
+      assert.equal(observation.proposalStarts, 2);
+    },
+  }],
+}, {
   name: "Failed preflight replaces yes and an immediate yes starts nothing",
   budget: { largestRequest: 1438, total: 1438 },
   guard: { failure: { code: "RUN_START_READINESS_BLOCKED", text: "Chromium executable is unavailable." } },

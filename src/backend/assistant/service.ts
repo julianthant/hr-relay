@@ -135,7 +135,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
   type Turn = Readonly<{ reason: AssistantFailureCode }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
     | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
-        assertCurrent(): void; proposal?: AssistantProposalDraft }>;
+        assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"] }>;
   const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
     parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,
     modelText: proposal.failure !== undefined ? "The proposal failed preflight."
@@ -266,10 +266,11 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         });
         settled = true;
         observedRevision = revision;
-        if ("parts" in outcome && outcome.proposal?.include !== undefined) {
+        const includeSkipped = "parts" in outcome ? outcome.include ?? outcome.proposal?.include : undefined;
+        if (includeSkipped !== undefined) {
           const oldest = skipped.keys().next().value;
           if (oldest !== undefined && skipped.size >= ASSISTANT_CHATS_MAX) skipped.delete(oldest);
-          skipped.set(conversationId, { replyId, epoch: owner.epoch, include: outcome.proposal.include });
+          skipped.set(conversationId, { replyId, epoch: owner.epoch, include: includeSkipped });
         }
         const stored = readback();
         if ("uncertain" in outcome) return repeated(stored);

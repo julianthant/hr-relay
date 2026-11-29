@@ -58,6 +58,7 @@ export interface AssistantScenario {
     message: string;
     provider: readonly ProviderStep[];
     changePlan?: boolean;
+    separationBeforeTurn?: Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>;
     approvalMode?: AssistantM1Request["approvalMode"];
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
@@ -238,6 +239,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const view = service.conversation(conversationId);
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
+          if (turn.separationBeforeTurn !== undefined) proposals.separation(...turn.separationBeforeTurn);
           if (turn.fullAccess !== undefined) saveFullAccess(turn.fullAccess);
           revokeAtEffect = turn.revokeAtEffect ?? false;
           pending = [...turn.provider];

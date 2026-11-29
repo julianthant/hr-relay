@@ -347,8 +347,9 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       }),
   ] };
 
+  type SkippedStart = Readonly<{ run: RunRecord; entry: StartEntry; subject: string; matches: readonly RunRecord[] }>;
   class DuplicateRow extends Error {
-    constructor(readonly run: RunRecord) { super("assistant-proposal-duplicate"); }
+    constructor(readonly skipped: SkippedStart) { super("assistant-proposal-duplicate"); }
   }
 
   /** The command a reviewed row issues now: the fresh plan and any explicit duplicate override must still match. */
@@ -362,10 +363,10 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return { command: CommandRequestSchema.parse({ ...identity, family: "run", type: operation.action, target: { runId: operation.runId, expectedVersion: operation.expectedVersion } }) };
     }
     if (snapshot.options === null) refuse();
-    let descriptor: AnyWorkflowDescriptor, submission: JsonValue, rerun: Rerun | undefined, subjectInput: unknown;
+    let descriptor: AnyWorkflowDescriptor, entry: StartEntry;
     if (operation.kind === "workflow-start") {
       descriptor = startable(operation.workflowId, snapshot.dryRun);
-      subjectInput = submission = operation.submission;
+      entry = { submission: operation.submission, ...(row.display.kind === "file" ? { fileName: row.display.fileName } : {}) };
     }
     else {
       const run = requireTrustRun(ports.runs, operation.runId);
@@ -373,20 +374,20 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const source = rerunSource(run);
       if (!same(source.rerun.steps, operation.selectedStepKeys)) refuse("ASSISTANT_PROPOSAL_CHANGED");
       descriptor = startable(source.workflowId, snapshot.dryRun);
-      ({ submission, rerun } = source);
-      subjectInput = run.input.parsed.value;
+      entry = { ...source, sourceRun: run };
     }
     if (descriptor.workbookReference !== undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
     const guarded = guardsStart(descriptor, snapshot.dryRun);
-    const subject = guarded ? proposalSubject(descriptor, subjectInput) : undefined;
+    const subject = guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined;
     try {
-      const fresh = await planOne(descriptor, submission, snapshot.dryRun, snapshot.options, signal, rerun);
+      const fresh = await planOne(descriptor, entry.submission, snapshot.dryRun, snapshot.options, signal, entry.rerun);
       const { planned } = fresh;
       const validate = (applying?: true) => {
         const current = subject === undefined ? [] : proposalDuplicates(ports.guard, descriptor, new Set([subject]),
           applying ? { commandId: identity.commandId, startPlanId: planned.startPlanId } : undefined).get(subject) ?? [];
         const duplicate = current[0];
-        if (duplicate !== undefined && overrideBinding(fresh.reviewed, current) !== operation.reviewed) throw new DuplicateRow(duplicate);
+        if (subject !== undefined && duplicate !== undefined && overrideBinding(fresh.reviewed, current) !== operation.reviewed)
+          throw new DuplicateRow({ run: duplicate, entry, subject, matches: current });
         if (duplicate === undefined && fresh.reviewed !== operation.reviewed) refuse("ASSISTANT_PROPOSAL_CHANGED");
       };
       return { check: validate, command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
@@ -394,7 +395,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     } catch (error) {
       if (error instanceof ActiveStartRefusal && subject !== undefined) {
         const duplicate = activeProposalConflict(ports.guard, descriptor, subject);
-        if (duplicate !== undefined) throw new DuplicateRow(duplicate);
+        if (duplicate !== undefined) throw new DuplicateRow({ run: duplicate, entry, subject, matches: [duplicate] });
       }
       throw error;
     }
@@ -417,7 +418,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       checkDuplicates?.();
     } catch (error) {
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: refusalCode(error), commandId: null });
-      return error instanceof DuplicateRow ? error.run : undefined;
+      return error instanceof DuplicateRow ? error.skipped : undefined;
     }
     const { commandId } = command;
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
@@ -427,7 +428,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     catch (error) {
       if (error instanceof DuplicateRow) {
         ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId });
-        return error.run;
+        return error.skipped;
       }
       ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
       return;
@@ -445,7 +446,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   }
 
   /** The answered reply, read back from each row's stored result: Done, Not done, or Couldn't finish this. */
-  function answerReply(turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, RunRecord>) {
+  function answerReply(turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, SkippedStart>) {
     const { snapshot } = record, [first] = snapshot.rows;
     if (first === undefined) refuse();
     const parts: AssistantReplyPart[] = [{ kind: "answered", attribution: attribution(turn, snapshot, first), at: IsoInstantSchema.parse(now()) }], lines: string[] = [];
@@ -456,7 +457,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const duplicate = skipped.get(row.id);
       if (duplicate !== undefined) {
         lines.push(`${n}: skipped as a duplicate.`);
-        parts.push({ kind: "text", runs: skippedRuns(row, duplicate) });
+        parts.push({ kind: "text", runs: skippedRuns(row, duplicate.run) });
       } else if (result?.state === "applied" && row.operation.kind !== "run-action") {
         lines.push(`${n}: done.`);
         const workflowId = row.operation.kind === "workflow-start" ? row.operation.workflowId : requireTrustRun(ports.runs, row.operation.runId).envelope.workflow;
@@ -505,12 +506,17 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
           return { parts: [assistantFailurePart(failure.code, failure.text)], modelText: "The proposal failed preflight. Nothing was started." };
         }
       }
-      const skipped = new Map<string, RunRecord>();
+      const skipped = new Map<string, SkippedStart>();
       for (const row of snapshot.rows) {
         const duplicate = await runRow(turn, snapshot, row, check, signal);
         if (duplicate !== undefined) skipped.set(row.id, duplicate);
       }
-      return answerReply(turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
+      const reply = answerReply(turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
+      if (skipped.size === 0) return reply;
+      if (workflowId === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
+      const candidates = [...skipped.values()], admitted = new Map(candidates.map(({ subject, matches }) => [subject, matches]));
+      return { ...reply, include: (nextSignal: AbortSignal, nextCheck: () => void) => prepareStart(
+        startable(workflowId, snapshot.dryRun), snapshot.dryRun, snapshot.label, candidates.map(({ entry }) => entry), nextSignal, nextCheck, admitted) };
     },
     /** The command effect hook: a proposal row's command runs only inside its own claim, unchanged, for a still-current turn. */
     /** Open proposals waiting on the operator: the launcher's needs-you count. */
