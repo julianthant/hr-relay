@@ -16,5 +16,8 @@ test("the running step's card lists its substeps and a step without substeps sho
   await timeline.getByRole("group", { name: /^Finalize document · / }).focus();
   await expect(card).toContainText("Finalize document");
   await expect(card.getByRole("listitem")).toHaveCount(0);
+  const [cardBox, panelBox] = [await card.boundingBox(), await timeline.boundingBox()];
+  expect(cardBox!.x + cardBox!.width, "the last step's card ends inside the panel").toBeLessThanOrEqual(panelBox!.x + panelBox!.width);
+  expect(cardBox!.x).toBeGreaterThanOrEqual(panelBox!.x);
   await saveStateFrame(page, `${STORY}/no-substeps`, 1280);
 });
