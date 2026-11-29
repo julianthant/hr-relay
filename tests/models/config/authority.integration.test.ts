@@ -196,8 +196,8 @@ afterAll(() => profiles.close());
   ];
 
   it("accounts for every authority table with an active writer", () => {
-    // The retired Confirm card's tables: the served assistant writes proposals and session claims instead.
-    const uncomposed = ["assistant_chats", "assistant_actions"];
+    // Legacy assistant tables and prepared chain tables have no composed writer.
+    const uncomposed = ["assistant_chats", "assistant_actions", "assistant_chains", "assistant_chain_steps"];
     const covered = new Set(cases.map(({ table }) => table));
     assert.deepEqual([...covered].sort(), AUTHORITY_TABLE_REGISTRY
       .filter(({ classification, name }) => classification === "authority"

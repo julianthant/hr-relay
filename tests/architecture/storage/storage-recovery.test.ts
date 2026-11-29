@@ -45,6 +45,7 @@ describe("authority.health preflight and static recovery boundary", () => {
     const adapterPath = "src/backend/storage/sqlite/authority-database.ts";
     const sqliteBoundaryPaths = [
       "src/backend/storage/sqlite/assistant-applied-edits.ts",
+      "src/backend/storage/sqlite/assistant-chains.ts",
       "src/backend/storage/sqlite/assistant-attachments.ts",
       "src/backend/storage/sqlite/assistant-authorization.ts",
       "src/backend/storage/sqlite/assistant-effort-migration.ts",
