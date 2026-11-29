@@ -224,6 +224,10 @@ Each state keeps its own badge in the queue row and the run header, its own word
 | Paused | Queued with the label Paused | "Paused", muted |
 | Cancelling | Cancelling (`cancelling`), muted timeline bar | "Cancelling", muted |
 
+### Timeline
+
+The waiting segment is a solid warning hatch (warning stripes on the table colour), never black stripes. Step labels use the secondary text colour and the bar carries the state colour. Segments are one row of equal width; each label stays on one line and ends in "…" when cut, with the full name on hover and keyboard focus, and the row never wraps. A step under one second reads "<1s". Skipped is a dashed outline and Upcoming a solid outline.
+
 ## Explorer
 
 Explorer is a generated review spec of what a workflow does. It never shows simulated runs or action buttons.
