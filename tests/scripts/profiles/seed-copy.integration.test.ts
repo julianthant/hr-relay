@@ -370,10 +370,12 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   assert.ok(day.workerAuthority.state === "present");
   expect(day.workerAuthority.members.filter(member => cards.some(card => card.workerId === member.workerId))).toEqual([]);
   const boot = await client.bootstrap();
-  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability);
+  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability, "served");
+  expect(catalog.find(entry => entry.id === "ucpath-check")?.launch.state).toBe("unavailable");
   const sessions = sessionsFromDay(day, catalog, clock.now().toISOString());
   assert.ok(sessions.state === "ready", JSON.stringify(sessions));
   expect(sessions.workers.map(worker => worker.id)).toEqual(expect.arrayContaining(cards.map(card => card.workerId)));
+  expect(sessions.workers.find(worker => worker.workflowId === "ucpath-check")?.workflow).toBe("Check in UCPath");
   expect(new Set(cards.map(card => card.state))).toEqual(new Set(["running", "idle", "waiting", "starting", "failed"]));
   // A stopping worker reads as a real one does: still running its cancelled step, with the stop pending.
   const stopping = cards.filter(card => card.directive === "stop");

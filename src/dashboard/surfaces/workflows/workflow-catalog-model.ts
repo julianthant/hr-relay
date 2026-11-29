@@ -13,17 +13,20 @@ export interface WorkflowCatalogEntry extends WorkflowNavigationEntry {
   readonly served?: RunStartWorkflow;
 }
 
-/** The catalog lists served workflows with operator-facing navigation. */
-export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy = WORKFLOW_SOURCES, features?: FrontendBootstrapWire["featureAvailability"]): readonly WorkflowCatalogEntry[] {
+export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy = WORKFLOW_SOURCES,
+  features?: FrontendBootstrapWire["featureAvailability"], scope: "operator" | "served" = "operator"): readonly WorkflowCatalogEntry[] {
   const seen = new Set<string>();
-  const entries: WorkflowCatalogEntry[] = served.filter(flow => workflowSource(flow.workflowId, sources) === "served"
-    && !(flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly === true)).map(flow => {
+  const entries = served.filter(flow => workflowSource(flow.workflowId, sources) === "served").flatMap((flow): WorkflowCatalogEntry[] => {
+    const assistantOnly = flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly === true;
+    if (assistantOnly && scope === "operator") return [];
     if (seen.has(flow.workflowId)) throw new Error(`WORKFLOW_CATALOG_DUPLICATE: ${flow.workflowId}`);
     seen.add(flow.workflowId);
-    return { id: flow.workflowId, label: flow.label, categoryId: workflowCategoryLabel(flow.categoryId), role: flow.role, icon: flow.icon,
-      code: flow.code, source: "served", served: flow,
-      launch: flow.inputRun.state === "present" || flow.uploadRun?.pdfInput !== undefined ? { state: "served" }
-        : { state: "unavailable", label: "No direct start", reason: `This served workflow has no standalone launch input. ${flow.inputRun.reason}` } };
+    const launch: WorkflowLaunchCapability = assistantOnly
+      ? { state: "unavailable", label: "Assistant only", reason: "Start this workflow from the Assistant." }
+      : flow.inputRun.state === "present" || flow.uploadRun?.pdfInput !== undefined ? { state: "served" }
+      : { state: "unavailable", label: "No direct start", reason: `This served workflow has no standalone launch input. ${flow.inputRun.reason}` };
+    return [{ id: flow.workflowId, label: flow.label, categoryId: workflowCategoryLabel(flow.categoryId), role: flow.role, icon: flow.icon,
+      code: flow.code, source: "served", served: flow, launch }];
   });
   const restrictions = workflowStartRestrictions(features);
   const guarded = entries.map(entry => {

@@ -214,6 +214,7 @@ export function LoadedApp({
   const launchableWorkflows = useMemo(() => launchWorkflows(workflows), [workflows]);
   const workflowComposition = useMemo(() => composeWorkflows(launchableWorkflows), [composeWorkflows, launchableWorkflows]);
   const workflowCatalog = useMemo(() => buildWorkflowCatalog(launchableWorkflows, workflowComposition.sources, boot.featureAvailability), [launchableWorkflows, workflowComposition, boot.featureAvailability]);
+  const servedWorkflowCatalog = useMemo(() => buildWorkflowCatalog(launchableWorkflows, workflowComposition.sources, boot.featureAvailability, "served"), [launchableWorkflows, workflowComposition, boot.featureAvailability]);
   const dataSources = workflowComposition.dataSources ?? workflowComposition.sources;
   const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).includes("served");
   const dayRequested = (hasServedWorkflows || workflowComposition.sessionsHarness === undefined) && dateSelection.state === "valid" ? day : undefined;
@@ -386,17 +387,14 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   }, [requestActiveWorkflowId, toast, dayWire]);
 
   const workflowLabels = useMemo(() => {
-    const labels = new Map(workflowCatalog.map(workflow => [workflow.id, workflow.label]));
-    for (const flow of launchableWorkflows) {
-      if (flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly === true) labels.set(flow.workflowId, flow.label);
-    }
+    const labels = new Map(servedWorkflowCatalog.map(workflow => [workflow.id, workflow.label]));
     for (const row of shownDay?.queueSurfaces ?? []) {
       if (row.parent !== null) labels.set(row.parent.workflowId, row.parent.label);
       for (const link of row.linkedRuns) labels.set(link.workflowId, link.label);
       if (row.surfaceKind === "operation") for (const member of row.recordMembers?.members ?? []) labels.set(member.target.workflowId, member.target.label);
     }
     return labels;
-  }, [workflowCatalog, launchableWorkflows, shownDay]);
+  }, [servedWorkflowCatalog, shownDay]);
   const workflowLabelOf = useCallback((workflowId: string): string => workflowLabels.get(workflowId) ?? workflowId, [workflowLabels]);
   const scopedStatusCounts = useMemo(
     () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId),
@@ -936,7 +934,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     <ServedClockContext.Provider value={clock}>
     <OperatorLabelContext.Provider value={boot.actor.label}>
     <DashboardCommandBindingProvider binding={commandBinding}>
-    <SessionsProvider harness={workflowComposition.sessionsHarness} catalog={workflowCatalog}
+    <SessionsProvider harness={workflowComposition.sessionsHarness} catalog={servedWorkflowCatalog}
       binding={dayRequested === undefined ? undefined : { client, executor, scope: commandScope, dayState, day, now: clock.now, workflowId: activeWorkflowId }}>
     <div
       data-mock-ready={ready ? "true" : "loading"}
@@ -977,7 +975,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
         {dayResource.state !== "failed" && (streamDown || lifecycle.resource.state === "failed")
           ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : null}
-        {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, id => workflowCatalog.find(entry => entry.id === id)?.label ?? id)
+        {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 
         <div className="flex min-h-0 flex-1">
