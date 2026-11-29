@@ -15,7 +15,7 @@ const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
 it("refuses invalid lookup results in Steps before starting", () => {
-  const [row] = startRowsOf({ steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) });
+  const row = startRowsOf({ steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) }).find(({ key }) => key === "lookup");
   assert.ok(row?.form);
   const historical = { i9Status: "historical", signerName: "", profileId: "900001", i9Id: "900002" };
   for (const invalid of [
@@ -36,11 +36,12 @@ it("refuses invalid lookup results in Steps before starting", () => {
 
 it("uses the typed lookup result without opening I-9 Complete", async () => {
   assert.deepEqual(projectStartRows(descriptor).map(({ key, kind, off }) => [key, kind, off]), [
+    ["reference-check", "locked", undefined],
     ["lookup", "switch", "values"],
   ]);
   const signer = { i9Status: "signed", signerName: "Example Representative", profileId: "900001", i9Id: "900002" };
   const rows = startRowsOf({ steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) });
-  const row = rows[0]; assert.ok(row?.form);
+  const row = rows.find(({ key }) => key === "lookup"); assert.ok(row?.form);
   assert.equal(lastIncludedSwitch(row, rows, ["lookup"], []), false);
   assert.equal(stepEntries([rowOpenFold(row, row.form, { ...signer, signerName: "" })]), null);
   assert.deepEqual(stepEntries([rowOpenFold(row, row.form, signer)]), [{ step: "lookup", facts: signer }]);
@@ -52,7 +53,7 @@ it("uses the typed lookup result without opening I-9 Complete", async () => {
   const { database, path } = h.authority;
   const execution = canonicalChildExecution(h.deps, database, path, id => id === descriptor.id ? descriptor : undefined);
   const run = execution.start(descriptor, { lastName: "Example", firstName: "Person" }, {
-    dryRun: false, selectedStepKeys: [], stepOmissions: [{ step: "lookup", facts: signer }],
+    dryRun: false, selectedStepKeys: ["reference-check"], stepOmissions: [{ step: "lookup", facts: signer }],
   });
   const { run: settled } = await execution.execute(run, world.SIGNAL);
   assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");

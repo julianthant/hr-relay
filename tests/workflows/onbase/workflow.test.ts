@@ -10,6 +10,7 @@ import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-im
 import { planStepOmissions } from "../../../src/models/workflow/step-omission.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { OnbaseResultSchema } from "../../../src/workflows/onbase/steps/import-document/step.js";
+import { expectedReferenceNodes } from "../../support/fixtures/reference-check-graph.js";
 
 describe("OnBase child-only workflow registration", () => {
   it("binds its real exclusive system store and derived proofs without public or undeclared starts", () => {
@@ -22,7 +23,8 @@ describe("OnBase child-only workflow registration", () => {
     assert.ok(onbaseModule.stores.includes(onbaseStore));
     assert.equal(onbaseStore.session.exclusive, true); assert.equal(BROWSER_SYSTEM_BINDINGS.onbase?.exclusive, true);
     assert.equal(onbaseStore.tasks.commitImport.contract, OnbaseCommitImport);
-    assert.deepEqual(onbaseModule.descriptor.timeline.map(step => step.key), ["source-page", "import-document"]);
+    assert.deepEqual(onbaseModule.descriptor.timeline.map(step => step.key), ["reference-check", "source-page", "import-document"]);
+    assert.deepEqual(onbaseModule.descriptor.workbookCheck, { id: "reference-check", keyFieldId: "eid" });
     for (const proof of [onbaseSourcePageModule, onbaseImportDocumentModule]) {
       assert.ok(STEP_PROOF_MODULES.includes(proof)); assert.equal(proof.role.kind, "chunk-harness"); assert.deepEqual(proof.descriptor.surfaces, {});
     }
@@ -40,7 +42,10 @@ describe("OnBase child-only workflow registration", () => {
     const sourceGraph = [["source-page", "task", []]];
     const importGraph = [...sourceGraph, ["import-document", "transaction", ["source-page"]]];
     const graph = (workflow: AnyWorkflowDescriptor) => descriptorRuntimeNodes(workflow).map(({ id, kind, dependsOn }) => [id, kind, dependsOn]);
-    assert.deepEqual(graph(descriptor), importGraph);
+    assert.deepEqual(graph(descriptor), [
+      ...expectedReferenceNodes("start", [], []).graph.map(({ id, kind, dependsOn }) => [id, kind, dependsOn]),
+      ...importGraph,
+    ]);
     assert.deepEqual(graph(onbaseSourcePageModule.descriptor), sourceGraph);
     assert.deepEqual(graph(onbaseImportDocumentModule.descriptor), importGraph);
     assert.deepEqual(descriptor.stepLocks, []);

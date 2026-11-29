@@ -219,7 +219,7 @@ it("shows the extra name as Fill and hire-date evidence as Read, hiding identifi
 });
 
 const STEP_SYSTEMS: Readonly<Record<string, readonly (string | undefined)[]>> = {
-  "i9-check-start": [undefined, undefined, "ucpath", undefined], "i9-check": ["local", "ucpath", "ucpath", undefined], "i9-lookup": ["i9"],
+  "i9-check-start": [undefined, undefined, "ucpath", undefined], "i9-check": ["local", "ucpath", "ucpath", undefined], "i9-lookup": ["local", "i9"],
 };
 
 it("serves each step's Logs title, description, checks and complete fictional page rows with traceable sources", async () => {

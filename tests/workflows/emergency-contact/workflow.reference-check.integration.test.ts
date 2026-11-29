@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
+import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import { REFERENCE_CHECK_ID } from "../../../src/models/processing/workbooks/reference-fields.js";
 import { createEmergencyContactReferenceWorld } from "../../support/helpers/backend/emergency-contact-reference-world.js";
@@ -76,5 +77,43 @@ describe("Emergency Contact reference spreadsheet check", () => {
     assert.deepEqual(f.checkLines(f.member(BLAKE)), ["Not in Issued"]);
     assert.deepEqual(f.nodeSpans(f.member(BLAKE), "reference-field-review-map-contact"), [["skipped", "condition-false"]]);
     assert.equal(f.saves(AVERY) + f.saves(BLAKE), 0);
+  });
+
+  it("checks the inherited sheet in OnBase and carries forward the member's Continue decision", async () => {
+    const f = await world.fixture({ dryRun: true, fileInOnbase: true, checks: [BLAKE_RENAMED] });
+    await f.execute();
+    const member = f.member(BLAKE);
+    assert.equal(member.lifecycle.state, "parked-gate");
+    assert.match(f.card(member).context ?? "", /Legal name/u);
+    assert.equal(f.continueAnyway(member).state, "applied");
+
+    const parent = await f.execute();
+    assert.ok(parent?.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done", JSON.stringify(parent?.lifecycle));
+    const filing = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.workflow === "onbase");
+    assert.ok(filing?.lifecycle.state === "terminal" && filing.lifecycle.outcome === "done");
+    assert.deepEqual(f.checkLines(filing), ["Hires, row 3: Employee ID matches", "Hires, row 3: Legal name differs"]);
+    assert.ok(f.events(filing).some(({ payload }) => payload.kind === "note" && payload.note.message === "Reference review accepted by the parent run"));
+    assert.deepEqual(f.nodeSpans(filing, "reference-field-review-start"), [["skipped", "condition-false"]]);
+    assert.deepEqual(f.database.authority.gateResults.listByRun(filing.envelope.runId), []);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId), []);
+  });
+
+  it("opens the OnBase reference review from the person's row when the member had no gate", async () => {
+    const f = await world.fixture({ dryRun: true, fileInOnbase: true, checks: [AVERY_ONLY] });
+    const parent = await f.execute();
+    assert.ok(parent);
+    const member = f.member(BLAKE);
+    assert.deepEqual(f.database.authority.gateResults.listByRun(member.envelope.runId), []);
+    const filing = f.database.authority.runs.listChildren(member.envelope.runId).find(run => run.envelope.workflow === "onbase");
+    assert.ok(filing?.lifecycle.state === "parked-gate");
+    const rows = readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, parent,
+      f.database.authority.runs.listChildren(parent.envelope.runId), f.resolve);
+    const row = rows?.members.find(row => row.target.runId === filing.envelope.runId);
+    assert.equal(row?.status, "awaiting-approval");
+    assert.equal(row.target.section, "logs");
+    assert.match(f.card(filing).context ?? "", /Not in Issued/u);
+    assert.equal(f.continueAnyway(filing).state, "applied");
+    const settled = await f.execute();
+    assert.ok(settled?.lifecycle.state === "terminal" && settled.lifecycle.outcome === "done");
   });
 });
