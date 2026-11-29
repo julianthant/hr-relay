@@ -3,13 +3,13 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
-import { ASSISTANT_TOOL_NAMESPACE } from "../../../src/backend/assistant/plugins/registry.js";
+import { ASSISTANT_TOOL_NAMESPACE, createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createChatGptCredentialRepository } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
-import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
+import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantActivityWire, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
@@ -45,6 +45,7 @@ interface TurnObservation {
 export interface AssistantScenario {
   readonly name: string;
   readonly budget: Budget;
+  readonly readActivity?: () => AssistantActivityWire;
   readonly turns: readonly Readonly<{
     message: string;
     provider: readonly ProviderStep[];
@@ -171,11 +172,16 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const runIds = command.family === "start" ? [proposals.run(dryRun).envelope.runId] : command.family === "run" ? [command.target.runId] : [];
           return Promise.resolve(CommandResultSchema.parse({ state: "applied", commandId: command.commandId, affectedTargets: runIds.map(runId => ({ family: "run", runId })) }));
         } };
+        const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations"));
         const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(), withAuthorityTransaction: (work: (repositories: unknown) => unknown) => work(authority) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
-          readPlugins: () => [{ domain: "people", tools: [readPerson] }],
+          readPlugins: () => scenario.readActivity === undefined ? [{ domain: "people", tools: [readPerson] }]
+            : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
+              workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
+              appliedEdits: { clock, list: unused }, facts }, scenario.readActivity),
           service: { account, clock, actorId: "local-operator", owner,
             selectedModel: () => ({ preference: { slug: MODEL, effort: "medium" }, assertCurrent() {} }),
-            facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || settings !== undefined && descriptor.id === "separations")),
+            facts,
             runReferenceLabel: () => "Lookup", debugEvents: { emit() {} } } });
         const service = composed.assistant;
         const conversationId = randomUUID(), signal = new AbortController().signal;

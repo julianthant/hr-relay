@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { Hono } from "hono";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
+import { activityPlugin } from "../../../src/backend/assistant/plugins/activity/index.js";
+import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import type { AssistantM1HistoryRepository } from "../../../src/backend/storage/sqlite/assistant-history.js";
 import { registerAssistantRoutes } from "../../../src/backend/transports/http/routes/assistant.js";
 import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
@@ -19,6 +21,12 @@ import { personLookupDescriptor } from "../../support/helpers/registered-workflo
 const owners: { close(): Promise<void> }[] = [];
 const USAGE = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
 const words = (text: string) => [{ kind: "text" as const, runs: [{ kind: "plain" as const, text }] }];
+function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string) {
+  const [tool] = activityPlugin(query.readForModel).tools;
+  assert.ok(tool?.kind === "read");
+  return tool.invoke({}, { signal: new AbortController().signal, references: createAssistantReferenceTable(1), conversationId,
+    actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} });
+}
 /** One accepted operator turn in a new chat's first revision. */
 function accept(history: AssistantM1HistoryRepository, input: Readonly<{ conversationId: string; messageId: string; text: string; modelText: string; now: string }>) {
   const accepted = history.accept({ ...input, expectedRevision: 1, subjectRef: null, attachments: [], proposalAnswer: null });
@@ -78,6 +86,40 @@ it("serves recorded refusals by settlement time in the dashboard day, newest fir
   ] });
 });
 
+it("opens a started read-only session from today's Activity for the owning profile", async () => {
+  const w = await world();
+  const at = "2026-11-06T08:00:00.000Z", conversationId = randomUUID(), messageId = randomUUID(), actionId = randomUUID();
+  const run = runRecordOf({ seed: 72, enqueuedAt: at, displayName: "Private person and session title" });
+  seedSyntheticRuntimeConfig(w.database);
+  w.database.authority.configSnapshots.insert(CONFIG_SNAPSHOT);
+  testWorkerPorts(w.database, w.clock, { path: w.path, descriptor: personLookupDescriptor, poolIndex: 1 });
+  w.database.authority.runs.enqueue(run);
+  w.history.apply({ operation: "create", conversationId, title: "Private chat title" }, at);
+  const { acceptedTurn } = accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private model text", now: at });
+  const fingerprint = "a".repeat(64), sessions = w.database.authority.assistantProposals.sessions;
+  assert.equal(sessions.claim({ actionId, acceptedTurn, approvalMode: "ask", dryRun: false,
+    contractFingerprint: fingerprint, requestDigest: fingerprint, claimedAt: at,
+    command: { commandId: randomUUID(), requestedAt: at, requestedBy: "local-operator", source: "assistant", family: "start", type: "start-run",
+      target: { workflowId: "person-lookup", startPlanId: randomUUID(), expectedVersion: 1 },
+      payload: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
+        canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint } } }), true);
+  assert.deepEqual(w.query.read().rows, []);
+  sessions.settle(actionId, { state: "started", runIds: [run.envelope.runId] });
+
+  const { rows } = w.query.read();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.label, "Started Person Lookup");
+  assert.equal(rows[0]?.at, at);
+  assert.deepEqual(rows[0]?.target, { kind: "run", runId: run.envelope.runId, day: "2026-11-06", section: "logs" });
+  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1,
+    rows: [{ label: "Started Person Lookup", at, run: "[[R1.g1]]" }] });
+  const foreign = await world();
+  assert.notEqual(foreign.database.getMeta().profileId, w.database.getMeta().profileId);
+  assert.deepEqual(foreign.query.read().rows, []);
+  w.clock.setWall(new Date("2026-11-07T08:00:00.000Z"));
+  assert.deepEqual(w.query.read().rows, []);
+});
+
 it.each(["applied", "rejected"] as const)("serves %s notification edits at their audit time without history messages or notification values", async outcome => {
   const w = await world(), profileId = w.database.getMeta().profileId;
   const at = "2026-11-06T07:59:00.000Z", completedAt = "2026-11-06T08:00:00.000Z", expiresAt = "2026-11-06T08:01:00.000Z";
@@ -113,6 +155,20 @@ it("searches the name line case-insensitively, ignores private chat content, and
   assert.throws(() => w.query.read("x".repeat(201)));
   w.clock.setWall(new Date("2026-11-07T08:00:00.000Z"));
   assert.deepEqual(w.query.read(), { day: "2026-11-07", rows: [] });
+});
+
+it("keeps the stored edit name local and gives the model only its repository-authored label", async () => {
+  const w = await world(), conversationId = randomUUID(), messageId = randomUUID(), id = randomUUID();
+  const at = "2026-11-06T10:00:00.000Z";
+  const label = "Renamed the private person workbook";
+  w.history.apply({ operation: "create", conversationId, title: "Private title" }, at);
+  const { acceptedTurn } = accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private text", now: at });
+  w.database.authority.assistantAppliedEdits.insert({ id, turn: acceptedTurn, actorId: "local-operator", committedAt: at, label,
+    details: { kind: "spreadsheets", libraryId: randomUUID(), command: "rename", location: { kind: "workbook" },
+      ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: "Private next name" } });
+  assert.deepEqual(w.query.read().rows, [{ id, label, at }]);
+  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1,
+    rows: [{ label: "Changed a spreadsheet", at, run: null }] });
 });
 
 it("serves an old proposal's metadata without guessing a spreadsheet action from its caption", async () => {
@@ -160,7 +216,7 @@ it("names an old card's canonical proposal from its action metadata, whatever th
 it.each([true, false])("names a run action without exposing its display name (run retained: %s)", async retained => {
   const w = await world(), profileId = w.database.getMeta().profileId;
   const at = "2026-11-06T12:00:00.000Z", expiresAt = "2026-11-06T13:00:00.000Z";
-  const run = runRecordOf({ seed: 71, displayName: "Private person and run title" });
+  const run = runRecordOf({ seed: 71, enqueuedAt: "2026-11-05T20:00:00.000Z", displayName: "Private person and run title" });
   if (retained) {
     seedSyntheticRuntimeConfig(w.database);
     w.database.authority.configSnapshots.insert(CONFIG_SNAPSHOT);
@@ -179,5 +235,7 @@ it.each([true, false])("names a run action without exposing its display name (ru
   w.history.apply({ operation: "create", conversationId, title: "Private chat title" }, at);
   w.history.settle(accept(w.history, { conversationId, messageId, text: "Private question", modelText: "Private model text", now: at }),
     { delivery: "answered", usage: USAGE, reply: { id, kind: "proposal", actionId, parts: words("Private caption"), modelText: "Private caption" } }, at);
-  assert.deepEqual(w.query.read().rows, [{ id, label: retained ? "Proposed: Pause Person Lookup" : "Proposed: Pause a run after its current step", at }]);
+  assert.deepEqual(w.query.read().rows, [retained
+    ? { id, label: "Proposed: Pause Person Lookup", at, target: { kind: "run", runId: run.envelope.runId, day: "2026-11-05", section: "logs" } }
+    : { id, label: "Proposed: Pause a run after its current step", at }]);
 });

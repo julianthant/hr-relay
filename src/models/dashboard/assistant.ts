@@ -105,7 +105,7 @@ export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.litera
     return value.type === "object" && strict(value);
   }),
 });
-export const ASSISTANT_MAX_TOOLS = 18;
+export const ASSISTANT_MAX_TOOLS = 19;
 export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal("namespace"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
@@ -294,11 +294,6 @@ export type AssistantHistoryView = z.infer<typeof AssistantHistoryViewSchema>;
 /** The served chat list and the open proposals waiting on the operator. */
 export const AssistantHistoryWireSchema = AssistantHistoryViewSchema.safeExtend({ needsYou: z.number().int().nonnegative() });
 export type AssistantHistoryWire = z.infer<typeof AssistantHistoryWireSchema>;
-export const AssistantActivityWireSchema = z.strictObject({
-  day: z.iso.date(),
-  rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime() })),
-});
-export type AssistantActivityWire = z.infer<typeof AssistantActivityWireSchema>;
 export const AssistantStoredMessageSchema = z.strictObject({
   id: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
   text: DisplayText, delivery: AssistantDeliverySchema, code: FailureCode.nullable(), actionId: z.uuid().nullable(),
@@ -350,6 +345,11 @@ export const AssistantDataTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("queue"), query: CrossDateSearchQuerySchema.pick({ q: true, scope: true, facets: true }) }),
 ]).refine(target => !/\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/u.test(JSON.stringify(target)), "reply-target-must-be-stable");
 export type AssistantDataTarget = z.infer<typeof AssistantDataTargetSchema>;
+export const AssistantActivityWireSchema = z.strictObject({
+  day: z.iso.date(),
+  rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime(), target: AssistantDataTargetSchema.optional() })),
+});
+export type AssistantActivityWire = z.infer<typeof AssistantActivityWireSchema>;
 export const AssistantValueSourceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("operator"), profileId: z.uuid(), conversationId: z.uuid(), messageId: z.uuid(), at: IsoInstantSchema, valueFingerprint: FingerprintSchema }),
   z.strictObject({ kind: z.literal("attachment"), attachmentId: z.uuid(), sha256: FingerprintSchema, page: PositiveIntSchema, valueFingerprint: FingerprintSchema }),

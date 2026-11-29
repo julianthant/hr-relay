@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { EmptyState, FailureNotice, Skeleton } from "../../ds/ui.js";
-import type { AssistantActivityWire } from "../../../models/dashboard/assistant.js";
+import type { AssistantActivityWire, AssistantDataTarget } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/utils.js";
 import { formatTime } from "../../lib/date-format.js";
-interface Row { readonly primary: string; readonly secondary?: string; readonly value?: string }
+type Row = AssistantActivityWire["rows"][number];
 
 export function AssistantReply({ children }: { children: React.ReactNode }) {
   return <div className="hub-assistant-line"><div className="hub-message">{children}</div></div>;
@@ -31,14 +31,15 @@ export function AssistantText({ text }: { text: string }) {
 }
 
 /** History · Activity rows: hairline separators, no box or header; a row opens its log behind the panel. */
-function Rows({ rows, onOpen }: { rows: readonly Row[]; onOpen?: () => void }) {
+function Rows({ rows, onOpen }: { rows: readonly Row[]; onOpen?: (target: AssistantDataTarget) => void }) {
   return <div className="flex flex-col">{rows.map((row, index) => {
-    const Tag = onOpen ? "button" : "div";
-    return <Tag key={row.primary + index} {...(onOpen ? { type: "button" as const, onClick: onOpen } : {})} className={cn("flex w-full min-w-0 items-start gap-3 border-0 bg-transparent py-2.5 text-left text-body text-inherit", onOpen && "cursor-pointer", index > 0 && "border-t border-solid border-ui-stroke")}>
-    <span className="flex min-w-0 flex-1 flex-col"><span className="truncate font-medium">{row.primary}</span>
-      {row.secondary && <span className="truncate text-caption text-ui-muted" title={row.secondary}>{row.secondary}</span>}</span>
-    {row.value && <span className="shrink-0 tabular-nums text-ui-secondary">{row.value}</span>}
-    {onOpen && <ChevronRight aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ui-muted" />}
+    const { target } = row;
+    const open = target !== undefined && onOpen !== undefined ? () => onOpen(target) : undefined;
+    const Tag = open ? "button" : "div";
+    return <Tag key={row.id} {...(open ? { type: "button" as const, onClick: open } : {})} className={cn("flex w-full min-w-0 items-start gap-3 border-0 bg-transparent py-2.5 text-left text-body text-inherit", open && "cursor-pointer", index > 0 && "border-t border-solid border-ui-stroke")}>
+    <span className="flex min-w-0 flex-1 flex-col"><span className="truncate font-medium">{row.label}</span></span>
+    <span className="shrink-0 tabular-nums text-ui-secondary">{formatTime(row.at)}</span>
+    {open && <ChevronRight aria-hidden className="mt-0.5 size-3.5 shrink-0 text-ui-muted" />}
   </Tag>;
   })}</div>;
 }
@@ -51,13 +52,14 @@ function ActivitySkeleton() {
 }
 
 /** The served Activity list: read once when it opens, filtered in place by the search; a failed read shows one notice with Retry. */
-export function AssistantServedActivity({ query, read }: { query: string; read: (signal: AbortSignal) => Promise<AssistantActivityWire> }) {
+export function AssistantServedActivity({ query, read, onOpen }: { query: string; read: (signal: AbortSignal) => Promise<AssistantActivityWire>;
+  onOpen?: (target: AssistantDataTarget) => void }) {
   const [rows, setRows] = useState<readonly Row[] | "failed">();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const abort = new AbortController();
     setRows(undefined);
-    read(abort.signal).then(view => setRows(view.rows.map(row => ({ primary: row.label, value: formatTime(row.at) }))), () => {
+    read(abort.signal).then(view => { if (!abort.signal.aborted) setRows(view.rows); }, () => {
       if (!abort.signal.aborted) setRows("failed");
     });
     return () => abort.abort();
@@ -65,7 +67,7 @@ export function AssistantServedActivity({ query, read }: { query: string; read: 
   }, [attempt]);
   if (rows === undefined) return <ActivitySkeleton />;
   if (rows === "failed") return <FailureNotice sentence="Couldn't load activity." action={{ label: "Retry", onClick: () => setAttempt(count => count + 1) }} />;
-  const needle = query.trim().toLowerCase(), shown = rows.filter(row => row.primary.toLowerCase().includes(needle));
+  const needle = query.trim().toLowerCase(), shown = rows.filter(row => row.label.toLowerCase().includes(needle));
   if (rows.length === 0) return <EmptyState title="No activity today" />;
-  return shown.length === 0 ? <div className="hub-empty">No matching activity.</div> : <Rows rows={shown} />;
+  return shown.length === 0 ? <div className="hub-empty">No matching activity.</div> : <Rows rows={shown} onOpen={onOpen} />;
 }

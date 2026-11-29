@@ -131,6 +131,12 @@ export function createAssistantProposalRepository(ports: Ports) {
         return raw === undefined ? undefined : claimRecord(raw);
       });
     },
+    startedSince(since: string, now: string) {
+      return ports.read(() => database.prepare(`SELECT s.state,s.claim_json,s.outcome_json FROM assistant_session_claims s
+        JOIN assistant_conversations c ON c.id=s.conversation_id
+        WHERE c.profile_id=? AND c.expires_at>? AND s.state='started' AND json_extract(s.claim_json,'$.claimedAt')>=?`)
+        .all(ports.profileId(), z.iso.datetime().parse(now), z.iso.datetime().parse(since)).map(claimRecord));
+    },
   };
   return Object.freeze({
     sessions,
