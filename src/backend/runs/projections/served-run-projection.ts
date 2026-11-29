@@ -8,13 +8,15 @@ import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../start/protected-input.js";
 
 const WITHHELD = "Protected test subject";
+// Wire tags and authority references can share words with a roster name.
 const CONTROL_FIELDS = new Set([
   "state", "kind", "status", "type", "phase", "section", "outcome", "disposition", "direction", "tone", "level", "code", "mark",
   "runId", "parentRunId", "itemId", "traceId", "workflowId", "workflow", "nodeId", "taskId", "gateId", "gateNodeId", "spanPath", "fieldPath",
   "surfaceKind", "panelKind", "command", "classification", "transform", "key", "field", "fieldId", "via", "arm", "id", "stepKey", "categoryKey",
   "system", "instance", "intent", "icon", "placement", "availableSections", "result", "writeState", "priority", "approvalShape",
   "cancelledBy", "requestedBy", "originKind", "sourceKind", "mode", "coverage", "i9Status", "declaration", "reasonCode",
-  "dir", "assertedStep", "typedMark", "valueState", "override",
+  "dir", "assertedStep", "typedMark", "valueState", "override", "browserMode", "notRunReason", "step",
+  "obligation", "verdict", "confidence", "completion", "proofSource", "proofRef", "evidence", "supersedes",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
