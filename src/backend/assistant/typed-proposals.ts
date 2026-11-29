@@ -192,14 +192,14 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
 
 const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
-const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?)(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
-const correctionPrefix = /^(?:actually|instead|correction|no)(?:[,:]?\s+|(?=[.!;]*$))/u;
+const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?|(?:no|without)(?=\s+on\s*base$))(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
+const correctionPrefix = /^(?:(?:actually|instead|correction)(?:[,:]?\s+|(?=[.!;]*$))|no(?:[,:]\s*|(?=[.!;]*$)))/u;
 
 function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedProposalPorts["workflowChoices"]>) {
   let workflowId: string | undefined, onbaseFiling: OnbaseFiling | undefined;
   for (const statement of text.normalize("NFKC").replaceAll("’", "'").toLowerCase().split(/(?<=[.!?;])|\n/u)) {
     if (statement.trimEnd().endsWith("?")) continue;
-    const clauses = statement.split(/(?:,?\s+but\s+|,\s*)(?=(?:actually|instead|correction|no)\b)|\s+and\s+(?=(?:please\s+)?(?:file|skip|do not|don't|use|start|run)\b)/u);
+    const clauses = statement.split(/(?:\s*,?\s+but\s+|,\s*|\s+and\s+)(?=(?:actually|instead|correction|no|please|file|skip|do not|don't|use|start|run|without|not)\b)/u);
     for (const clause of clauses) {
       const trimmed = clause.trim(), correction = correctionPrefix.exec(trimmed);
       const directive = trimmed.slice(correction?.[0].length ?? 0).replace(/^please\s+/u, "")
@@ -211,10 +211,13 @@ function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedPropo
         continue;
       }
       const request = workflowRequest.exec(directive);
-      const name = workflowWords(directive.slice(request?.[0].length ?? 0)).replace(/ workflow$/u, "");
+      const declined = /^(?:no|not)\s+/u.exec(directive);
+      const name = workflowWords(directive.slice(request?.[0].length ?? declined?.[0].length ?? 0)).replace(/ workflow$/u, "");
       const picked = workflows.find(({ id, label }) => name === workflowWords(id) || name === workflowWords(label));
-      if (picked !== undefined) workflowId = request?.groups?.decline === undefined ? picked.id : undefined;
-      else if (correction !== null) { workflowId = undefined; onbaseFiling = undefined; }
+      if (picked !== undefined) {
+        if (request?.groups?.decline === undefined && declined === null) workflowId = picked.id;
+        else if (workflowId === picked.id) workflowId = undefined;
+      } else if (correction !== null) { workflowId = undefined; onbaseFiling = undefined; }
       else if (request !== null) workflowId = undefined;
     }
   }

@@ -122,11 +122,11 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
   const context: AssistantToolContext = { signal: new AbortController().signal, references: table, actorId: "local-operator", conversationId: chat, operatorText: "x",
     assertCurrent() {}, assertRetainedCurrent() {} };
   const tool = owner.plugin.tools.find(entry => entry.name === "propose_workflow_start"); assert.ok(tool?.kind === "proposal");
-  const accept = (proposalAnswer: unknown = null, conversationId = chat) => {
+  const accept = (proposalAnswer: unknown = null, conversationId: string = chat) => {
     const accepted = storage.history.accept({ ...storage.input(conversationId), proposalAnswer: AssistantAcceptedTurnSchema.shape.proposalAnswer.parse(proposalAnswer) });
     assert.ok(accepted.state === "accepted"); return accepted;
   };
-  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context), conversationId = chat) => {
+  const propose = async (prepare = () => tool.prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: false }, context), conversationId: string = chat) => {
     const source = accept(null, conversationId), draft = await prepare(), id = randomUUID();
     const parts: AssistantReplyPart[] = assistantProposalParts(draft);
     assert.ok(storage.history.settle(source, { delivery: "answered", usage, reply: { id, kind: "answer", parts, modelText: "x" } }, T));
@@ -392,6 +392,13 @@ it.each([
   const operation = rows[0]?.operation;
   assert.ok(operation?.kind === "workflow-start");
   assert.equal(EmergencyContactInputSchema.parse(operation.submission).onbaseFiling, "skip");
+});
+
+it("asks for the workflow when the latest message withdraws its selection", async () => {
+  const f = await fixture({ withRoster: true });
+  const draft = await f.proposePdf(1, "Use Emergency Contact. No Emergency Contact. File to OnBase.");
+  assert.deepEqual(assistantProposalParts(draft), [{ kind: "text", runs: [{ kind: "plain", text: "Which workflow should I use for these PDFs?" }] }]);
+  assert.equal(f.uploads(), 0);
 });
 
 it("refuses a reviewed PDF whose roster disappears before yes", async () => {

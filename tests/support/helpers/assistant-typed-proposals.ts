@@ -4,7 +4,7 @@ import { createAssistantTypedProposals, type AssistantTypedProposalPorts, type A
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import type { RerunValuesResponse } from "../../../src/models/dashboard/rerun-values.js";
 import type { StartPlanWire } from "../../../src/models/dashboard/start-plan.js";
-import { RunRecordSchema, type RunLifecycleSchema, type RunRecord } from "../../../src/models/run/record.js";
+import { RunRecordSchema, type RunLifecycleSchema } from "../../../src/models/run/record.js";
 import type { ProposalCheckFailure } from "../../../src/backend/assistant/proposal-guard.js";
 import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
