@@ -21,10 +21,10 @@ import { personLookupDescriptor } from "../../support/helpers/registered-workflo
 const owners: { close(): Promise<void> }[] = [];
 const USAGE = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
 const words = (text: string) => [{ kind: "text" as const, runs: [{ kind: "plain" as const, text }] }];
-function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string) {
+function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null) {
   const [tool] = activityPlugin(query.readForModel).tools;
   assert.ok(tool?.kind === "read");
-  return tool.invoke({}, { signal: new AbortController().signal, references: createAssistantReferenceTable(1), conversationId,
+  return tool.invoke({ offset }, { signal: new AbortController().signal, references: createAssistantReferenceTable(1), conversationId,
     actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} });
 }
 /** One accepted operator turn in a new chat's first revision. */
@@ -86,6 +86,19 @@ it("serves recorded refusals by settlement time in the dashboard day, newest fir
   ] });
 });
 
+it("serves every Activity row across bounded model tool pages", async () => {
+  const w = await world(), conversationId = randomUUID(), day = "2026-11-06";
+  const rows = Array.from({ length: 21 }, (_, index) => {
+    const at = `${day}T10:${String(index).padStart(2, "0")}:00.000Z`;
+    w.refuse(at, at);
+    return { at, label: "Request refused", run: null };
+  }).reverse();
+  const first = await readActivityTool(w.query, conversationId);
+  assert.deepEqual(first, { day, total: 21, nextOffset: 20, rows: rows.slice(0, 20) });
+  const second = await readActivityTool(w.query, conversationId, 20);
+  assert.deepEqual(second, { day, total: 21, nextOffset: null, rows: rows.slice(20) });
+});
+
 it("opens a started read-only session from today's Activity for the owning profile", async () => {
   const w = await world();
   const at = "2026-11-06T08:00:00.000Z", conversationId = randomUUID(), messageId = randomUUID(), actionId = randomUUID();
@@ -111,7 +124,7 @@ it("opens a started read-only session from today's Activity for the owning profi
   assert.equal(rows[0]?.label, "Started Person Lookup");
   assert.equal(rows[0]?.at, at);
   assert.deepEqual(rows[0]?.target, { kind: "run", runId: run.envelope.runId, day: "2026-11-06", section: "logs" });
-  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1,
+  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, nextOffset: null,
     rows: [{ label: "Started Person Lookup", at, run: "[[R1.g1]]" }] });
   const foreign = await world();
   assert.notEqual(foreign.database.getMeta().profileId, w.database.getMeta().profileId);
@@ -167,7 +180,7 @@ it("keeps the stored edit name local and gives the model only its repository-aut
     details: { kind: "spreadsheets", libraryId: randomUUID(), command: "rename", location: { kind: "workbook" },
       ownerRevision: { version: 1, revision: 2 }, prior: "Private previous name", next: "Private next name" } });
   assert.deepEqual(w.query.read().rows, [{ id, label, at }]);
-  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1,
+  assert.deepEqual(await readActivityTool(w.query, conversationId), { day: "2026-11-06", total: 1, nextOffset: null,
     rows: [{ label: "Changed a spreadsheet", at, run: null }] });
 });
 
