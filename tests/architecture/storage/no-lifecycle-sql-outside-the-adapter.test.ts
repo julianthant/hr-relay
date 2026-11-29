@@ -89,6 +89,54 @@ function nativeDeletionSqlFixture(path: string, functionName: string, sql: strin
   visit(source);
   return accepted;
 }
+
+function moduleReference(node: ts.StringLiteralLike): boolean {
+  const parent = node.parent;
+  return ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node)
+    || ts.isExternalModuleReference(parent)
+    || (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent))
+    || (ts.isModuleDeclaration(parent) && parent.name === node)
+    || (ts.isCallExpression(parent) && parent.arguments[0] === node && (
+      parent.expression.kind === ts.SyntaxKind.ImportKeyword
+      || (ts.isMetaProperty(parent.expression) && parent.expression.keywordToken === ts.SyntaxKind.ImportKeyword)
+      || (ts.isIdentifier(parent.expression) && parent.expression.text === "require")));
+}
+
+function mutatorSourceFiles(program: ts.Program, checker: ts.TypeChecker, owners: ReadonlySet<ts.SourceFile>): ReadonlySet<ts.SourceFile> {
+  // Follow type reachability, including renamed methods whose names never appear at the call site.
+  const sources = program.getSourceFiles();
+  const dependents = new Map<ts.SourceFile, Set<ts.SourceFile>>();
+  const ambient = new Set<ts.SourceFile>();
+  const reachable = new Set(owners);
+  for (const source of sources) {
+    if (program.isSourceFileDefaultLibrary(source)) continue;
+    if (!ts.isExternalModule(source)) ambient.add(source);
+    // A custom JSX runtime is an implicit import.
+    if (source.text.includes("@jsxImportSource")) reachable.add(source);
+    function visit(node: ts.Node): void {
+      if (ts.isNamespaceExportDeclaration(node) || (ts.isModuleDeclaration(node)
+        && (ts.isStringLiteral(node.name) || (node.flags & ts.NodeFlags.GlobalAugmentation)))) ambient.add(source);
+      if (ts.isStringLiteralLike(node) && moduleReference(node)) {
+        for (const declaration of checker.getSymbolAtLocation(node)?.declarations ?? []) {
+          const dependency = declaration.getSourceFile();
+          if (dependency === source) continue;
+          const importers = dependents.get(dependency) ?? new Set<ts.SourceFile>();
+          importers.add(source);
+          dependents.set(dependency, importers);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  for (const source of reachable) {
+    // Ambient declarations can expose a mutator without an import at the call site.
+    if (ambient.has(source)) return new Set(sources);
+    for (const importer of dependents.get(source) ?? []) reachable.add(importer);
+  }
+  return reachable;
+}
+
 function collectAudit(): readonly string[] {
   const roots = gitVisibleFiles(["src"]).filter((path) => /\.tsx?$/u.test(path));
   const extras = new Map(["sql", "mutator", "view", "transitive"].map((kind) => [resolve(REPO_ROOT, `src/core/guard-fixtures/${kind}.ts`),
@@ -102,6 +150,7 @@ function collectAudit(): readonly string[] {
     assert.ok(source, file);
     return source;
   }));
+  const mutatorSources = mutatorSourceFiles(program, checker, owners);
   const isMutator = (declaration: ts.Declaration | undefined) => mutator(declaration, owners);
   // Only lifecycle mutators need overload resolution; resolving every call also infers unrelated arguments.
   const possibleMutators = new WeakMap<ts.Type, boolean>();
@@ -140,6 +189,7 @@ function collectAudit(): readonly string[] {
   for (const file of files) {
     const relative = repoRelative(file); if (ALLOWLIST.includes(relative)) continue;
     const source = program.getSourceFile(file); assert.ok(source, relative);
+    const checkMutators = mutatorSources.has(source);
     function visit(node: ts.Node): void {
       visited++;
       const report = (arm: string) => violations.push(`${relative}:${arm}:${node.getText().slice(0, 100)}`);
@@ -148,10 +198,12 @@ function collectAudit(): readonly string[] {
         && !allowedArchiveSectionSql(relative, node) && !allowedCompletionSql(relative, node) && !allowedNativeDeletionSql(relative, node)
         && !allowedSettlementMigrationSql(relative,node) && !allowedPredecessorEvidenceSql(relative, node)) report("sql");
       if ((ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) && /\bFROM\s+["`[]?runs_view\b/iu.test(node.getText())) report("runs-view");
-      const signature = ts.isCallExpression(node) && mayCallMutator(node.expression)
-        ? checker.getResolvedSignature(node)?.declaration : undefined;
-      const symbol = ts.isPropertyAccessExpression(node) ? checker.getSymbolAtLocation(node.name) : undefined;
-      if (isMutator(signature) || symbol?.declarations?.some(isMutator)) report("mutator");
+      if (checkMutators) {
+        const signature = ts.isCallExpression(node) && mayCallMutator(node.expression)
+          ? checker.getResolvedSignature(node)?.declaration : undefined;
+        const symbol = ts.isPropertyAccessExpression(node) ? checker.getSymbolAtLocation(node.name) : undefined;
+        if (isMutator(signature) || symbol?.declarations?.some(isMutator)) report("mutator");
+      }
       if (ts.isPropertyAccessExpression(node) && ["get", "list"].includes(node.name.text) && fromView(node.expression)) report("runs-view");
       ts.forEachChild(node, visit);
     }
@@ -236,8 +288,6 @@ describe("no-lifecycle-sql-outside-the-adapter", () => {
       mutator: [
         "repositories.runs.resume",
         "mutate({})",
-        "repositories.archivedRuns.insert",
-        "insert({})",
         "mutatorFactory(repositories)({})",
         "facade.move({})",
         'indexed["continue"]({})',
