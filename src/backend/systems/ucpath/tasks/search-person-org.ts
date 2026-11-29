@@ -10,7 +10,7 @@ import { PersonLookupUcpathSearchError } from "../../../../models/systems/ucpath
 import { ucpathDriver } from "../driver-declaration.js";
 
 
-function personOrgRead(retainAssignments?: true): ReadTaskImpl<typeof SearchPersonOrg, UcpathStoreDriver> {
+function personOrgRead(retainAssignments?: true) {
   return {
     screenshots: "task",
     sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
@@ -34,7 +34,7 @@ function personOrgRead(retainAssignments?: true): ReadTaskImpl<typeof SearchPers
       ]);
       return output;
     },
-  };
+  } satisfies ReadTaskImpl<typeof SearchPersonOrg, UcpathStoreDriver>;
 }
 
 export const searchPersonOrgTask = defineTask(ucpathDriver, SearchPersonOrg, personOrgRead());
