@@ -23,7 +23,7 @@ function view(state: AssistantSessionView["state"], label: string = SESSION.labe
   return { runId: ID, rowRevision: 1, label, meta: SESSION.meta, state, stop };
 }
 
-function scene(title: string, authored: readonly unknown[], authoredSession?: unknown): Story {
+export function scene(title: string, authored: readonly unknown[], authoredSession?: unknown): Story {
   const parts = AssistantReplyPartsSchema.parse(authored), session = authoredSession === undefined ? undefined : AssistantSessionViewSchema.parse(authoredSession);
   return { title, ready: "#hub-panel-assistant", render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] flex-1 flex-col">
