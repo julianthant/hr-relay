@@ -329,9 +329,9 @@ export function planStart(deps: StartPlannerDeps, request: StartPlanRequest, onA
     }
     const blocker = active.find((run) => run.envelope.runId !== request.supersedeRunId);
     if (descriptor.enqueue === "reject-active" && blocker !== undefined) {
-      const { runId, traceId } = blocker.envelope;
-      onActiveConflict?.({ itemId, runId });
-      refuse("active-run-exists", `${matchKey} already has an active run (${traceId})`);
+      const { envelope } = blocker;
+      onActiveConflict?.({ itemId: envelope.itemId, runId: envelope.runId });
+      refuse("active-run-exists", `${matchKey} already has an active run (${envelope.traceId})`);
       continue;
     }
 
