@@ -60,13 +60,14 @@ it("lists only today's operator edits, with opaque local labels, and requires an
   assert.equal(typeof await undo.change({ edit: "[[U2.g1]]" }, choice), "function");
 });
 
-it("refuses the latest edit when a newer named-version creation has no inverse", async () => {
+it("refuses the latest edit when it is a terminal version removal", async () => {
   const older = makeRow("2026-11-06T08:00:00.000Z", "Changed Headless browser");
-  const newer: AssistantAppliedEdit = { ...makeRow("2026-11-06T08:00:30.000Z", "Named a version of the tracker"),
-    details: { kind: "spreadsheets", libraryId: randomUUID(), command: "create-version",
-      location: { kind: "version", versionId: randomUUID() },
+  const versionId = randomUUID();
+  const newer: AssistantAppliedEdit = { ...makeRow("2026-11-06T08:00:30.000Z", "Named a version of the tracker back"),
+    details: { kind: "spreadsheets", libraryId: randomUUID(), command: "delete-version",
+      location: { kind: "version", versionId },
       ownerRevision: { version: PositiveIntSchema.parse(1), revision: PositiveIntSchema.parse(2) },
-      prior: null, next: { name: "Synthetic version" } } };
+      prior: { id: versionId, name: "Synthetic version", sourceVersionId: "original" }, next: null } };
   const { list, undo, contextFor } = fixture([older, newer]);
   const latest = contextFor("Undo the latest edit.");
   const before = contextFor("Undo the setting change.");

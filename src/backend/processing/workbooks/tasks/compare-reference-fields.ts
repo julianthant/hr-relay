@@ -8,7 +8,7 @@ import { evidenceLeaves } from "../../../../models/trust/evidence-classification
 export const compareReferenceFieldsTask = defineTask(CompareReferenceFields, {
   sessions: [],
   async run({ input, ctx }) {
-    let captured = null;
+    let observation;
     if (input.read !== null) {
       const response = await ctx.providers["workbooks.library"].call({
         schemaHash: deriveSchemaHash(ReadReferenceFieldsRequestSchema, "output"), value: input.read,
@@ -16,9 +16,9 @@ export const compareReferenceFieldsTask = defineTask(CompareReferenceFields, {
       if (response.state !== "produced") return ctx.fail("WORKBOOK_PROVIDER_UNAVAILABLE", ERROR_CATALOG.WORKBOOK_PROVIDER_UNAVAILABLE.text);
       const { value } = schemaBoundValueSchema(ReadReferenceFieldsResponseSchema, deriveSchemaHash(ReadReferenceFieldsResponseSchema, "output")).parse(response.value);
       if (value.state === "refused") return ctx.fail(value.code, ERROR_CATALOG[value.code].text);
-      captured = value.sheets;
+      observation = value;
     }
-    const { output, lines } = compareReferenceCapture(input, captured);
+    const { output, lines } = compareReferenceCapture(input, observation?.sheets ?? null, observation?.parentReview);
     for (const line of lines) ctx.log.info(line);
     ctx.recordData(evidenceLeaves(output).map(({ path, value }) => ({ direction: "read" as const, field: path, value })));
     return output;

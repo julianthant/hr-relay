@@ -138,6 +138,7 @@ describe("authority classification and command families", () => {
       delete: "destructive",
       "recheck-write": "external-submit",
       "resolve-write-absent": "external-submit",
+      "fail-read-back": "destructive",
       "resolve-workbook-row": "local-write",
       "resolve-workbook-reference-row": "external-submit",
       "resolve-gate": "external-submit",

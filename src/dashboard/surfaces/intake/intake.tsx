@@ -22,7 +22,7 @@ DetectedColumnSchema,
 } from "../../../models/intake/mapping.js";
 import type { IntakeTargetSchema } from "../../../models/intake/projection.js";
 import type { SuggestionSchema } from "../../../models/intake/suggestions.js";
-import { type IntakeSessionWire } from "../../../models/intake/wire.js";
+import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import {
 Badge,
 Banner,
@@ -64,7 +64,7 @@ Well, Notice, FailureNotice,
 } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
 import { useIntakeClient as useDashboardClient } from "./intake-client.js";
-import { type CommandProblem } from "./intake-command-model.js";
+import type { CommandProblem } from "./intake-command-model.js";
 import { plural, pluralize, shortHash } from "../shared/status/format.js";
 import { formatTime } from "../../lib/date-format.js";
 import {

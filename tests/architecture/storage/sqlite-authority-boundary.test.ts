@@ -54,6 +54,56 @@ const PRIVATE_SQLITE_ADAPTERS = [
   "src/backend/storage/sqlite/worker-slots.ts",
 ];
 const ADAPTER_PATH = "src/backend/storage/sqlite/authority-database.ts";
+const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime-resources.ts";
+const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
+  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts"],
+  restoreLogDatabases: ["src/backend/storage/sqlite/offline-restore.ts", "src/backend/storage/sqlite/backup-inspection-worker.ts"],
+};
+
+function assertQueuedDashboardDebugWrites(source: string) {
+  assert.match(source, /createDebugEventWriter\(\{\s*enqueue:\s*logWriter\.appendDebug\b/u);
+  assert.match(source, /bindLogPublisher\(logWriter\.publish, "writer-thread"\)/u);
+  assert.doesNotMatch(source, /\bimportLocalDebugLog\(/u);
+}
+
+it("requires the BFF debug emitter and boot import to hand off to the log writer", () => {
+  const composition = readFileSync(join(REPO_ROOT, DASHBOARD_LOG_COMPOSITION), "utf8");
+  assertQueuedDashboardDebugWrites(composition);
+  assert.match(composition, /importLocalDebugLogViaWriter\(stateRoot, logWriter\.appendDebug\)/u);
+  assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("enqueue: logWriter.appendDebug", "repository: database.authority.timelineEvents")));
+  assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("importLocalDebugLogViaWriter(", "importLocalDebugLog(")));
+});
+
+function assertSidecarWriterOwnership(file: string, source: string) {
+  if (!source.includes("profile-local-databases")) return;
+  const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  function visit(node: ts.Node) {
+    if (ts.isStringLiteralLike(node) && /(?:^|\/)profile-local-databases(?:\.[cm]?[jt]s)?$/u.test(node.text)) {
+      assert.ok(ts.isImportDeclaration(node.parent) && node.parent.moduleSpecifier === node, `${file} must use named profile-local database imports`);
+      const bindings = node.parent.importClause?.namedBindings;
+      assert.ok(bindings !== undefined && ts.isNamedImports(bindings), `${file} must use named profile-local database imports`);
+      for (const specifier of bindings.elements) {
+        const name = (specifier.propertyName ?? specifier.name).text;
+        const owners = Object.hasOwn(SIDECAR_WRITERS, name) ? SIDECAR_WRITERS[name] : undefined;
+        assert.ok(owners === undefined || owners.includes(file), `${file} cannot import writable sidecar API ${name}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(parsed);
+}
+
+it("limits writable log sidecars to the log writer thread and offline restore owners", () => {
+  for (const file of gitVisibleFiles(["src"]).filter(path => /\.tsx?$/u.test(path))) {
+    assertSidecarWriterOwnership(file, readFileSync(join(REPO_ROOT, file), "utf8"));
+  }
+  const file = "src/backend/app/composition/dashboard/dashboard-wiring.ts";
+  const source = readFileSync(join(REPO_ROOT, file), "utf8");
+  const adapter = "../../../storage/sqlite/profile-local-databases.js";
+  assert.throws(() => assertSidecarWriterOwnership(file, `import { openLogDatabases } from "${adapter}";\n${source}\nopenLogDatabases(statePath, root).reconcile();`), /cannot import writable sidecar API openLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, `import { restoreLogDatabases as restore } from "${adapter}";`), /cannot import writable sidecar API restoreLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, `import * as stores from "${adapter}";`), /must use named profile-local database imports/u);
+});
 
 function isPrivateMember(member: ts.ClassElement): boolean {
   const hashPrivate = member.name !== undefined && ts.isPrivateIdentifier(member.name);

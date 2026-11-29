@@ -9,6 +9,7 @@ import { createRoot as createRoot_m0 } from 'react-dom/client';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe as describe_m0,describe as describe_m1,expect as expect_m1,it as it_m0,it as it_m1 } from 'vitest';
 import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
+import { RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
 
 {
@@ -84,7 +85,7 @@ afterEach_m0(_afterEachFixture1);
       id: noteId, kind: 'note', time: '09:09:00', message: 'Identity read finished.',
     }, ...steps[0].entries] }];
     const searchNotes = vi.fn(() => fails ? Promise.reject(new Error('search failed')) : Promise.resolve({
-      runId: 'be50ab72-e0ca-4e76-8a58-43b30049a360', indexedNoteIds: [noteId], matchedNoteIds: [],
+      runId: RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360'), indexedNoteIds: [noteId], matchedNoteIds: [],
     }));
     try {
       await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {

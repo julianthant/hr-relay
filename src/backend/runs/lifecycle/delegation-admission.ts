@@ -20,7 +20,7 @@ import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { DelegationReadReuseSchema, DelegationManifestSchema, DependencyRecordSchema } from "../../../rules/workflow/dependencies.js";
 import { RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandOperationSchema } from "../../../rules/commands/commands.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationRefreshRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
-import { authenticateOriginalDelegationGroup, currentDelegationManifests, readDelegationScopeEvidence, readManualDelegationResume, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
+import { allowsMultiChildStepOmissions, authenticateOriginalDelegationGroup, currentDelegationManifests, readDelegationScopeEvidence, readManualDelegationResume, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
 import { authenticateDelegationRefresh } from "../../storage/sqlite/delegation-refresh.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { ChildRunBatchContext, ChildRunContext } from "../../runtime/execution/run-execution-contract.js";
@@ -260,12 +260,8 @@ export function admitDelegation(dependencies: RunRecordServiceDependencies, batc
       if (journal.state === "divergent") throw new Error("delegation-replay-divergent");
       let manifest = repositories.delegationManifests.get(manifestId);
       const stepOmissions = delegatedStepOmissions(parent.envelope.stepOmissions, target.id);
-      // Document facts stay with the parent. Never apply the same typed child facts to multiple members.
-      if (plan.children.length > 1 && (stepOmissions !== undefined || (parent.envelope.stepOmissions ?? []).some(entry => entry.workflow === undefined
-        && !descriptor.stepOmissions.some(spec => spec.step === entry.step && (spec.allowsChildFanOut === true
-           || Object.keys(entry.facts).length === 0 && (spec.stop !== undefined || spec.off === "manual")))))) {
+      if (plan.children.length > 1 && !allowsMultiChildStepOmissions(descriptor, target, parent.envelope.stepOmissions))
         throw new RunContinuationRefusedError("delegation-typed-values-many-members");
-      }
       if (journal.state === "new") {
         if (manifest !== undefined) throw new Error("delegation-manifest-orphaned");
         const systems = workflowProjections(target).systems;

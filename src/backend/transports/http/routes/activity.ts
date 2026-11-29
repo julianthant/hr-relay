@@ -3,6 +3,7 @@ import { ActivityPopulationRangeSchema, ActivityPopulationTokenSchema, ActivityP
 import { ActivityPopulationError } from "../../../runs/queries/activity-population.js";
 import { ActivitySnapshotError } from "../../../runs/queries/activity-selection.js";
 import { DashboardReadFailedError } from "../../../runs/commands/refusals.js";
+import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
 import { selectionDownload } from "../../../runs/exports/selection-download.js";
 
 import type { DashboardApp } from "./api-types.js";
@@ -18,7 +19,7 @@ function populationParameters(url: string): Record<string, string> {
 }
 
 function populationFailure(error: unknown): never {
-  if (error instanceof ActivityPopulationError || error instanceof ActivitySnapshotError) throw error;
+  if (error instanceof ActivityPopulationError || error instanceof ActivitySnapshotError || error instanceof AuthoritySnapshotChangedError) throw error;
   throw new DashboardReadFailedError(error);
 }
 

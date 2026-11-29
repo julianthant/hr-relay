@@ -203,10 +203,12 @@ export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day
       replica.state.factsKey = factsKey;
       replica.projection.processFactsChanged();
     }
-    replica.projection.ingestFromTimeline();
-    const health = replica.projection.health();
-    if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);
-    return replica.projection.buildLaneDay(day);
+    return context.history.withDashboardQueueRead(() => {
+      replica.projection.ingestFromTimeline();
+      const health = replica.projection.health();
+      if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);
+      return replica.projection.buildLaneDay(day);
+    });
   },
 });
 
@@ -224,8 +226,7 @@ function createDayLane(lanes: DashboardReadLanes, workerMembers: () => readonly 
   return {
     processRevision: () => facts().revision,
     async read(day, request) {
-      const reply = await lanes.read(queueDayRead, { day }, {
-        processFacts: facts(), ...(request.slot === undefined ? {} : { slot: request.slot }), ...(request.signal === undefined ? {} : { signal: request.signal }) });
+      const reply = await lanes.read(queueDayRead, { day: LocalDateSchema.parse(day) }, { ...request, processFacts: facts() });
       return { body: reply.body, processRevision: reply.position.processRevision };
     },
   };

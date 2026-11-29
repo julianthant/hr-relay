@@ -933,8 +933,8 @@ const OCR_REVIEW_ORIGINS: readonly Readonly<{ path: string; origin: LeafOrigin }
 const ASSISTANT_INLINE_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ["text", "external-text"], ["label", "external-text"], ["value", "captured-hr-value"], ["previous", "captured-hr-value"],
   ["target.query.q", "external-text"], ["target.query.facets.subject", "captured-hr-value"],
-  ...["source.fieldId", "source.fieldPath[]", "source.libraryId", "target.libraryId", "target.location.fieldId"].map(path => [path, "repository-authored"] as const),
-  ...["source.rowId", "source.sheetId", "target.location.rowId", "target.location.sheetId"].map(path => [path, "captured-hr-value"] as const),
+  ...["source.fieldId", "source.fieldPath[]", "source.libraryId"].map(path => [path, "repository-authored"] as const),
+  ...["source.rowId", "source.sheetId"].map(path => [path, "captured-hr-value"] as const),
 ];
 export const ASSISTANT_PART_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ["label", "captured-hr-value"], ["meta", "repository-authored"],

@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { describe,it } from "vitest";
 import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { composeShellLaneReads } from "../../../../src/backend/app/composition/dashboard/shell.js";
+import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { collectSearchDocument, createOperatorXlsxExportService } from "../../../../src/backend/runs/exports/operator-xlsx-export-service.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { CrossDateSearchPageSchema } from "../../../../src/models/dashboard/search.js";
@@ -14,6 +15,7 @@ import { LOCAL_OPERATOR_ACTOR_ID,PositiveIntSchema } from "../../../../src/rules
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { insertMeasuredSearchRun } from "../../../support/helpers/backend/cross-date-search-harness.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { DASHBOARD_SLICE_READS_ENTRY, heldSearchDocumentRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
 
 const EXPORT_ID = "00020002-0002-4002-8002-000200020002";
 const RUN_ID = "00010001-0001-4001-8001-000100010001";
@@ -192,6 +194,42 @@ async function bytesOf(stream: NodeJS.ReadableStream): Promise<Buffer> {
 }
 
 describe("operator XLSX export service", () => {
+  it("continues a multi-page export across unrelated writes and releases the lane to interactive Search", async () => {
+    const h = await exportHarness("search-slices");
+    try {
+      for (let seed = 100; seed < 119; seed++) {
+        insertMeasuredSearchRun(h.database, { authorityPath: h.path, seed, enqueuedAt: "2026-08-28T15:00:00.000Z" });
+      }
+      const barrier = sliceBarrier();
+      const lanes = createDashboardReadHost({ admission: h.profile.admission, database: h.database, clock: h.clock, lanes: ["navigation"],
+        entry: DASHBOARD_SLICE_READS_ENTRY });
+      try {
+        const search = composeShellLaneReads({ ...lanes, read: (definition, args, options) => definition.name === "search-xlsx-selection"
+          ? lanes.read(heldSearchDocumentRead, heldSearchDocumentRead.args.parse(args), barrier.options)
+          : lanes.read(definition, args, options) }, new Uint8Array(32).fill(0x41));
+        const query = { ...selectedSearchRequest().selection.query, limit: 50 };
+        const page = CrossDateSearchPageSchema.parse(JSON.parse(await search.searchPage(query)));
+        assert.equal(page.results.length, 19);
+        const selection = { kind: "search" as const, query, snapshot: { ...page.snapshot, generatedAt: page.generatedAt } };
+        const order: string[] = [];
+        const document = search.readSearchDocument(selection).finally(() => { order.push("export"); });
+        try {
+          await barrier.started();
+          const now = h.clock.now().toISOString();
+          h.database.withAuthorityTransaction(repos => repos.notificationHealth.put({ concern: "disk-space", active: false,
+            occurrence: 0, observedAt: now, createdAt: now, samples: [] }));
+          const click = search.searchPage(query).finally(() => { order.push("search"); });
+          barrier.release();
+          await click;
+          const exported = await document;
+          assert.deepEqual(exported.results, page.results);
+          assert.equal(exported.selection.snapshot.authorityGeneration, page.snapshot.authorityGeneration);
+          assert.deepEqual(order, ["search", "export"]);
+        } finally { barrier.release(); await document.catch(() => {}); }
+      } finally { await lanes.close(); }
+    } finally { await h.close(); }
+  });
+
   it("exports an elapsed-clock signed selection through XLSX, CSV and diagnostic collectors including continuation", async () => {
     const h = await exportHarness("elapsed-selection"); await h.artifacts.ready;
     try {

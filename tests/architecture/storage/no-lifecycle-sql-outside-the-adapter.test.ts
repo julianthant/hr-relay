@@ -20,8 +20,9 @@ function owner(node: ts.Node, name: string): boolean {
   }
   return false;
 }
-function mutator(declaration: ts.Declaration | undefined): boolean {
+function mutator(declaration: ts.Declaration | undefined, owners: ReadonlySet<ts.SourceFile>): boolean {
   if (declaration === undefined || !(ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration))) return false;
+  if (!owners.has(declaration.getSourceFile())) return false;
   const file = repoRelative(declaration.getSourceFile().fileName);
   const name = declaration.name.getText();
   return file === AUTHORITY_REPOSITORIES && (owner(declaration, "RunRepository") && RUN_MUTATORS.has(name)
@@ -96,6 +97,12 @@ function collectAudit(): readonly string[] {
     moduleResolution: ts.ModuleResolutionKind.NodeNext, jsx: ts.JsxEmit.ReactJSX, strict: true, skipLibCheck: true };
   const files = [...roots.map((file) => resolve(REPO_ROOT, file)), ...extras.keys()];
   const program = createGuardProgram(files, options, extras); const checker = program.getTypeChecker();
+  const owners = new Set([AUTHORITY_DATABASE, AUTHORITY_REPOSITORIES].map(file => {
+    const source = program.getSourceFile(resolve(REPO_ROOT, file));
+    assert.ok(source, file);
+    return source;
+  }));
+  const isMutator = (declaration: ts.Declaration | undefined) => mutator(declaration, owners);
   // Only lifecycle mutators need overload resolution; resolving every call also infers unrelated arguments.
   const possibleMutators = new WeakMap<ts.Type, boolean>();
   function mayCallMutator(expression: ts.Expression): boolean {
@@ -105,10 +112,11 @@ function collectAudit(): readonly string[] {
       const declarations = symbol?.declarations;
       if (declarations?.length && declarations.every(ts.isFunctionDeclaration)) return false;
     }
-    const type = checker.getApparentType(checker.getNonNullableType(checker.getTypeAtLocation(expression)));
+    const type = checker.getTypeAtLocation(expression);
     const cached = possibleMutators.get(type);
     if (cached !== undefined) return cached;
-    const possible = type.getCallSignatures().some((signature) => mutator(signature.declaration));
+    const possible = checker.getApparentType(checker.getNonNullableType(type)).getCallSignatures()
+      .some((signature) => isMutator(signature.declaration));
     possibleMutators.set(type, possible);
     return possible;
   }
@@ -139,7 +147,7 @@ function collectAudit(): readonly string[] {
       const signature = ts.isCallExpression(node) && mayCallMutator(node.expression)
         ? checker.getResolvedSignature(node)?.declaration : undefined;
       const symbol = ts.isPropertyAccessExpression(node) ? checker.getSymbolAtLocation(node.name) : undefined;
-      if (mutator(signature) || symbol?.declarations?.some(mutator)) report("mutator");
+      if (isMutator(signature) || symbol?.declarations?.some(isMutator)) report("mutator");
       if (ts.isPropertyAccessExpression(node) && ["get", "list"].includes(node.name.text) && fromView(node.expression)) report("runs-view");
       ts.forEachChild(node, visit);
     }
