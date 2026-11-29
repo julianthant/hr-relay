@@ -1,24 +1,16 @@
 import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
-import { RunWorkbookWritesWireSchema, TimelineUsesTypedWireSchema, usesTypedLine } from "../../../models/dashboard/run-detail.js";
+import { ContextDataSectionSchema, ObservedLogRowWireSchema, RunDetailWireSchema, RunWorkbookWritesWireSchema } from "../../../models/dashboard/run-detail.js";
+import { NotificationDisplayContextSchema } from "../../../models/dashboard/projection.js";
+import { NoteFieldWireSchema } from "../../../models/events/types.js";
 import { isOnboardingI9LookupDelegation, ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../models/workflows/i9-lookup/input.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../start/protected-input.js";
 
 const WITHHELD = "Protected test subject";
-// Wire tags and authority references can share words with a roster name.
-const CONTROL_FIELDS = new Set([
-  "state", "kind", "status", "type", "phase", "section", "outcome", "disposition", "direction", "tone", "level", "code", "mark",
-  "runId", "parentRunId", "itemId", "traceId", "workflowId", "workflow", "nodeId", "taskId", "gateId", "gateNodeId", "spanPath", "fieldPath",
-  "surfaceKind", "panelKind", "command", "classification", "transform", "key", "field", "fieldId", "via", "arm", "id", "stepKey", "categoryKey",
-  "system", "instance", "intent", "icon", "placement", "availableSections", "result", "writeState", "priority", "approvalShape",
-  "cancelledBy", "requestedBy", "originKind", "sourceKind", "mode", "coverage", "i9Status", "declaration", "reasonCode",
-  "dir", "assertedStep", "typedMark", "valueState", "override", "browserMode", "notRunReason", "step",
-  "obligation", "verdict", "confidence", "completion", "proofSource", "proofRef", "evidence", "supersedes",
-  "commandId", "nextCursor", "partitionDay", "deletedAt",
-]);
+export const RunSubjectTitleSchema = z.string();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -40,52 +32,79 @@ function wireArm(schema: z.ZodType | undefined, value: unknown): z.ZodType | und
 declare const servedRunProjection: unique symbol;
 export type ServedRunProjection<T> = T & { readonly [servedRunProjection]: true };
 
+function canaryInputs(run: RunRecord, getRun?: (id: string) => RunRecord | undefined) {
+  const edge = run.envelope.parent;
+  const parent = edge?.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID ? getRun?.(edge.runId) : undefined;
+  return [run.input, ...(parent !== undefined && edge !== undefined
+    && isOnboardingI9LookupDelegation(parent.envelope.workflow, edge.edgeId, run.envelope.workflow) ? [parent.input] : [])]
+    .filter(input => input.parsed.protectedBindings.some(binding => binding.kind === "test-data-local"));
+}
+
+function canaryPolicy(inputs: ReturnType<typeof canaryInputs>) {
+  const policies = inputs.map(createCanaryEvidenceRedactor);
+  const protect: ReturnType<typeof createCanaryEvidenceRedactor> = field => policies.reduce((safe, policy) => policy(safe), field);
+  const privateValue = (input: unknown, diagnostic = false) => protect({ key: "value", state: "allowed",
+    classification: diagnostic ? "safe-diagnostic" : "sensitive-hr", transform: "allow", value: JsonValueSchema.parse(input) }).state === "redacted";
+  return { protect, privateValue };
+}
+
+/** Check a bound data value before a producer formats it into display text. */
+export function runCanaryValueTest(run: RunRecord, getRun?: (id: string) => RunRecord | undefined) {
+  const inputs = canaryInputs(run, getRun);
+  return inputs.length === 0 ? () => false : canaryPolicy(inputs).privateValue;
+}
+
 /** Apply the retained run's canary policy at the operator wire boundary. */
 export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
   getRun?: (id: string) => RunRecord | undefined): ServedRunProjection<z.output<S>>;
 export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknown, run: RunRecord | undefined,
   getRun?: (id: string) => RunRecord | undefined): z.output<S> {
-  if (run === undefined) return schema.parse(value);
-  const edge = run.envelope.parent;
-  const parent = edge?.edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID ? getRun?.(edge.runId) : undefined;
-  const inputs = [run.input, ...(parent !== undefined && edge !== undefined
-    && isOnboardingI9LookupDelegation(parent.envelope.workflow, edge.edgeId, run.envelope.workflow) ? [parent.input] : [])]
-    .filter(input => input.parsed.protectedBindings.some(binding => binding.kind === "test-data-local"));
+  const inputs = run === undefined ? [] : canaryInputs(run, getRun);
   if (inputs.length === 0) return schema.parse(value);
+  const { protect, privateValue } = canaryPolicy(inputs);
+  const withhold = (text: string) => privateValue(text) ? WITHHELD : text;
 
-  const policies = inputs.map(createCanaryEvidenceRedactor);
-  const protect: ReturnType<typeof createCanaryEvidenceRedactor> = field => policies.reduce((safe, policy) => policy(safe), field);
-  const privateValue = (input: unknown, diagnostic = false) => {
-    const value = JsonValueSchema.parse(input);
-    return protect({ key: "value", state: "allowed", classification: diagnostic ? "safe-diagnostic" : "sensitive-hr", transform: "allow", value }).state === "redacted";
-  };
-
-  const project = (input: unknown, declared?: z.ZodType, field?: string): unknown => {
+  // Only declared data slots carry canary values. Display copy and wire vocabulary pass through as authored.
+  const project = (input: unknown, declared?: z.ZodType): unknown => {
+    if (Object.is(declared, RunSubjectTitleSchema)) return withhold(RunSubjectTitleSchema.parse(input));
     const arm = wireArm(declared, input);
-    if (typeof input === "string") {
-      if (arm instanceof z.ZodLiteral || arm instanceof z.ZodEnum) return input;
-      return privateValue(input, field !== undefined && CONTROL_FIELDS.has(field)) ? WITHHELD : input;
-    }
     if (Array.isArray(input)) {
       const element: unknown = arm instanceof z.ZodArray ? arm.element : undefined;
-      return input.map((entry: unknown) => project(entry, element instanceof z.ZodType ? element : undefined, field));
+      return input.map((entry: unknown) => project(entry, element instanceof z.ZodType ? element : undefined));
     }
     if (!isRecord(input)) return input;
-    if (Object.is(arm, TimelineUsesTypedWireSchema)) {
-      const labels = TimelineUsesTypedWireSchema.parse(input).labels.map(label => privateValue(label) ? WITHHELD : label);
-      return { labels, line: usesTypedLine(labels) };
+    if (Object.is(arm, RunDetailWireSchema.shape.header)) {
+      const header = RunDetailWireSchema.shape.header.parse(input);
+      return { ...header, title: withhold(header.title) };
+    }
+    if (Object.is(declared, NotificationDisplayContextSchema)) {
+      const display = NotificationDisplayContextSchema.parse(input);
+      return display.state === "available" ? { ...display, subject: withhold(display.subject) } : display;
+    }
+    if (Object.is(declared, NoteFieldWireSchema)) {
+      const field = NoteFieldWireSchema.parse(input);
+      return field.kind === "text" || field.kind === "basename" ? { ...field, value: withhold(field.value) } : field;
+    }
+    if (Object.is(arm, ObservedLogRowWireSchema)) {
+      const row = ObservedLogRowWireSchema.parse(input);
+      const points = row.points.map(point => ({ ...point, values: point.values.map(protect) }));
+      // The log producer emits one projected point per displayed value, followed by unread labels.
+      return { ...row, points, ...(row.displayFields === undefined ? {} : {
+        displayFields: row.displayFields.map((field, index) => "value" in field
+          && points[index]?.values.some((value, fieldIndex) => value !== row.points[index]?.values[fieldIndex])
+          ? { ...field, value: "Redacted" } : field),
+      }) };
     }
     if ("transform" in input && "classification" in input) {
       const evidence = RedactedFieldSchema.safeParse(input);
       if (evidence.success) return protect(evidence.data);
     }
     let record = input;
-    if (input.mark === "Typed by hand" || input.mark === "From the earlier run") {
-      const { value: typed, ...display } = input;
-      if (typeof typed === "string" && privateValue(typed)) record = { ...display, withheld: true };
-    }
-    if (record.valueState === "present" && typeof record.valueRedacted === "string" && privateValue(record.valueRedacted)) {
-      record = { ...record, valueState: "redacted", valueRedacted: WITHHELD };
+    if (Object.is(arm, ContextDataSectionSchema.shape.entries.element)) {
+      const entry = ContextDataSectionSchema.shape.entries.element.parse(record);
+      if (entry.valueState === "present" && privateValue(entry.valueRedacted)) {
+        record = { ...entry, valueState: "redacted", valueRedacted: WITHHELD };
+      }
     }
     if (Object.is(arm, RunWorkbookWritesWireSchema)) {
       const workbook = RunWorkbookWritesWireSchema.parse(record);
@@ -99,7 +118,7 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
     }
     return Object.fromEntries(Object.entries(record).map(([key, entry]) => {
       const child: unknown = arm instanceof z.ZodObject ? arm.shape[key] : undefined;
-      return [key, project(entry, child instanceof z.ZodType ? child : undefined, key)];
+      return [key, project(entry, child instanceof z.ZodType ? child : undefined)];
     }));
   };
 

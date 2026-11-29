@@ -17,7 +17,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { ReadLaneReadError } from "../../storage/sqlite/dashboard-read-host.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
+import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -603,7 +603,7 @@ export function createAuthorityCrossDateSearchService(input: {
               { latestCheckpoint: (workflowId, item, node) => database.authority.runCheckpoints.latest(workflowId, item, node) })
             ?? queuedTitle(runId) ?? runId;
         })();
-        return serveRunProjection(z.string(), title, run, id => database.authority.runs.get(id));
+        return serveRunProjection(RunSubjectTitleSchema, title, run, id => database.authority.runs.get(id));
       },
     })) },
   }, exportPageSize);

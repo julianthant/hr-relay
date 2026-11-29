@@ -14,7 +14,7 @@ import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { serveRunProjection } from "./served-run-projection.js";
+import { runCanaryValueTest, RunSubjectTitleSchema, serveRunProjection } from "./served-run-projection.js";
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -1521,7 +1521,7 @@ export class RunQueueProjection {
     const known = context.titles.get(run.envelope.runId);
     if (known !== undefined) return known;
     const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    const title = serveRunProjection(z.string(), (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
+    const title = serveRunProjection(RunSubjectTitleSchema, (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
       ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId,
       run, id => this.#projectionRun(context, id));
     context.titles.set(run.envelope.runId, title);
@@ -1591,6 +1591,7 @@ export class RunQueueProjection {
       return current;
     };
     const chips: { label: string; value: string }[] = [];
+    const privateValue = runCanaryValueTest(authority, id => this.#deps.authority.getRun(id));
     for (const detail of descriptor.details) {
       if (detail.display === "badge") continue;
       if (detail.when !== undefined) {
@@ -1604,6 +1605,10 @@ export class RunQueueProjection {
         ? workflowPlanning(descriptor).title(authority.input.parsed.value) : factValue(source);
       if (resolved === undefined) return { state: "absent", reason: `detail ${detail.key} has no verified value` };
       if (resolved === null || typeof resolved === "string" && resolved.trim() === "") continue;
+      if (privateValue(resolved)) {
+        chips.push({ label: detail.label, value: "Redacted" });
+        continue;
+      }
       if (detail.display === "person-name") {
         if (typeof resolved !== "string") throw new ProjectionDegradedError("detail-person-name-invalid");
         chips.push({ label: detail.label, value: titleCasePersonName(resolved) });

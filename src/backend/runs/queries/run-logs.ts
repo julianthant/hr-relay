@@ -31,7 +31,7 @@ import { resolveObservationOrigin } from "../../../models/events/data-observatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
-import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { runCanaryValueTest, serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
@@ -489,6 +489,7 @@ function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, ro
     return DryRunPreviewWireSchema.parse(authority.lifecycle.state !== "terminal" ? { state: "pending" }
       : { state: "unavailable", reason: authority.lifecycle.outcome === "done" ? "preview-result-unreadable" : "preview-not-completed" });
   }
+  const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
   const stopped = new Set(row?.taskSpans.filter(span => span.attempt === result.attempt && span.notRunReason === "required-evidence-unavailable")
     .map(span => nodeIdOfTaskSpanPath(span.spanPath)));
   return DryRunPreviewWireSchema.parse({ state: "available", coverage: preview.coverage.state, stages: preview.steps.map((step, index) => {
@@ -507,7 +508,8 @@ function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, ro
       detail: detail + (preview.coverage.state === "partial" && index === preview.steps.length - 1
         ? preview.coverage.reason === "historical-first-transaction-only" ? " Historical partial preview; later stages were not recorded."
           : " Delegated work was dispatched without waiting for its preview." : ""),
-      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample => `${sample.field}: ${canonicalJsonStringify(sample.value)}`).join("; ") } }),
+      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample =>
+        `${sample.field}: ${privateValue(sample.value) ? "Redacted" : canonicalJsonStringify(sample.value)}`).join("; ") } }),
     };
   }) });
 }

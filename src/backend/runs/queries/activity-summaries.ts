@@ -12,7 +12,7 @@ import { buildActivityReportChunks, type ActivityReportRow } from "./activity-an
 import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
+import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
 
 type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
@@ -131,7 +131,7 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
           }
         }
         if (visitTopLevel !== undefined) {
-          const title = serveRunProjection(z.string(), run.displayName ?? evidence.titles.get(runId) ?? workflow, run, id => database.authority.runs.get(id));
+          const title = serveRunProjection(RunSubjectTitleSchema, run.displayName ?? evidence.titles.get(runId) ?? workflow, run, id => database.authority.runs.get(id));
           visitTopLevel({ runId, workflowId: workflow, title, attempt, day: localDay, parentRunId, shape, status,
             terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
             readback: receipt === undefined ? null : receipt.result === "verified-done" });

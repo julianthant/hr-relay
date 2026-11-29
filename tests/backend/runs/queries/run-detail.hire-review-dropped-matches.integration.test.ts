@@ -79,10 +79,12 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.equal(child.envelope.workflow, "i9-lookup");
     assert.deepEqual(f.calls.filter(({ system }) => system === "i9"), [{ system: "i9", input: { firstName, lastName } }]);
     const runId = child.envelope.runId;
-    const note = `Lookup checked ${firstName} ${lastName}`;
+    const note = "Lookup checked the subject";
+    const subject = `${firstName} ${lastName}`;
     createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, pid: 999 }).emitNote({
       workflow: child.envelope.workflow, level: "step", message: note,
       address: { runId, traceId: child.envelope.traceId, spanPath: child.envelope.traceId, attempt: child.envelope.attempt },
+      fields: [{ key: "subject", classification: "sensitive-hr", transform: "allow", value: subject }],
     });
     const lookup = childWorkflowModuleOf("onboarding", "i9-lookup").descriptor;
     const descriptors = { resolve: (id: string) => [descriptor, lookup].find(candidate => candidate.id === id) };
@@ -104,8 +106,9 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.deepEqual(rerun.snapshot.sourceInput, protectedRun ? { state: "unavailable", reason: "protected" }
       : { state: "available", value: { firstName, lastName } });
     const logs = await readRunSection(deps, runId, "logs");
-    assert.ok(logs.section === "logs" && logs.payload.rows?.some(row => row.kind === "note"
-      && row.note.message === (protectedRun ? "Protected test subject" : note)));
+    assert.ok(logs.section === "logs");
+    const logged = logs.payload.notes.find(entry => entry.message === note);
+    assert.deepEqual(logged?.fields, [{ key: "subject", kind: "text", value: protectedRun ? "Protected test subject" : subject }]);
     if (protectedRun) assert.doesNotMatch(JSON.stringify({ detail, rerun, logs }), /saffrin|zinnel/iu);
   });
 
