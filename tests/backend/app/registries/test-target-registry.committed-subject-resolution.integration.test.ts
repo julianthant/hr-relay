@@ -54,6 +54,11 @@ describe("the committed test target registry", () => {
       SEPARATIONS_WORKFLOW,
       FINALIZATION_WORKFLOW,
       PERSON_LOOKUP_WORKFLOW,
+      "emergency-contact",
+      "onboarding",
+      "work-study",
+      "crm-doc-download",
+      "i9-check-start",
     ]);
     const [target] = TEST_TARGET_REGISTRY.targets;
     assert.deepEqual(Object.keys(target?.workflows ?? {}), [

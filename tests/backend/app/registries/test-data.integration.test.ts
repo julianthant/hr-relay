@@ -538,20 +538,20 @@ afterEach(_afterEachFixture0);
 
   const rosterRow = { libraryId: "fixture-library", versionId: "fixture-version", sheetId: "fixture-sheet", rowId: "fixture-row" };
   const cases = [
-    { workflow: "emergency-contact", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },
+    { workflow: "emergency-contact", kind: "scanned-form", label: "emergency-contact-canary", values: { emergencyContactCanaryPdf: "/fixture/contact.pdf" },
       startInput: { documentPath: "/fixture/contact.pdf" } },
-    { workflow: "onboarding", label: "onboarding-canary", values: { onboardingCanaryRosterRow: rosterRow },
+    { workflow: "onboarding", kind: "saved-roster-row", label: "onboarding-canary", values: { onboardingCanaryRosterRow: rosterRow },
       startInput: { rosterRow } },
-    { workflow: "work-study", label: "work-study-canary", values: { workStudyCanaryEid: SYNTHETIC_EID },
+    { workflow: "work-study", kind: "paypath-employee", label: "work-study-canary", values: { workStudyCanaryEid: SYNTHETIC_EID },
       startInput: { emplId: SYNTHETIC_EID } },
-    { workflow: "crm-doc-download", label: "crm-doc-download-canary", values: { crmDocDownloadCanaryEid: SYNTHETIC_EID },
+    { workflow: "crm-doc-download", kind: "document-search-by-eid", label: "crm-doc-download-canary", values: { crmDocDownloadCanaryEid: SYNTHETIC_EID },
       startInput: { people: SYNTHETIC_EID } },
-    { workflow: "i9-check-start", label: "i9-check-canary", values: {
+    { workflow: "i9-check-start", kind: "packet-and-action-history", label: "i9-check-canary", values: {
       i9CheckCanaryPdf: "/fixture/packet.pdf", i9CheckCanaryActionHistory: "/fixture/action-history.xlsx",
     }, startInput: { documentPath: "/fixture/packet.pdf", referenceWorkbookPath: "/fixture/action-history.xlsx" } },
   ] as const;
 
-  it.each(cases)("admits $label only with all of its private Start inputs", async ({ workflow, label, values, startInput }) => {
+  it.each(cases)("admits $label only with all of its private Start inputs", async ({ workflow, kind, label, values, startInput }) => {
     const root = checkout();
     const path = testDataLocalPath(root);
     const args = ["check", "--json", "--subject", label, "--workflow", workflow];
@@ -579,7 +579,7 @@ afterEach(_afterEachFixture0);
 
     writeInputs(entries);
     assert.deepEqual(resolveWorkflowDryRunCanary(TEST_TARGET_REGISTRY, label, workflow, createTestDataInputSource(path)),
-      { state: "ready", label, workflow, startInput });
+      { state: "ready", label, workflow, kind, startInput });
     const ready = await run(root, args.slice(0, -2));
     assert.equal(ready.exitCode, 0);
     assert.deepEqual(ready.report.subjects, [{ label, workflow, state: "ready" }]);

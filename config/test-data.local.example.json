@@ -10,6 +10,36 @@
       "valueId": "00000000-0000-4000-8000-000000000002",
       "value": "<ucpath-eid>",
       "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "emergencyContactCanaryPdf": {
+      "valueId": "00000000-0000-4000-8000-000000000003",
+      "value": "<emergency-contact-pdf-path>",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "onboardingCanaryRosterRow": {
+      "valueId": "00000000-0000-4000-8000-000000000004",
+      "value": "<saved-roster-row-reference>",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "workStudyCanaryEid": {
+      "valueId": "00000000-0000-4000-8000-000000000005",
+      "value": "<ucpath-eid>",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "crmDocDownloadCanaryEid": {
+      "valueId": "00000000-0000-4000-8000-000000000006",
+      "value": "<ucpath-eid>",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "i9CheckCanaryPdf": {
+      "valueId": "00000000-0000-4000-8000-000000000007",
+      "value": "<i-nine-packet-pdf-path>",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    "i9CheckCanaryActionHistory": {
+      "valueId": "00000000-0000-4000-8000-000000000008",
+      "value": "<action-history-spreadsheet-path>",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
     }
   },
   "files": {

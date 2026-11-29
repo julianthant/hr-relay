@@ -145,7 +145,7 @@
           "work-study": {
             "kind": "paypath-employee",
             "publicInput": {
-              "emplId": {
+              "subject": {
                 "name": "workStudyCanaryEid"
               }
             }

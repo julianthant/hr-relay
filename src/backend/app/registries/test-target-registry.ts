@@ -30,6 +30,11 @@ import {
   SeparationsInput,
   separationsWorkflow,
 } from "../../../workflows/separations/workflow.js";
+import { crmDocDownloadWorkflow } from "../../../workflows/crm-doc-download/workflow.js";
+import { emergencyContactWorkflow } from "../../../workflows/emergency-contact/workflow.js";
+import { i9CheckStartWorkflow } from "../../../workflows/i9-check-start/workflow.js";
+import { onboardingWorkflow } from "../../../workflows/onboarding/workflow.js";
+import { workStudyWorkflow } from "../../../workflows/work-study/workflow.js";
 import { SeparationsKualiFinalizationInput } from "../../../workflows/separations/steps/kuali-finalization/step.js";
 
 
@@ -176,26 +181,25 @@ function inputReference<Name extends TestDataInputName>(name: Name) {
 }
 
 const workflowCanaryArms = {
-  "emergency-contact": startInputArm("scanned-form", {
+  [String(emergencyContactWorkflow.id)]: startInputArm("scanned-form", {
     documentPath: inputReference("emergencyContactCanaryPdf"),
   }),
-  onboarding: startInputArm("saved-roster-row", {
+  [String(onboardingWorkflow.id)]: startInputArm("saved-roster-row", {
     rosterRow: inputReference("onboardingCanaryRosterRow"),
   }),
-  "work-study": startInputArm("paypath-employee", {
-    emplId: inputReference("workStudyCanaryEid"),
+  [String(workStudyWorkflow.id)]: startInputArm("paypath-employee", {
+    subject: inputReference("workStudyCanaryEid"),
   }),
-  "crm-doc-download": startInputArm("document-search-by-eid", {
+  [String(crmDocDownloadWorkflow.id)]: startInputArm("document-search-by-eid", {
     people: inputReference("crmDocDownloadCanaryEid"),
   }),
-  "i9-check-start": startInputArm("packet-and-action-history", {
+  [String(i9CheckStartWorkflow.id)]: startInputArm("packet-and-action-history", {
     documentPath: inputReference("i9CheckCanaryPdf"),
     referenceWorkbookPath: inputReference("i9CheckCanaryActionHistory"),
   }),
 };
-type WorkflowCanary = keyof typeof workflowCanaryArms;
 
-export function isWorkflowDryRunCanary(workflow: string): workflow is WorkflowCanary {
+export function isWorkflowDryRunCanary(workflow: string): boolean {
   return Object.hasOwn(workflowCanaryArms, workflow);
 }
 
@@ -281,14 +285,10 @@ export type TestTargetManifestView = Readonly<{
 }>;
 
 
-const WORKFLOW_ARM_KEYS = Object.keys(
-  TestTargetWorkflowArmsSchema.shape,
-) as ReadonlyArray<keyof typeof TestTargetWorkflowArmsSchema.shape>;
-
 /** Which workflows this subject declares an arm for, in the schema's fixed order. */
 function declaredWorkflows(target: TestTargetRegistryEntry): readonly string[] {
-  return WORKFLOW_ARM_KEYS.filter(
-    (workflow) => target.workflows[workflow] !== undefined,
+  return MODELLED_WORKFLOWS.filter(
+    (workflow) => workflowArm(target, workflow) !== undefined,
   );
 }
 
@@ -297,21 +297,16 @@ const MODELLED_WORKFLOWS = [
   SEPARATIONS_WORKFLOW,
   FINALIZATION_WORKFLOW,
   PERSON_LOOKUP_WORKFLOW,
-  ...Object.keys(workflowCanaryArms).filter(isWorkflowDryRunCanary),
-] as const;
-
-type ModelledWorkflow = (typeof MODELLED_WORKFLOWS)[number];
-
-function isModelledWorkflow(workflow: string): workflow is ModelledWorkflow {
-  return MODELLED_WORKFLOWS.some((modelled) => modelled === workflow);
-}
+  ...Object.keys(workflowCanaryArms),
+];
 
 // Undefined means the subject lacks an arm for a modeled workflow, never an unknown workflow ID.
 function workflowArm(
   target: TestTargetRegistryEntry,
-  workflow: ModelledWorkflow,
+  workflow: string,
 ): Readonly<{ kind: string }> | undefined {
-  return target.workflows[workflow];
+  const arms: Readonly<Record<string, { readonly kind: string } | undefined>> = target.workflows;
+  return Object.hasOwn(arms, workflow) ? arms[workflow] : undefined;
 }
 
 function missingArmMessage(
@@ -327,7 +322,7 @@ function assertManifestCompatibility(
 ): void {
   for (const manifest of manifests) {
 
-    if (!isModelledWorkflow(manifest.workflow)) {
+    if (!MODELLED_WORKFLOWS.includes(manifest.workflow)) {
       throw new Error(
         `no resolver models workflow ${manifest.workflow}; modelled: ${MODELLED_WORKFLOWS.join(", ")}`,
       );
@@ -484,12 +479,14 @@ function resolveConfiguredInput<Name extends TestDataInputName>(
 export function resolveWorkflowDryRunCanary(
   registry: TestTargetRegistry,
   label: string,
-  workflow: WorkflowCanary,
+  workflow: string,
   source: TestDataInputSource,
 ) {
   const target = registry.targets.find((candidate) => candidate.label === label);
   if (target === undefined) return blocked(label, `blocked: needs ${label}`);
-  const arm = target.workflows[workflow];
+  const arm = isWorkflowDryRunCanary(workflow)
+    ? workflowCanaryArms[workflow].parse(workflowArm(target, workflow))
+    : undefined;
   if (arm === undefined) throw new TestTargetRegistryDefectError(missingArmMessage(target, workflow));
   if (target.availability.state !== "available" && target.availability.state !== "pending") {
     return blocked(label, unavailableReason(target));
@@ -510,28 +507,28 @@ export function resolveWorkflowDryRunCanary(
     if (input === undefined) registryDefect(target, `Start input ${reference.name} disappeared after its presence check`);
     return input;
   };
-  const ready = { state: "ready", label } as const;
+  const ready = { state: "ready", label, workflow } as const;
 
   switch (arm.kind) {
     case "scanned-form":
-      return { ...ready, workflow: "emergency-contact" as const, startInput: { documentPath: read(arm.publicInput.documentPath).value } };
+      return { ...ready, kind: arm.kind, startInput: { documentPath: read(arm.publicInput.documentPath).value } };
     case "saved-roster-row":
-      return { ...ready, workflow: "onboarding" as const, startInput: { rosterRow: read(arm.publicInput.rosterRow).value } };
+      return { ...ready, kind: arm.kind, startInput: { rosterRow: read(arm.publicInput.rosterRow).value } };
     case "paypath-employee": {
-      const input = WorkStudyInput.shape.emplId.safeParse(read(arm.publicInput.emplId).value);
+      const input = WorkStudyInput.shape.emplId.safeParse(read(arm.publicInput.subject).value);
       if (!input.success) registryDefect(target, "configured employee ID does not form a valid Work-Study submission");
-      return { ...ready, workflow: "work-study" as const, startInput: { emplId: input.data } };
+      return { ...ready, kind: arm.kind, startInput: { emplId: input.data } };
     }
     case "document-search-by-eid": {
       const people = read(arm.publicInput.people).value;
       if (!CrmDocDownloadInput.safeParse({ people }).success) {
         registryDefect(target, "configured employee ID does not form a valid CRM Document Download submission");
       }
-      return { ...ready, workflow: "crm-doc-download" as const, startInput: { people } };
+      return { ...ready, kind: arm.kind, startInput: { people } };
     }
     case "packet-and-action-history": {
       const input = arm.publicInput;
-      return { ...ready, workflow: "i9-check-start" as const, startInput: {
+      return { ...ready, kind: arm.kind, startInput: {
         documentPath: read(input.documentPath).value, referenceWorkbookPath: read(input.referenceWorkbookPath).value,
       } };
     }
