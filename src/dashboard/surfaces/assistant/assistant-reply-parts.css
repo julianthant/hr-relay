@@ -1,6 +1,15 @@
-.reply-text,.reply-bullets,.reply-session,.reply-answered{overflow-wrap:anywhere}
+.reply-text,.reply-bullets,.reply-plan,.reply-session,.reply-answered{overflow-wrap:anywhere}
 .reply-text{margin:0}
 .reply-bullets{margin:4px 0;padding-left:20px;list-style:disc}
+.reply-plan{margin:4px 0;padding:0;list-style:none;counter-reset:step}
+.reply-step{display:flex;align-items:flex-start;gap:6px;counter-increment:step}
+.reply-step::before{content:counter(step) ".";flex:none;min-width:1.25em}
+.reply-step-icon{width:12px;height:12px;flex:none;margin-top:4px}
+.reply-step-text{min-width:0}
+.reply-step[data-state=pending] .reply-step-icon,.reply-step[data-state=skipped],.reply-step[data-state=waiting-for-yes] .reply-step-icon{color:var(--ui-muted)}
+.reply-step[data-state=done] .reply-step-icon{color:var(--ui-positive)}
+.reply-step[data-state=failed] .reply-step-icon{color:var(--ui-danger)}
+.reply-step[data-state=running] .reply-spinner{margin-top:4px;align-self:auto}
 .reply-bold,.reply-value,.reply-failure,.reply-link{font-weight:500}
 .reply-previous{color:var(--ui-muted)}
 .reply-value,.reply-link{color:var(--ui-info)}

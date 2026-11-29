@@ -377,7 +377,10 @@ export const AssistantAcceptedTurnSchema = z.strictObject({
 });
 export type AssistantAcceptedTurn = z.infer<typeof AssistantAcceptedTurnSchema>;
 export const AssistantSessionPartSchema = z.strictObject({ kind: z.literal("session"), runId: RunIdSchema, label: ReplyLabelSchema, meta: z.string().min(1).max(500) });
+export const AssistantPlanStepStateSchema = z.enum(["pending", "running", "done", "failed", "skipped", "waiting-for-yes"]);
+export type AssistantPlanStepState = z.infer<typeof AssistantPlanStepStateSchema>;
 export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
   z.strictObject({ kind: z.literal("text"), runs: z.array(AssistantInlineSchema).min(1).max(500), editId: z.uuid().optional() }),
   z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20) }),
   AssistantSessionPartSchema,
@@ -389,7 +392,7 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
   let display = 0;
   for (const part of parts) {
     if (part.kind === "session") display += part.label.length + part.meta.length;
-    if (part.kind === "text" || part.kind === "bullets") for (const run of part.kind === "text" ? part.runs : part.items.flat())
+    if (part.kind === "text" || part.kind === "bullets" || part.kind === "plan") for (const run of part.kind === "text" ? part.runs : part.kind === "plan" ? part.steps.flatMap(step => step.runs) : part.items.flat())
       display += run.kind === "link" ? run.label.length : run.kind === "value" ? run.value.length + (run.previous?.length ?? 0) : run.text.length;
   }
   return display;
