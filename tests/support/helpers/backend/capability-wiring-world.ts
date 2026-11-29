@@ -40,7 +40,7 @@ export function createCapabilityWiringTestWorld() {
   const FixtureCanonicalInput = defineCanonicalInput(
     FixtureInput,
     z.strictObject({ name: z.string().min(1) }),
-    [{ name: "Battistessa, Johnnie" }],
+    [{ name: "Sampleworker, Casefixture" }],
   );
 
   function descriptorMeta(id: string, code: string) {
@@ -192,10 +192,10 @@ export function createCapabilityWiringTestWorld() {
         resolvedInstance: {},
       },
       input: {
-        raw: { name: "Battistessa, Johnnie" },
+        raw: { name: "Sampleworker, Casefixture" },
         parsed: {
           schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
-          value: { name: "Battistessa, Johnnie" },
+          value: { name: "Sampleworker, Casefixture" },
           protectedBindings: [],
         },
         ingressSchemaHash: HASH_A,

@@ -31,7 +31,7 @@ describe("native Paths picker control", () => {
     const surface = await mount(request => { requests.push(request); return Promise.resolve(response); }, path => selected.push(path));
     const value = surface.querySelector(".ds-path-value");
     assert.equal(value?.textContent, "/tmp/private/duo.json");
-    assert.equal(middleTruncatePath("/Users/julian/Documents/Codex/chats-outside"), "/Users/julian…/chats-outside");
+    assert.equal(middleTruncatePath("/home/example/Documents/sample/example-files"), "/home/example…/example-files");
     assert.equal(value?.getAttribute("aria-label"), null);
     assert.equal(value?.getAttribute("title"), null);
     const button = surface.querySelector('button[aria-label="Change Duo credential file"]');

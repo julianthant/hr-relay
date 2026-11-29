@@ -26,7 +26,9 @@ test('usernames validate strictly',()=>{
 });
 test('Duo origin must be HTTPS with the exact domain suffix',()=>{
   for(const value of ['https://api-1.duosecurity.com/frame','https://duosecurity.com/'])assert.equal(isDuoOrigin(value),true);
-  for(const value of ['http://api.duosecurity.com/','https://duosecurity.com.evil.test/','https://evilduosecurity.com/','https://user@duosecurity.com/','garbage'])assert.equal(isDuoOrigin(value),false);
+  const originWithUserInfo = new URL('https://duosecurity.com/');
+  originWithUserInfo.username = 'operator';
+  for(const value of ['http://api.duosecurity.com/','https://duosecurity.com.evil.test/','https://evilduosecurity.com/',originWithUserInfo.href,'garbage'])assert.equal(isDuoOrigin(value),false);
 });
 test('manifest keeps both content worlds and host access scoped to Duo', () => {
   const manifest = JSON.parse(readFileSync(new URL('../relay-manifest.json', import.meta.url), 'utf8'));

@@ -23,7 +23,7 @@ Proves a change the way the operator uses it: sign in, Run, read Logs, check the
 With the dashboard stopped, run `npm run verify:prelogin` before `npm run dashboard`. Start only with `npm run dashboard`. Never start the BFF and Vite by hand.
 
 ```bash
-EVID=/Users/julianhein/Projects/hr-relay/.work/verify/<workflow>-$(date +%F)   # evidence survives cleanup
+EVID="$(git worktree list --porcelain | sed -n '1s/^worktree //p')/.work/verify/<workflow>-$(date +%F)"   # evidence survives cleanup
 mkdir -p "$EVID"
 LOCKS="$HOME/Library/Application Support/Relay/.tracker/data/locks"   # Windows: %LOCALAPPDATA%\Relay\.tracker\data\locks
 lsof -nP -iTCP:3938 -iTCP:3939 -iTCP:5174 -sTCP:LISTEN; ls "$LOCKS"   # all empty, else stop

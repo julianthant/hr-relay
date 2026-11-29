@@ -84,7 +84,7 @@ FIXTURE_DAY_WIRE: typeof FixtureQueueTypes.FIXTURE_DAY_WIRE;
     },
     planned: [
       { logicalKey: "entry:1", title: "EID 10873698", subtitle: "person lookup", matchKey: "eid:10873698" },
-      { logicalKey: "entry:2", title: "Battistessa, Johnnie", subtitle: "person lookup", matchKey: "name:Battistessa, Johnnie" },
+      { logicalKey: "entry:2", title: "Sampleworker, Casefixture", subtitle: "person lookup", matchKey: "name:Sampleworker, Casefixture" },
     ],
     refused: [
       { entry: 3, code: "active-run-exists", message: "an active run already exists for eid:10873698" },

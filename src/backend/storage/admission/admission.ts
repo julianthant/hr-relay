@@ -651,6 +651,10 @@ export class RuntimeAdmission {
       return check();
     });
   }
+  async withDashboardReadProof<T>(read: () => T): Promise<T> {
+    const machine = this.#scope === "profile" ? this.#profileParent : undefined;
+    return machine === undefined ? read() : await machine.withDashboardRegistryProof(read);
+  }
   readStartupProfileIds(): readonly string[] {
     return this.#exclusiveInstallationLease().readStartupProfileIds();
   }
@@ -1593,9 +1597,9 @@ export class RuntimeAdmission {
   }
   async verifiedReadOnlyCopyAsync(path: string, expectedSha256: string): Promise<RuntimeAdmission> {
     if (this.#pendingLogout !== undefined) throw new Error("profile-pending-logout-copy-delegation-refused");
-    const copy = this.#prepareVerifiedReadOnlyCopy(path, expectedSha256);
-    const witness = await copy.readWitness();
-    return copy.issue(() => copy.verifyBytes(witness));
+    const copy = await this.withDashboardReadProof(() => this.#prepareVerifiedReadOnlyCopy(path, expectedSha256));
+    const witness = await this.withDashboardReadProof(copy.readWitness);
+    return this.withDashboardReadProof(() => copy.issue(() => copy.verifyBytes(witness)));
   }
   #verifiedReadOnlyCopy(path: string, expectedSha256: string | undefined, snapshot?: ReturnType<typeof createReadonlyAuthoritySnapshot>): RuntimeAdmission {
     const copy = this.#prepareVerifiedReadOnlyCopy(path, expectedSha256, snapshot);

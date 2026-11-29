@@ -34,7 +34,7 @@ const OBSERVED_AT = "2026-08-14T19:00:00.000Z";
 function plan(overrides: Partial<Parameters<typeof planSeparation>[0]> = {}) {
   return planSeparation({
     documentNumber: "4510",
-    employeeName: { state: "present", value: "Kou, Nathan" },
+    employeeName: { state: "present", value: "Exampleperson, Timecard" },
     lastDayWorked: date("06/12/2026"),
     separationDate: date("06/12/2026"),
     observedAt: OBSERVED_AT,

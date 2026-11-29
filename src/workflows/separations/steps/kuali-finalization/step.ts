@@ -317,7 +317,7 @@ export const SeparationsKualiFinalizationCanonicalInput = defineCanonicalInput(
     {
       actionId: "6a7a33b2ac106d428b3217e0",
       documentNumber: "4510",
-      employeeName: "Battistessa, Johnnie",
+      employeeName: "Sampleworker, Casefixture",
       emplId: "10873698",
       emplIdSource: "document-eid",
       documentEid: { state: "present", value: "10873698" },

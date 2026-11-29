@@ -37,9 +37,9 @@ async function guardedContext() {
 const kronosSso = "https://a5.ucsd.edu/tritON/profile/SAML2/POST/SSO";
 const kronosHome = "https://ucsd-sso.prd.mykronos.com/wfd/home";
 const kronosHops = [
-  "https://cust01-prd07-ath01.prd.mykronos.com/fixture/UI",
-  "https://cust01-prd07-ath01.prd.mykronos.com/fixture/XUI/",
-  "https://cust01-pid01.gss.mykronos.com/fixture/SSOPOST/fixture/idp",
+  "https://relay-audit-fixture-three-1.relay-audit-fixture-three-2.mykronos.com/fixture/UI",
+  "https://relay-audit-fixture-three-1.relay-audit-fixture-three-2.mykronos.com/fixture/XUI/",
+  "https://relay-audit-fixture-four-1.relay-audit-fixture-four-2.mykronos.com/fixture/SSOPOST/fixture/idp",
   kronosSso,
   kronosHome,
 ];

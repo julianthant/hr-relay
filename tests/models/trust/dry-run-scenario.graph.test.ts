@@ -43,7 +43,7 @@ import { personLookupDescriptor, separationsDescriptor } from "../../support/hel
       label: "Delegating fixture",
       icon: "Search",
       category: "operations",
-      canonicalInput: defineCanonicalInput(DelegateInput, DelegateInput, [{ name: "Battistessa, Johnnie" }]),
+      canonicalInput: defineCanonicalInput(DelegateInput, DelegateInput, [{ name: "Sampleworker, Casefixture" }]),
       inputSubject: "name",
       surface: { shape: "single" },
       enqueue: "reject-active",

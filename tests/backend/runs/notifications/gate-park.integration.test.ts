@@ -152,7 +152,7 @@ describe("gate-park notifier: a park publishes on the transition, exactly once",
 
   it("refuses an observation that is not a park (ids only, no prose)", async () => {
     const notifier = createGateParkNotifier({ inbox: recordingInbox() });
-    await assert.rejects(notifier.observed([{ ...PARK_A, subject: "Hernandez, Jose" }]));
+    await assert.rejects(notifier.observed([{ ...PARK_A, subject: "Synthetic, Person" }]));
     await assert.rejects(notifier.observed([{ runId: PARK_A.runId, gateId: PARK_A.gateId }]));
   });
 });

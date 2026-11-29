@@ -210,7 +210,7 @@ export const Input = forwardRef<HTMLInputElement, DsInputProps>(
   },
 );
 
-/** A long path keeps its start and its end and drops the middle: `/Users/julian…uments/Codex`. */
+/** A long path keeps its start and its end and drops the middle. */
 export function middleTruncatePath(path: string, max = 30): string {
   return path.length <= max ? path : `${path.slice(0, 13)}…${path.slice(-(max - 16))}`;
 }

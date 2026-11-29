@@ -709,7 +709,7 @@ export const REDACTION_CANARIES = Object.freeze({
   cookie: "PS_TOKEN=CANARYc0okie9f3a1b7d2e",
   storageState: "CANARYstorageState7d2e0a5c",
   privateKey: "CANARYprivateKey5a8cBEGINPRIVATE",
-  credentialPath: "/Users/canary/.auth-rebuild/duo-credential-CANARY-9f21.json",
+  credentialPath: "/Users/example/.auth-rebuild/duo-credential-CANARY-9f21.json",
   ssn: "666-45-8811",
   dob: "1899-02-30",
   personName: "Qwertzuiop Vbnmasdfghjkl",

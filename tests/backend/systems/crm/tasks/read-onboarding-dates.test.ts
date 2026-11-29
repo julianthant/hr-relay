@@ -35,7 +35,7 @@ const commonCtx = { captureScreenshot: async () => {}, signal, log, fail, record
 
 const candidate = UcpathCandidateSchema.parse({
   emplId: "10873698",
-  name: "Battistessa, Johnnie",
+  name: "Sampleworker, Casefixture",
   department: "Housing Dining Hospitality",
   jobTitle: "Dining Assistant",
   employeeStatus: "active" as const,

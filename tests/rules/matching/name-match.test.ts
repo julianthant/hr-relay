@@ -12,7 +12,7 @@ describe("exact person names", () => {
     assert.equal(matchesExactPersonName("Petra Mira Quillan", "QUILLAN, Petra   Mira"), true);
     assert.equal(matchesExactPersonName("Quillan, Petra M.", "Petra M Quillan"), true);
     assert.equal(matchesExactPersonName("Petra M. Quillan", "Quillan, Petra M"), true);
-    for (const observed of ["Quillanmore, Petral", "Quillan, Petra", "Quillan, Mira", "Quillan, Petra Mirabel", "Petra, Quillan"]) {
+    for (const observed of ["Directoryfixture, Mismatchcase", "Quillan, Petra", "Quillan, Mira", "Quillan, Petra Mirabel", "Petra, Quillan"]) {
       assert.equal(matchesExactPersonName(observed, "Quillan, Petra Mira"), false);
     }
   });
@@ -59,7 +59,7 @@ describe("classifyNameSimilarity — the ported same/similar/different classifie
   });
 
   it("calls a token with no within-2-edit partner different", () => {
-    assert.equal(classifyNameSimilarity("Rick Roe", "Johnnie Battistessa"), "different");
+    assert.equal(classifyNameSimilarity("Rick Roe", "Casefixture Sampleworker"), "different");
   });
 
   it("requires a separate match for each occurrence of a repeated token", () => {
