@@ -1,10 +1,33 @@
 import assert from "node:assert/strict";
-import { it } from "vitest";
-import { parseWindowsAcl, parseWindowsSid, windowsSecurityRejects, type WindowsAce, type WindowsSecurity } from "../../../src/backend/storage/windows-private-path.js";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { it, vi } from "vitest";
+import { parseWindowsAcl, parseWindowsSid, windowsPathSecurityWitness, windowsSecurityRejects, type WindowsAce, type WindowsSecurity } from "../../../src/backend/storage/windows-private-path.js";
 
 const USER = "S-1-5-21-1-2-3-1001", EVERYONE = "S-1-1-0";
 const allow = (sid: string, mask: number, flags = 0): WindowsAce => ({ type: 0, sid, mask, flags });
 const owned = (aces: readonly WindowsAce[], directory = false): WindowsSecurity => ({ owner: USER, directory, aces });
+
+it("bounds witness admission and releases every slot after observation fails", async () => {
+  const unblock = Promise.withResolvers<void>();
+  const failure = new Error("fixture metadata unavailable");
+  const stat = vi.spyOn(fsPromises, "lstat").mockImplementation(async () => { await unblock.promise; throw failure; });
+  syncBuiltinESMExports();
+  const reads = Array.from({ length: 257 }, () => windowsPathSecurityWitness("fixture"));
+  const settled = Promise.allSettled(reads);
+  try {
+    assert.equal(stat.mock.calls.length, 8);
+    unblock.resolve();
+    const results = await settled;
+    assert.equal(stat.mock.calls.length, reads.length);
+    for (const result of results) assert.deepEqual(result, { status: "rejected", reason: failure });
+  } finally {
+    unblock.resolve();
+    await settled;
+    stat.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
 
 it("requires the current SID for leaves and permits only exact trusted ancestor owners", () => {
   const aces = [allow(USER, 0x1f01ff)];
