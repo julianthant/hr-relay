@@ -62,7 +62,7 @@ export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
   args: z.strictObject({ signingKey: FingerprintSchema, request: ActivityLaneRequestSchema, readLogTiming: z.boolean().optional() }),
   *chunks({ history, nowMs, start, logs }, { signingKey, request, readLogTiming }): Generator<void, string, void> {
     const timing = readLogTiming ? logs.timeline() : undefined;
-    const logRevision = timing?.revision();
+    const logRevision = timing?.activityTimingRevision();
     let held = lanePopulations.get(history);
     if (held?.signingKey !== signingKey || held.logRevision !== logRevision) {
       const sourceIdentity = AuthorityDatabase.sourceDatabaseIdentity({ kind: "profile", binding: start.binding });
@@ -121,7 +121,7 @@ export const activityLaneRead = defineLaneRead(import.meta.url, "activity", {
     const iterator = collect();
     for (;;) {
       const result = timing.withReadSnapshot(() => {
-        if (timing.revision() !== logRevision) throw new AuthoritySnapshotChangedError();
+        if (timing.activityTimingRevision() !== logRevision) throw new AuthoritySnapshotChangedError();
         return iterator.next();
       });
       if (result.done) return result.value;

@@ -316,6 +316,8 @@ const timelineNoteIndex = `
   WHEN OLD.kind='note' AND json_extract(OLD.payload_json,'$.payload.note.level')='step'
   BEGIN DELETE FROM timeline_notes_fts WHERE rowid=OLD.cursor; END;
 `;
+const activityTimingPredicate = (row: "event" | "NEW" | "OLD") =>
+  `(${row}.kind='run.queued' OR (${row}.kind='span.ended' AND json_extract(${row}.payload_json,'$.payload.event.kind')='run'))`;
 
 const timeline = {
   file: "timeline.db", table: "timeline_events", applicationId: 0x524c544c, read: timelineEventFromRow,
@@ -345,6 +347,13 @@ const timeline = {
     ${timelineNoteIndex}
     ${logPosition}
     INSERT INTO log_position SELECT 1,coalesce(max(cursor),0),'' FROM timeline_events;
+  `, `
+    CREATE TABLE activity_timing_revision (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL CHECK(revision>=0)) STRICT;
+    INSERT INTO activity_timing_revision VALUES(1,0);
+    CREATE TRIGGER activity_timing_insert AFTER INSERT ON timeline_events WHEN ${activityTimingPredicate("NEW")}
+    BEGIN UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1; END;
+    CREATE TRIGGER activity_timing_delete AFTER DELETE ON timeline_events WHEN ${activityTimingPredicate("OLD")}
+    BEGIN UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1; END;
   `],
   bind: (record: TimelineEventRecord) => timelineEventColumns(record),
 };
@@ -453,10 +462,11 @@ const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative(
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
   const { db, ...reader } = openLogReader(root, binding, timeline, timeout);
   return { ...reader,
-    revision: () => reader.withReadSnapshot(() => z.strictObject({ data_version: z.number().int() }).parse(db.prepare("PRAGMA data_version").get()).data_version),
+    activityTimingRevision: () => reader.withReadSnapshot(() => z.strictObject({ revision: z.number().int().nonnegative() })
+      .parse(db.prepare("SELECT revision FROM activity_timing_revision WHERE id=1").get()).revision),
     runTimingRows: (runIds: readonly string[]) => reader.withReadSnapshot(() => db.prepare(`
       SELECT event.* FROM json_each(?) selection JOIN timeline_events event ON event.run_id=selection.value
-      WHERE event.kind='run.queued' OR (event.kind='span.ended' AND json_extract(event.payload_json,'$.payload.event.kind')='run')
+      WHERE ${activityTimingPredicate("event")}
       ORDER BY event.cursor`).all(JSON.stringify(runIds)).map(timelineEventFromRow)),
     stepNoteKeys: (runId: string) => reader.withReadSnapshot(() => db.prepare(`
       SELECT cursor,id FROM timeline_events WHERE run_id=? AND kind='note'

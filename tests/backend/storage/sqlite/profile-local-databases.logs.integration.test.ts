@@ -31,7 +31,7 @@ it("opens independently versioned log files and copies the retained log rows wit
       logs.reconcile();
       logs.reconcile();
       assert.deepEqual(logs.pragmas(), [
-        { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 2 },
+        { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 3 },
         { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 2 },
       ]);
       assert.equal(database.inspectSchema().pragmas.synchronous, 2);
@@ -78,6 +78,9 @@ it("refuses a foreign version-one timeline without migrating it or switching jou
     {
       using timeline = new DatabaseSync(timelinePath);
       timeline.exec(`PRAGMA journal_mode=DELETE;
+        DROP TRIGGER activity_timing_insert;
+        DROP TRIGGER activity_timing_delete;
+        DROP TABLE activity_timing_revision;
         DROP TABLE log_position;
         DROP TABLE timeline_notes_fts;
         CREATE VIRTUAL TABLE timeline_notes_fts USING fts5(message);
