@@ -45,7 +45,7 @@ export function createAssistantPlugins(deps: AssistantPluginDeps, activity?: Par
   const workflowLabel = (id: string) => deps.facts().facts.find(entry => entry.id === id)?.label ?? id;
   return [workflowsPlugin(() => deps.facts()), runsPlugin(deps, workflowLabel), peoplePlugin(deps, workflowLabel),
     notificationsPlugin(deps), spreadsheetsPlugin(deps), settingsPlugin(deps), undoPlugin(deps), navigationPlugin(deps),
-    ...(activity === undefined ? [] : [activityPlugin(activity, deps)])];
+    ...(activity === undefined ? [] : [activityPlugin(activity, () => deps.workbooks().catalog())])];
 }
 
 export function assistantToolRegistry(plugins: readonly AssistantPlugin[]): Readonly<{ tools: readonly AssistantTool[]; namespace: AssistantFunctionNamespace }> {

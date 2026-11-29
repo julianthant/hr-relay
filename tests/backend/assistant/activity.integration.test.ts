@@ -34,7 +34,7 @@ function activityContext(conversationId: string) {
     actorId: "local-operator", operatorText: "What did you do today?", assertCurrent() {}, assertRetainedCurrent() {} };
 }
 function readActivityTool(query: ReturnType<typeof createAssistantActivityQuery>, conversationId: string, offset: number | null = null) {
-  const [tool] = activityPlugin(query.readForModel, { workbooks: () => ({ catalog: () => [] }) }).tools;
+  const [tool] = activityPlugin(query.readForModel, () => []).tools;
   assert.ok(tool?.kind === "read");
   return tool.invoke({ offset }, activityContext(conversationId));
 }
