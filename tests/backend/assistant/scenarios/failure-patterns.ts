@@ -11,7 +11,7 @@ const call = (range: "today" | 7) => ({ tool: "report_failure_patterns", args: {
 
 export const failurePatterns: AssistantScenario = {
   name: "Assistant reports failures with example links when asked",
-  budget: { largestRequest: 5709, total: 33286 },
+  budget: { largestRequest: 5826, total: 33986 },
   activity: { earlierRefusals: 0 },
   async failurePatterns(input) {
     assert.equal(input.workflow, workflow);

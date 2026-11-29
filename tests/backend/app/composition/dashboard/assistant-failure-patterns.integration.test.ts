@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { z } from "zod";
 import { readAssistantFailurePatterns } from "../../../../../src/backend/app/composition/dashboard/assistant-failure-patterns.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -11,6 +11,7 @@ import { HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.j
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { instantOffsetOf, makeWorld, runRecordOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { scaledMs } from "../../../../support/time-scale.js";
 
 const descriptor = personLookupDescriptor;
 const laneEntry = new URL("../../../../support/helpers/backend/failure-pattern-lane-observer.js", import.meta.url);
@@ -58,6 +59,9 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
     });
     const lanes = createDashboardReadHost({ admission: profile.admission, database, clock, entry: laneEntry });
     try {
+      await lanes.ready;
+      // The seeded WAL must finish its startup checkpoint before comparing SQLite data versions.
+      await vi.waitFor(() => assert.equal(lanes.status().checkpoints.at(-1)?.walBytesAfter, 0), { timeout: scaledMs(2_000) });
       const before = database.changeKey();
       const signal = new AbortController().signal;
       const example = { runId: latest.envelope.runId, day: "2026-08-03", number: runNumberOf(1), version: latest.version };
