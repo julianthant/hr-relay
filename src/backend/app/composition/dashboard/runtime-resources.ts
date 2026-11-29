@@ -2,36 +2,40 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostConfigFacts } from "../../../../models/config/host-display.js";
 import { assertNoMigratedEnvironmentKeys,hostAwareResolutionEnvironment } from "../../../../models/config/secrets.js";
-import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema } from '../../../../models/dashboard/assistant.js';
+import { ASSISTANT_DEFAULT_EFFORT,ASSISTANT_DEFAULT_MODEL,AssistantModelPreferenceViewSchema,type AssistantModelPreferenceView } from '../../../../models/dashboard/assistant.js';
+import type { TimelineRepository } from "../../../../models/events/timeline.js";
 import { BackupServiceStateSchema,type BackupServiceState } from "../../../../models/storage/storage-status.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { ActorIdSchema,LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
-import { createDebugEventWriter } from "../../../logs/debug-events.js";
-import { composeLoopDelayMonitor } from "../../../logs/loop-delay.js";
+import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import { createDebugEventWriter,type DebugEventEmitter } from "../../../logs/debug-events.js";
+import { composeLoopDelayMonitor,type LoopDelayMonitor } from "../../../logs/loop-delay.js";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
 import { importLocalDebugLogViaWriter } from "../../../storage/events/local-debug-log.js";
-import { startLogWriter } from "../../../storage/events/log-writer.js";
+import { startLogWriter,type LogWriter } from "../../../storage/events/log-writer.js";
 import { runQueuedSpanEvent } from "../../../runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { reconcileStartupCrash } from "../../../runs/lifecycle/startup-crash-recovery.js";
 import { activeSettingsRuntimeIdentity,readBootSettings,startSettingsKeepAwake } from "../../../runtime/settings/settings-runtime.js";
 import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
+import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { createDuoCredentialStore } from "../../../storage/configuration/duo-credential-store.js";
 import { createTimelineEmitter } from "../../../storage/events/timeline-emitter.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../storage/source-closure.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../transports/http/frontend-owner.js";
-import { openStaticBundle } from "../../../transports/http/static-bundle.js";
+import { openStaticBundle,type StaticBundle } from "../../../transports/http/static-bundle.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { createDashboardPreflight } from "../../preflight/dashboard-runners.js";
-import { composeRuntimePreflight } from "../../preflight/runtime-admission.js";
+import { composeRuntimePreflight,type RuntimePreflight } from "../../preflight/runtime-admission.js";
 import { DESCRIPTORS,SERVER_REGISTRY,descriptorSetHash } from "../../registries/workflow-registry.js";
-import { RuntimeCustodyUncertainError } from "../storage-compose.js";
+import { RuntimeCustodyUncertainError,type composeSelectedProfileStorage } from "../storage-compose.js";
 import { createTrustNotifications } from "./notifications.js";
 import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
 import { composeSettings } from "./settings.js";
-import { createDashboardReadHost, ReadLaneStartError } from "../../../storage/sqlite/dashboard-read-host.js";
+import { createDashboardReadHost, ReadLaneStartError,type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
+import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { assertRetainedProfileBrowserRoot } from "../../../storage/maintenance/profile-custody.js";
 
 export function createComposedDashboardReadHost(input: Omit<Parameters<typeof createDashboardReadHost>[0], "entry">) {
@@ -73,7 +77,50 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   return { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend };
 }
 
-export function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void) {
+type DashboardEnvironment = ReturnType<typeof prepareDashboardEnvironment>;
+type DashboardProfileContext = ReturnType<typeof composeSelectedProfileStorage>;
+type TrustNotifications = ReturnType<typeof createTrustNotifications>;
+type DashboardPreflight = ReturnType<typeof createDashboardPreflight>;
+
+export interface DashboardRuntimeResources extends Pick<DashboardEnvironment,
+  "requireProducerClosure" | "requiredClosure" | "env" | "clock" | "ids" | "repoRoot" | "machineAdmission" | "profile"
+  | "assertCurrent" | "selected" | "stateRoot" | "artifactRoot" | "appVersion" | "frontend"> {
+  staticBundle: StaticBundle | undefined;
+  context: DashboardProfileContext;
+  database: AuthorityDatabase;
+  admission: RuntimeAdmission;
+  readLanes: DashboardReadLanes;
+  logWriter: LogWriter;
+  stopLogWriter: () => Promise<void>;
+  bootImport: Promise<void>;
+  settingsProcesses: ReturnType<NonNullable<DashboardComposeInput["profileSettingsProcesses"]>> | undefined;
+  chatGptAccount: DashboardProfileContext["account"];
+  selectedModelProfileId: string;
+  selectedModelEpoch: number;
+  assertSelectedModelContext: () => true;
+  captureSelectedModel: () => { view: AssistantModelPreferenceView; assertPreferenceCurrent: () => true };
+  resolved: ReturnType<DashboardProfileContext["resolveSettings"]>;
+  protectedSettingsAuthority: DashboardProfileContext["credentials"];
+  protectedSecrets: { read: () => ReturnType<DashboardProfileContext["protectedSecrets"]["read"]> };
+  settingsBoundary: ReturnType<typeof composeSettings>;
+  configSnapshotId: string;
+  backupDirectory: string;
+  backupServiceState: BackupServiceState;
+  loggingRepository: TimelineRepository;
+  debugEvents: DebugEventEmitter<Promise<void>>;
+  loopDelayMonitor: LoopDelayMonitor;
+  descriptors: { resolve: (workflowId: string) => AnyWorkflowDescriptor };
+  setHash: ReturnType<typeof descriptorSetHash>;
+  runtimePreflight: RuntimePreflight;
+  lifecycle: RunRecordService;
+  backfillGapNotifier: TrustNotifications["backfillGapNotifier"];
+  notificationInbox: TrustNotifications["inbox"];
+  notificationObserver: TrustNotifications["observer"];
+  dashboardPreflightRunners: DashboardPreflight["runners"];
+  preflightAuthority: DashboardPreflight["authority"];
+}
+
+export function prepareDashboardRuntime(input: DashboardComposeInput, startupCleanups: StartupCleanup[], custody: StartupCustody, environment: ReturnType<typeof prepareDashboardEnvironment>, staticBundle: Awaited<ReturnType<typeof openStaticBundle>> | undefined, wakeForWork: (workflowId: string) => void): DashboardRuntimeResources {
   const { requireProducerClosure, requiredClosure, env, clock, ids, repoRoot, machineAdmission, profile, assertCurrent, selected, stateRoot, artifactRoot, runtimeStoragePair, appVersion, frontend } = environment;
   const hostFacts = hostConfigFacts(env);
   let databaseClosed = true;
