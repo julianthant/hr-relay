@@ -729,8 +729,8 @@ export function createTaskExecution(
             if (error instanceof RunCancellationRequestedError) throw interrupted(error.message);
             throw error;
           });
-          if (outcome.state === "failed") {
-            emitCompletion("failed", failedAt);
+          if (outcome.state === "failed" || (outcome.state === "abandoned" && outcome.reason === "paused")) {
+            emitCompletion(outcome.state === "failed" ? "failed" : "cancelled", failedAt);
             await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           }
           return outcome;

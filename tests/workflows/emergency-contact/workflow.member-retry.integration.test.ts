@@ -9,6 +9,7 @@ import { runClaim } from "../../../src/models/run/record.js";
 import { DiagnosticBundleSchema } from "../../../src/models/trust/diagnostic.js";
 import { CanonicalTerminalizeRequestSchema } from "../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { runStatePresentation } from "../../../src/backend/runs/projections/run-state-presentation.js";
 import { EmergencyContactResultSchema, EmergencyContactMemberResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
@@ -513,6 +514,10 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     return joined;
   };
   let discarded = 0, captured = false, settling = false;
+  let interruptedExecution: string | undefined;
+  let interruptedSpan: { committed: boolean; outcome: string; pause: string | undefined } | undefined;
+  const accountingSteps = () => runStatePresentation(f.current(), f.database.authority.runStateFacts).steps;
+  const interruptedStep = () => accountingSteps().find(step => step.spanPath === interruptedExecution);
   const retryHeldParent = () => {
     reached = true;
     const claim = runClaim(f.current()); assert.ok(claim);
@@ -531,6 +536,9 @@ it(`retries a member while its parent is ${boundary}`, async () => {
       const original = f.current(); assert.ok(runClaim(original));
       assert.equal(original.lifecycle.state, "running");
       assert.equal(original.pause, undefined);
+      const open = accountingSteps().findLast(step => step.spanPath.includes("/read-result#") && step.endedAt === undefined);
+      assert.ok(open);
+      interruptedExecution = open.spanPath;
       if (pauseFirst) {
         assert.equal(f.canonical.kernel.execute(f.runCommand("pause", original)).state, "applied");
         assert.equal(f.current().pause?.state, "requested");
@@ -588,6 +596,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     return refused;
   }, acknowledgePause: (...args) => {
     if (settlementRetry && reached && holdAcknowledged === undefined) holdAcknowledged = { transactionDepth, outerTransaction: outerTransactions };
+    if (diagnosticCapture) assert.equal(interruptedStep()?.outcome, "cancelled");
     return nativeLifecycle.acknowledgePause(...args);
   } };
   const transaction = f.database.withAuthorityTransaction.bind(f.database);
@@ -622,6 +631,14 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     duoCeremony: duoCeremonyGatesOver(f.database, f.clock, f.harness.scheduler),
     heartbeatIntervalMs: 500, idleRepollMs: 1_000, stopSignal: signal(), exitWhenIdle: true,
     childRuns: f.canonical.childRuns, artifacts: f.artifacts,
+    emitter: { emit(event) {
+      if (event.t === "span.ended" && event.kind === "task" && event.spanPath === interruptedExecution) {
+        let committed = false;
+        f.database.afterAuthorityCommit(() => { committed = true; });
+        interruptedSpan = { committed, outcome: event.outcome, pause: f.current().pause?.state };
+      }
+      f.harness.deps.emitter.emit(event);
+    } },
     taskNotes: createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }),
     resolveExecution: run => { const descriptor = f.resolve(run.envelope.workflow); return descriptor === undefined ? undefined : { descriptor, stores: f.stores }; },
     resourcesForRun: run => ({ sessionFactory: f.harness.sessions.factory, sessionAcquireMs: 20_000, taskDeadlineMs: 60_000,
@@ -677,6 +694,19 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   assert.equal(f.canonical.kernel.execute(retry).state, "already-applied");
   assert.equal(f.children().filter(child => child.envelope.retryOf === previous.envelope.runId).length, 1);
   assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
+  if (diagnosticCapture) {
+    const closed = interruptedStep();
+    assert.equal(closed?.outcome, "cancelled");
+    assert.ok(closed.endedAt);
+    assert.deepEqual(interruptedSpan, { committed: true, outcome: "cancelled", pause: "paused" });
+
+    f.control.failAccounting = false;
+    assert.equal(f.canonical.kernel.execute(f.runCommand("resume", f.current())).state, "applied");
+    assert.equal((await f.canonical.step(f.parentRun, signal())).outcome.state, "done");
+    assert.deepEqual(interruptedStep(), closed);
+    assert.ok(accountingSteps().some(step => step.spanPath !== closed.spanPath
+      && step.spanPath.includes("/read-result#") && step.outcome === "done"));
+  }
 });
 
 for (const existing of [false, true]) it(`recomputes accounting after Retry wins at publication with ${existing ? "old accounting in a continuation" : "no continuation"}`, async () => {

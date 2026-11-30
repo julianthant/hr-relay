@@ -221,6 +221,7 @@ export async function executeClaimedRun(
       requireOriginalClaim(current);
       if (repositories !== undefined && pendingInterruptOf(current) === "pause-requested"
         && authenticateDelegationRetryPause(repositories, descriptor, current, initial.version)) {
+        if (step !== undefined) recordSteps({ ...step, outcome: "cancelled" });
         requireLifecycleApplied(deps.lifecycle.acknowledgePause({
           commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, commandId: current.pause?.commandId }),
           runId, claim,
