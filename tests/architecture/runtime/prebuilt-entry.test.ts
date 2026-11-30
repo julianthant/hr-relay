@@ -92,6 +92,11 @@ it("runs the production entries from the built bundle", () => {
   assert.ok(stop !== -1 && stop < build, "stop reaches the launcher before any rebuild");
   const reopen = lines.findIndex(line => line === '"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*');
   assert.ok(reopen !== -1 && reopen < build, "a live launcher reopens before any rebuild");
+  const owned = lines.findIndex(line => line === '(call :owned %*) 9>>"%~dp0relay.lock"');
+  const ownedSection = lines.indexOf(":owned");
+  const ownedReopen = lines.indexOf('"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*', ownedSection);
+  assert.ok(owned !== -1 && owned < ownedSection && ownedSection < ownedReopen && ownedReopen < build && build < lines.indexOf(":launch"),
+    "probe, build and launch run only while relay.cmd holds relay.lock");
   const validated = lines.findIndex(line => line === ":valid");
   assert.equal(lines.some(line => /^if \/i/u.test(line)), false, "commands match case-sensitively, as relay.js does");
   assert.ok(validated !== -1 && validated < stop && validated < lines.findIndex(line => line.includes("dist\\backend\\relay.js\" goto build")), "arguments are validated before any branch");

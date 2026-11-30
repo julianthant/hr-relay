@@ -136,6 +136,8 @@ it("starts a successor after an acquiring launcher is killed while holding the b
     await vi.waitFor(() => { assert.ok(existsSync(join(root, "acquired"))); }, { timeout: 10_000 });
     const abandoned = readFileSync(join(directory, "broker.json"));
     acquiring.kill("SIGKILL"); await closed;
+    assert.equal(await runRelayCommand(["reopen"], { lockPort, directory }), RELAY_NOT_RUNNING);
+    assert.equal(readFileSync(join(directory, "broker.json")).equals(abandoned), true, "a stale reopen leaves the dead owner's broker in place");
     running = startRelay({ lockPort, directory, signals, prepare: async () => undefined, write: () => undefined,
       backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"],
       openWindow: async () => { output.push("opened"); } });

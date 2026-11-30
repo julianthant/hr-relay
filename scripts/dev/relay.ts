@@ -162,11 +162,12 @@ export interface RelayLauncherOptions {
   readonly writeError?: (message: string) => void;
 }
 
-/** Opens a live launcher's window; false when no launcher holds the bind. */
-async function reopenRelay(directory: string, port: number): Promise<boolean> {
-  const probe = await bindLauncherLock(port);
-  if (probe !== undefined) { await closeServer(probe); return false; }
-  await openLiveRelay(directory);
+/** Opens a live launcher's window; false, touching nothing, when no live launcher owns the broker. relay.cmd serializes it with startup. */
+async function reopenRelay(directory: string): Promise<boolean> {
+  const broker = readBroker(directory);
+  if (broker === undefined || !sameOwner(broker.value.pid, broker.value.identity)) return false;
+  const response = await requestBroker(directory, "open");
+  if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
   return true;
 }
 
@@ -357,7 +358,7 @@ export async function runRelayCommand(args: readonly string[] = process.argv.sli
     const reopen = args[0] === "reopen";
     const command = reopen ? args.slice(1) : args;
     if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
-    if (reopen) return await reopenRelay(options.directory ?? controlDirectory(), launcherLockPort(options)) ? 0 : RELAY_NOT_RUNNING;
+    if (reopen) return await reopenRelay(options.directory ?? controlDirectory()) ? 0 : RELAY_NOT_RUNNING;
     if (args[0] !== "stop") return await startRelay(options);
     write("Relay is stopping; waiting for active work to drain.");
     const result = await stopRelay(options.directory);

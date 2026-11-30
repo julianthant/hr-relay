@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -125,6 +125,41 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         assert.doesNotMatch(unbuilt.output, /could not build/u);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("lets one of two concurrent starts build and launch while the other reopens it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-cmd-concurrent-"));
+    mkdirSync(join(root, "scripts", "build"), { recursive: true });
+    mkdirSync(join(root, "dist", "backend"), { recursive: true });
+    copyFileSync(fileURLToPath(new URL("../../../relay.cmd", import.meta.url)), join(root, "relay.cmd"));
+    symlinkSync(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
+    const backend = join(root, "dist", "backend");
+    writeFileSync(join(root, "scripts", "build", "backend.ts"), [
+      'const fs = require("node:fs"), path = require("node:path"), log = path.join(__dirname, "..", "..", "builds");',
+      'fs.appendFileSync(log, "start\\n"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500); fs.appendFileSync(log, "end\\n");',
+      `fs.writeFileSync(${JSON.stringify(join(backend, "relay.js"))}, fs.readFileSync(${JSON.stringify(join(root, "relay.fixture.js"))}));`, ""].join("\n"));
+    writeFileSync(join(root, "relay.fixture.js"), [
+      'const fs = require("node:fs"), path = require("node:path"), args = process.argv.slice(2), live = path.join(__dirname, "live");',
+      'if (args[0] === "reopen") { if (fs.existsSync(live)) { fs.writeFileSync(path.join(__dirname, "reopened"), "reopened"); process.exit(0); } process.exit(3); }',
+      'fs.writeFileSync(live, "live");',
+      'const timer = setInterval(() => { if (fs.existsSync(path.join(__dirname, "release"))) { clearInterval(timer); fs.rmSync(live); } }, 50);', ""].join("\n"));
+    const start = () => {
+      const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd")],
+        { env: { ...process.env, RELAY_NODE: process.execPath, NODE_OPTIONS: "" }, stdio: ["pipe", "pipe", "pipe"] });
+      let output = "";
+      child.stdout.on("data", chunk => { output += String(chunk); });
+      child.stderr.on("data", chunk => { output += String(chunk); });
+      child.stdin.end("\r\n");
+      return new Promise<{ code: number | null; output: string }>(resolve => { child.once("close", code => { resolve({ code, output }); }); });
+    };
+    try {
+      const first = start(), second = start();
+      await vi.waitFor(() => { assert.ok(existsSync(join(backend, "reopened"))); }, { timeout: scaledMs(30_000) });
+      writeFileSync(join(backend, "release"), "release");
+      const results = await Promise.all([first, second]);
+      assert.deepEqual(results.map(result => result.code), [0, 0], results.map(result => result.output).join("\n"));
+      assert.equal(readFileSync(join(root, "builds"), "utf8"), "start\nend\n", "exactly one build ran");
+    } finally { writeFileSync(join(backend, "release"), "release"); rmSync(root, { recursive: true, force: true }); }
   });
 
   it("locates actual Edge and loads the app URL in its dedicated profile", async () => {
