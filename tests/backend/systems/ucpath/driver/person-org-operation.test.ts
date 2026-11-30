@@ -53,9 +53,11 @@ function detail(
   return {
     observedEid,
     displayedName,
-    cells: [[...assignmentDetailsToCells(assignment(overrides))]],
+    instances: [{
+      cells: [[...assignmentDetailsToCells(assignment(overrides))]],
+      dates: { startDate: "", terminationDate: "", terminationReason: "" },
+    }],
     employmentInstances: "already-complete",
-    startDate: "", terminationDate: "", terminationReason: "",
   };
 }
 
@@ -417,7 +419,7 @@ describe("strict UCPath Person Org operation", () => {
     const first = detail(EID_A, "John Smith");
     const second = detail(EID_A, "John Smith", { emplRecord: "1", hrStatus: "Inactive", jobCodeDescription: "Second assignment" });
     const other = detail(EID_A, "John Smith", { emplRecord: "2", hrStatus: "Inactive", businessUnit: "LACMP", jobCodeDescription: "Other campus assignment" });
-    const observed = { ...first, cells: [...first.cells, ...second.cells, ...other.cells] };
+    const observed: PersonOrgDetail = { ...first, instances: [first.instances[0], second.instances[0], other.instances[0]] };
     const rows = parsePersonOrgGridRows([
       [EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""],
       [EID_A, "2", "Inactive", "LACMP", "004921", "Other campus assignment", "Smith", "John Smith", ""],

@@ -85,10 +85,12 @@ const cases: readonly Case[] = [
 ];
 function personDetail(person: z.output<typeof UcpathCandidateSchema>): PersonOrgDetail {
   return { observedEid: person.emplId, displayedName: person.name, employmentInstances: "already-complete",
-    startDate: person.startDate, terminationDate: person.terminationDate, terminationReason: person.terminationReason,
-    cells: [[...assignmentDetailsToCells({ emplRecord: "0", effectiveDate: person.effectiveDate, hrStatus: person.hrStatus,
-      businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
-      jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]] };
+    instances: [{
+      dates: { startDate: person.startDate, terminationDate: person.terminationDate, terminationReason: person.terminationReason },
+      cells: [[...assignmentDetailsToCells({ emplRecord: "0", effectiveDate: person.effectiveDate, hrStatus: person.hrStatus,
+        businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
+        jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]],
+    }] };
 }
 
 async function makeCase(testCase: Case) {
