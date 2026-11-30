@@ -14,6 +14,7 @@ import {
   ObservedLogRowWireSchema,
   LogRowWireSchema,
   NotePageSchema,
+  NoteWireSchema,
   type RunDetailSectionResponse,
 } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -33,7 +34,7 @@ import { resolveObservationOrigin } from "../../../models/events/data-observatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
-import { createCanaryEvidenceRedactor } from "../start/protected-input.js";
+import { runCanaryValueTest, serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
@@ -241,13 +242,13 @@ function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefine
   return { kind: "note", line, note: projected };
 }
 
-export function projectCommittedRunNotes(authority: RunRecord, notes: readonly TimelineEventRecord[]) {
+export function projectCommittedRunNotes(authority: RunRecord, notes: readonly TimelineEventRecord[], getRun: (id: string) => RunRecord | undefined) {
   return notes.map(record => {
     const entry = runNoteEntry(record, undefined, authority, authority.envelope.runId);
     if (entry === undefined || !isLiveRunNote(record)) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
     const row = LogRowWireSchema.parse(logRowOf(entry, record.cursor));
     if (row.kind !== "note") throw new LogIdentityRefusedError("committed run note projected as a different row");
-    return row.note;
+    return serveRunProjection(NoteWireSchema, row.note, authority, getRun);
   });
 }
 
@@ -259,7 +260,6 @@ function logLinesForRun(
 ): readonly RunLogScanEntry[] {
   const scan = (): readonly RunLogScanEntry[] => {
     const matches: RunLogScanEntry[] = [];
-    const protect = createCanaryEvidenceRedactor(authority.input);
 
     for (const record of readTimelineRecords(deps.timeline, 0, runId).records) {
       const entry = runNoteEntry(record, row, authority, runId);
@@ -272,7 +272,7 @@ function logLinesForRun(
         assertScopedSpanWorkflow(event, line);
         assertRunLogIdentity("span", event, line, runId, row, authority);
         const producer = producerOf(descriptor, event, line, historical);
-        const entry = { kind: "observed" as const, line, event: retainedObservation(event, protect), producer, historical };
+        const entry = { kind: "observed" as const, line, event: retainedObservation(event), producer, historical };
         if (observedFieldsForLogs(entry).length > 0) matches.push(entry);
         continue;
       }
@@ -286,10 +286,9 @@ function logLinesForRun(
 }
 
 /** Reapply current privacy rules when serving retained observations. */
-function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>,
-  protect: ReturnType<typeof createCanaryEvidenceRedactor>): Extract<SpanEventWire, { t: "data.observed" }> {
+function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>): Extract<SpanEventWire, { t: "data.observed" }> {
   return { ...event, points: event.points.map((point) => ({ ...point,
-    values: point.values.map((value) => protect(maskObservedOcrSsn(RedactedFieldSchema.parse(value)))),
+    values: point.values.map((value) => maskObservedOcrSsn(RedactedFieldSchema.parse(value))),
   })) };
 }
 
@@ -303,12 +302,11 @@ export function runDataObservationsForRun(
   const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
   const historical = hasRunDescriptorDrift(authority, descriptor);
   const observed: RunLogScanEntry[] = [];
-  const protect = createCanaryEvidenceRedactor(authority.input);
   for (const { line, event } of deps.projection.runLogSnapshot(runId).entries) {
     if (event.t !== "data.observed") continue;
     assertScopedSpanWorkflow(event, line);
     assertRunLogIdentity("span", event, line, runId, row, authority);
-    observed.push({ kind: "observed", line, event: retainedObservation(event, protect), producer: producerOf(descriptor, event, line, historical) });
+    observed.push({ kind: "observed", line, event: retainedObservation(event), producer: producerOf(descriptor, event, line, historical) });
   }
   // The projection already holds SQLite ingestion order. Stable sort keeps that
   // order for equal observation clocks, including across different day files.
@@ -510,6 +508,7 @@ function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, ro
     return DryRunPreviewWireSchema.parse(authority.lifecycle.state !== "terminal" ? { state: "pending" }
       : { state: "unavailable", reason: authority.lifecycle.outcome === "done" ? "preview-result-unreadable" : "preview-not-completed" });
   }
+  const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
   const stopped = new Set(row?.taskSpans.filter(span => span.attempt === result.attempt && span.notRunReason === "required-evidence-unavailable")
     .map(span => nodeIdOfTaskSpanPath(span.spanPath)));
   return DryRunPreviewWireSchema.parse({ state: "available", coverage: preview.coverage.state, stages: preview.steps.map((step, index) => {
@@ -528,7 +527,8 @@ function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, ro
       detail: detail + (preview.coverage.state === "partial" && index === preview.steps.length - 1
         ? preview.coverage.reason === "historical-first-transaction-only" ? " Historical partial preview; later stages were not recorded."
           : " Delegated work was dispatched without waiting for its preview." : ""),
-      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample => `${sample.field}: ${canonicalJsonStringify(sample.value)}`).join("; ") } }),
+      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample =>
+        `${sample.field}: ${privateValue(sample.value) ? "Redacted" : canonicalJsonStringify(sample.value)}`).join("; ") } }),
     };
   }) });
 }
@@ -580,9 +580,10 @@ export function buildRunLogsWhole(
   runId: string,
   row: RunFoldRecord | undefined,
   authority: RunRecord,
-): RunLogsSection {
+): { section: "logs"; payload: ServedRunProjection<RunLogsSection["payload"]> } {
   const entries = logLinesForRun(deps, row, authority, runId);
-  return logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  const { payload } = logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  return { section: "logs", payload: serveRunProjection(NotePageSchema, payload, authority, id => deps.authority.getRun(id)) };
 }
 
 function logsPage(

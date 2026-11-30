@@ -27,7 +27,7 @@ export const DelegationPendingSchema = z.strictObject({
 /** The canonical lifecycle owner atomically admits or replays the fan-out and releases an awaited parent with unresolved children. */
 export interface DelegationAdmission {
   admitAndRelease(context: ChildRunBatchContext, plans: readonly DelegationPlan<AnyWorkflowRef>[]): Readonly<{
-    entries: readonly (Readonly<{ state: "admitted"; manifest: DelegationManifest }> | Readonly<{ state: "reused"; evidence: DelegationTerminalEvidence }>)[];
+    entries: readonly (Readonly<{ state: "admitted"; manifest: DelegationManifest; plan: DelegationPlan<AnyWorkflowRef> }> | Readonly<{ state: "reused"; evidence: DelegationTerminalEvidence }>)[];
   } & ({ state: "ready" } | { state: "released"; admissionCommandId: string })>;
 }
 
@@ -125,7 +125,7 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
       return authority.withAuthorityReadSnapshot(() => {
         const parent = requireRun(authority, batch.run.envelope.runId);
         const values: Record<string, unknown> = {};
-        for (const [index, { context, target, plan }] of planned.entries()) {
+        for (const [index, { context, target }] of planned.entries()) {
           const { node } = context;
           const member = admitted.entries[index];
           if (member?.state === "reused") {
@@ -133,7 +133,9 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
               parent.envelope.parent?.edgeId, authority.evidenceSchemaHash?.bind(authority)).output;
             continue;
           }
-          const manifest = DelegationManifestSchema.parse(member?.manifest);
+          if (member === undefined) throw new Error("delegation-admission-member-missing");
+          const { plan } = member;
+          const manifest = DelegationManifestSchema.parse(member.manifest);
           const retained = authority.authority.delegationManifests.get(manifest.manifestId);
           if (retained === undefined || canonicalJsonStringify(retained) !== canonicalJsonStringify(manifest)
             || manifest.parentRunId !== parent.envelope.runId || (authority.evidenceSchemaHash?.({ kind: "delegation-input", id: manifest.manifestId }, manifest, manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")

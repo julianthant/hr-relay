@@ -6,7 +6,7 @@ import { ASSISTANT_HISTORY_MIGRATION, ASSISTANT_HISTORY_PAYLOAD_CONVERSION_STATE
 import { ASSISTANT_CHAIN_PROPOSAL_STATEMENTS, ASSISTANT_PROPOSAL_STATEMENTS } from "./assistant-proposals.js";
 import { ASSISTANT_EFFORT_SCALE_MIGRATION } from "./assistant-effort-migration.js";
 import { FAILURE_NOTE_REMOVAL_MIGRATION } from "./failure-note-removal-migration.js";
-import { ASSISTANT_ATTACHMENTS_MIGRATION } from "./assistant-attachments.js";
+import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION, ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS } from "./assistant-attachments.js";
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
@@ -1231,6 +1231,11 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements,
     ...ASSISTANT_CHAIN_PROPOSAL_STATEMENTS,
     ...changeLogTriggers("assistant_proposal_rows"),
+  ] },
+  { version: ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION, statements: [
+    ...ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS,
+    `CREATE INDEX attachments_conversation_idx ON ${LIST_INDEXES.attachments_conversation_idx.on}`,
+    ...changeLogTriggers("assistant_attachments"),
   ] },
 ]);
 

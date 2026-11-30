@@ -9,24 +9,37 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 
 const MEDIA_TYPES = Object.keys(ASSISTANT_ATTACHMENT_TYPES).map(type => `'${type}'`).join(",");
 
-export const ASSISTANT_ATTACHMENTS_MIGRATION = Object.freeze({ version: 28, statements: Object.freeze([
-  `CREATE TABLE assistant_attachments (
+const assistantAttachmentTable = (ordinalLimit: number) => `CREATE TABLE assistant_attachments (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
     message_id TEXT REFERENCES assistant_messages(id) ON DELETE CASCADE,
-    ordinal INTEGER CHECK(ordinal IS NULL OR ordinal BETWEEN 1 AND ${String(ASSISTANT_ATTACHMENTS_PER_SEND)}),
+    ordinal INTEGER CHECK(ordinal IS NULL OR ordinal BETWEEN 1 AND ${String(ordinalLimit)}),
     media_type TEXT NOT NULL CHECK(media_type IN (${MEDIA_TYPES})), payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
     byte_length INTEGER NOT NULL CHECK(byte_length>0), sha256 TEXT NOT NULL CHECK(length(sha256)=64),
     bytes BLOB NOT NULL CHECK(typeof(bytes)='blob' AND length(bytes)=byte_length),
     created_at TEXT NOT NULL, expires_at TEXT NOT NULL CHECK(expires_at>created_at),
     UNIQUE(message_id,ordinal), CHECK((message_id IS NULL)=(ordinal IS NULL))
-  ) STRICT`,
+  ) STRICT`;
+const ASSISTANT_ATTACHMENT_OBJECTS = Object.freeze([
   "CREATE INDEX assistant_attachments_message ON assistant_attachments(message_id)",
   `CREATE TRIGGER assistant_attachments_accept_only BEFORE UPDATE ON assistant_attachments
     WHEN NOT (OLD.message_id IS NULL AND NEW.message_id IS NOT NULL
       AND NEW.id=OLD.id AND NEW.conversation_id=OLD.conversation_id AND NEW.media_type=OLD.media_type AND NEW.payload_json=OLD.payload_json
       AND NEW.byte_length=OLD.byte_length AND NEW.sha256=OLD.sha256 AND NEW.bytes=OLD.bytes AND NEW.created_at=OLD.created_at)
     BEGIN SELECT RAISE(ABORT,'assistant-attachment-immutable'); END`,
+]);
+
+export const ASSISTANT_ATTACHMENTS_MIGRATION = Object.freeze({ version: 28, statements: Object.freeze([
+  assistantAttachmentTable(4), ...ASSISTANT_ATTACHMENT_OBJECTS,
 ]) });
+
+export const ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION = 52;
+export const ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS = Object.freeze([
+  "ALTER TABLE assistant_attachments RENAME TO assistant_attachments_previous",
+  assistantAttachmentTable(ASSISTANT_ATTACHMENTS_PER_SEND),
+  "INSERT INTO assistant_attachments SELECT * FROM assistant_attachments_previous",
+  "DROP TABLE assistant_attachments_previous",
+  ...ASSISTANT_ATTACHMENT_OBJECTS,
+]);
 
 const RowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(), message_id: z.uuid().nullable(), ordinal: z.number().int().nullable(),
   media_type: z.string(), payload_json: z.string(), byte_length: z.number().int(), sha256: z.string(), bytes: z.instanceof(Uint8Array),
