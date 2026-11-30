@@ -52,7 +52,7 @@ describe("beat ⑤/⑥ — post-fence uncertainty durably parks (never done, nev
         fact.kind === "step-finished" && fact.execution === event.spanPath && fact.outcome === "done");
       throw new Error("injected dry-run diagnostic delivery failure");
     } });
-    const { run, claim } = claimRunning(h.database, h.clock);
+    const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ dryRun: true }));
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
     const preview = await h.executeDryRun(contextFor(run, claim, writeFixtureDescriptor, true));
     assert.equal(preview.outcome.state, "would-prepare");

@@ -1060,12 +1060,12 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
 
   function startTaskStep(context: WriteSequencerContext, role: TransactionTaskRole) {
     const start = recordTaskSpan(context, role);
-    let startDeliveryFailed = false;
+    let reportStartDeliveryFailure: (() => void) | undefined;
     try { deps.emitter.emit(start); }
-    catch { startDeliveryFailed = true; }
+    catch { reportStartDeliveryFailure = () => reportDiagnosticFailure(context); }
     return (outcome: StepOutcome) => {
       const end = recordTaskSpan(context, role, outcome);
-      if (startDeliveryFailed) reportDiagnosticFailure(context);
+      reportStartDeliveryFailure?.();
       return end;
     };
   }
