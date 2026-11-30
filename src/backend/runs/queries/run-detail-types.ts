@@ -14,6 +14,7 @@ import type { ProofShape } from "../../../models/validation/proof-shape.js";
 import type { RunQueueProjection } from "../projections/run-queue-projection.js";
 import type { DiagnosticBundleQueryDeps } from "./diagnostic-bundle.js";
 import type { ItemAttemptHistoryRequest, ItemAttemptHistoryResponse } from "../../../models/dashboard/item-attempt-history.js";
+import type { ServedRunProjection } from "../projections/served-run-projection.js";
 
 
 export interface RunDetailTrustDeps {
@@ -101,7 +102,7 @@ export interface RunDetailQueryDeps {
   readonly operatorName?: () => string;
   /** Bounded, versioned same-item history read, composed only with lifecycle authority. */
   readonly itemAttemptHistory?: Readonly<{
-    read(runId: string, request: ItemAttemptHistoryRequest): ItemAttemptHistoryResponse;
+    read(runId: string, request: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse>;
   }>;
   /** Sole lifecycle read port; separate from the complete Context/Rerun backing bundle. */
   readonly runReader?: CanonicalRunReader;

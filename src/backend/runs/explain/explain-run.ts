@@ -7,6 +7,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { TimelineCategoryKeySchema } from "../../../models/workflow/presentation.js";
 import { idempotencyKeyDigestReference } from "../../../rules/redaction/redaction.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 import { projectReceiptForOperator } from "../../../models/trust/evidence.js";
 import {
   projectFailureForOperator,
@@ -185,7 +186,7 @@ function nextSafeAction(
   }
 }
 
-export function buildExplainRunView(evidence: ExplainRunEvidence): ExplainRunView {
+export function buildExplainRunView(evidence: ExplainRunEvidence, getRun?: (id: string) => RunRecord | undefined): ExplainRunView {
   const { run } = evidence;
   const { envelope, lifecycle } = run;
   const debugEvents = evidence.debugEvents === undefined ? undefined
@@ -251,7 +252,7 @@ export function buildExplainRunView(evidence: ExplainRunEvidence): ExplainRunVie
     .sort((left, right) => left.occurredAt.localeCompare(right.occurredAt))
     .at(-1);
 
-  return ExplainRunViewSchema.parse({
+  return serveRunProjection(ExplainRunViewSchema, {
     runId: envelope.runId,
     traceId: envelope.traceId,
     workflowId: envelope.workflow,
@@ -363,7 +364,7 @@ export function buildExplainRunView(evidence: ExplainRunEvidence): ExplainRunVie
         },
       },
     nextSafeAction: nextSafeAction(run, evidence.writes, failure?.remediation ?? []),
-  });
+  }, run, getRun);
 }
 
 /* ── rendering ───────────────────────────────────────────────────────────── */
