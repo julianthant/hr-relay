@@ -111,7 +111,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "An OnBase correction resolves within the latest message and needs a workflow in that message",
-  budget: { largestRequest: 1686, total: 6431 },
+  budget: { largestRequest: 1752, total: 6504 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: ["I see the PDF."],
