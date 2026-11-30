@@ -182,7 +182,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, {
     message: "Use Person Lookup. Skip OnBase.", provider: [start(1)], check: asksForWorkflow,
   }, {
-    message: `File these as Emergency Contact, but instead, run Person Lookup. Skip OnBase. For ${SCENARIO_PERSON.eid}.`,
+    message: `File these as Emergency Contact, but instead, run Person Lookup. For ${SCENARIO_PERSON.eid}. Skip OnBase.`,
     provider: [start(1)], check: asksForWorkflow,
   }, {
     message: "Actually, use Person Lookup.", provider: [start(1)], check: asksForWorkflow,
