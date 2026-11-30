@@ -1,3 +1,4 @@
+import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
@@ -134,7 +135,6 @@ export async function executeClaimedRun(
   };
 
   const transitionTo: RunExecutionContext["transitionTo"] = async (lifecycle, step) => {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     const transition = () => {
       const current = getRun();
       checkCancellation(current);
@@ -142,9 +142,10 @@ export async function executeClaimedRun(
       if (step !== undefined) recordSteps(step);
       return next;
     };
-    if (step === undefined) return transition();
-    if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
-    return deps.authority.withAuthorityTransaction(transition);
+    const next = step === undefined ? transition() : deps.authority.withAuthorityTransaction?.(transition);
+    if (next === undefined) throw new Error("run-step-transaction-unavailable");
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+    return next;
   };
 
   const runningLifecycle = (currentNodeId?: NodeId): RunLifecycle => RunLifecycleSchema.parse({
@@ -246,9 +247,9 @@ export async function executeClaimedRun(
         `run ${runId} has a diagnostic capture port but no authority transaction to settle its bundle with the failure`,
       );
     }
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     const settled = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(settle);
     if (settled instanceof RunTerminalAdmissionLostError) throw settled;
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     if (settled === "held") {
       disposed = true;
       if (prepared !== undefined && capture !== undefined) capture.discard(prepared);
@@ -390,11 +391,11 @@ export async function executeClaimedRun(
         checkCancellation(current);
         // Resume can withdraw Pause between a lost terminal admission and this read.
         if (!(failure instanceof RunTerminalAdmissionLostError) || current.version > failure.admissionVersion) {
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           const released = requireLifecycleApplied(deps.lifecycle.acknowledgePause({
             commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, ...(current.pause === undefined ? {} : { commandId: current.pause.commandId }) }),
             runId, claim,
           }));
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           const unpausedReason = failure instanceof RunPauseRequestedError ? "resumed" : "requeued";
           return { state: "handled", outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: released.pause === undefined ? unpausedReason : "paused" }) };
         }
@@ -407,13 +408,13 @@ export async function executeClaimedRun(
     }
     if (failure instanceof RunCancellationRequestedError) {
       try {
-        if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
         const settle = () => requireLifecycleApplied(deps.lifecycle.terminalize({
           kind: "cancelled", commandId: lifecycleCommandId("cancel", { runId, generation: claim.claimGeneration }),
           runId, expectedVersion: getRun().version, claim, endedAt: instant(),
         }, descriptor));
         if (deps.authority.withAuthorityTransaction === undefined) settle();
         else deps.authority.withAuthorityTransaction(settle);
+        await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       } catch (cancellation) { failure = cancellation; }
     }
     if (failure instanceof RunAbandonedError || (failure instanceof RunLifecycleRefusedError

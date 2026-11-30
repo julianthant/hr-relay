@@ -47,6 +47,7 @@ export function createWriteSequencerTestWorld() {
     onCapture?: (boundary: "step" | "before-submit" | "after-submit" | undefined) => Promise<void>;
     captureFailure?: "before-submit" | "after-submit" | "probe" | "prepare" | "verify";
     log?: ReturnType<typeof recordingLogger>["log"];
+    flushDiagnostics?: () => Promise<void>;
     hooks?: WriteSequencerHooks;
     commitHooks?: AuthorityWriteCommitHooks;
     emitterThrowsOn?: "data.observed" | "failed-task-span" | "transaction.fenced" | "verify-start";
@@ -132,6 +133,7 @@ export function createWriteSequencerTestWorld() {
       taskDeadlineMs: 60_000,
       operator: "local-operator",
       log: options.log ?? recordingLogger().log,
+      ...(options.flushDiagnostics === undefined ? {} : { flushDiagnostics: options.flushDiagnostics }),
       ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
     });
     const execute = (context: WriteSequencerContext): Promise<unknown> =>

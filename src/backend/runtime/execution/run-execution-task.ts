@@ -1,3 +1,4 @@
+import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -527,7 +528,6 @@ export function createTaskExecution(
     try {
       const withTransaction = deps.authority.withAuthorityTransaction?.bind(deps.authority);
       if (withTransaction === undefined) throw new Error("generated-artifact-replay-requires-transaction");
-      if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
       const pending = withTransaction(repositories => pendingGeneratedUpdateIds(repositories, record, specs));
       if (pending.length === 0) return undefined;
       const projector = deps.artifactProjector;
@@ -547,6 +547,7 @@ export function createTaskExecution(
         }
       };
       await projector.projectOutbox(pending, settle);
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     } catch (error) {
       if (error instanceof WorkerLogChannelError) throw error;
       return await failNode(node, node.uses.id, error);
@@ -648,7 +649,6 @@ export function createTaskExecution(
       try {
         const record = await invokeTask(node, task, scope, need, capabilityWiring, spanPath, failureCauses);
         const value = JsonValueSchema.parse(record.output.value);
-        if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
         const refreshAccounting = refreshedRetained || refreshedMember || accounting?.plan.recompute.includes(String(node.id));
         if (refreshAccounting || declaredProjections.length === 0) {
           if (refreshAccounting) pauseAtBoundary();
@@ -726,6 +726,7 @@ export function createTaskExecution(
         continue;
       }
       emitCompletion("done", completedAt);
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return undefined;
     }
     throw new Error(`task ${contract.id} exhausted its retry loop without a terminal decision`);

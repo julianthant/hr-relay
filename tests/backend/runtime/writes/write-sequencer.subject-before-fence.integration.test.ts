@@ -33,7 +33,7 @@ interface OrderingHarness {
   readonly dispose: () => void | Promise<void>;
 }
 
-async function orderingHarness(beforeConfirmedWrite?: () => Promise<void>): Promise<OrderingHarness> {
+async function orderingHarness(flushDiagnostics?: () => Promise<void>): Promise<OrderingHarness> {
   const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
   const profile = await createBoundProfileFixture();
   const database = AuthorityDatabase.open(
@@ -56,7 +56,7 @@ async function orderingHarness(beforeConfirmedWrite?: () => Promise<void>): Prom
     scheduler: new ManualScheduler(clock),
     taskDeadlineMs: 60_000,
     operator: "local-operator",
-    ...(beforeConfirmedWrite === undefined ? {} : { beforeConfirmedWrite }),
+    ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
     log: recordingLogger().log
   });
   const execute = (context: WriteSequencerContext): Promise<unknown> =>

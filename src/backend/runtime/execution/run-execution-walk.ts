@@ -1,3 +1,4 @@
+import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { readRunCheckpoint, RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -82,7 +83,6 @@ export async function walkRunPlan(
     current: RunRecord,
     built: Readonly<{ record: RunResultRecord; authorization: object }>,
   ): Promise<RunExecutionOutcome> => {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     checkCancellation();
     requireOriginalClaim(current);
     const authorization = buildTerminalAuthorization({
@@ -104,6 +104,7 @@ export async function walkRunPlan(
     if (accounting === undefined) settle();
     else if (deps.authority.withAuthorityTransaction !== undefined) deps.authority.withAuthorityTransaction(settle);
     else throw new Error("delegation-accounting-transaction-unavailable");
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return RunExecutionOutcomeSchema.parse({ state: "done", runId });
   };
 
@@ -268,8 +269,8 @@ export async function walkRunPlan(
             return await terminalizeAsFailure(buildEntryValidationFailureRecord({ run: getRun(), failureId: deps.ids.uuid(),
               problems: [`injected correction for node "${node.id}" was refused: ${error instanceof Error ? error.message : String(error)}`], occurredAt: instant() }));
           }
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           deps.authority.authority.runCheckpoints.insert(patched.record);
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           entry = { mode: "replay", record: patched.record };
         }
         outputs[String(node.id)] = entry.record.output.value;
@@ -390,8 +391,8 @@ export async function walkRunPlan(
         writtenAt: instant(),
         assertion: { step: assertion.step, assertedAt },
       });
-      if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
       settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node), assertedRecord);
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       checkpointRecords.set(String(node.id), assertedRecord);
       outputs[String(node.id)] = value;
       assertedRecords.set(String(node.id), Object.freeze({
@@ -505,7 +506,6 @@ export async function walkRunPlan(
             }
           }
           const resumeAt = nodes[index + 1]?.id ?? node.id;
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           const outcome = workerTransition(current, RunLifecycleSchema.parse({
             state: "parked-gate",
             gateId: GateIdSchema.parse(String(node.id)),
@@ -515,6 +515,7 @@ export async function walkRunPlan(
           }));
           if (outcome.state === "refused" && outcome.refusal.reason === "lost" && getRun().version > current.version) continue;
           requireLifecycleApplied(outcome);
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           return RunExecutionOutcomeSchema.parse({ state: "parked-gate", runId, gateId: String(node.id) });
         }
       }
@@ -689,7 +690,6 @@ export async function walkRunPlan(
             ?? repositories.writeIntents.listByRun(runId).find(intent => intent.status === "parked"));
         if (unresolved !== undefined) {
           const current = getRun();
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           const recovery = deps.lifecycle.requeue({ commandId: lifecycleCommandId("delegation-write-recovery", { runId, version: current.version }),
             runId, expectedVersion: current.version, claim, cause: "recovery" });
           if (recovery.state !== "recovery-required" || recovery.writeIntentId !== unresolved.writeIntentId
@@ -697,6 +697,7 @@ export async function walkRunPlan(
           const parked = getRun();
           if (!recovery.parked || parked.lifecycle.state !== "parked-write" || parked.lifecycle.writeIntentId !== unresolved.writeIntentId
             || parked.lifecycle.intentGeneration !== unresolved.generation || runClaim(parked) !== undefined) throw new Error("delegation-write-recovery-unproved");
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           await deps.sessions.closeAll("parked");
           return RunExecutionOutcomeSchema.parse({ state: "parked-write", runId, writeIntentId: parked.lifecycle.writeIntentId,
             intentGeneration: parked.lifecycle.intentGeneration, code: parked.lifecycle.code });

@@ -331,7 +331,6 @@ export class AuthorityDatabase implements Disposable {
   #terminalizationHooks: AuthorityTerminalizationHooks | undefined;
 
   #authorityCommitCallbacks: (() => void)[] = [];
-  #logWriteFailure: Error | undefined;
   #logPublisher: ((mutation: LogMutation) => void) | undefined;
   #debugAppendsOwnedByLogWriter = false;
   #lifecycleHooks: AuthorityLifecycleHooks | undefined;
@@ -1757,7 +1756,7 @@ export class AuthorityDatabase implements Disposable {
     if (this.#dashboardReadSources.size > 0) throw new Error("dashboard-background-reader-open");
     if (this.#transactionDepth !== 0) throw new Error("cannot close authority database during a transaction");
     let plannerFailure: { error: unknown } | undefined;
-    if (this.#logWriteFailure === undefined && this.#optimizeOnClose && !this.#database.isTransaction) {
+    if (this.#optimizeOnClose && !this.#database.isTransaction) {
       let admitted = false;
       try {
         this.#admitMutation();
@@ -2670,8 +2669,6 @@ export class AuthorityDatabase implements Disposable {
     this.#debugAppendsOwnedByLogWriter = debugAppends === "writer-thread";
     return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
   }
-
-  refuseWritesAfterLogFailure(error: Error): void { this.#logWriteFailure ??= error; }
 
   #publishLogAfterCommit(mutation: LogMutation): void {
     const publish = this.#logPublisher;
@@ -3675,7 +3672,6 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #withTransaction<Result>(mode: "authority" | "projection", work: () => Result, searchValidation: "all" | "progress" | "none" = "all"): Result {
-    if (this.#logWriteFailure !== undefined) throw this.#logWriteFailure;
     if (this.#historyOwner !== undefined) throw new Error("isolated-history-read-only");
     return withOperationProof(() => {
       if (this.#transactionDepth === 0) clearOperationProofSlots();

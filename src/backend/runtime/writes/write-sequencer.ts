@@ -1,3 +1,4 @@
+import { flushSettlementDiagnostics } from "../execution/settlement-diagnostics.js";
 import { readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
@@ -244,7 +245,7 @@ export interface WriteSequencerHooks {
 import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
 
 export interface WriteSequencerDependencies {
-  readonly beforeConfirmedWrite?: () => Promise<void>;
+  readonly flushDiagnostics?: () => Promise<void>;
   readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition">;
   readonly stores: TaskStoreRegistry;
   readonly authority: WriteSequencerAuthority;
@@ -1269,7 +1270,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     outputValue: JsonValue;
     recordObservedPresent?: unknown;
   }>): Promise<unknown> {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     const { context, commitContract } = input;
     const envelope = context.run.envelope;
     const now = instant();
@@ -1329,6 +1329,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       });
       requireLifecycleApplied(applied);
     });
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return {
       disposition: "already-present",
       proofSource: input.proofSource,
@@ -1479,7 +1480,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     } catch (error) {
       closeFailure = error instanceof Error ? error.message : "non-Error";
     }
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     const now = instant();
     const envelope = context.run.envelope;
     deps.authority.withAuthorityTransaction((repositories) => {
@@ -1521,6 +1521,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       });
       requireLifecycleApplied(applied);
     });
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     if (closeFailure !== undefined) {
       try {
         deps.log.warn("browser close before write park failed", { writeIntentId: failure.writeIntentId, error: closeFailure });
@@ -1542,7 +1543,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     proofValue: JsonValue,
     outputValue: JsonValue,
   ) {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     try {
       const commitContract = context.node.commit.uses;
       const built = buildCommittedSettlement({
@@ -1560,6 +1560,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           checkpoint: built.checkpoint, commit: built.commit,
         }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
       });
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return built.outcome;
     } catch (error) {
       throw new PostFenceWriteFailure({
@@ -1791,7 +1792,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       }
     }
     if (verdict.state === "absent" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
-      if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
       context.signal.throwIfAborted();
       const resolvedAt = instant();
       if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {
@@ -1805,6 +1805,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
               bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
               runId: intent.runId, runAttempt: intent.runAttempt, decision: "absent", resolvedAt } });
           if (resolved.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           return { disposition: "retry-after-read" as const, intent: resolved, probeCompletedAt };
         } catch (error) {
           return parkAfterFence(context, new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
@@ -2200,7 +2201,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         const recordCommitFinish = startTaskStep(context, "commit");
         let fencedRecord: WriteIntentRecord;
         try {
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
+          // A failed log channel may still settle authority, but cannot admit a new external click.
+          if (deps.flushDiagnostics !== undefined) await deps.flushDiagnostics();
           if (ownership.signal.aborted) {
             throw ownership.signal.reason instanceof Error
               ? ownership.signal.reason
