@@ -1,11 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import type { RunWatchStore } from "../../assistant/run-watcher.js";
 import { RUN_REFERENCES_TABLE } from "../../../models/config/authority.js";
 import { AssistantRunWatchEventSchema, AssistantRunWatchStateSchema, type AssistantRunWatchEvent } from "../../../models/dashboard/assistant.js";
 import { IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+
+export type RunWatchScope = Readonly<{ kind: "run" | "batch"; id: string }>;
+export type RunWatchCandidate = Readonly<{ conversationId: string; runId: string; since: string; needsRecorded: boolean }>;
+export interface RunWatchStore {
+  change(input: Readonly<{ conversationId: string; scope: RunWatchScope; at: string; runIds: readonly string[]; action: "add" | "remove" }>): void;
+  candidates(now: string): readonly RunWatchCandidate[];
+  firstPark(candidate: RunWatchCandidate): string | undefined;
+  observe(event: AssistantRunWatchEvent): void;
+  pending(now: string): readonly AssistantRunWatchEvent[];
+  delivered(id: string): void;
+  view(now: string): Readonly<{ events: readonly AssistantRunWatchEvent[]; needsYou: number }>;
+}
 
 export const ASSISTANT_RUN_WATCHES_TABLE = "assistant_run_watches";
 export const ASSISTANT_RUN_WATCHES_SCHEMA_VERSION = 52;

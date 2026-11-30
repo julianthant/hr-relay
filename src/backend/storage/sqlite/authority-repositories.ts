@@ -49,7 +49,7 @@ import type { createExclusiveSessionLeaseRepository } from "./exclusive-session-
 import type { AssistantM1HistoryRepository } from "./assistant-history.js";
 import type { AssistantProposalRepository } from "./assistant-proposals.js";
 import type { AssistantChainRepository } from "./assistant-chains.js";
-import type { RunWatchStore } from "../../assistant/run-watcher.js";
+import type { RunWatchStore } from "./assistant-run-watches.js";
 import type { FailureTerminalizationStorageStep, SuccessTerminalizationStorageStep } from "./run-terminal-contracts.js";
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord, DiagnosticAttachmentStorageRecord } from "./storage-records.js";
 import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./write-commit-contracts.js";

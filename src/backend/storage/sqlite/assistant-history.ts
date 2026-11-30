@@ -128,6 +128,7 @@ export type AssistantM1Acceptance =
     conversationCreatedAt: string; acceptedTurn: AssistantAcceptedTurn; usage: Extract<AssistantM1MessagePayload["recording"], { kind: "accepted-turn" }>["usage"] }>;
 
 type AssistantM1RepeatInput = Readonly<{ conversationId: string; messageId: string; text: string; subjectRef: string | null; attachments: readonly string[]; now: string }>;
+type AppendRunWatchResult = Readonly<{ state: "appended" | "deferred" }>;
 
 export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epoch(): number; afterCommit(publish: () => void): void }>) {
   const { database } = ports, profileId = z.uuid().parse(ports.profileId());
@@ -339,17 +340,17 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
             attachments: row.kind === "turn" ? fileNames(row.id) : [] })) });
       });
     },
-    appendRunWatch(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): Readonly<{ state: "appended" | "deferred" }> {
+    appendRunWatch(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): AppendRunWatchResult {
       try {
-        return ports.mutate("assistant_messages", () => {
+        return ports.mutate<AppendRunWatchResult>("assistant_messages", () => {
           const { conversationId, id } = event;
-          if (owned(conversationId, now) === undefined || hasSending(conversationId)) return { result: { state: "deferred" } as const, changes: 0 };
+          if (owned(conversationId, now) === undefined || hasSending(conversationId)) return { result: { state: "deferred" }, changes: 0 };
           insertMessage({ id, conversationId, ordinal: appendable(conversationId), role: "assistant", kind: "inert", modelText: null,
             subjectRef: null, actionId: null, delivery: "settled", code: null, payload: AssistantM1MessagePayloadSchema.parse({
               parts: [part], recording: { kind: "run-watch" },
             }), createdAt: now, updatedAt: now });
           bump(conversationId);
-          return withinBudget(now, { result: { state: "appended" } as const, changes: 1 });
+          return withinBudget<AppendRunWatchResult>(now, { result: { state: "appended" }, changes: 1 });
         });
       } catch (error) {
         if (error instanceof AssistantHistoryRefusal && (error.code === "ASSISTANT_CHAT_FULL" || error.code === "ASSISTANT_HISTORY_FULL")) return { state: "deferred" };

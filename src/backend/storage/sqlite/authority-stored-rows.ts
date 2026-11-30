@@ -34,7 +34,7 @@ import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE, asse
 import { assistantAttachmentFromRow } from "./assistant-attachments.js";
 import { assertAssistantChainStepOwners } from "./assistant-chains.js";
 import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION } from "./assistant-run-watches.js";
-import { assistantRunWatchPart } from "../../assistant/run-watcher.js";
+import { assistantRunWatchPart } from "../../../models/dashboard/assistant.js";
 import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";

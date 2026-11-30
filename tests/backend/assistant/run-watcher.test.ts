@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
-import { createAssistantRunWatcher, type RunWatchStore } from "../../../src/backend/assistant/run-watcher.js";
+import { createAssistantRunWatcher } from "../../../src/backend/assistant/run-watcher.js";
+import type { RunWatchStore } from "../../../src/backend/storage/sqlite/assistant-run-watches.js";
 import { RunRecordSchema, type RunLifecycle } from "../../../src/models/run/record.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";

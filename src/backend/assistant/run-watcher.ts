@@ -1,21 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { AssistantRunWatchEventSchema, type AssistantReplyPart, type AssistantRunWatchEvent } from "../../models/dashboard/assistant.js";
+import { AssistantRunWatchEventSchema, assistantRunWatchPart, type AssistantReplyPart, type AssistantRunWatchEvent } from "../../models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { RunRecord } from "../../models/run/record.js";
 import type { Clock } from "../../rules/time/clock.js";
+import type { RunWatchCandidate, RunWatchScope, RunWatchStore } from "../storage/sqlite/assistant-run-watches.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
-
-export type RunWatchScope = Readonly<{ kind: "run" | "batch"; id: string }>;
-export type RunWatchCandidate = Readonly<{ conversationId: string; runId: string; since: string; needsRecorded: boolean }>;
-export interface RunWatchStore {
-  change(input: Readonly<{ conversationId: string; scope: RunWatchScope; at: string; runIds: readonly string[]; action: "add" | "remove" }>): void;
-  candidates(now: string): readonly RunWatchCandidate[];
-  firstPark(candidate: RunWatchCandidate): string | undefined;
-  observe(event: AssistantRunWatchEvent): void;
-  pending(now: string): readonly AssistantRunWatchEvent[];
-  delivered(id: string): void;
-  view(now: string): Readonly<{ events: readonly AssistantRunWatchEvent[]; needsYou: number }>;
-}
 
 interface WatcherOptions {
   store: RunWatchStore;
@@ -27,10 +16,6 @@ interface WatcherOptions {
   label(workflowId: string): string;
   append(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): Readonly<{ state: "appended" | "deferred" }>;
 }
-
-export const assistantRunWatchPart = (event: AssistantRunWatchEvent): AssistantReplyPart => ({
-  kind: "text", runs: [{ kind: "plain", text: `${event.title}. ` }, { kind: "link", label: "View run", target: event.target }],
-});
 
 export function createAssistantRunWatcher(options: WatcherOptions) {
   const { store } = options;

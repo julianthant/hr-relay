@@ -355,6 +355,9 @@ export const AssistantRunWatchEventSchema = z.strictObject({
   title: z.string().min(1).max(160), target: AssistantRunDataTargetSchema,
 });
 export type AssistantRunWatchEvent = z.infer<typeof AssistantRunWatchEventSchema>;
+export function assistantRunWatchPart(event: AssistantRunWatchEvent): AssistantReplyPart {
+  return { kind: "text", runs: [{ kind: "plain", text: `${event.title}. ` }, { kind: "link", label: "View run", target: event.target }] };
+}
 export const AssistantHistoryWireSchema = AssistantHistoryViewSchema.safeExtend({
   needsYou: z.number().int().nonnegative(),
   watchEvents: z.array(AssistantRunWatchEventSchema).max(ASSISTANT_CHATS_MAX * ASSISTANT_MESSAGES_MAX).optional(),
