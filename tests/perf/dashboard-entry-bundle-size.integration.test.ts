@@ -6,8 +6,8 @@ import { describe, it, vi } from "vitest";
 import { build } from "vite";
 import { dashboardConfig } from "../../vite.dashboard.config.js";
 
-/** Entry JS today is 2,560,947 bytes; the limit is that plus 10%. */
-const ENTRY_JS_LIMIT_BYTES = 2_820_000;
+/** Entry JS today is 2,464,273 bytes; the limit is that plus 10%. */
+const ENTRY_JS_LIMIT_BYTES = 2_710_000;
 
 type Manifest = Record<string, { file: string; imports?: string[] }>;
 
