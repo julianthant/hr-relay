@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
+import { packagedFastDuoDigests } from "../../src/backend/runtime/browser/fast-duo-extension.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -61,7 +62,12 @@ export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: 
     entryPoints: Object.entries(entries).map(([out, source]) => ({ in: source, out })),
     outdir: bundles, bundle: true, platform: "node", target: "node26", format: "esm", packages: "external",
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
-    define: { RELAY_BACKEND_BUNDLE: "true" },
+    define: {
+      RELAY_BACKEND_BUNDLE: "true",
+      ...(packagedRoot === undefined ? {} : {
+        RELAY_PACKAGED_FAST_DUO_DIGESTS: JSON.stringify(packagedFastDuoDigests(join(packagedRoot, "fast-duo"))),
+      }),
+    },
     banner: { js: 'import { fileURLToPath as __relayFileURLToPath } from "node:url";' },
     plugins: [sourceLocation(bundles, patch, packagedRoot)],
   });
