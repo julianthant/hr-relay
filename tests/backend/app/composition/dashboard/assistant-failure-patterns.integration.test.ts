@@ -93,22 +93,21 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
       const example = { runId: latest.id, day: "2026-08-03", number: runNumberOf(1), version: latest.version };
       const group = { workflow: descriptor.id, workflowLabel: descriptor.label, step: "Step unavailable",
         code: "UNEXPECTED_PAGE_STATE", count: 1, dryRun: false, runs: [example] };
-      // The Today read initializes the lane before the five measured month reads.
-      const today = await readAssistantFailurePatterns(lanes, { workflow: descriptor.id, range: "today" }, signal);
-      assert.deepEqual(today, { groups: [group], live: 1, dry: 0, more: false });
       for (let trial = 0; trial < 5; trial++) {
         const month = await readAssistantFailurePatterns(lanes, { workflow: null, range: 30 }, signal);
         assert.deepEqual(month, { groups: [{ ...group, count: runsInMonth,
           runs: [example, ...[2, 3].map(seed => ({ runId: uuidOf(seed), day: "2026-08-02", number: runNumberOf(seed), version: latest.version }))] }],
         live: runsInMonth, dry: 0, more: false });
       }
+      const today = await readAssistantFailurePatterns(lanes, { workflow: descriptor.id, range: "today" }, signal);
+      assert.deepEqual(today, { groups: [group], live: 1, dry: 0, more: false });
       assert.deepEqual(database.changeKey(), before);
     } finally { await lanes.close(); }
     const observations = readFileSync(`${profile.path}.failure-pattern-slices`, "utf8").trim().split("\n")
       .map(line => samplesSchema.parse(JSON.parse(line)));
     assert.equal(observations.length, 6);
-    const [todaySample, ...samples] = observations;
-    assert.equal(todaySample?.outcome, "completed");
+    const samples = observations.slice(0, 5);
+    assert.equal(observations.at(-1)?.outcome, "completed");
     assert.ok(samples.every(({ outcome, durations }) => outcome === "completed" && durations.length > 1));
     const peaks = samples.map(({ durations }) => Math.max(...durations));
     console.info(`assistant failure patterns | ${String(runsInMonth)} runs in 30 days | served slice counts ${samples.map(({ durations }) => durations.length).join(", ")} | peak slice ms ${peaks.map(ms => ms.toFixed(2)).join(", ")}`);
