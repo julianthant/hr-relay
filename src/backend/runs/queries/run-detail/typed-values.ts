@@ -11,7 +11,7 @@ import {
 } from "../../../../models/dashboard/run-detail.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
-import { createCanaryEvidenceRedactor } from "../../start/protected-input.js";
+import { runCanaryValueTest } from "../../projections/served-run-projection.js";
 
 export interface TypedStepView {
   readonly typedValues?: TimelineTypedValuesWire;
@@ -19,6 +19,7 @@ export interface TypedStepView {
 }
 
 type TypedEntry = StepOmissionEntry & Readonly<{ workflow?: undefined }>;
+const PERSON_NAME_FIELDS = new Set(["firstName", "middleName", "lastName"]);
 
 function ownTypedEntries(run: RunRecord): readonly TypedEntry[] {
   return (run.envelope.stepOmissions ?? []).filter((entry): entry is TypedEntry => entry.workflow === undefined);
@@ -60,7 +61,7 @@ function displayTypedValue(entry: TypedEntry, key: string, value: JsonValue | un
 
 /** The run's retained protected input values; a binding whose value is not a non-empty string is corrupt. */
 function protectedValuesOf(run: RunRecord): readonly string[] {
-  return retainedRunProtectedBindings(run).map(({ inputPath }) => {
+  return retainedRunProtectedBindings(run).filter(binding => binding.name !== "onboardingCanaryI9Name").map(({ inputPath }) => {
     let current: unknown = run.input.parsed.value;
     for (const key of inputPath.split(".")) {
       current = current !== null && typeof current === "object" && Object.hasOwn(current, key) ? Reflect.get(current, key) : undefined;
@@ -97,7 +98,7 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
     throw new ProjectionDegradedError(`run ${run.envelope.runId} was started with typed values, but workflow "${run.envelope.workflow}" has no descriptor to read them against`);
   }
   const protectedValues = protectedValuesOf(run);
-  const protect = createCanaryEvidenceRedactor(run.input);
+  const privateValue = runCanaryValueTest(run);
   const nodes = new Map(descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node]));
   for (const entry of entries) {
     if (descriptor.stepOmissions.some(spec => spec.step === entry.step && spec.stop !== undefined)) continue;
@@ -113,8 +114,7 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
           const value = displayTypedValue(entry, key, entry.facts[key]);
           const fact = JsonValueSchema.parse(entry.facts[key]);
           const withheld = fields.some(field => field.key === key && field.withheld === true)
-            || containsProtected(fact, protectedValues)
-            || protect({ key, state: "allowed", classification: "sensitive-hr", transform: "allow", value: fact }).state === "redacted";
+            || containsProtected(fact, protectedValues) || privateValue(fact, !PERSON_NAME_FIELDS.has(key));
           const shown = withheld ? { withheld: true as const } : { value };
           return { key, label: labelOf(entry, fields, key), ...shown, mark: markOf(copied, key) };
         }),
