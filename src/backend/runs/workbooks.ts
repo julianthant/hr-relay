@@ -1085,17 +1085,19 @@ export function createRunWorkbookService(deps: Readonly<{ database: AuthorityDat
           const revision = binding.workbookId === primary.workbookId ? primary.workbookVersion : binding.workbookVersion;
           try {
             const record = repositories.workbooks.revision(binding.workbookId, revision);
-            return namedWorksheetCandidates(reference.value, binding.rowKey.email, record).candidates
-              .find(candidate => candidate.sheetId === binding.sheetId && candidate.rowId === binding.rowId)?.values;
+            const row = namedWorksheetCandidates(reference.value, binding.rowKey.email, record).candidates
+              .find(candidate => candidate.sheetId === binding.sheetId && candidate.rowId === binding.rowId);
+            return row === undefined ? { state: "missing" } as const : { state: "read", values: row.values } as const;
           } catch (cause) {
             if (!expectedSourceChange(cause)) throw cause;
-            return undefined;
+            return { state: "refused" } as const;
           }
         };
         const chosen = gateSelected ? authorizedValues(primary) : undefined;
         const stale = new Set(gateSelected ? copies.filter(copy => {
-          const values = authorizedValues(copy);
-          return chosen === undefined || values === undefined || resolveWorksheetRows([chosen, values], row => row).state !== "resolved";
+          const candidate = authorizedValues(copy);
+          return chosen?.state !== "read" || candidate.state !== "read"
+            || resolveWorksheetRows([chosen.values, candidate.values], values => values).state !== "resolved";
         }) : []);
         const appliedVersions = new Map<string, number>();
         return WorkbookBatchResultSchema.parse({ state: "batch-recorded", rows: [primary, ...copies].map(binding => {
