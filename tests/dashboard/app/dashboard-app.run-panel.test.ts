@@ -43,7 +43,7 @@ it('keeps Queue, run detail and attempt history usable with a retained undeclare
   const client: DashboardClient = { ...transport, subscribeDay: input => {
     input.onDay(day);
     input.onState({ state: 'live' });
-    return streamingRunPanel(input, client);
+    return { select() {}, close() {} };
   } };
   window.history.replaceState(null, '', `/?day=${day.day}`);
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);

@@ -1459,15 +1459,15 @@ export class RunQueueProjection {
   }
 
 
-  #session(authority: RunRecord, operation: boolean, workflowUnavailable: boolean): QueueSurfaceWire["session"] {
+  #session(authority: RunRecord, operation: boolean): QueueSurfaceWire["session"] {
     if (authority.sessionId === undefined) return { state: "absent", reason: "no session grouping was recorded for this run or its retry source" };
     const batch = this.#deps.authority.getRunBatch(authority.sessionId);
     if (batch === undefined || batch.workflow !== authority.envelope.workflow) throw new Error(`workflow batch ${authority.sessionId} is missing or belongs to another workflow`);
     const capabilities = this.#deps.queueCapabilities?.(authority.envelope.workflow);
-    const sessionScoped = (workflowUnavailable || capabilities?.sessionItemScope === true) && authority.envelope.parent === undefined;
+    const sessionScoped = capabilities?.sessionItemScope === true && authority.envelope.parent === undefined;
     return { state: "present", sessionId: batch.sessionId, itemScope: sessionScoped ? "session" : "workflow",
       origin: batch.origin,
-      presentation: { layout: !workflowUnavailable && sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
+      presentation: { layout: sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
         groupInQueue: batch.groupInQueue, version: PositiveIntSchema.parse(batch.version), startedAt: batch.startedAt } };
   }
 
@@ -1726,7 +1726,7 @@ export class RunQueueProjection {
 
       priority: authority.envelope.priority,
       runNumber: this.#runNumber(authority),
-      session: this.#session(authority, operation, descriptor === undefined),
+      session: this.#session(authority, operation),
       linkedRuns: this.#linkedRuns(children, context),
       startedAt: queued.enqueuedAt,
       updatedAt: authority.updatedAt,
