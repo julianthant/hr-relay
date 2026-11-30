@@ -120,6 +120,7 @@ it.each([
   [`Check the employment status of ${EXECUTOR_EID}`, "start_session"],
   [`Run Check in UCPath or Person Lookup for ${EXECUTOR_EID}`, "propose_workflow_start"],
   [`Look up ${EXECUTOR_EID} or check UCPath`, "start_session"],
+  [`Check UCPath and look up ${EXECUTOR_EID}`, "start_session"],
 ])("asks which workflow to use for %s before taking action", async (request, tool) => {
   const w = await world(routingFacts()); try {
     let starts = 0;
@@ -132,6 +133,16 @@ it.each([
     ]);
     assert.equal(starts, 0);
     assert.equal(w.typed().owner.open(chat), undefined);
+  } finally { await w.close(); }
+});
+
+it.each(["Check the queue", "Check the status of the run"])("answers %s without asking which workflow to start", async request => {
+  const w = await world(routingFacts()); try {
+    w.script.push(call(), message("Here is what I found."));
+    assert.deepEqual(answered(await w.send(w.request(undefined, request))).parts, [
+      { kind: "text", runs: [{ kind: "plain", text: "Here is what I found." }] },
+    ]);
+    assert.equal(w.counts().tools, 1);
   } finally { await w.close(); }
 });
 

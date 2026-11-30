@@ -22,14 +22,17 @@ export function requestedWorkflows(operatorText: string, workflows: readonly Wor
   const named = workflows.filter(workflow => names(workflow).some(name => hasPhrase(text, name)));
   const checkUcpath = /\bcheck (?:in )?ucpath\b/u.test(text);
   const lookUp = /\b(?:lookup|look(?: [\p{L}\p{N}]+){0,4} up|find (?:the |a )?person)\b/u.test(text);
-  const asksToStart = /^(?:start|run|use|prepare|dry run|perform|do|check|look up|look .* up|lookup|find)\b/u.test(text)
-    || named.some(workflow => names(workflow).some(name => text === name || text.startsWith(`${name} `)));
+  const personCheck = /^check\b/u.test(text) && (text === "check"
+    || /^check (?:on |for |if |whether )?(?:the )?(?:employment|employee|job|person|termination|eid|ucpath)\b/u.test(text));
+  const asksToStart = /^(?:start|run|use|prepare|dry run|perform|do(?! you\b)|check (?:in )?ucpath|look up|look .* up|lookup|find)\b/u.test(text)
+    || personCheck || named.some(workflow => names(workflow).some(name => text === name
+      || (text.startsWith(`${name} `) && /^(?:(?:for|with|on)\b|please$)/u.test(text.slice(name.length + 1)))));
   if (!asksToStart) return [];
   if (checkUcpath || named.length > 0) {
-    const lookupAlternative = checkUcpath && lookUp && hasPhrase(text, "or");
+    const lookupAlternative = checkUcpath && lookUp && /\b(?:or|and|then|followed by)\b/u.test(text);
     return workflows.filter(workflow => named.includes(workflow) || (checkUcpath && workflow.id === ucpath) || (lookupAlternative && workflow.id === lookup));
   }
-  if (/^check\b/u.test(text) || (lookUp && hasPhrase(text, "ucpath"))) {
+  if (personCheck || (lookUp && hasPhrase(text, "ucpath"))) {
     const overlapping = workflows.filter(workflow => workflow.id === lookup || workflow.id === ucpath);
     return overlapping.length > 1 ? overlapping : [];
   }
