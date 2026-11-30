@@ -77,6 +77,26 @@ describe('assistant attachments', () => {
     expect(requests[0].approvalMode).toBe('full-access');
     expect(requests[0].conversationId).toBe(staged[0].conversationId);
   });
+  it('refuses eleven staged PDFs at send and sends the first ten in order after removal', async () => {
+    const { client, requests } = recordingClient(async name => stagedResult(name, 8));
+    const controller = await mountServed(client), files: AssistantFile[] = [];
+    for (let index = 1; index <= 11; index++) {
+      await act(async () => {
+        const attached = await model.attachFile(upload(`scan-${String(index)}.pdf`, '%PDF-1.4'));
+        if (attached === null) throw new Error('Missing staged attachment');
+        files.push(attached);
+      });
+    }
+    const message = 'File these as Emergency Contact. Skip OnBase.';
+    await act(async () => controller().onAction({ type: 'edit', value: message }));
+    await act(async () => { expect(await model.send(sendValue(message, files))).toBe(false); });
+    expect(model.error).toBe('Attach at most 10 files to one message.');
+    expect(requests).toHaveLength(0);
+    const selected = files.slice(0, 10);
+    await act(async () => { await model.send(sendValue(message, selected)); });
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]?.attachments).toEqual(selected.map(file => file.id));
+  });
   it('refuses an unsupported type before any upload or send, with a plain reason', async () => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 1));
     await mountServed(client);

@@ -33,6 +33,8 @@ import { FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, convertFailureNoteRow } from "./fa
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE, assertAssistantHistoryRetirable } from "./assistant-grant-retirement.js";
 import { assistantAttachmentFromRow } from "./assistant-attachments.js";
 import { assertAssistantChainStepOwners } from "./assistant-chains.js";
+import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION } from "./assistant-run-watches.js";
+import { assistantRunWatchPart } from "../../../models/dashboard/assistant.js";
 import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { readIntPragma, CountRowSchema, errorMessage, readMetaRow } from "./authority-connection.js";
@@ -381,8 +383,12 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
         else if (table === "assistant_conversations") assistantConversationFromRow(raw);
         else if (table === "assistant_messages") {
           const payload: unknown = expectedSchemaVersion >= ASSISTANT_PHASE_ONE_SCHEMA_VERSION && typeof raw.payload_json === "string" ? JSON.parse(raw.payload_json) : undefined;
-          if (expectedSchemaVersion >= ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION || payload !== null && typeof payload === "object" && Object.hasOwn(payload, "recording")) assistantM1MessageFromRow(raw);
-          else assistantMessageFromRow(raw);
+          if (expectedSchemaVersion >= ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION || payload !== null && typeof payload === "object" && Object.hasOwn(payload, "recording")) {
+            const message = assistantM1MessageFromRow(raw);
+            if (message.payload.recording.kind === "run-watch" && (expectedSchemaVersion < ASSISTANT_RUN_WATCHES_SCHEMA_VERSION
+              || database.prepare(`SELECT 1 FROM assistant_run_watches WHERE id=? AND message_id=? AND conversation_id=?`)
+                .get(message.id, message.id, message.conversationId) === undefined)) throw authorityIntegrityError("assistant-run-watch-record-missing");
+          } else assistantMessageFromRow(raw);
         }
         else if (table === "assistant_attachments") assistantAttachmentFromRow(raw);
         else if (table === "assistant_proposals") {
@@ -414,6 +420,18 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
           const owner = z.strictObject({ conversation_id: z.uuid() }).parse(
             database.prepare("SELECT conversation_id FROM assistant_chains WHERE id=?").get(row.chain_id));
           assertAssistantChainStepOwners(database, owner.conversation_id, row);
+        }
+        else if (table === "assistant_run_watches") {
+          const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
+          if (database.prepare("SELECT 1 FROM assistant_conversations WHERE id=? AND profile_id=?")
+            .get(row.conversation_id, readMetaRow(database).profile_id ?? null) === undefined) throw authorityIntegrityError("assistant-run-watch-owner-mismatch");
+          if (row.message_id !== null && row.event !== null) {
+            const message = assistantM1MessageFromRow(database.prepare("SELECT * FROM assistant_messages WHERE id=?").get(row.message_id));
+            if (message.conversationId !== row.conversation_id || message.payload.recording.kind !== "run-watch"
+              || canonicalJsonStringify(message.payload.parts) !== canonicalJsonStringify([assistantRunWatchPart(row.event)])) {
+              throw authorityIntegrityError("assistant-run-watch-message-mismatch");
+            }
+          }
         }
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);

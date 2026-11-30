@@ -19,6 +19,7 @@ const CURRENT_TABLES = [
   "assistant_model_preference",
   "assistant_proposal_rows",
   "assistant_proposals",
+  "assistant_run_watches",
   "assistant_session_claims",
   "auth_leases",
   "command_audits",
@@ -71,7 +72,7 @@ it("fresh native authority has the exact current physical inventory", async () =
     const raw = new DatabaseSync(f.path, { readOnly: true });
     try {
       const actual = raw.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row => String(row.name));
-      assert.equal(CURRENT_TABLES.length, 57);
+      assert.equal(CURRENT_TABLES.length, 58);
       assert.deepEqual(actual, [...CURRENT_TABLES, ...AUTHORITY_DERIVED_TABLES].sort());
       assert.deepEqual(AUTHORITY_TABLE_REGISTRY.map(row => row.name).sort(), CURRENT_TABLES);
       assert.equal(raw.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);

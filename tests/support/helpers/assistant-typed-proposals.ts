@@ -13,8 +13,9 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import type { assistantM1HistoryFixture } from "./assistant-m1-history-fixture.js";
 import { personLookupQueuedRun } from "./phase1f-executor-harness.js";
 
-const hex = (digit: string) => digit.repeat(64);
 type SeparationReceiptResult = "verified-done" | "partial" | "done-with-warnings";
+const hex = (digit: string) => digit.repeat(64);
+const pdfInput = EmergencyContactInputSchema.extend({ onbaseFiling: EmergencyContactInputSchema.shape.onbaseFiling.default("skip") });
 
 /** The real typed-proposal owner over the real M2 store and fake plan/submit/run ports; `submit` runs the effect hook before its effect, like the command kernel.
  * Like the real planner, each fake plan binds its own capture instant into the canonical input (and so its input fingerprint); `knobs` change config and workbook bindings. */
@@ -53,13 +54,15 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
     return separation;
   };
   const ports: AssistantTypedProposalPorts = { store: storage.proposals(), descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) }, served: () => true,
+    workflowChoices: () => DESCRIPTORS,
     plans: { plan(input) {
-      const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean; rerunSource?: unknown };
+      const request = input as { workflowId: StartPlanWire["workflowId"]; dryRun: boolean; submissions: unknown[]; browserMode: "headless" | "headed"; captureBrowserScreenshots: boolean;
+        rerunSource?: unknown; workbookReferences?: unknown };
       const startPlanId = randomUUID(), capturedAt = clock.now().toISOString();
       inputs.set(startPlanId, { capturedAt, runs: request.submissions.map(rawInput => ({ rawInput, input: { schemaHash: hex("d"),
         value: request.workflowId === "separations" ? rawInput : request.workflowId === "emergency-contact"
-          ? { ...EmergencyContactInputSchema.omit({ onbaseFiling: true }).parse(rawInput), onbaseFiling: "skip" } : { rawInput, readAt: capturedAt } },
-        workbookReferences: [{ schemaHash: hex("c"), value: { version: knobs.workbookVersion } }] })) });
+          ? pdfInput.parse(rawInput) : { rawInput, readAt: capturedAt } },
+        workbookReferences: [{ schemaHash: hex("c"), value: { version: knobs.workbookVersion, selections: request.workbookReferences ?? null } }] })) });
       return { wireVersion: 1, startPlanId, workflowId: request.workflowId, expectedVersion: 1, expiresAt: at, dryRun: request.dryRun, browserMode: request.browserMode,
         captureBrowserScreenshots: request.captureBrowserScreenshots, priority: "interactive", plannedBy: "local-operator", configSnapshotId: randomUUID(), refused: [],
         fingerprints: { descriptorFingerprint: hex("a"), configFingerprint: knobs.configFingerprint, ingressSchemaHash: hex("c"), canonicalInputSchemaHash: hex("d"),
@@ -91,5 +94,5 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
     },
     browserMode: () => "headless", current: () => ({ profileId: storage.profileId(), epoch: storage.epoch() }), clock, actorId: "local-operator" };
   const owner: AssistantTypedProposals = createAssistantTypedProposals(ports);
-  return { owner, ports, submitted, knobs, run, separation, publishSeparationReceipt, clock };
+  return { owner, ports, submitted, knobs, run, separation, clock };
 }

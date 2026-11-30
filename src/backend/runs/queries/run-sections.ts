@@ -1,5 +1,6 @@
 import { decisionAnswerer } from "../decisions/decision-answer.js";
 import {
+  RunDetailSectionResponseSchema,
   type RunDetailSectionResponse,
 } from "../../../models/dashboard/run-detail.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
@@ -16,6 +17,7 @@ import { buildReceiptFailureSection } from "./run-detail/receipts-failures.js";
 import type { RunNoteScanCache } from "./run-logs.js";
 import { buildOcrReviewSection } from "./ocr-review.js";
 import { buildRunWorkbookSection } from "../workbooks.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 export async function readRunSection(
   deps: RunDetailQueryDeps,
@@ -23,10 +25,10 @@ export async function readRunSection(
   sectionInput: string,
   cursorInput?: string,
   signal?: AbortSignal,
-): Promise<RunDetailSectionResponse> {
+): Promise<ServedRunProjection<RunDetailSectionResponse>> {
   RunIdSchema.parse(runId);
   const section = SectionNameSchema.parse(sectionInput);
-  if (section === "captures") return readRunCaptureSection(deps, runId, signal);
+  if (section === "captures") return serveSection(deps, runId, await readRunCaptureSection(deps, runId, signal));
   return buildRunSection(deps, runId, section, cursorInput);
 }
 
@@ -36,8 +38,20 @@ export function buildRunSection(
   sectionInput: string,
   cursorInput?: string,
   noteScanCache?: RunNoteScanCache,
-): RunDetailSectionResponse {
+): ServedRunProjection<RunDetailSectionResponse> {
   const section = SectionNameSchema.parse(sectionInput);
+  return serveSection(deps, runId, projectSection(deps, runId, section, cursorInput, noteScanCache));
+}
+
+function serveSection(deps: RunDetailQueryDeps, runId: string, projection: RunDetailSectionResponse): ServedRunProjection<RunDetailSectionResponse> {
+  const context = projection.section === "context-data" || projection.section === "context-attempts";
+  const reader = context ? deps.canonical?.reader ?? deps.runReader : deps.runReader;
+  const run = projection.section === "context-data" && projection.payload.state === "deleted" ? undefined : requireTrustRun(reader, runId);
+  return serveRunProjection(RunDetailSectionResponseSchema, projection, run, id => deps.authority.getRun(id));
+}
+
+function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDetailSectionResponse["section"],
+  cursorInput?: string, noteScanCache?: RunNoteScanCache): RunDetailSectionResponse {
   switch (section) {
     case "workbook-writes": {
       const canonical = deps.canonical;

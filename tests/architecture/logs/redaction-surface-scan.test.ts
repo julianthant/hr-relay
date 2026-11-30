@@ -198,6 +198,7 @@ describe("redaction surface scan — the declaration audit", () => {
       "request/assistant-history|text|repository-authored",
       "request/assistant-history|messages[].text|external-text",
       "wire/assistant-history|chats[].title|operator-authored",
+      "wire/assistant-history|watchEvents[].title|repository-authored",
       "wire/assistant-conversation|messages[].attachments[].name|local-filesystem-name",
       "wire/chatgpt-ocr-test|model|external-text",
       "wire/chatgpt-ocr-test|message|repository-authored",

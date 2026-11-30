@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
@@ -27,7 +27,13 @@ async function mount(reply: (request: CommandRequest) => CommandResult) {
   const root = createRoot(host);
   await act(async () => root.render(createElement(DashboardClientProvider, { client,
     children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }) })));
-  return { host, sent, async close() { await act(async () => root.unmount()); host.remove(); localStorage.clear(); window.history.replaceState(null, "", "/"); } };
+  return { host, sent, async close() {
+    await act(async () => root.unmount());
+    await vi.dynamicImportSettled();
+    host.remove();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  } };
 }
 
 const button = (scope: ParentNode, name: string) => {
