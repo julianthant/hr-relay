@@ -45,6 +45,7 @@ import type {
   WorkflowDescriptorSpec,
 } from "./workflow.js";
 import { defineWorkflowDescriptor, descriptorRuntimeNodes, parseWorkbookRequirement } from "./workflow.js";
+import { runTimelineOwnerResolver } from "../models/dashboard/run-timeline-owner.js";
 import { CompareReferenceFields, REFERENCE_FIELDS_PREFIX, REFERENCE_LOOKUP_NODE, ReferenceReviewSchema, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
 import { defineReferenceCheck, manualReferenceReview, newReferenceFields, REFERENCE_RESULT_FORM, referenceFieldsAt } from "./reference-check.js";
 import { PersonLookupInput } from "../models/workflows/person-lookup/input.js";
@@ -787,22 +788,23 @@ interface RunTimelineCategory {
   readonly referenceCheck?: Readonly<{ label: string; nodeIds: readonly string[] }>;
 }
 
-export function projectRunTimeline(timeline: readonly RunTimelineCategory[]): readonly RunTimelineCategory[] {
+export function projectRunTimeline(
+  timeline: readonly RunTimelineCategory[],
+  recorded: RunTimelineCategory["nodes"] = [],
+): readonly RunTimelineCategory[] {
   const reference = timeline.find(category => category.key === REFERENCE_CHECK_STEP.key);
-  if (reference === undefined) return timeline;
+  if (reference === undefined && recorded.length === 0) return timeline;
   const owners = timeline.filter(category => category !== reference);
-  const first = owners[0];
-  if (first === undefined) return timeline;
-
-  const ownerByNode = new Map(owners.flatMap(owner => owner.nodes.map(node => [node.id, owner] as const)));
+  const resolveOwner = runTimelineOwnerResolver(owners);
   const nodesByOwner = new Map<RunTimelineCategory, RunTimelineCategory["nodes"][number][]>();
-  for (const node of reference.nodes) {
-    const comparison = referenceComparisonForGate(node.id) ?? node.id;
-    const source = comparison.startsWith(REFERENCE_FIELDS_PREFIX) ? comparison.slice(REFERENCE_FIELDS_PREFIX.length) : undefined;
-    const owner = source === undefined || source === "start" || source === REFERENCE_LOOKUP_NODE
-      ? first : ownerByNode.get(source) ?? first;
-    const nodes = nodesByOwner.get(owner);
-    if (nodes === undefined) nodesByOwner.set(owner, [node]);
+  const projected = new Set<string>();
+  for (const node of [...reference?.nodes ?? [], ...recorded]) {
+    if (projected.has(node.id) || resolveOwner(node.id).kind !== "unowned-reference") continue;
+    const owner = resolveOwner(node.id, true);
+    if (owner.kind !== "owned") continue;
+    projected.add(node.id);
+    const nodes = nodesByOwner.get(owner.step);
+    if (nodes === undefined) nodesByOwner.set(owner.step, [node]);
     else nodes.push(node);
   }
   return owners.map(owner => {

@@ -64,6 +64,7 @@ import { buildRunSection, readRunSection } from "./run-sections.js";
 import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
 import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
+import { runTimelineOwnerResolver } from "../../../models/dashboard/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
@@ -313,10 +314,12 @@ export function buildRunDetail(
       return latestByNode.get(nodeId);
     },
   };
-  let timeline = descriptorView?.timeline === undefined ? undefined : projectRunTimeline(descriptorView.timeline);
+  const declaredTimeline = descriptorView?.timeline;
+  let timeline = declaredTimeline === undefined ? undefined : projectRunTimeline(declaredTimeline);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }
+  const descriptorDrift = hasRunDescriptorDrift(authority, descriptorView);
   const olderDescriptor = descriptorView?.version !== authority.envelope.descriptorVersion
     || descriptorView?.contractFingerprint !== authority.envelope.contractFingerprint;
   const skipTimeline = row !== undefined && row.taskSpans.length === 0 && row.openGates.length === 0 && row.resolvedGates.length === 0;
@@ -326,14 +329,21 @@ export function buildRunDetail(
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
       timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: id => deps.authority.listGateResults(id) },
-    }, row, skipTimeline ? undefined : nativeRecords, hasRunDescriptorDrift(authority, descriptorView));
-    if (timeline !== undefined && historicalNodes.size > 0) {
-      const keys = new Set(timeline.map(category => category.key));
-      let key = "historical-steps";
-      for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
+    }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
+    if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
+      const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
-      timeline = [...timeline, { key, label: "Historical steps",
-        nodes: [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id })) }];
+      const recorded = [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id }));
+      timeline = projectRunTimeline(declaredTimeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
+        .map(node => referenceComparisonForGate(node.id) === undefined ? node : { ...node, label: "Review reference spreadsheet differences" }));
+
+      const historical = recorded.filter(node => resolveDeclaredOwner(node.id).kind === "undeclared");
+      if (historical.length > 0) {
+        const keys = new Set(timeline.map(category => category.key));
+        let key = "historical-steps";
+        for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
+        timeline = [...timeline, { key, label: "Historical steps", nodes: historical }];
+      }
     }
   }
   const nativeOf = (record: (typeof nativeRecords)[number], nodeId?: string): NativeRunEventWire => {
@@ -345,14 +355,16 @@ export function buildRunDetail(
     return NativeRunEventWireSchema.parse({ eventId: record.eventId, order: record.cursor, runId: event.runId, traceId: event.traceId,
       attempt: event.attempt, spanPath: event.spanPath, ...(nodeId === undefined ? {} : { nodeId }) });
   };
+  const resolveOwner = runTimelineOwnerResolver(timeline);
   const categoryOf = (nodeId: string | undefined) => {
     if (timeline === undefined) return undefined;
-    const matches = timeline.filter(category => category.nodes.some(node => node.id === nodeId));
-    if (matches.length !== 1) throw new LogIdentityRefusedError("timeline node has no unique declared category");
-    const match = matches[0];
-    if (match === undefined) throw new LogIdentityRefusedError("timeline category identity is missing");
-    return match.key;
+    const owner = resolveOwner(nodeId);
+    if (owner.kind !== "owned") throw new LogIdentityRefusedError("timeline node has no unique declared category");
+    return owner.step.key;
   };
+  const omitUnownedReference = (nodeId: string | undefined) =>
+    (timeline === undefined || descriptorDrift)
+    && resolveOwner(nodeId).kind === "unowned-reference";
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
@@ -376,7 +388,7 @@ export function buildRunDetail(
   const untaken = untakenBranchNodes(row);
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (nodeId !== undefined && (untaken.has(nodeId)
+    if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
       || referenceComparisonForGate(nodeId) !== undefined && !referenceReviews.has(nodeId))) continue;
     const state = taskStateOf(span.outcome);
     // A skip without its recorded reason cannot imply a guarded condition or cancellation.
@@ -407,6 +419,7 @@ export function buildRunDetail(
     if (record.payload.kind !== "span") continue;
     const event = record.payload.event;
     if (event.t !== "gate.opened" && event.t !== "gate.resolved") continue;
+    if (omitUnownedReference(event.gate)) continue;
     timelineEvents.push({ at: event.ts, label: `gate:${event.gate}`, state: event.t === "gate.opened" ? "blocked" : "done",
       notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
       native: nativeOf(record, event.gate), categoryKey: categoryOf(event.gate) });

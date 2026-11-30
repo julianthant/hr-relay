@@ -1,4 +1,5 @@
 /** Whole read-model values replace their held rows. A notification publication replaces the notice or group it represents. */
+import { runTimelineOwnerResolver } from "../../../models/dashboard/run-timeline-owner.js";
 import type { RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
 import type { z } from "zod";
 import type { NotificationObservationStatusSchema } from "../../../models/notifications/notifications.js";
@@ -55,6 +56,7 @@ export function createRowStore(): RowStoreWriter {
   const notify = (): void => { for (const listener of [...listeners]) listener(); };
   const withCommittedNotes = (panel: RunPanel): RunPanel => {
     if (panel.state !== "available" || panel.logsPosition === undefined || panel.logs.rows === undefined || committedNotes.size === 0) return panel;
+    const resolveOwner = runTimelineOwnerResolver(panel.detail.timeline.steps);
     const rows = [...panel.logs.rows], notes = [...panel.logs.notes];
     for (const note of [...committedNotes.values()].sort((left, right) => left.native.order - right.native.order)) {
       const { native } = note;
@@ -64,8 +66,7 @@ export function createRowStore(): RowStoreWriter {
       }
       const { nodeId } = native;
       if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined
-        && !panel.detail.timeline.steps?.some(step => step.members.some(member =>
-          member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))))) continue;
+        && resolveOwner(nodeId).kind !== "owned")) continue;
       const sequence = rows.length;
       const projected = { ...note, sequence };
       rows.push({ kind: "note", native, logId: note.noteId, sequence, note: projected });
