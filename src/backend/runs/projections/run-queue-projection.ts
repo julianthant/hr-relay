@@ -1390,8 +1390,6 @@ export class RunQueueProjection {
         };
       });
     }
-    const openGates = new Set(row.openGates.map(gate => gate.gate));
-    const resolvedGates = new Set(row.resolvedGates.map(gate => gate.gate));
     const recorded = hasRunDescriptorDrift(run, descriptor) ? [
       ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
       ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
