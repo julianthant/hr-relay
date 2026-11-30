@@ -17,7 +17,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { ReadLaneReadError } from "../../storage/sqlite/dashboard-read-host.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
-import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -45,6 +45,7 @@ interface CrossDateSearchAuthoritySnapshot {
   readonly authorityGeneration: number;
   readonly searchRuns: (input: unknown) => unknown;
   readonly displayTitle?: (run: RunRecord) => string;
+  readonly getRun?: (runId: string) => RunRecord | undefined;
 }
 
 export interface CrossDateSearchQueryDeps {
@@ -349,7 +350,7 @@ function decodeSnapshotToken(
 
 function servedDigest(
   previous: z.infer<typeof FingerprintSchema> | null,
-  page: Pick<CrossDateSearchPage, "totalMatches" | "coverage" | "results">,
+  page: Pick<CrossDateSearchPage, "totalMatches" | "coverage"> & { results: readonly ServedRunProjection<CrossDateSearchResult>[] },
 ): z.infer<typeof FingerprintSchema> {
   return FingerprintSchema.parse(createHash("sha256").update(canonicalJsonStringify({
     previous,
@@ -376,14 +377,15 @@ function resultOf(
   record: RunRecord,
   matchRank: number,
   metadata: z.infer<typeof SearchMetadataSchema>,
-  displayTitle?: string,
-): CrossDateSearchResult {
+  displayTitle: string | undefined,
+  getRun: CrossDateSearchAuthoritySnapshot["getRun"],
+): ServedRunProjection<CrossDateSearchResult> {
   const descriptor = deps.descriptors.resolve(record.envelope.workflow);
   const enqueuedAt = canonicalUtcInstant(record.envelope.enqueuedAt);
   const systems = Object.keys(record.envelope.resolvedInstance)
     .map((system) => BrowserSystemIdSchema.parse(system))
     .sort((left, right) => left.localeCompare(right));
-  return CrossDateSearchResultSchema.parse({
+  return serveRunProjection(CrossDateSearchResultSchema, {
     runId: record.envelope.runId,
     traceId: record.envelope.traceId,
     ...(displayTitle === undefined ? {} : { displayTitle }),
@@ -417,7 +419,7 @@ function resultOf(
       : { state: "absent", reason: `run ${record.envelope.runId} is ${record.lifecycle.state}, not terminal` },
     match: matchOf(matchRank),
     metadata,
-  });
+  }, record, getRun);
 }
 
 export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exportPageSize?: number): CrossDateSearchQueryService {
@@ -467,7 +469,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
             totalMatches: authorityPage.totalMatches,
             coverage: authorityPage.coverage,
             results: visibleRows.map(({ record, matchRank, metadata, displayTitle }) =>
-              resultOf(deps, record, matchRank, metadata, snapshot.displayTitle?.(record) ?? displayTitle)),
+              resultOf(deps, record, matchRank, metadata, snapshot.displayTitle?.(record) ?? displayTitle, snapshot.getRun)),
             next: lastVisible === undefined || !hasLaterPage ? undefined : {
               matchRank: lastVisible.matchRank,
               enqueuedAt: canonicalUtcInstant(lastVisible.record.envelope.enqueuedAt),
@@ -592,10 +594,11 @@ export function createAuthorityCrossDateSearchService(input: {
       authorityGeneration: exportPageSize === undefined ? database.getMeta().authorityGeneration
         : exportGeneration ??= database.getMeta().authorityGeneration,
       searchRuns: searchInput => database.authority.runs.search(searchInput),
+      getRun: id => database.authority.runs.get(id),
       displayTitle: run => {
         const { runId, workflow, itemId, shape } = run.envelope;
         const descriptor = descriptors.resolve(workflow);
-        const title = run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0 ? run.displayName : (() => {
+        return run.displayName !== undefined && retainedRunProtectedBindings(run).length === 0 ? run.displayName : (() => {
           const receipt = descriptor?.titleProjection !== undefined && shape !== "operation"
             && runResultCurrent(run) && run.lifecycle.outcome === "done" ? database.authority.evidenceReceipts.findByRun(runId) : undefined;
           return (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt))
@@ -603,7 +606,6 @@ export function createAuthorityCrossDateSearchService(input: {
               { latestCheckpoint: (workflowId, item, node) => database.authority.runCheckpoints.latest(workflowId, item, node) })
             ?? queuedTitle(runId) ?? runId;
         })();
-        return serveRunProjection(RunSubjectTitleSchema, title, run, id => database.authority.runs.get(id));
       },
     })) },
   }, exportPageSize);

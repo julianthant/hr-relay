@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
 import { ContextDataSectionSchema, ObservedLogRowWireSchema, RunDetailWireSchema, RunWorkbookWritesWireSchema } from "../../../models/dashboard/run-detail.js";
-import { NotificationDisplayContextSchema } from "../../../models/dashboard/projection.js";
+import { NotificationDisplayContextSchema, QueueSurfaceWireSchema } from "../../../models/dashboard/projection.js";
+import { CrossDateSearchResultSchema } from "../../../models/dashboard/search.js";
 import { NoteFieldWireSchema } from "../../../models/events/types.js";
 import { isOnboardingI9LookupDelegation, ONBOARDING_I9_LOOKUP_EDGE_ID } from "../../../models/workflows/i9-lookup/input.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
@@ -10,6 +11,7 @@ import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../start/protected-input.js";
 
 const WITHHELD = "Protected test subject";
+export const PROTECTED_DISPLAY_NAME_REASON = "the operator's display name is withheld because this run carries protected input";
 export const RunSubjectTitleSchema = z.string();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -81,6 +83,13 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
       const display = NotificationDisplayContextSchema.parse(input);
       return display.state === "available" ? { ...display, subject: withhold(display.subject) } : display;
     }
+    if (Object.is(declared, CrossDateSearchResultSchema)) {
+      const result = CrossDateSearchResultSchema.parse(input);
+      const { subject } = result.metadata;
+      return { ...result, ...(result.displayTitle === undefined ? {} : { displayTitle: withhold(result.displayTitle) }),
+        metadata: subject.state === "available" && privateValue(subject.value)
+          ? { ...result.metadata, subject: { state: "unavailable", reason: "withheld" } } : result.metadata };
+    }
     if (Object.is(declared, NoteFieldWireSchema)) {
       const field = NoteFieldWireSchema.parse(input);
       return field.kind === "text" || field.kind === "basename" ? { ...field, value: withhold(field.value) } : field;
@@ -100,6 +109,12 @@ export function serveRunProjection<S extends z.ZodType>(schema: S, value: unknow
       if (evidence.success) return protect(evidence.data);
     }
     let record = input;
+    if (Object.is(declared, QueueSurfaceWireSchema)) {
+      const row = QueueSurfaceWireSchema.parse(record);
+      if (row.displayName.state === "present") {
+        record = { ...row, displayName: { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON } };
+      }
+    }
     if (Object.is(arm, ContextDataSectionSchema.shape.entries.element)) {
       const entry = ContextDataSectionSchema.shape.entries.element.parse(record);
       if (entry.valueState === "present" && privateValue(entry.valueRedacted)) {

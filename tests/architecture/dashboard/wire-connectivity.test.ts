@@ -18,8 +18,11 @@ import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../src/backend/runs/commands/c
 import { queueRowActions } from "../../../src/backend/runs/projections/queue-row-actions.js";
 import * as servedRunProjection from "../../../src/backend/runs/projections/served-run-projection.js";
 import { availableSections,readRunDetail,readRunSection } from "../../../src/backend/runs/queries/run-detail.js";
+import { createCrossDateSearchService } from "../../../src/backend/runs/queries/search.js";
 import { ActionCommandKeySchema } from "../../../src/models/dashboard/actions.js";
-import { QueuePrioritySchema,QueueStatusSchema } from "../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema,QueuePrioritySchema,QueueStatusSchema,QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
+import { CrossDateSearchResultSchema } from "../../../src/models/dashboard/search.js";
+import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { bindRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import {
 ParkedWriteDetailWireSchema,
@@ -95,12 +98,22 @@ function runRouteResponders(handler: ts.Expression | undefined): string[] {
   const responders = (expression: ts.Expression): string[] => {
     if (ts.isAwaitExpression(expression)) return responders(expression.expression);
     if (ts.isConditionalExpression(expression)) return [...responders(expression.whenTrue), ...responders(expression.whenFalse)];
+    if (ts.isNewExpression(expression) && expression.expression.getText() === "Response") {
+      const value = expression.arguments?.[0];
+      assert.ok(value);
+      return responders(value);
+    }
     if (ts.isIdentifier(expression)) {
       const initializer = locals.get(expression.text);
       return initializer === undefined ? [expression.getText()] : responders(initializer);
     }
     if (ts.isCallExpression(expression)) {
       const target = expression.expression;
+      if (target.getText() === "JSON.stringify" || target.getText() === "laneJson") {
+        const value = expression.arguments[0];
+        assert.ok(value);
+        return responders(value);
+      }
       if (ts.isPropertyAccessExpression(target) && target.expression.getText() === "c"
         && (target.name.text === "body" || target.name.text === "json")) {
         const [value, status] = expression.arguments;
@@ -131,8 +144,9 @@ it("admits every registered run read through its declared response producer", ()
   const registered: [string, string[]][] = [];
   const root = "/api/v1/runs/:runId";
   const { violations } = dashboardRouteRegistrations(undefined, undefined, undefined, (route, handler) => {
-    if (route.method === "get" && (route.path === root || route.path.startsWith(`${root}/`))) {
-      registered.push([route.path.slice(root.length), runRouteResponders(handler)]);
+    if (route.method === "get" && (route.path === root || route.path.startsWith(`${root}/`)
+      || route.path === "/api/v1/dashboard" || route.path === "/api/v1/search")) {
+      registered.push([route.path.startsWith(root) ? route.path.slice(root.length) : route.path, runRouteResponders(handler)]);
     }
   });
   assert.deepEqual(violations, []);
@@ -143,9 +157,45 @@ it("admits every registered run read through its declared response producer", ()
     ["/attempt-history", ["readRunAttemptHistoryBody"]],
     ["/log-search", ["readRunLogSearchBody"]],
     ["/:section", ["readRunSectionBody"]],
+    ["/api/v1/search", ["deps.search.search", "deps.searchPage"]],
+    ["/api/v1/dashboard", ["deps.queue.day"]],
     ["/ocr/commands/:commandId", ["deps.ocr.commandResult"]],
     ["/ocr/pages/:sourcePage", ["verifiedByteResponse"]],
   ]);
+});
+
+it("requires complete queue and search rows to cross the serving boundary", async () => {
+  const world = await makeWorld();
+  worlds.push(world);
+  queuedEventOf(world, { seed: 1 });
+  const runId = uuidOf(1);
+  const record = world.authority.getRun(runId);
+  assert.ok(record);
+  const search = createCrossDateSearchService({ clock: world.clock, sourceIdentity: "a".repeat(64), cursorSigningKey: new Uint8Array(32).fill(1),
+    descriptors: { resolve: () => undefined }, authority: { readSnapshot: read => read({ authorityGeneration: 1,
+      searchRuns: () => ({ totalMatches: 1, coverage: { matched: 1, subjectUnavailable: 1, actorUnavailable: 1, candidateLimit: 10000 },
+        rows: [{ record, matchRank: 0, metadata: { subject: { state: "unavailable", reason: "not-recorded" }, actor: { state: "unavailable", reason: "not-recorded" },
+          version: record.version, failureCode: null, evidence: { receipt: false, failure: false, diagnostic: false } } }] }),
+    }) } });
+  const serve = vi.spyOn(servedRunProjection, "serveRunProjection");
+  const throughBoundary = async <T>(schema: z.ZodType<T>, read: () => readonly T[] | Promise<readonly T[]>) => {
+    serve.mockClear();
+    const rows = await read();
+    assert.equal(rows.length, 1);
+    const projected = serve.mock.calls.flatMap(([calledWith], index) => calledWith === schema ? [serve.mock.results[index]?.value] : []);
+    assert.deepEqual(rows, projected, "row bypassed serveRunProjection");
+    return rows;
+  };
+  try {
+    const day = searchPartitionDay(new Date(record.envelope.enqueuedAt));
+    const queueRows = await throughBoundary(QueueSurfaceWireSchema, async () =>
+      DashboardDayWireSchema.parse(JSON.parse(await world.projection.servedDashboardDay(day))).queueSurfaces);
+    const searchRows = await throughBoundary(CrossDateSearchResultSchema, () => search.search({ q: runId, scope: "run" }).results);
+    await assert.rejects(throughBoundary(QueueSurfaceWireSchema, () => queueRows.map(row => QueueSurfaceWireSchema.parse(row))), /row bypassed serveRunProjection/u);
+    await assert.rejects(throughBoundary(CrossDateSearchResultSchema, () => searchRows.map(row => CrossDateSearchResultSchema.parse(row))), /row bypassed serveRunProjection/u);
+  } finally {
+    serve.mockRestore();
+  }
 });
 
 /* ── the reachable-section sweep ─────────────────────────────────────────── */

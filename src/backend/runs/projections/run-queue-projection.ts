@@ -14,7 +14,7 @@ import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { runCanaryValueTest, RunSubjectTitleSchema, serveRunProjection } from "./served-run-projection.js";
+import { PROTECTED_DISPLAY_NAME_REASON, runCanaryValueTest, RunSubjectTitleSchema, serveRunProjection, type ServedRunProjection } from "./served-run-projection.js";
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -400,7 +400,7 @@ type WarningVerdict =
 
 // Activity uses the receipt verdict from the surface fold so its aggregate cannot disagree with the row.
 interface SurfaceFold {
-  readonly surface: QueueSurfaceWire;
+  readonly surface: ServedRunProjection<QueueSurfaceWire>;
   readonly warningVerdict: WarningVerdict;
 }
 
@@ -1677,7 +1677,7 @@ export class RunQueueProjection {
     const displayName: QueueSurfaceWire["displayName"] = authority.displayName === undefined
       ? { state: "absent", reason: "the operator has not renamed this run" }
       : retainedRunProtectedBindings(authority).length > 0
-        ? { state: "absent", reason: "the operator's display name is withheld because this run carries protected input" }
+        ? { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON }
         : { state: "present", value: authority.displayName };
     const pending = pendingInterruptOf(authority);
     const pauseUnavailable = interruptTransition(authority, { kind: "pause" }).state === "refused";

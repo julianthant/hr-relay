@@ -22,12 +22,9 @@ type CanaryEvidenceField = z.input<typeof RedactedFieldSchema>;
 const nameWords = (name: string) => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 function containsPrivateValue(value: unknown, privateValues: readonly string[], privateEmail: string | undefined, privateNameWords?: ReadonlySet<string>): boolean {
-  if (typeof value === "string") {
-    if (privateValues.includes(value) || privateEmail !== undefined && value.toLowerCase() === privateEmail) return true;
-    if (privateNameWords === undefined || privateNameWords.size === 0) return false;
-    const words = nameWords(value);
-    return words.length > 0 && words.every(word => privateNameWords.has(word));
-  }
+  if (typeof value === "string") return privateValues.some(secret => value.includes(secret))
+    || privateEmail !== undefined && value.toLowerCase().includes(privateEmail)
+    || privateNameWords !== undefined && privateNameWords.size > 0 && nameWords(value).some(word => privateNameWords.has(word));
   return value !== null && typeof value === "object" && Object.values(value).some((child: unknown) =>
     containsPrivateValue(child, privateValues, privateEmail, privateNameWords));
 }

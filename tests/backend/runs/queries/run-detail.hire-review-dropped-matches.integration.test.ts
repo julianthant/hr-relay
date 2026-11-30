@@ -57,8 +57,24 @@ describe("the run-detail route at Onboarding's hire review", () => {
       JSON.stringify({ lifecycle: resumed.run?.lifecycle, failures: f.database.authority.failures.listByRun(runId)
         .map(({ code, nodeId }) => ({ code, nodeId })) }));
     assert.deepEqual(f.database.authority.delegationManifests.listByParentRun(runId), before);
-    assert.deepEqual(f.database.authority.runs.listChildren(runId).map(run => run.envelope.runId), [child.envelope.runId]);
+    const children = f.database.authority.runs.listChildren(runId);
+    assert.deepEqual(children.map(run => run.envelope.runId), [child.envelope.runId]);
     assert.deepEqual(f.calls.filter(({ system }) => system === "i9"), [{ system: "i9", input: { firstName, lastName } }]);
+    const [settled] = children;
+    assert.ok(settled);
+    assert.equal(f.database.authority.runs.updatePresentation({ runId: settled.envelope.runId, expectedVersion: settled.version,
+      displayName: `${lastName}, ${firstName} lookup`, now: f.clock.now().toISOString() }).state, "applied");
+    const lookup = childWorkflowModuleOf("onboarding", "i9-lookup").descriptor;
+    const reader = testRunService(f.database, f.clock);
+    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+      descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority),
+      descriptors: { resolve: id => [descriptor, lookup].find(candidate => candidate.id === id) } });
+    projection.ingestFromTimeline();
+    const row = projection.queueSurface(settled.envelope.runId);
+    assert.ok(row);
+    assert.equal(row.title, "Protected test subject");
+    assert.equal(row.displayName.state, "absent");
+    assert.doesNotMatch(JSON.stringify(row), /saffrin|zinnel/iu);
   });
 
   it.each([true, false])("serves a delegated I-9 Lookup with canary protection %s", async protectedRun => {
@@ -80,7 +96,7 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.deepEqual(f.calls.filter(({ system }) => system === "i9"), [{ system: "i9", input: { firstName, lastName } }]);
     const runId = child.envelope.runId;
     const note = "Lookup checked the subject";
-    const subject = `${firstName} ${lastName}`;
+    const subject = `${firstName} ${lastName} reviewed for lookup`;
     createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, pid: 999 }).emitNote({
       workflow: child.envelope.workflow, level: "step", message: note,
       address: { runId, traceId: child.envelope.traceId, spanPath: child.envelope.traceId, attempt: child.envelope.attempt },
