@@ -54,7 +54,7 @@ describe("query index migration 37", () => {
       migrateTo36(database);
       const after = schemaObjects(database);
       const laterObjectChanges = new Set(["delegation_dependencies", "run_search", "assistant_messages_settle_only", "write_intents_activity_confirmed_idx",
-        "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update"]);
+        "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update", "assistant_run_watches_observe"]);
       const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits",
         ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", ...RUN_SEARCH_FTS_TABLES]);
       const conversationUpdate = ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_conversations_change_update "));

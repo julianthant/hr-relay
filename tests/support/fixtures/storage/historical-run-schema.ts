@@ -76,7 +76,8 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
 export function restoreSchema51RunWatches(database: DatabaseSync): void {
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 52);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_run_watches").get()?.count, 0);
-  database.exec("DROP TABLE assistant_run_watches; UPDATE database_states SET schema_version=51; PRAGMA user_version=51");
+  database.exec(`DROP TRIGGER assistant_run_watches_observe; DROP TABLE assistant_run_watches;
+    UPDATE database_states SET schema_version=51; PRAGMA user_version=51`);
 }
 
 export function restoreSchema50AssistantExecution(database: DatabaseSync): void {

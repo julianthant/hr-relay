@@ -63,7 +63,7 @@ export const ASSISTANT_RUN_WATCHES_STATEMENTS = Object.freeze([
     INSERT INTO assistant_run_watches
     SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-8'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),
       s.conversation_id, CASE WHEN NEW.state<>'terminal' THEN 'needs-you' WHEN NEW.outcome='failed' THEN 'failed' ELSE 'finished' END,
-      NEW.id, NEW.id, json_extract(NEW.lifecycle_json,CASE WHEN NEW.state='terminal' THEN '$.endedAt' ELSE '$.parkedAt' END),
+      NEW.id, NEW.id, json_extract(NEW.lifecycle_json,CASE WHEN NEW.state='terminal' THEN '$.lifecycle.endedAt' ELSE '$.lifecycle.parkedAt' END),
       s.cycle, NEW.version, json_object('workflow',NEW.workflow,'runNumber',NEW.run_number,'enqueuedAt',NEW.enqueued_at,
         'outcome',coalesce(NEW.outcome,'parked')), NULL
     FROM (${sources}) s JOIN assistant_conversations c ON c.id=s.conversation_id
