@@ -15,6 +15,7 @@ import { projectFailureDisplay } from "../../models/dashboard/failure-display.js
 import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
+import { runTimelineOwnerResolver } from "../../rules/runs/run-timeline-owner.js";
 import type { NativeRunEventWire, IdentityGateDetailWire, ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { appendLogPage, logRowsOf, type NotePage } from "../surfaces/run-detail/logs-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
@@ -168,7 +169,7 @@ export function keptRunLogsState(client: object, authority: RunLogAuthority, row
   return { state: "loading", snapshot };
 }
 
-function validateRunLogSnapshot(snapshot: RunLogSnapshot): void {
+function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
   const { detail, logs } = snapshot;
   if (logs.runId !== detail.runId) throw new RunLogIdentityError("RUN_LOG_NATIVE_IDENTITY_MISMATCH");
   const native = (value: NativeRunEventWire | undefined): NativeRunEventWire => {
@@ -194,26 +195,29 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot): void {
   if (rowIds.size !== rows.length) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_DUPLICATE");
   const categories = detail.timeline.steps;
   if (categories === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
+  const resolveOwner = runTimelineOwnerResolver(categories);
+  const categoryOf = (nodeId: string | undefined) => {
+    const owner = resolveOwner(nodeId);
+    return owner.kind === "owned" ? owner.step : undefined;
+  };
   const keys = new Set<string>();
-  const nodes = new Map<string, string>();
   for (const category of categories) {
     if (category.key === undefined || keys.has(category.key)) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISMATCH");
     keys.add(category.key);
     for (const member of category.members) {
       if (member.nodeId === undefined || member.categoryKey !== category.key) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
       for (const nodeId of [member.nodeId, ...member.additionalNodeIds ?? []]) {
-        if (nodes.has(nodeId)) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
-        nodes.set(nodeId, category.key);
+        if (categoryOf(nodeId) !== category) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
       }
     }
   }
   for (const event of detail.timeline.events) {
     const identity = native(event.native);
-    if (identity.nodeId === undefined || event.categoryKey !== nodes.get(identity.nodeId)
+    if (identity.nodeId === undefined || event.categoryKey !== categoryOf(identity.nodeId)?.key
       || event.categoryKey === undefined || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_TIMELINE_IDENTITY_MISMATCH");
     eventIds.add(identity.eventId); orders.add(identity.order);
   }
-  for (const row of rows) if (row.native?.nodeId !== undefined && !nodes.has(row.native.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
+  for (const row of rows) if (row.native?.nodeId !== undefined && categoryOf(row.native.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
   for (const section of snapshot.sections) {
     if (section.section === "workbook-writes") {
       for (const operation of section.payload.operations) {
@@ -226,7 +230,7 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot): void {
         const identity = native(choice.native);
         const timelineOwner = workbookReferenceTimelineEvent(choice, detail);
         if (identity.spanPath !== detail.header.traceId
-          || identity.nodeId !== undefined && !nodes.has(identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_REFERENCE_IDENTITY_MISMATCH");
+          || identity.nodeId !== undefined && categoryOf(identity.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_REFERENCE_IDENTITY_MISMATCH");
         if (timelineOwner === undefined) {
           if (eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_DECISION_IDENTITY_DUPLICATE");
           eventIds.add(identity.eventId); orders.add(identity.order);
@@ -256,13 +260,14 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot): void {
     if (detail.timeline.events.some(event => event.native?.eventId === identity.eventId)
       || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_DECISION_IDENTITY_DUPLICATE");
     eventIds.add(identity.eventId); orders.add(identity.order);
-    if (identity.nodeId !== undefined && !nodes.has(identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
+    if (identity.nodeId !== undefined && categoryOf(identity.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
     if (section.section === "parked-write" && (section.payload.runId !== identity.runId
       || section.payload.runAttempt !== identity.attempt || identity.nodeId === undefined)) throw new RunLogIdentityError("RUN_LOG_WRITE_IDENTITY_MISMATCH");
     if (section.section === "failure" && section.payload.state === "available"
       && (section.payload.value.runId !== identity.runId || section.payload.value.attempt !== identity.attempt
         || section.payload.value.nodeId !== identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_FAILURE_IDENTITY_MISMATCH");
   }
+  return { categories, categoryOf };
 }
 
 const TIMELINE_STATE: Record<RunDetailWire["timeline"]["events"][number]["state"], LogTimelineState> = {
@@ -340,7 +345,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   steps: readonly LogStep[]; timeline: readonly LogTimelineStage[];
   ucpathFindings?: Readonly<{ stepId: string; attemptLabel: string; presentation: UcpathFoundPresentation }>;
 }> {
-  validateRunLogSnapshot(snapshot);
+  const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, logs, sections } = snapshot;
   const order = new Map<string, number>();
   const groupable = new Set<string>();
@@ -520,16 +525,12 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
     return value;
   };
   steps.sort((left, right) => orderOf(left.id) - orderOf(right.id));
-  const categories = detail.timeline.steps;
-  if (categories === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
-  const categoryOf = new Map<string | undefined, (typeof categories)[number]>(categories.flatMap(category =>
-    category.members.flatMap(member => [member.nodeId, ...member.additionalNodeIds ?? []].map(nodeId => [nodeId, category] as const))));
   const systemOf = new Map(steps.flatMap(step => step.system === undefined || node.get(step.id) === undefined ? [] : [[node.get(step.id), step.system] as const]));
   const grouped: LogStep[] = [];
   let previousKey: string | undefined;
   for (const step of steps) {
     const nodeId = node.get(step.id);
-    const category = categoryOf.get(nodeId);
+    const category = categoryOf(nodeId);
     const system = step.system ?? category?.system ?? systemOf.get(nodeId);
     const key = JSON.stringify([category?.key ?? step.id, system]);
     const previous = grouped.at(-1);
@@ -539,7 +540,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
     previousKey = key;
   }
   const withTyped = grouped.map((step): LogStep => {
-    const category = categoryOf.get(node.get(step.id));
+    const category = categoryOf(node.get(step.id));
     if (category?.typedValues === undefined && category?.usesTyped === undefined) return step;
     const lead = [...category.typedValues === undefined ? [] : [typedValuesEntry(step.id, step.time, category.typedValues)],
       ...category.usesTyped === undefined ? [] : [usesTypedEntry(step.id, step.time, category.usesTyped)]];
@@ -550,7 +551,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
     return system === undefined ? step : { ...step, system, entries: step.entries.map(entry => entryWithSystem(entry, system)) };
   });
   const timeline: LogTimelineStage[] = categories.map(category => {
-    const first = grouped.find(step => categoryOf.get(node.get(step.id)) === category);
+    const first = grouped.find(step => categoryOf(node.get(step.id)) === category);
     const stageSystem = systemName(category.system);
     if (category.key === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
     return { id: category.key, label: plainStepLabel(category.label), state: category.state === "replayed" ? "completed" : TIMELINE_STATE[category.state],

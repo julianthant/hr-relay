@@ -43,9 +43,11 @@ it('routes exact comparison node IDs through one substep and refuses an undeclar
   });
   const projected = projectRunLogs(combined([nodeId]), client);
   assert.deepEqual(projected.timeline.find(stage => stage.id === 'prepare')?.substeps?.map(step => step.label), ['Check reference spreadsheets']);
-  assert.ok(projected.steps.some(step => step.entries.some(entry => entry.id === event.noteId)));
+  assert.equal(projected.steps.find(step => step.entries.some(entry => entry.id === event.noteId))?.title, 'Read reference');
   assert.throws(() => projectRunLogs(combined([]), client), /RUN_LOG_TIMELINE_IDENTITY_MISMATCH/u);
   assert.throws(() => projectRunLogs(combined([nodeId, nodeId]), client), /RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH/u);
+  const unobserved = NodeIdSchema.parse('reference-fields-unobserved');
+  assert.throws(() => projectRunLogs(combined([nodeId, unobserved, unobserved]), client), /RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH/u);
 });
 
 for (const state of ['unavailable', 'available', 'resolved'] as const) it(`places ${state} roster choices by retained native order without duplicating the gate`, () => {

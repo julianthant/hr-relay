@@ -246,7 +246,7 @@ function buildTimelineSteps(
     const checkIds = new Set(laterChecks.map(check => check.nodeId));
     const checkDurations = checks.flatMap(check => check.durationMs === undefined ? [] : [check.durationMs]);
     const checkStates = checks.map(check => check.state);
-    const checkState = foldCategoryState(checkStates, true);
+    const checkState = foldCategoryState(checkStates.map(state => state === "replayed" ? "done" : state), true);
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);
     const maxExecutions = Math.max(...members.map((member) => member.executions));
@@ -264,7 +264,7 @@ function buildTimelineSteps(
           additionalNodeIds: [...checkIds],
           categoryKey: category.key,
           label: referenceCheck.label,
-          state: checkState === "replayed" ? "done" : checkState === "done" && checkStates.includes("skipped") ? "skipped" : checkState,
+          state: checkState === "done" && checkStates.includes("skipped") ? "skipped" : checkState,
           ...(checkDurations.length === 0 ? {} : { durationSec: Math.round(checkDurations.reduce((sum, ms) => sum + ms, 0) / 1000) }),
         };
         return {

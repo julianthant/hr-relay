@@ -13,7 +13,7 @@ import { ScenarioIdSchema, taskId } from "../../../../src/rules/identity/ids.js"
 import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { claimEventOf, instantOffsetOf, queuedEventOf, runRecordOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { claimEventOf, instantOffsetOf, queuedEventOf, runRecordOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { timelineEventDuration } from "../../../../src/models/dashboard/run-detail.js";
@@ -404,6 +404,26 @@ function terminal(w: DashboardWorld, outcome: "done" | "failed"): void {
 
 describe("a replayed node is not a node that never ran", () => {
 afterEach(cleanup);
+
+  it.each([
+    { second: "replayed", expected: "done" },
+    { second: "skipped", expected: "skipped" },
+  ])("folds replayed reference checks with a $second check as $expected", async ({ second, expected }) => {
+    const w = await world();
+    seedRun(w);
+    const first = "reference-fields-start", later = "reference-fields-document";
+    checkpointOf(w, { nodeId: first, runSeed: 2 });
+    if (second === "replayed") checkpointOf(w, { nodeId: later, runSeed: 2 });
+    else taskEventsOf(w, 1, later, "skipped");
+    terminal(w, "done");
+
+    const detail = detailOf(w, [...CATEGORIES, { key: "reference-check", label: "Reference spreadsheets",
+      nodes: [{ id: first, label: "Check initial fields" }, { id: later, label: "Check document fields" }] }]);
+    const members = detail.timeline.steps?.find(step => step.key === "extraction")?.members
+      .filter(member => member.label === "Check reference spreadsheets");
+    assert.deepEqual(members, [{ nodeId: first, additionalNodeIds: [later], categoryKey: "extraction",
+      label: "Check reference spreadsheets", state: expected, ...(second === "skipped" ? { durationSec: 0 } : {}) }]);
+  });
 
   it("renders a no-span node with an earlier run's checkpoint as REPLAYED", async () => {
     const w = await world();
