@@ -45,15 +45,34 @@ function foreignNative(record: TimelineEventRecord, runId: string) {
 }
 
 describe("Onboarding captured roster admission and row choice", () => {
-  it("lets the operator choose a valid roster row when another selected source has a blank legal name", async () => {
-    const f = await fixture("unique", { second: "blank" });
-    const run = f.park(f.start());
-    const section = f.section(run);
-    const reference = section.referenceChoices?.[0];
-    assert.ok(reference?.resolution.state === "available");
-    assert.equal(reference.resolution.candidates.length, 2);
-    assert.equal(f.kernel.execute(f.choice(run, 1)).state, "rejected");
-    assert.equal(f.kernel.execute(f.choice(run, 0)).state, "applied");
+  it("keeps the gate open after a blank first-sheet legal name and completes with the second worksheet", async () => {
+    const f = await executionFixture(false, { match: "unique", second: "blank-first-worksheet" });
+    const root = f.start(), signal = new AbortController().signal, runId = root.envelope.runId;
+    const authority = f.database.authority;
+    assert.equal((await f.execution.step(root, signal)).outcome.state, "parked-gate");
+    const parked = authority.runs.get(runId);
+    assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === ONBOARDING_ROSTER_GATE_ID);
+    const resolution = f.section(parked).referenceChoices?.[0]?.resolution;
+    assert.ok(resolution?.state === "available");
+    assert.deepEqual(resolution.candidates.map(candidate => candidate.sheetId), ["people", "archive"]);
+    const refused = f.kernel.execute(f.choice(parked, 0));
+    assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+    assert.match(refused.message, /roster name values are invalid/u);
+    const stillParked = authority.runs.get(runId);
+    assert.deepEqual(stillParked?.lifecycle, parked.lifecycle);
+    assert.equal(stillParked?.version, parked.version);
+    assert.equal(authority.gateResults.get(`${runId}:${ONBOARDING_ROSTER_GATE_ID}`), undefined);
+    assert.equal(f.kernel.execute(f.choice(parked, 1)).state, "applied");
+
+    const { run } = await f.execution.execute(root, signal);
+    assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run?.lifecycle));
+    assert.equal(run.envelope.runId, runId);
+    const stored = authority.runResults.get(runId); assert.ok(stored);
+    const output = OnboardingResultSchema.parse(stored.result.value);
+    assert.equal(output.state, "filed");
+    assert.equal(output.plan.employee.firstName, "Fixture");
+    assert.equal(output.plan.employee.lastName, "Hire");
+    assert.deepEqual(f.library.read(f.id).workbook.sheets.map(sheet => sheet.rows[1].cells[4].value), [null, "T009000001"]);
   });
 
   it("chooses one of two complete sources with the same row identity and never repeats that choice as a write", async () => {
