@@ -622,7 +622,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     },
     status: () => Object.freeze({ walPeakBytes, checkpoints: Object.freeze([...checkpoints]), restarts, retryPending: retryTimer !== undefined,
       bootMs: Object.freeze([...bootMs]) }),
-    close(onForcedExit): Promise<void> {
+    close(onForcedExit?: (error: Error) => void): Promise<void> {
       return closure ??= (async () => {
         closing = true;
         returnCheckpointCustody();

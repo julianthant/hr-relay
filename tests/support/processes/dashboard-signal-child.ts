@@ -20,18 +20,18 @@ if (workspace === undefined || barrier === undefined) throw new Error("dashboard
 if (fault === "read-lane-stuck") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the worker receiver.
   const postMessage = Worker.prototype.postMessage;
-  let navigation: Worker | undefined;
+  const navigation = new WeakSet<Worker>();
   mock.method(Worker.prototype, "postMessage", function (this: Worker, message: unknown, transfer?: Parameters<Worker["postMessage"]>[1]) {
     if (typeof message === "object" && message !== null && "kind" in message) {
       if (message.kind === "read" && "name" in message && message.name === "notification-source-scan") {
-        if (navigation === undefined) {
-          navigation = this;
+        if (!navigation.has(this)) {
+          navigation.add(this);
           this.once("exit", code => process.stdout.write(`Navigation worker exit ${String(code)}\n`));
           process.stdout.write("Notification source read held\n");
         }
         return;
       }
-      if (this === navigation && message.kind === "close") {
+      if (navigation.has(this) && message.kind === "close") {
         process.stdout.write("Navigation worker close held\n");
         return;
       }
