@@ -214,6 +214,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       if (source === undefined) throw new Error("date-proof-source-run-missing");
       seedDateNavigation(database, source);
     }
+    if (input.scriptedRuns !== true) projection.rebuildFromAuthority();
 
     const selectionServices = await input.prepareSelection?.({database,clock,root});
     const services = composeFixtureServices({database,clock,stateRoot,root,projection,spans,descriptors,runIds,selectionServices,productWorkflows:input.productApp===true,liveSettings:input.liveSettings===true,

@@ -198,7 +198,8 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
       spanPath: traceId, outcome: "cancelled" });
     vi.advanceTimersByTime(250);
     await runtime.settled();
-    expect(publications).toEqual(["snapshot"]);
+    expect(publications).toEqual(["snapshot", "snapshot"]);
+    publications.length = 0;
 
     const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     const poll = projection.pollBackground.bind(projection);
@@ -218,13 +219,13 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
       writer.emit(runQueuedSpanEvent({ run: next, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Next queued run" }));
       projection.ingestAuthority();
       projection.ingestFromTimeline();
-      expect(publications).toEqual(["snapshot", "snapshot"]);
+      expect(publications).toEqual(["snapshot"]);
       vi.advanceTimersByTime(250);
     } finally { release.resolve(); }
     const commandCursor = projection.cursor();
     await runtime.settled();
     unsubscribe();
-    expect(publications).toEqual(["snapshot", "snapshot"]);
+    expect(publications).toEqual(["snapshot"]);
     const afterCommand = await hub.connect({ day, lastEventId: commandCursor, lastProjectionGeneration });
     expect(afterCommand.initial.map(event => event.type)).toEqual(["hello", "health", "change"]);
     expect(detected).not.toHaveBeenCalled();

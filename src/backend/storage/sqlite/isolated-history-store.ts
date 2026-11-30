@@ -4,7 +4,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/types.js";
-import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
+import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineRepository } from "../../../models/events/timeline.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
 import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunSessionRecordSchema, type RunSessionRecord } from "../../../models/run/session.js";

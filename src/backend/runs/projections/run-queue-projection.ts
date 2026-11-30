@@ -742,7 +742,7 @@ export class RunQueueProjection {
   recordPublishedDay(day: string, surfaces: readonly PublishedSurface[]): void {
     for (const { runId, status, startedAt } of surfaces) {
       const previous = this.#notifiedRows.get(runId);
-      if (previous !== undefined && previous.status !== status && searchPartitionDay(new Date(startedAt)) === day) {
+      if (previous?.status !== status && searchPartitionDay(new Date(startedAt)) === day) {
         this.#notifiedRows.set(runId, { status });
       }
     }

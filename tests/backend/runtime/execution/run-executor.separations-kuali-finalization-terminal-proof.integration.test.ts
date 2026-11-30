@@ -53,6 +53,7 @@ function authorityWithoutFinalizationCheckpoint(
           authority.runCheckpoints.listByRunAttempt(workflowId, itemId, runId, attempt),
       },
     },
+    withAuthorityTransaction: work => value.database.withAuthorityTransaction(work),
     afterAuthorityCommit: (publish) =>
       value.database.afterAuthorityCommit(publish),
   };

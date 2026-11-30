@@ -464,8 +464,9 @@ it("keeps imported timeline folds through background polling and recovery", asyn
     projection.backgroundReadFailed(new Error("fixture snapshot refusal"));
     vi.advanceTimersByTime(250);
     await runtime.settled();
-    expect(projection.health().state).toBe("live");
-    expect(projection.generation()).toBeGreaterThan(generation);
+    expect(projection.logHealth().state).toBe("live");
+    expect(projection.generation()).toBe(generation);
+    expect(projection.runLogSnapshot(runId).projectionGeneration).toBeGreaterThan(logs.projectionGeneration);
     expect(projection.runFold(runId)).toEqual(fold);
     expect(projection.runLogSnapshot(runId).entries).toEqual(logs.entries);
     expect(projection.runFold(localId)?.eventCount).toBe(1);

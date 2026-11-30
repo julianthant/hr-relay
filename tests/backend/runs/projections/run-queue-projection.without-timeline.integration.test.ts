@@ -56,7 +56,8 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
       const read = () => {
         const timeline = { ...database.authority.timelineEvents, page: logs.page, highWaterMark: logs.highWaterMark, withReadSnapshot: logs.withReadSnapshot };
         const projection = createOperatorProjection({ database, clock, stateRoot: f.root, appVersion: APP_VERSION,
-          descriptorSetHash: DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(database.authority), descriptors,
+          descriptorSetHash: DESCRIPTOR_SET_HASH, ledger: createTransactionHistory(database.authority),
+          descriptors: { resolve: () => personLookupDescriptor },
           reader: { read: id => service.read(id), list: request => service.list(request),
             withRunTreeSnapshot: (ids, work) => service.withRunTreeSnapshot(ids, work),
             summaries: { ...composeQueueSummaries(database), activity: notUsed } },
