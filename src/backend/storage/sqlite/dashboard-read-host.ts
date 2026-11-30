@@ -23,6 +23,8 @@ const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;
 const LANE_RESTART_LIMIT = 3;
+const LANE_CLOSE_GRACE_MS = 2_000;
+const LANE_EXIT_PROOF_MS = 5_000;
 export const readLaneSlices = channel("relay.dashboard.read-lane-slice");
 export const ReadLaneSliceSchema = z.strictObject({
   read: z.string(), lane: ReadLaneNameSchema, elapsedMs: z.number().nonnegative(),
@@ -221,7 +223,14 @@ export interface DashboardReadLanes {
   read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: DashboardReadOptions): Promise<DashboardReadReply>;
   /** bootMs: each lane start, first or restart, from creating its worker to its ready reply. */
   status(): Readonly<{ walPeakBytes: number; checkpoints: readonly WalCheckpointAttempt[]; restarts: number; retryPending: boolean; bootMs: readonly number[] }>;
-  close(): Promise<void>;
+  close(onForcedExit?: (error: Error) => void): Promise<void>;
+}
+
+async function exitsWithin(exit: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+  const deadline = Promise.withResolvers<false>();
+  const timer = setTimeout(() => deadline.resolve(false), timeoutMs);
+  try { return await Promise.race([exit.then(() => true), deadline.promise]); }
+  finally { clearTimeout(timer); }
 }
 
 /** One waiter's read: held on the host while its lane boots, then in flight in the lane until its reply. */
@@ -286,6 +295,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   let dispatchSeq = 0, messageId = 0, restarts = 0, walPeakBytes = 0;
   const bootMs: number[] = [];
   let closing = false, checkpointing = false;
+  let closure: Promise<void> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelayMs = policy.minRetryMs;
   const readyWaits: Promise<void>[] = [];
   let releaseCustody: (() => void) | undefined, walWatch: FSWatcher | undefined;
@@ -612,26 +622,37 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     },
     status: () => Object.freeze({ walPeakBytes, checkpoints: Object.freeze([...checkpoints]), restarts, retryPending: retryTimer !== undefined,
       bootMs: Object.freeze([...bootMs]) }),
-    async close(): Promise<void> {
-      if (!closing) {
+    close(onForcedExit): Promise<void> {
+      return closure ??= (async () => {
         closing = true;
         returnCheckpointCustody();
         for (const started of deferred.values()) started.reject(new ReadLaneClosedError());
         deferred.clear();
         if (retryTimer !== undefined) clearTimeout(retryTimer);
         retryTimer = undefined;
-        for (const lane of lanes.values()) {
+        const exits = await Promise.allSettled([...lanes.values()].map(async lane => {
           for (const request of lane.held.splice(0)) settleRequest(request, { error: new ReadLaneClosedError() });
           const worker = lane.worker;
-          if (worker === undefined) continue;
-          // An idle lane closes its connections itself; a lane still booting or with messages in flight is terminated rather than awaited.
-          if (lane.ready && lane.sent.size === 0 && lane.checkpoint === undefined) {
+          if (worker === undefined) return;
+          let forceReason: Error | undefined;
+          if (lane.ready) {
             const message: LaneRequest = { kind: "close" };
-            worker.postMessage(message);
-          } else void worker.terminate();
-        }
-      }
-      await Promise.all([...lanes.values()].map(lane => lane.exited));
+            try { worker.postMessage(message); }
+            catch (cause) { forceReason = new Error(`dashboard read lane shutdown delivery failed: ${lane.name}`, { cause }); }
+            if (forceReason === undefined) {
+              if (await exitsWithin(lane.exited, LANE_CLOSE_GRACE_MS)) return;
+              forceReason = new Error(`dashboard read lane exceeded its graceful shutdown deadline: ${lane.name}`);
+            }
+          }
+          if (!await exitsWithin(Promise.all([worker.terminate(), lane.exited]), LANE_EXIT_PROOF_MS)) {
+            throw new Error(`dashboard read lane exit unobserved: ${lane.name}`, { cause: forceReason });
+          }
+          if (forceReason !== undefined) onForcedExit?.(forceReason);
+        }));
+        const failures: unknown[] = [];
+        for (const exit of exits) if (exit.status === "rejected") failures.push(exit.reason);
+        if (failures.length > 0) throw new AggregateError(failures, "dashboard read lane closure unproved");
+      })();
     },
   });
 }

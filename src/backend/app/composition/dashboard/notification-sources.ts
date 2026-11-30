@@ -104,13 +104,18 @@ export const notificationSourceScan = defineLaneRead(import.meta.url, "notificat
   },
 });
 
-export function createLaneNotificationSourceReader(lanes: Pick<DashboardReadLanes, "read">): () => Promise<NotificationSourceRead> {
+export function createLaneNotificationSourceReader(lanes: Pick<DashboardReadLanes, "read">, signal?: AbortSignal): () => Promise<NotificationSourceRead> {
   let diagnostics: NotificationSourceRead["diagnostics"] | undefined;
   return async () => {
     const previous = diagnostics;
     // A failed reply may have populated the lane cache without delivering the result.
     diagnostics = undefined;
-    const { body, cached } = await lanes.read(notificationSourceScan, {});
+    const reply = await lanes.read(notificationSourceScan, {}, { signal }).catch((error: unknown) => {
+      if (signal?.aborted === true && error === signal.reason) return;
+      throw error;
+    });
+    if (reply === undefined) return { observations: [], diagnostics: previous ?? [] };
+    const { body, cached } = reply;
     if (cached && previous !== undefined) {
       diagnostics = previous;
       return { observations: [], diagnostics };
