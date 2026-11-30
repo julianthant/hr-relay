@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { CompareReferenceFields } from "../../src/models/processing/workbooks/reference-fields.js";
 import { evaluateNodeCondition } from "../../src/models/workflow/node-condition.js";
-import { compileWorkflow } from "../../src/workflow-kit/workflow-definition.js";
+import { compileWorkflow, projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes } from "../../src/workflow-kit/workflow.js";
 import { compareReferenceCapture, compareReferenceFields, defineReferenceCheck, newReferenceFields, referenceFieldsAt } from "../../src/workflow-kit/reference-check.js";
 import { onboardingWorkflow } from "../../src/workflows/onboarding/workflow.js";
@@ -77,6 +77,20 @@ describe("shared reference comparisons", () => {
     assert.deepEqual(compareReferenceCapture({ ...captureInput, sheets: missing }, null), {
       output: { captured: null, matches: [], mismatches: [], review: null }, lines: [],
     });
+  });
+
+  it("plans one reference check substep for each Onboarding step with comparison stages", () => {
+    const { descriptor } = compileWorkflow(onboardingWorkflow);
+    const planned = projectRunTimeline(descriptor.timeline);
+    assert.deepEqual(planned.map(step => step.key), ["crm-data", "ucpath-search", "i9-search", "hire-review", "i9-creation", "ucpath-hire", "master-results"]);
+    assert.deepEqual(planned.flatMap(step => step.referenceCheck === undefined ? [] : [[step.key, step.referenceCheck]]), [
+      ["crm-data", { label: "Check reference spreadsheets", nodeIds: ["reference-fields-start", "reference-fields-crm-source", "reference-fields-hire-plan"] }],
+      ["ucpath-search", { label: "Check reference spreadsheets", nodeIds: ["reference-fields-ucpath-source", "reference-fields-hire-subject"] }],
+      ["i9-creation", { label: "Check reference spreadsheets", nodeIds: ["reference-fields-write-plan"] }],
+      ["ucpath-hire", { label: "Check reference spreadsheets", nodeIds: ["reference-fields-hire-receipt", "reference-fields-concurrent-hire-receipt"] }],
+    ]);
+    assert.deepEqual(planned.flatMap(step => step.nodes.filter(node => node.id.startsWith("reference-field-review-")).map(node => [node.id, step.key])),
+      planned.flatMap(step => (step.referenceCheck?.nodeIds ?? []).map(id => [id.replace("reference-fields-", "reference-field-review-"), step.key])));
   });
 
   it("marks both hire branches terminal and opens the review on a live or dry-run mismatch", () => {

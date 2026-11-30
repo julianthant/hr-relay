@@ -778,6 +778,45 @@ type CompiledFlow<InputSchema extends z.ZodType, ResultSchema extends z.ZodType>
 >;
 
 export const REFERENCE_CHECK_STEP = Object.freeze({ key: "reference-check", label: "Reference spreadsheets" });
+const REFERENCE_FIELDS_PREFIX = "reference-fields-";
+
+interface RunTimelineCategory {
+  readonly key?: string;
+  readonly label: string;
+  readonly system?: string;
+  readonly nodes: readonly Readonly<{ id: string; label: string }>[];
+  readonly referenceCheck?: Readonly<{ label: string; nodeIds: readonly string[] }>;
+}
+
+export function projectRunTimeline(timeline: readonly RunTimelineCategory[]): readonly RunTimelineCategory[] {
+  const reference = timeline.find(category => category.key === REFERENCE_CHECK_STEP.key);
+  if (reference === undefined) return timeline;
+  const owners = timeline.filter(category => category !== reference);
+  const first = owners[0];
+  if (first === undefined) return timeline;
+
+  const ownerByNode = new Map(owners.flatMap(owner => owner.nodes.map(node => [node.id, owner] as const)));
+  const nodesByOwner = new Map<RunTimelineCategory, RunTimelineCategory["nodes"][number][]>();
+  for (const node of reference.nodes) {
+    const comparison = referenceComparisonForGate(node.id) ?? node.id;
+    const source = comparison.startsWith(REFERENCE_FIELDS_PREFIX) ? comparison.slice(REFERENCE_FIELDS_PREFIX.length) : undefined;
+    const owner = source === undefined || source === "start" || source === REFERENCE_LOOKUP_NODE
+      ? first : ownerByNode.get(source) ?? first;
+    const nodes = nodesByOwner.get(owner);
+    if (nodes === undefined) nodesByOwner.set(owner, [node]);
+    else nodes.push(node);
+  }
+  return owners.map(owner => {
+    const additions = nodesByOwner.get(owner);
+    if (additions === undefined) return owner;
+    const nodeIds = additions.filter(node => node.id.startsWith(REFERENCE_FIELDS_PREFIX)).map(node => node.id);
+    return {
+      ...owner,
+      nodes: [...owner.nodes, ...additions],
+      ...(nodeIds.length === 0 ? {} : { referenceCheck: { label: "Check reference spreadsheets", nodeIds } }),
+    };
+  });
+}
 
 function referenceStages<Input extends z.ZodType>(
   definition: NonNullable<WorkflowDefinition["referenceCheck"]>, steps: readonly WorkflowTimelineTuple[], author: WorkflowAuthor<Input>,
@@ -792,7 +831,7 @@ function referenceStages<Input extends z.ZodType>(
   const lookupId = REFERENCE_LOOKUP_NODE;
   const lookupName = definition.lookupName;
   const stageIds = ["start", ...(lookupName === undefined ? [] : [lookupId]), ...mapped.map(node => node.id)];
-  const checkId = (suffix: string) => `reference-fields-${suffix}`;
+  const checkId = (suffix: string) => `${REFERENCE_FIELDS_PREFIX}${suffix}`;
   const finalStage = stageIds.at(-1) ?? "start";
   const finalCheck = checkId(finalStage);
   const finalGate = referenceReviewId(finalStage);

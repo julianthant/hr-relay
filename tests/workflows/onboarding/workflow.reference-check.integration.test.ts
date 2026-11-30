@@ -3,7 +3,9 @@ import { referenceCheckLines } from "../../support/helpers/backend/reference-che
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { parseRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
-import type { RunDetailQueryDeps } from "../../../src/backend/runs/queries/run-detail.js";
+import { buildRunDetail, type RunDetailQueryDeps } from "../../../src/backend/runs/queries/run-detail.js";
+import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { buildRunGate } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -12,7 +14,7 @@ import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-va
 import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onboarding/read-write-plan.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
-import { EidSchema } from "../../../src/rules/identity/ids.js";
+import { EidSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -124,6 +126,30 @@ describe("Onboarding reference spreadsheet check", () => {
     const f = await fixture(), root = f.start([f.renamed()]);
     const parked = (await f.rawExecution.execute(root, signal())).run;
     assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "reference-field-review-crm-source");
+    const reader = testRunService(f.database, f.clock);
+    const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
+    const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+      descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority), descriptors });
+    projection.ingestFromTimeline();
+    const detail = buildRunDetail(createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+      canonical: { database: f.database, reader, descriptors } }), root.envelope.runId);
+    const steps = detail.timeline.steps;
+    assert.ok(steps);
+    assert.ok(steps.every(step => step.key !== "reference-check"));
+    const crm = steps.find(step => step.key === "crm-data");
+    assert.ok(crm);
+    assert.equal(crm.state, "blocked");
+    assert.deepEqual(crm.members.filter(member => member.label === "Check reference spreadsheets")
+      .map(member => [member.nodeId, member.additionalNodeIds, member.state]), [
+      ["reference-fields-start", ["reference-fields-crm-source", "reference-fields-hire-plan"], "pending"],
+    ]);
+    assert.deepEqual(steps.flatMap(step => step.members.filter(member => member.nodeId?.startsWith("reference-field-review-"))
+      .map(member => [step.key, member.nodeId, member.state])), [["crm-data", "reference-field-review-crm-source", "blocked"]]);
+    assert.equal(detail.timeline.events.find(event => event.native?.nodeId === "reference-field-review-crm-source")?.categoryKey, "crm-data");
+    const pipeline = projection.queueSurface(root.envelope.runId)?.pipeline;
+    assert.ok(pipeline);
+    assert.ok(pipeline.every(step => step.id !== "reference-check"));
+    assert.equal(pipeline.find(step => step.id === "crm-data")?.state, "blocked");
     assert.equal(f.commits(), 0);
     const decision = f.card(root);
     assert.deepEqual(decision.options.map(option => [option.id, option.label, option.send.via]), [["continue", "Continue anyway", "gate-arm"], ["cancel-run", "Cancel run", "row-action"]]);

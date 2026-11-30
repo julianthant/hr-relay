@@ -17,6 +17,8 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
@@ -1412,14 +1414,17 @@ export class RunQueueProjection {
         };
       });
     }
-    return descriptor.timeline.map((category) => {
-      const states = category.nodes.map(({ id }) => {
-        const nodeId = String(id);
-        if (row.openGates.some((gate) => gate.gate === nodeId)) return "blocked";
-        if (row.resolvedGates.some((gate) => gate.gate === nodeId)) return "done";
-        return stepState(spanByNode.get(nodeId));
+    const openGates = new Set(row.openGates.map(gate => gate.gate));
+    const resolvedGates = new Set(row.resolvedGates.map(gate => gate.gate));
+    return projectRunTimeline(descriptor.timeline).map((category) => {
+      const members = category.nodes.filter(({ id }) =>
+        referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
+      const states = members.map(({ id }) => {
+        if (openGates.has(id)) return "blocked";
+        if (resolvedGates.has(id)) return "done";
+        return stepState(spanByNode.get(id));
       });
-      const measurements = category.nodes.map(({ id }) => stepMeasurement(String(id)));
+      const measurements = members.map(({ id }) => stepMeasurement(id));
       const measured = measurements.filter((entry) => entry.durationMs !== undefined);
       const executionCounts = measurements.flatMap((entry) => entry.executions === undefined ? [] : [entry.executions]);
       const executions = executionCounts.length === 0 ? undefined : Math.max(...executionCounts);

@@ -200,8 +200,11 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot): void {
     if (category.key === undefined || keys.has(category.key)) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISMATCH");
     keys.add(category.key);
     for (const member of category.members) {
-      if (member.nodeId === undefined || member.categoryKey !== category.key || nodes.has(member.nodeId)) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
-      nodes.set(member.nodeId, category.key);
+      if (member.nodeId === undefined || member.categoryKey !== category.key) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
+      for (const nodeId of [member.nodeId, ...member.additionalNodeIds ?? []]) {
+        if (nodes.has(nodeId)) throw new RunLogIdentityError("RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH");
+        nodes.set(nodeId, category.key);
+      }
     }
   }
   for (const event of detail.timeline.events) {
@@ -519,7 +522,8 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
   steps.sort((left, right) => orderOf(left.id) - orderOf(right.id));
   const categories = detail.timeline.steps;
   if (categories === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
-  const categoryOf = new Map<string | undefined, (typeof categories)[number]>(categories.flatMap(category => category.members.map(member => [member.nodeId, category] as const)));
+  const categoryOf = new Map<string | undefined, (typeof categories)[number]>(categories.flatMap(category =>
+    category.members.flatMap(member => [member.nodeId, ...member.additionalNodeIds ?? []].map(nodeId => [nodeId, category] as const))));
   const systemOf = new Map(steps.flatMap(step => step.system === undefined || node.get(step.id) === undefined ? [] : [[node.get(step.id), step.system] as const]));
   const grouped: LogStep[] = [];
   let previousKey: string | undefined;
@@ -546,8 +550,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
     return system === undefined ? step : { ...step, system, entries: step.entries.map(entry => entryWithSystem(entry, system)) };
   });
   const timeline: LogTimelineStage[] = categories.map(category => {
-    const members = new Set<string | undefined>(category.members.map(member => member.nodeId));
-    const first = grouped.find(step => members.has(node.get(step.id)));
+    const first = grouped.find(step => categoryOf.get(node.get(step.id)) === category);
     const stageSystem = systemName(category.system);
     if (category.key === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
     return { id: category.key, label: plainStepLabel(category.label), state: category.state === "replayed" ? "completed" : TIMELINE_STATE[category.state],

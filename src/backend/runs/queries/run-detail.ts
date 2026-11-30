@@ -51,7 +51,7 @@ import {
   DiagnosticBundleBytesMissingError,
   TargetNotFoundError,
 } from "../commands/refusals.js";
-import type { RunDetailQueryDeps, RunDetailDescriptorView } from "./run-detail-types.js";
+import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireCanonicalRun, SectionNameSchema } from "./run-read.js";
 import { assertRunTimelineCompatible, hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
@@ -63,6 +63,8 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { buildRunSection, readRunSection } from "./run-sections.js";
 import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
 import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
@@ -163,7 +165,7 @@ function replaySourceOf(
 
 
 function buildTimelineSteps(
-  timeline: NonNullable<RunDetailDescriptorView["timeline"]>,
+  timeline: ReturnType<typeof projectRunTimeline>,
   row: RunFoldRecord,
   runTerminal: boolean,
   runCancelled: boolean,
@@ -171,6 +173,7 @@ function buildTimelineSteps(
   wait: DelegationWaitState | null | undefined,
   typed: ReadonlyMap<string, TypedStepView>,
   untaken: ReadonlySet<string>,
+  referenceReviews: ReadonlySet<string>,
 ): TimelineStepWire[] {
   type SpanFold = RunFoldRecord["taskSpans"][number];
   const spansByNode = new Map<string, SpanFold[]>();
@@ -233,8 +236,16 @@ function buildTimelineSteps(
   };
 
   const steps = timeline.flatMap((category) => {
-    const members = category.nodes.filter(node => !untaken.has(node.id)).map(memberOf);
+    const members = category.nodes.filter(node =>
+      referenceComparisonForGate(node.id) === undefined ? !untaken.has(node.id) : referenceReviews.has(node.id)).map(memberOf);
     if (members.length === 0) return [];
+    const referenceCheck = category.referenceCheck;
+    const checks = members.filter(member => referenceCheck?.nodeIds.includes(member.nodeId));
+    const [firstCheck, ...laterChecks] = checks;
+    const checkIds = new Set(laterChecks.map(check => check.nodeId));
+    const checkDurations = checks.flatMap(check => check.durationMs === undefined ? [] : [check.durationMs]);
+    const checkStates = checks.map(check => check.state);
+    const checkState = foldCategoryState(checkStates, true);
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);
     const maxExecutions = Math.max(...members.map((member) => member.executions));
@@ -246,15 +257,25 @@ function buildTimelineSteps(
         ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(members.map((member) => member.state), runTerminal),
       ...(measured.length > 0 ? { durationSec: Math.round(totalMs / 1000) } : {}),
       ...(maxExecutions >= 2 ? { executions: maxExecutions } : {}),
-      members: members.map((member) => ({
-        nodeId: member.nodeId,
-        categoryKey: category.key,
-        label: member.label,
-        state: member.state,
-        ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
-        ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
-        ...(member.notRunReason === undefined ? {} : { notRunReason: member.notRunReason }),
-      })),
+      members: members.filter(member => !checkIds.has(member.nodeId)).map(member => {
+        if (referenceCheck !== undefined && member === firstCheck && laterChecks.length > 0) return {
+          nodeId: member.nodeId,
+          additionalNodeIds: [...checkIds],
+          categoryKey: category.key,
+          label: referenceCheck.label,
+          state: checkState === "replayed" ? "done" : checkState === "done" && checkStates.includes("skipped") ? "skipped" : checkState,
+          ...(checkDurations.length === 0 ? {} : { durationSec: Math.round(checkDurations.reduce((sum, ms) => sum + ms, 0) / 1000) }),
+        };
+        return {
+          nodeId: member.nodeId,
+          categoryKey: category.key,
+          label: member === firstCheck && referenceCheck !== undefined ? referenceCheck.label : member.label,
+          state: member.state,
+          ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
+          ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
+          ...(member.notRunReason === undefined ? {} : { notRunReason: member.notRunReason }),
+        };
+      }),
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
@@ -292,7 +313,7 @@ export function buildRunDetail(
       return latestByNode.get(nodeId);
     },
   };
-  let timeline = descriptorView?.timeline;
+  let timeline = descriptorView?.timeline === undefined ? undefined : projectRunTimeline(descriptorView.timeline);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }
@@ -351,10 +372,12 @@ export function buildRunDetail(
     state: "absent",
     reason: "a gate is not a task span; the executor measures no duration for it",
   } as const;
+  const referenceReviews = new Set([...(row?.openGates ?? []), ...(row?.resolvedGates ?? [])].map(gate => gate.gate));
   const untaken = untakenBranchNodes(row);
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (nodeId !== undefined && untaken.has(nodeId)) continue;
+    if (nodeId !== undefined && (untaken.has(nodeId)
+      || referenceComparisonForGate(nodeId) !== undefined && !referenceReviews.has(nodeId))) continue;
     const state = taskStateOf(span.outcome);
     // A skip without its recorded reason cannot imply a guarded condition or cancellation.
     const spanReason = spanNotRunReason(span, nodeId);
@@ -494,6 +517,7 @@ export function buildRunDetail(
             // Canonical-backed like the review read: the typed values are read against the exact descriptor and its graph.
             canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
             untaken,
+            referenceReviews,
           ),
         }),
     },
