@@ -87,11 +87,12 @@ it("runs the production entries from the built bundle", () => {
   assert.match(launcher, /"%RELAY_NODE%" "%~dp0dist\\backend\\relay\.js" %\*/u);
   assert.doesNotMatch(launcher.replace(/^.*scripts\\build\\backend\.ts.*$/mu, ""), /tsx/u);
   const lines = launcher.split(/\r?\n/u);
-  const stop = lines.findIndex(line => line === 'if /i "%~1"=="stop" goto launch');
+  const stop = lines.findIndex(line => line === "if [%1]==[stop] goto launch");
   const build = lines.findIndex(line => line.includes("scripts\\build\\backend.ts"));
   assert.ok(stop !== -1 && stop < build, "stop reaches the launcher before any rebuild");
   const reopen = lines.findIndex(line => line === '"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*');
   assert.ok(reopen !== -1 && reopen < build, "a live launcher reopens before any rebuild");
   const validated = lines.findIndex(line => line === ":valid");
+  assert.equal(lines.some(line => /^if \/i/u.test(line)), false, "commands match case-sensitively, as relay.js does");
   assert.ok(validated !== -1 && validated < stop && validated < lines.findIndex(line => line.includes("dist\\backend\\relay.js\" goto build")), "arguments are validated before any branch");
 });

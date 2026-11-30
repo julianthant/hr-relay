@@ -175,12 +175,12 @@ it("observes the host authority once when deriving unadmitted default paths", ()
 });
 
 it("keeps each installation, credential namespace and listener on its approved profile", () => {
-  for (const [profile, folder, backend, frontend, lock] of [
-    ["production", "Relay", 3938, 5174, 3939],
-    ["staging", "Relay-staging", 3941, 5175, 3942],
-    ["development", "Relay-development", 3940, 5176, 3943],
+  for (const [profile, folder, backend, frontend, lock, launcher] of [
+    ["production", "Relay", 3938, 5174, 3939, 3944],
+    ["staging", "Relay-staging", 3941, 5175, 3942, 3945],
+    ["development", "Relay-development", 3940, 5176, 3943, 3946],
   ] as const) {
-    assert.deepEqual(runtimeProfiles[profile], { backendPort: backend, frontendPort: frontend, lockPort: lock, namespace: folder });
+    assert.deepEqual(runtimeProfiles[profile], { backendPort: backend, frontendPort: frontend, lockPort: lock, launcherLockPort: launcher, namespace: folder });
     assert.equal(profileForDashboardPort(String(backend)), profile);
     assert.equal(profileForDashboardPort(String(frontend)), profile);
     assert.equal(profileForDashboardPort(String(lock)), undefined);
