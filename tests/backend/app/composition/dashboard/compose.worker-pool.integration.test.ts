@@ -86,6 +86,66 @@ describe("the composed worker pool through the kernel", () => {
     assert.equal(h.database.authority.runs.listByWorkflow(WORKFLOW).length, 2);
   });
 
+  it("cold-starts only when needed and waits for idle stop settlement before claiming a new run", async () => {
+    const h = await openControlHarness({ exitOnStop: false }), commands = launchCommands(h);
+    h.database.withAuthorityTransaction(({ workerPools, workerSlots }) => {
+      assert.equal(workerPools.plan({ workflow: WORKFLOW, expectedVersion: 0, desiredWorkers: 1, requestedBy: "local-operator",
+        now: h.clock.now().toISOString() }).state, "applied");
+      workerSlots.allocate({ workflow: WORKFLOW, poolIndex: 1, now: h.clock.now().toISOString() });
+    });
+    assert.deepEqual(h.children, []);
+    try {
+      const initial = await commands.submit(dashboardLaunch(h).request);
+      assert.ok(initial.state === "applied");
+      await settleMicrotasks();
+      const first = h.children[0]; assert.ok(first);
+      const target = initial.affectedTargets.find(target => target.family === "run");
+      assert.ok(target?.family === "run");
+      const run = h.database.authority.runs.get(target.runId);
+      assert.ok(run?.lifecycle.state === "queued");
+      assert.equal((await commands.submit({ commandId: envelope(h).commandId, requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+        family: "run", type: "cancel", target: { runId: target.runId, expectedVersion: run.version } })).state, "applied");
+      h.clock.advanceMonotonic(300_000);
+      const deadline = h.scheduler.pending().find(timer => timer.deadlineMonotonicMs === 300_000);
+      assert.ok(deadline);
+      deadline.fire();
+      assert.equal(view(h).state, "stopping");
+
+      const second = await commands.submit(dashboardLaunch(h, "10203373").request);
+      assert.ok(second.state === "applied");
+      await settleMicrotasks();
+      assert.equal(h.children.length, 1);
+      assert.deepEqual(h.settled, []);
+      first.exit();
+      await settleMicrotasks();
+      assert.equal(h.children.length, 2);
+      assert.deepEqual(h.settled, [WORKER_1]);
+      assert.equal(view(h).state, "running");
+      const next = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
+      assert.ok(next.state === "claimed" && second.affectedTargets.some(target => target.family === "run" && target.runId === next.run.envelope.runId));
+      assert.deepEqual(h.faults, []);
+    } finally {
+      for (const child of h.children) child.exit();
+    }
+  });
+
+  it("adds capacity on admission while all workers are busy, up to the configured limit", async () => {
+    const h = await openControlHarness({}, undefined, { maxWorkers: 2 }), commands = launchCommands(h);
+    for (const [index, eid] of ["10873698", "10203373", "10873690"].entries()) {
+      assert.equal((await commands.submit(dashboardLaunch(h, eid).request)).state, "applied");
+      await settleMicrotasks();
+      assert.equal(h.children.length, Math.min(index + 1, 2));
+      const child = h.children[index];
+      if (child !== undefined) {
+        const claim = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: child.workerId, now: h.clock.now().toISOString() });
+        assert.equal(claim.state, "claimed");
+      }
+    }
+    assert.equal(h.database.authority.workerSlots.active(WORKFLOW).length, 2);
+    assert.equal(h.database.authority.runs.listByWorkflow(WORKFLOW).filter(run => run.lifecycle.state === "queued").length, 1);
+    assert.deepEqual(h.detachedStartupFailures, []);
+  });
+
   it("pauses and resumes a running member durably and refuses a card from an older version", async () => {
     const h = await openControlHarness();
     await planWorkers(h, 1); await settleMicrotasks();

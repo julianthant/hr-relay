@@ -65,6 +65,14 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
       // The kernel already validated the request exhaustively; this re-parse
       // only recovers the typed view the emission step dispatches on.
       const request = CommandRequestSchema.parse(input);
+      if (request.family === "gate" || request.type === "recover-run" || request.type === "resolve-workbook-reference-row"
+        || request.type === "enqueue-intake-manifest") {
+        const capacity = deps.startWorkerCapacity;
+        if (capacity !== undefined) capacity.detach(Promise.resolve().then(async () => {
+          await Promise.all(capacity.queuedWorkflows(result).map((workflow, index) =>
+            inWorkflowLane(workflow, () => capacity.ensureContinuation(workflow, request, index + 1))));
+        }));
+      }
       if (request.family === "application") {
         for (const target of request.payload.targets) deps.projection.refreshRun(target.runId);
         return;

@@ -12,6 +12,7 @@ import { createSettingsApplicationExecutor } from "../../../runs/commands/settin
 import { executeSettingsCommand } from "../../../runs/commands/settings-command.js";
 import type { ProtectedSettingsEditorFacts } from "../../../runs/queries/settings-editor.js";
 import { createProtectedSettingsRuntimeReader } from "../../../runtime/settings/settings-runtime.js";
+import { WORKER_IDLE_TIMEOUT_MS } from "../../../runtime/workers/worker-pool.js";
 import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { receiveRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
@@ -76,7 +77,10 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
   const fixture = copySigninFixtureWorkspace() !== undefined;
   let worker: ReturnType<typeof spawn> | undefined;
   let closing: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   let closureFailure: Error | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeRequests = 0;
 
   function spawn() {
     const child = fork(fileURLToPath(import.meta.url), [String(lifetime.port), profileId, String(profileEpoch), role, ...(fixture ? ["fixture"] : [])], {
@@ -154,16 +158,38 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
     };
   }
 
-  return {
-    request: (request: WorkerRequest) => {
-      if (closing !== undefined || closureFailure !== undefined) throw unavailable();
-      return (worker ??= spawn()).request(request);
-    },
-    close() {
-      return closing ??= (async () => {
+  function stop(): Promise<void> {
+    return stopping ??= (async () => {
+      try {
         await worker?.close();
         if (closureFailure !== undefined) throw closureFailure;
-      })();
+      } catch (error) {
+        closureFailure = error instanceof Error ? error : new Error("profile-settings-worker-close-unproved", { cause: error });
+        throw closureFailure;
+      } finally { stopping = undefined; }
+    })();
+  }
+
+  return {
+    async request(request: WorkerRequest) {
+      clearTimeout(idleTimer);
+      activeRequests += 1;
+      try {
+        if (stopping !== undefined) await stopping;
+        if (closing !== undefined || closureFailure !== undefined) throw unavailable();
+        return await (worker ??= spawn()).request(request);
+      } finally {
+        activeRequests -= 1;
+        if (activeRequests === 0 && closing === undefined && worker !== undefined && closureFailure === undefined) {
+          // A failed idle close stays on this supervisor and refuses both restart and shutdown.
+          idleTimer = setTimeout(() => { void stop().catch(() => {}); }, WORKER_IDLE_TIMEOUT_MS);
+          idleTimer.unref();
+        }
+      }
+    },
+    close() {
+      clearTimeout(idleTimer);
+      return closing ??= stop();
     },
   };
 }

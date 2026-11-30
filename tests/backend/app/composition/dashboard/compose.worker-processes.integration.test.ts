@@ -19,7 +19,7 @@ async function realHarness(mode: "obey" | "ignore-stop") {
 
 async function fireDeadlines(h: Awaited<ReturnType<typeof realHarness>>["h"], ms: number) {
   h.clock.advanceMonotonic(ms);
-  for (const entry of h.scheduler.pending()) entry.fire();
+  for (const entry of h.scheduler.pending()) if (!entry.cancelled() && entry.deadlineMonotonicMs <= h.clock.monotonicMs()) entry.fire();
   await new Promise(resolve => setTimeout(resolve, 0));
 }
 
@@ -38,7 +38,7 @@ describe("real worker processes under the composed pool", () => {
     assert.equal(views.find(view => view.pid === first.pid)?.exit?.outcome, "crashed");
     assert.equal(views.find(view => view.pid === second.pid)?.state, "running");
 
-    await h.workers.ensureRunning(pools.WORKFLOW);
+    assert.equal((await h.kernel.executeWorkerPool({ ...pools.envelope(h), type: "retry-worker", target: pools.memberTarget(h) })).state, "applied");
     await children.waitFor(() => h.workers.pool.snapshot().filter(view => view.state === "running").length === 2, "the replacement member", output);
     assert.equal(records.length, 3, "the crashed member is replaced by a fresh process");
   }, 60_000);
@@ -72,7 +72,7 @@ describe("real worker processes under the composed pool", () => {
     assert.equal(h.workers.pool.snapshot().find(view => view.pid === peer.pid)?.state, "running");
     assert.equal(children.pidAlive(peer.pid), true);
 
-    await h.workers.ensureRunning(pools.WORKFLOW);
+    assert.equal((await h.kernel.executeWorkerPool({ ...pools.envelope(h), type: "retry-worker", target: pools.memberTarget(h) })).state, "applied");
     await children.waitFor(() => h.workers.pool.snapshot().filter(view => view.state === "running" && view.pid !== first.pid).length === 2, "the replacement member", output);
     const replacement = roots.beginLaunch(input);
     assert.notEqual(replacement.launchId, crashed.launchId);

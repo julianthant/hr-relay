@@ -11,6 +11,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { BrowserSessionIdSchema } from "../../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../../rules/identity/identifiers.js";
+import { PlannedWorkerCountSchema } from "../../../../rules/commands/commands.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import type { WorkerMemberState, WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
 import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
@@ -25,6 +26,7 @@ import { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../storage/admission/lifetime-lock.js";
 import { assertPrivateProfilePath, createBrowserRoots } from "../../../storage/browser-roots.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import { authenticateDescendantHome } from "../../../storage/sqlite/delegation-authority.js";
 
 /** Refresh, reopen, parked-write checks and close-for-removal each get this long to reply. */
 export const WORKER_REQUEST_DEADLINE_MS = 120_000;
@@ -62,6 +64,7 @@ export interface WorkerPoolCompositionInput {
   readonly database: AuthorityDatabase;
   readonly clock: Clock;
   readonly scheduler: MonotonicDeadlineScheduler;
+  readonly maxWorkers: number;
   readonly ids: IdFactory;
   readonly launch: WorkerCliLaunchSpec;
   readonly spawn: WorkerProcessSpawner;
@@ -80,12 +83,10 @@ export interface WorkerPoolCompositionInput {
 export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   pool: WorkerPool;
   seam: WorkerPoolRuntimeSeam;
-  /** Starts every active member of the workflow that has no live process. */
   running(workflowId: string): boolean;
   setupRefusal(workflowId: string): WorkerSetupRefusalCode | undefined;
+  nextRosterSize(workflowId: string): number;
   ensureRunning(workflowId: string): Promise<void>;
-  /** Boot: starts every active member of every pool; each failure shows on its card. */
-  startActive(): Promise<void>;
   /** Takes startup work no caller waits for; `pool.stopAll` waits for it, so it never outlives the pool. */
   own(work: Promise<void>): void;
 }> {
@@ -100,21 +101,28 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const releaseRespawn = (workerId: string): void => { respawned.delete(workerId); };
-  const queuedWork = (workflowId: string): boolean => input.database.authority.runs.listByWorkflow(workflowId)
-    .some(run => run.lifecycle.state === "queued" && run.pause === undefined);
+  const queuedWork = (workflowId: string): boolean => input.database.authority.runs.listNonTerminal()
+    .some(run => run.lifecycle.state === "queued" && run.pause === undefined && authenticateDescendantHome(input.database.authority, run, workflowId));
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     const current = poolRef.current;
-    if (current === undefined || !respawnOpen || view.state !== "exited" || view.exit?.outcome !== "crashed" || view.exit.settlement !== "settled") return;
-    if (respawned.has(view.member.workerId) || !queuedWork(view.member.workflowId)) return;
-    respawned.add(view.member.workerId);
-    // onChange runs only after settleExit, so the replacement starts against a settled crash.
+    if (current === undefined || !respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
+    const idleStop = view.exit.outcome === "stopped" && view.exit.reason === "idle";
+    if (!idleStop && view.exit.outcome !== "crashed") return;
+    if (idleStop && (view.directive !== "run" || running(view.member.workflowId))) return;
+    if ((!idleStop && respawned.has(view.member.workerId)) || !queuedWork(view.member.workflowId)) return;
+    if (!idleStop) respawned.add(view.member.workerId);
+    // onChange runs after settleExit, including when new work arrived during an idle stop.
     void current.start(view.member).catch((error: unknown) => { input.onFault(fault(error), { workerId: view.member.workerId }); });
   };
   const pool = createWorkerPool({
     profileId, sessionGeneration: input.sessionGeneration, clock: input.clock, scheduler: input.scheduler, ids: input.ids,
     platform: input.platform ?? process.platform,
+    hasQueuedWork: queuedWork,
     spawn: member => {
+      assertStartsOpen();
+      const liveCount = poolRef.current?.snapshot().filter(view => view.member.workflowId === member.workflowId && view.state !== "exited").length ?? 0;
+      if (liveCount >= input.maxWorkers) throw new WorkerControlRefusal("worker-concurrency-limit-reached");
       input.admission.assertProfileRuntime();
       const port = input.spawn({ command: input.launch.command, cwd: input.launch.cwd, environment: input.launch.environment,
         args: [...input.launch.prefixArgs, "worker", member.workflowId, "--pool-index", String(member.poolIndex), "--worker-id", member.workerId,
@@ -224,8 +232,21 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     },
   };
 
-  const activeMembers = (workflowId?: string): readonly WorkerPoolMember[] => input.database.authority.workerSlots.list(workflowId)
-    .filter(slot => slot.retiredAt === null).map(workerPoolMember);
+  const activeMembers = (workflowId: string): readonly WorkerPoolMember[] => input.database.authority.workerSlots.active(workflowId).map(workerPoolMember);
+  const available = (workflowId: string) => {
+    const slots = input.database.authority.workerSlots.active(workflowId);
+    const views = new Map(pool.snapshot().filter(view => view.member.workflowId === workflowId).map(view => [view.member.workerId, view]));
+    const candidates = slots.filter(slot => !slot.paused);
+    const free = candidates.some(slot => {
+      const view = views.get(slot.workerId);
+      return view?.state === "starting" || view?.state === "running" && view.directive === "run"
+        && view.activity?.state === "idle" && input.database.authority.runs.listByWorker(slot.workerId).length === 0;
+    });
+    const stopped = candidates.find(slot => !live(views.get(slot.workerId)));
+    const stopping = candidates.find(slot => views.get(slot.workerId)?.state === "stopping" && pool.waitForIdleStop(slot.workerId) !== undefined);
+    const liveCount = [...views.values()].filter(live).length;
+    return { size: slots.length, free, stopped, stopping, liveCount };
+  };
   const setupRefusal = (workflowId: string): WorkerSetupRefusalCode | undefined => {
     for (const member of activeMembers(workflowId)) {
       const exit = viewOf(member.workerId)?.exit;
@@ -233,8 +254,30 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     }
     return undefined;
   };
-  const startAll = async (members: readonly WorkerPoolMember[]): Promise<void> => {
-    await Promise.all(members.map(member => ensure(member).catch((error: unknown) => { input.onFault(fault(error), { workerId: member.workerId }); })));
+  const running = (workflowId: string) => activeMembers(workflowId).some(member => {
+    const state = viewOf(member.workerId)?.state;
+    return state === "starting" || state === "running";
+  });
+  const ensureRunning = async (workflowId: string): Promise<void> => {
+    pool.wakeForWork(workflowId);
+    let capacity = available(workflowId);
+    if (capacity.free || capacity.liveCount >= input.maxWorkers && capacity.stopping === undefined && running(workflowId)) return;
+    await preflight();
+    capacity = available(workflowId);
+    if (capacity.free) return;
+    if (capacity.stopping !== undefined && (capacity.stopped === undefined || capacity.liveCount >= input.maxWorkers)) {
+      await pool.waitForIdleStop(capacity.stopping.workerId);
+      capacity = available(workflowId);
+      if (capacity.free) return;
+    }
+    if (capacity.stopped !== undefined && capacity.liveCount < input.maxWorkers) {
+      await seam.ensure(workerPoolMember(capacity.stopped));
+      if (running(workflowId)) return;
+    }
+    if (running(workflowId)) return;
+    const refusal = setupRefusal(workflowId);
+    if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
+    throw new WorkerControlRefusal("worker-start-failed");
   };
   return Object.freeze({
     pool: Object.freeze({
@@ -250,20 +293,14 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       },
     }),
     seam: Object.freeze(seam),
-    running: (workflowId: string) => activeMembers(workflowId).some(member => live(viewOf(member.workerId))),
+    running,
     setupRefusal,
-    /** Preflights once, then starts every member that is not live; throws when the workflow still has no live member. */
-    ensureRunning: async (workflowId: string) => {
-      const members = activeMembers(workflowId);
-      if (members.every(member => live(viewOf(member.workerId)))) return;
-      await preflight();
-      await startAll(members);
-      if (members.some(member => live(viewOf(member.workerId)))) return;
-      const refusal = setupRefusal(workflowId);
-      if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
-      throw new WorkerControlRefusal("worker-start-failed");
+    nextRosterSize: (workflowId: string) => {
+      const { size, free, stopped, stopping } = available(workflowId);
+      return !free && stopped === undefined && stopping === undefined && size < input.maxWorkers
+        && PlannedWorkerCountSchema.safeParse(size + 1).success ? size + 1 : size;
     },
-    startActive: () => startAll(activeMembers()),
+    ensureRunning,
     own: (work: Promise<void>) => {
       owned.add(work);
       void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });

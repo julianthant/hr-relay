@@ -58,7 +58,7 @@ export function createDashboardPoolTestWorld() {
   /** `real` swaps the scripted children for real processes from the given launch and spawner. */
   async function openControlHarness(behavior: Partial<ScriptedWorkerBehavior> = {},
     real?: (lifetime: RuntimeLifetimeLock) => Readonly<{ launch: WorkerCliLaunchSpec; spawn: WorkerProcessSpawner }>,
-    options: Readonly<{ holdPreflight?: boolean; onStopChannelClosed?: (error: Error) => void }> = {}): Promise<ControlHarness> {
+    options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void }> = {}): Promise<ControlHarness> {
     const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
     const clock = manualClock(new Date(NOW));
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
@@ -91,7 +91,7 @@ export function createDashboardPoolTestWorld() {
       },
     };
     const workers = composeWorkerPool({
-      admission: profile.admission, sessionGeneration: 1, profileRoot: join(root, "browsers"), database, clock, scheduler,
+      admission: profile.admission, sessionGeneration: 1, profileRoot: join(root, "browsers"), database, clock, scheduler, maxWorkers: options.maxWorkers ?? 4,
       ids: sequentialIdFactory("a"),
       launch: realProcess?.launch ?? { environment: {}, command: "/usr/bin/fake-worker-node", prefixArgs: Object.freeze(["--import", "tsx", "src/cli.ts"]), cwd: root },
       spawn: request => { spawnRequests.push(request); return realProcess === undefined ? spawnChild(request) : realProcess.spawn(request); },
@@ -168,7 +168,8 @@ export function createDashboardPoolTestWorld() {
   }
 
   function launchCommands(harness: ControlHarness) {
-    const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority, running: harness.workers.running, ensureRunning: harness.workers.ensureRunning,
+    const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority, running: harness.workers.running,
+      nextRosterSize: harness.workers.nextRosterSize, ensureRunning: harness.workers.ensureRunning,
       own: harness.workers.own, reportDetachedFailure: error => { harness.detachedStartupFailures.push(error); },
       startupPendingChanged: () => { harness.startupPending.push(capacity.startupPending(WORKFLOW)); } });
     const service = createDashboardCommandService({ kernel: harness.kernel, projection: { ingestFromTimeline: () => {}, refreshRun: () => {} }, startWorkerCapacity: capacity });
