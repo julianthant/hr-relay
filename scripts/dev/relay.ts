@@ -46,7 +46,45 @@ function readBroker(directory: string) {
   catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
 }
 
+const LockSchema = z.strictObject({ pid: z.number().int().positive(), identity: ProcessStartIdentitySchema });
+const LOCK_WAIT_MS = 5000;
+
+function sameOwner(pid: number, identity: z.infer<typeof ProcessStartIdentitySchema>): boolean {
+  const observed = observeProcessIdentity(pid);
+  return observed.state === "alive" && observed.identity.platform === identity.platform && observed.identity.startToken === identity.startToken;
+}
+
+/** Serializes every change to broker.json, so a check-then-remove never deletes a broker published in between. */
+function withBrokerLock<T>(directory: string, action: () => T): T {
+  const path = join(directory, "broker.lock");
+  const self = observeProcessIdentity(process.pid);
+  if (self.state !== "alive") throw new Error("relay-launcher-identity-unavailable");
+  const bytes = Buffer.from(JSON.stringify(LockSchema.parse({ pid: process.pid, identity: self.identity })));
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try { writePrivateStage(path, bytes); break; }
+    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+    const holder = readPrivateFile(path, { label: "launcher", maxBytes: 4096 });
+    const parsed = holder === undefined ? undefined : LockSchema.safeParse(JSON.parse(holder.bytes.toString("utf8") || "null"));
+    // shortcut: two launchers that both find the same dead holder can race on its removal; holders die inside this sync section only on a hard kill.
+    if (holder !== undefined && parsed?.success === true && !sameOwner(parsed.data.pid, parsed.data.identity)) {
+      removeExactPath(path, holder.identity, true, "relay-launcher-control-changed");
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error("relay-launcher-control-busy");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  const held = readPrivateFile(path, { label: "launcher", maxBytes: 4096 });
+  if (held === undefined || !held.bytes.equals(bytes)) throw new Error("relay-launcher-control-changed");
+  try { return action(); }
+  finally { removeExactPath(path, held.identity, false, "relay-launcher-control-changed"); }
+}
+
 function publishBroker(directory: string, bytes: Buffer): void {
+  withBrokerLock(directory, () => { publishBrokerLocked(directory, bytes); });
+}
+
+function publishBrokerLocked(directory: string, bytes: Buffer): void {
   const stage = join(directory, `broker.${randomBytes(16).toString("hex")}.stage`);
   writePrivateStage(stage, bytes);
   const staged = readPrivateFile(stage, { label: "launcher", maxBytes: 4096 });
@@ -63,9 +101,11 @@ function publishBroker(directory: string, bytes: Buffer): void {
 }
 
 function removeBroker(directory: string, original: NonNullable<ReturnType<typeof readBroker>>): void {
-  const current = readBroker(directory);
-  if (current === undefined || !sameDirectory(current.identity, original.identity) || !current.bytes.equals(original.bytes)) throw new Error("relay-launcher-control-changed");
-  removeExactPath(join(directory, "broker.json"), original.identity, false, "relay-launcher-control-changed");
+  withBrokerLock(directory, () => {
+    const current = readBroker(directory);
+    if (current === undefined || !sameDirectory(current.identity, original.identity) || !current.bytes.equals(original.bytes)) throw new Error("relay-launcher-control-changed");
+    removeExactPath(join(directory, "broker.json"), original.identity, false, "relay-launcher-control-changed");
+  });
 }
 
 function readFrame(socket: Socket, receive: (value: unknown) => void): void {
@@ -109,9 +149,7 @@ export interface RelayLauncherOptions {
 async function reopenRelay(directory: string): Promise<{ opened: true } | { opened: false; stale?: NonNullable<ReturnType<typeof readBroker>> }> {
   const prior = readBroker(directory);
   if (prior === undefined) return { opened: false };
-  const observed = observeProcessIdentity(prior.value.pid);
-  if (observed.state !== "alive" || observed.identity.platform !== prior.value.identity.platform
-    || observed.identity.startToken !== prior.value.identity.startToken) return { opened: false, stale: prior };
+  if (!sameOwner(prior.value.pid, prior.value.identity)) return { opened: false, stale: prior };
   const response = await requestBroker(directory, "open");
   if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
   return { opened: true };
@@ -265,9 +303,7 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
 async function requestBroker(directory: string, action: "stop" | "open"): Promise<StopResult> {
   const broker = readBroker(directory);
   if (broker === undefined) throw new Error("relay-launcher-not-running");
-  const parent = observeProcessIdentity(broker.value.pid);
-  if (parent.state !== "alive" || parent.identity.platform !== broker.value.identity.platform
-    || parent.identity.startToken !== broker.value.identity.startToken) throw new Error("relay-launcher-owner-gone");
+  if (!sameOwner(broker.value.pid, broker.value.identity)) throw new Error("relay-launcher-owner-gone");
   const nonce = randomBytes(32).toString("hex");
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: broker.value.port });
