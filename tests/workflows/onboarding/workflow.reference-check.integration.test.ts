@@ -68,7 +68,10 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
     && event.payload.event.spanPath.includes(`/${nodeId}#`) ? [[event.payload.event.outcome, "notRunReason" in event.payload.event ? event.payload.event.notRunReason : undefined]] : []);
   const commits = () => h.hire.events.filter(event => event === "commit:hire").length + h.i9.events.filter(event => event.startsWith("commit:")).length;
   const reader = testRunService(h.database, h.clock);
-  const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => h.database.authority.gateResults.listByRun(runId) },
+  const gateDeps = { runReader: reader, authority: {
+    getRun: (runId: string) => h.database.authority.runs.get(runId),
+    listGateResults: (runId: string) => h.database.authority.gateResults.listByRun(runId),
+  },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database: h.database, descriptors: { resolve: (id: string) => id === descriptor.id ? descriptor
       : id === i9LookupModule.descriptor.id ? i9LookupModule.descriptor : undefined } } } as unknown as RunDetailQueryDeps;
