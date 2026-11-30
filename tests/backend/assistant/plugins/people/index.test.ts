@@ -37,7 +37,7 @@ it("refuses stale, unknown, foreign-kind and over-bound queries before any searc
   assert.deepEqual(t.queries, []);
 });
 
-const People = z.object({ people: z.array(z.object({ person: z.string(), runs: z.array(z.object({ run: z.string(), workflow: z.string(), day: z.string() })) })), more: z.boolean() });
+const People = z.object({ people: z.array(z.object({ person: z.string(), runs: z.array(z.object({ run: z.string(), workflow: z.string(), day: z.string() })) })), more: z.boolean(), morePeople: z.boolean() });
 const lookupRun = (runId: string, version = 1, eid = "10000001") => ({ runId, version, day: "2026-11-08", status: "queued" as const, label: `Person Lookup · EID ${eid} · 2026-11-08T12:00:00Z · attempt 1` });
 
 it("maps shuffled EID references to their exact queued run and revision with token-only facts", async () => {
@@ -59,14 +59,14 @@ it("maps shuffled EID references to their exact queued run and revision with tok
 
 it("does not use a selected run when an exact EID has no candidates", async () => {
   const t = tool(), selected = t.references.issue("R", randomUUID(), "selected", "selected-id", 3);
-  assert.deepEqual(People.parse(await t.run(t.references.issue("E", "10000002", "10000002"))), { people: [], more: false });
+  assert.deepEqual(People.parse(await t.run(t.references.issue("E", "10000002", "10000002"))), { people: [], more: false, morePeople: false });
   assert.equal(t.references.resolve(selected, ["R"]).version, 3);
 });
 
 it("keeps duplicate EID candidates explicit and marks truncation beyond five runs", async () => {
   const candidates = Array.from({ length: 6 }, (_, index) => lookupRun(randomUUID(), index + 1)), t = tool(() => candidates);
   const output = People.parse(await t.run(t.references.issue("E", "10000001", "10000001")));
-  assert.equal(output.more, true); assert.equal(output.people.length, 1);
+  assert.equal(output.more, true); assert.equal(output.morePeople, false); assert.equal(output.people.length, 1);
   const person = output.people[0]; assert.ok(person); assert.equal(person.runs.length, 5);
   assert.deepEqual(person.runs.map(run => t.references.resolve(run.run, ["R"]).target), candidates.slice(0, 5).map(run => run.runId));
 });

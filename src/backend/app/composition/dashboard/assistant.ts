@@ -2,7 +2,9 @@ import { AssistantAuthorizationError, createAssistantSessionAuthorization } from
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
-import { createAssistantTypedProposals, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
+import { createAssistantTypedProposals, latestAssistantPdfBatch, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
+import { assistantChainPlugin, createAssistantChains } from '../../../assistant/chains.js';
+import { createAssistantRunWatcher } from '../../../assistant/run-watcher.js';
 import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
@@ -163,8 +165,12 @@ export function attributionOwnsCommand(store: AuthorityDatabase['authority']['as
 /** The served assistant: the turn-accounting service over the typed-yes proposal owner and read-only sessions. */
 export function composeAssistant(options: Readonly<{
   service: Omit<AssistantM1ServiceOptions, 'history' | 'proposals' | 'tools'>;
+  chainStore?: AuthorityDatabase['authority']['assistantChains'];
+  watchStore?: AuthorityDatabase['authority']['assistantRunWatches'];
+  onRunChange?: Parameters<typeof createAssistantChains>[0]["onRunChange"];
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
+  workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>) {
@@ -176,12 +182,48 @@ export function composeAssistant(options: Readonly<{
     return options.starts.submit(command, attribution);
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
-  const proposals = createAssistantTypedProposals({ ...common, store, plannedInputs: startPlanId => {
-    const record = database.authority.startPlans.get(startPlanId);
-    return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };
-  } });
+  const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    workflowChoices: () => service.facts().facts,
+    plannedInputs: startPlanId => {
+      const record = database.authority.startPlans.get(startPlanId);
+      return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };
+    },
+    ...(options.workbooks === undefined ? {} : { pdfBatch: (conversationId: string) => {
+      const chat = database.authority.assistantHistory.conversation(conversationId, service.clock.now().toISOString());
+      return chat === undefined ? undefined : latestAssistantPdfBatch(chat.messages);
+    } }),
+    pdfRoster: descriptor => database.withAuthorityReadSnapshot(() => {
+      const workbooks = options.workbooks?.();
+      if (workbooks === undefined) return undefined;
+      const workflow = workbooks.compatibility([descriptor]).workflows.find(item => item.workflowId === descriptor.id);
+      if (workflow?.selectionState !== 'available' || workflow.lastUsed === null) return undefined;
+      const catalog = workbooks.catalog();
+      const references = [], names = [];
+      for (const { libraryId, sheetId } of workflow.lastUsed.sources) {
+        const source = workflow.sources.find(item => item.libraryId === libraryId && item.sheetId === sheetId);
+        const workbook = catalog.find(item => item.libraryId === libraryId);
+        const version = workbook?.state.versions.find(item => item.id === source?.versionId);
+        if (source === undefined || workbook === undefined || version === undefined) return undefined;
+        references.push({ entry: 1, libraryId, sheetId, versionId: version.id, expectedVersion: workbook.version });
+        names.push(`${workbook.name} · ${source.sheetName} (${version.name})`);
+      }
+      return { references, names };
+    }),
+  });
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
     fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
+  const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
+  const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
+  const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
+    runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
+    label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
+  const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock,
+    assertCurrent: () => { service.owner(); },
+    run: id => { const read = options.starts.runs.read(id); return read.state === 'present' && read.disposition === 'live' ? read.run : undefined; },
+    batch: id => database.withAuthorityReadSnapshot(() => database.authority.runs.listBySession(id)),
+    label: id => options.starts.descriptors.resolve(id)?.label ?? id,
+    append: (event, part, now) => database.authority.assistantHistory.appendRunWatch(event, part, now),
+  });
   let activeEdit: LocalEditCommand | undefined;
   const applyEdit = createAssistantEditApply({ clock: service.clock, transaction: work => database.withAuthorityTransaction(work),
     record: input => database.authority.assistantAppliedEdits.insert(input),
@@ -198,11 +240,11 @@ export function composeAssistant(options: Readonly<{
       } finally { activeEdit = undefined; }
     },
   });
-  const assistant = createAssistantM1Service({ ...service, proposals, atomic: work => database.withAuthorityTransaction(() => work()),
+  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
-    tools: () => ({ plugins: [...options.readPlugins(), proposals.plugin, sessionsPlugin()], sessions,
+    tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });
-  return Object.freeze({ assistant, applyEdit,
+  return Object.freeze({ assistant, applyEdit, chains, watcher,
     /** The command and worker effect hook: an assistant command runs only from its claimed proposal row or session claim. */
     assertEffect(commandId: string, command?: CommandRequest): void {
       proposals.assertEffect(commandId, command);

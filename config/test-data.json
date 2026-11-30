@@ -73,6 +73,139 @@
             }
           }
         }
+      },
+      {
+        "label": "emergency-contact-canary",
+        "availability": {
+          "state": "available",
+          "lastObserved": "2026-11-29",
+          "reason": "The operator selected a scan covering two people."
+        },
+        "provenance": {
+          "document": "HR Relay issue 1203",
+          "section": "Workflow canary admission"
+        },
+        "usagePolicy": "read-only",
+        "cleanupObligation": "Keep the source data unchanged during the rehearsal.",
+        "owner": "HR automation operator",
+        "purpose": "Use the two-person scanned form for an Emergency Contact dry run.",
+        "workflows": {
+          "emergency-contact": {
+            "kind": "scanned-form",
+            "publicInput": {
+              "documentPath": {
+                "name": "emergencyContactCanaryPdf"
+              }
+            }
+          }
+        }
+      },
+      {
+        "label": "onboarding-canary",
+        "availability": {
+          "state": "pending",
+          "lastObserved": "2026-11-29",
+          "reason": "Start admission is pending until the operator configures a saved roster row."
+        },
+        "provenance": {
+          "document": "HR Relay issue 1203",
+          "section": "Workflow canary admission"
+        },
+        "usagePolicy": "read-only",
+        "cleanupObligation": "Keep the source data unchanged during the rehearsal.",
+        "owner": "HR automation operator",
+        "purpose": "Choose the saved roster row for an Onboarding dry run.",
+        "workflows": {
+          "onboarding": {
+            "kind": "saved-roster-row",
+            "publicInput": {
+              "rosterRow": {
+                "name": "onboardingCanaryRosterRow"
+              }
+            }
+          }
+        }
+      },
+      {
+        "label": "work-study-canary",
+        "availability": {
+          "state": "pending",
+          "lastObserved": "2026-11-29",
+          "reason": "Start admission is pending until the operator configures the employee ID."
+        },
+        "provenance": {
+          "document": "HR Relay issue 1203",
+          "section": "Workflow canary admission"
+        },
+        "usagePolicy": "read-only",
+        "cleanupObligation": "Keep the source data unchanged during the rehearsal.",
+        "owner": "HR automation operator",
+        "purpose": "Use one employee ID for a Work-Study dry run.",
+        "workflows": {
+          "work-study": {
+            "kind": "paypath-employee",
+            "publicInput": {
+              "subject": {
+                "name": "workStudyCanaryEid"
+              }
+            }
+          }
+        }
+      },
+      {
+        "label": "crm-doc-download-canary",
+        "availability": {
+          "state": "pending",
+          "lastObserved": "2026-11-29",
+          "reason": "Start admission awaits an archive publication preview boundary and operator provisioning."
+        },
+        "provenance": {
+          "document": "HR Relay issue 1203",
+          "section": "Workflow canary admission"
+        },
+        "usagePolicy": "read-only",
+        "cleanupObligation": "Keep the source data unchanged during the rehearsal.",
+        "owner": "HR automation operator",
+        "purpose": "Use one employee ID for a read-only CRM Document Download rehearsal.",
+        "workflows": {
+          "crm-doc-download": {
+            "kind": "document-search-by-eid",
+            "publicInput": {
+              "people": {
+                "name": "crmDocDownloadCanaryEid"
+              }
+            }
+          }
+        }
+      },
+      {
+        "label": "i9-check-canary",
+        "availability": {
+          "state": "pending",
+          "lastObserved": "2026-11-29",
+          "reason": "Start admission is pending until the operator configures the packet and reference workbook."
+        },
+        "provenance": {
+          "document": "HR Relay issue 1203",
+          "section": "Workflow canary admission"
+        },
+        "usagePolicy": "read-only",
+        "cleanupObligation": "Keep the source data unchanged during the rehearsal.",
+        "owner": "HR automation operator",
+        "purpose": "Select the packet and Action History workbook for an I-9 Check dry run.",
+        "workflows": {
+          "i9-check-start": {
+            "kind": "packet-and-action-history",
+            "publicInput": {
+              "documentPath": {
+                "name": "i9CheckCanaryPdf"
+              },
+              "referenceWorkbookPath": {
+                "name": "i9CheckCanaryActionHistory"
+              }
+            }
+          }
+        }
       }
     ]
   },

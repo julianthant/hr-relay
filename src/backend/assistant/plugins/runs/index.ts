@@ -1,3 +1,4 @@
+import { runTimelineOwnerResolver } from "../../../../rules/runs/run-timeline-owner.js";
 import { z } from "zod";
 import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../../../../models/dashboard/search.js";
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";
@@ -87,11 +88,11 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
         const input = logsParameters.parse(value), { timeline } = currentDetail(input.run, context).detail;
         const { events } = timeline;
         context.assertCurrent();
+        const resolveOwner = runTimelineOwnerResolver(timeline.steps);
         return JsonValueSchema.parse({ total: events.length, steps: events.slice(-input.last).map(event => {
-          const matches = timeline.steps?.filter(step => step.members.some(member => member.nodeId !== undefined && member.nodeId === event.native?.nodeId)) ?? [];
-          const step = matches.length === 1 ? matches[0] : undefined;
-          if (step === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
-          return { at: event.at, label: event.label, stepLabel: step.label, state: event.state,
+          const owner = resolveOwner(event.native?.nodeId);
+          if (owner.kind !== "owned") throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+          return { at: event.at, label: event.label, stepLabel: owner.step.label, state: event.state,
             skipped: event.notRun.state === "present" ? event.notRun.reason : null };
         }) });
       } },

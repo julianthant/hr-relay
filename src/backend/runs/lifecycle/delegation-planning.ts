@@ -1,17 +1,20 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-input.js";
-import { planDelegationFanOut } from "../../../models/workflow/delegation.js";
+import { planDelegationFanOut, type DelegationPlan } from "../../../models/workflow/delegation.js";
+import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
+import { isOnboardingI9LookupDelegation, onboardingI9CanaryMatchKey, onboardingI9CanaryNames } from "../../../models/workflows/i9-lookup/input.js";
 import { deriveItemId } from "../../../rules/identity/identifiers.js";
 import { ItemIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
+import type { DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ChildRunContext } from "../../runtime/execution/run-execution-contract.js";
 import { hasProtectedSubject, protectedSubjectMatchKey } from "../start/protected-input.js";
 import { applyStepOmissionInputs } from "../start/step-selection.js";
 
-export function canonicalDelegationChild(context: ChildRunContext, target: AnyWorkflowDescriptor, bound: unknown, schemaReader?: EvidenceSchemaReader) {
+export function canonicalDelegationChild(context: ChildRunContext, target: AnyWorkflowDescriptor, bound: unknown, schemaReader?: EvidenceSchemaReader, retainedLegacyIdentity = false) {
   const input = JsonValueSchema.parse(target.canonicalInput.parse(bound));
   const parentInput = parseCanonicalInputSnapshot(context.descriptor.canonicalInput, context.run.input.parsed, { owner: { kind: "run-input", id: context.run.envelope.runId }, source: context.run.input, schemaReader });
   const retainedBindings = retainedRunProtectedBindings(context.run);
@@ -27,11 +30,15 @@ export function canonicalDelegationChild(context: ChildRunContext, target: AnyWo
       throw new Error("delegation-protected-input-mismatch");
     }
   }
-  const matchKey = hasProtectedSubject(bindings) ? protectedSubjectMatchKey(bindings, input) : workflowPlanning(target).matchKey(input);
+  if (!retainedLegacyIdentity && isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)) {
+    bindings.push(...onboardingI9CanaryNames(retainedBindings));
+  }
+  const matchKey = onboardingI9CanaryMatchKey(bindings)
+    ?? (hasProtectedSubject(bindings) ? protectedSubjectMatchKey(bindings, input) : workflowPlanning(target).matchKey(input));
   return { input, bindings, matchKey, canonicalItemId: ItemIdSchema.parse(deriveItemId(target.id, matchKey)) };
 }
 
-export function planCanonicalDelegation(context: ChildRunContext, target: AnyWorkflowDescriptor, schemaReader?: EvidenceSchemaReader) {
+export function planCanonicalDelegation(context: ChildRunContext, target: AnyWorkflowDescriptor, schemaReader?: EvidenceSchemaReader, retainedLegacyIdentity = false) {
   const { node } = context;
   const raw = node.bind(context.scope);
   const omissions = delegatedStepOmissions(context.run.envelope.stepOmissions, target.id);
@@ -40,7 +47,16 @@ export function planCanonicalDelegation(context: ChildRunContext, target: AnyWor
   return planDelegationFanOut({ edgeId: node.edgeId, target: node.target, cardinality: node.cardinality, join: node.join,
     policy: node.policy, bound,
     ...(node.sourceRecordIds === undefined ? {} : { sourceRecordIds: node.sourceRecordIds(context.scope) }), deriveChildItemId: input => {
-      const { canonicalItemId } = canonicalDelegationChild(context, target, input, schemaReader);
+      const { canonicalItemId } = canonicalDelegationChild(context, target, input, schemaReader, retainedLegacyIdentity);
       return node.deriveChildItemId(input, Object.freeze({ canonicalItemId }));
     } });
+}
+
+export function planRetainedDelegation(context: ChildRunContext, target: AnyWorkflowDescriptor, plan: DelegationPlan<AnyWorkflowRef>,
+  manifest: DelegationManifest, schemaReader?: EvidenceSchemaReader) {
+  if (manifest.edgeId !== plan.edgeId || manifest.manifestFingerprint === plan.planFingerprint
+    || !isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)
+    || onboardingI9CanaryNames(retainedRunProtectedBindings(context.run)).length === 0) return plan;
+  const prior = planCanonicalDelegation(context, target, schemaReader, true);
+  return prior.planFingerprint === manifest.manifestFingerprint ? prior : plan;
 }

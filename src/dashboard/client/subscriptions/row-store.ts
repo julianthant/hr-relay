@@ -1,5 +1,6 @@
 /** Whole read-model values replace their held rows. A notification publication replaces the notice or group it represents. */
-import type { RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import type { RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
 import type { z } from "zod";
 import type { NotificationObservationStatusSchema } from "../../../models/notifications/notifications.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
@@ -32,6 +33,7 @@ export interface RowStoreWriter extends RowStore {
   /** Replaces the held value of each row whose run is open; rows of any other run are dropped.
    * `rowRevision` answers the queue row's revision in the day delivered with them, which marks a panel that arrives below it. */
   apply(rows: readonly StreamRow[], rowRevision?: (runId: string) => number | undefined): void;
+  applyRunNotes(update: RunNotesEnvelope): void;
   applyNotification(row: NotificationWire): void;
   /** Drops every held row while keeping the name of the open run. */
   reset(): void;
@@ -43,13 +45,38 @@ export interface RowStoreWriter extends RowStore {
 
 export function createRowStore(): RowStoreWriter {
   const panels = new Map<string, RunPanel>();
+  const committedNotes = new Map<number, RunNotesEnvelope["notes"][number]>();
   const behind = new WeakSet<RunPanel>();
   const listeners = new Set<() => void>();
   let openRun: string | undefined;
+  let panelBase: RunPanel | undefined;
   let status: HeldNotificationStatus | undefined;
   let inbox: { actorId: string; list: HeldNotificationList } | undefined;
   let settings: HeldSettings | undefined;
   const notify = (): void => { for (const listener of [...listeners]) listener(); };
+  const withCommittedNotes = (panel: RunPanel): RunPanel => {
+    if (panel.state !== "available" || panel.logsPosition === undefined || panel.logs.rows === undefined || committedNotes.size === 0) return panel;
+    const resolveOwner = runTimelineOwnerResolver(panel.detail.timeline.steps);
+    const rows = [...panel.logs.rows], notes = [...panel.logs.notes];
+    for (const note of [...committedNotes.values()].sort((left, right) => left.native.order - right.native.order)) {
+      const { native } = note;
+      if (native.order <= panel.logsPosition || native.traceId !== panel.detail.header.traceId) {
+        committedNotes.delete(native.order);
+        continue;
+      }
+      const { nodeId } = native;
+      if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined
+        && resolveOwner(nodeId).kind !== "owned")) continue;
+      const sequence = rows.length;
+      const projected = { ...note, sequence };
+      rows.push({ kind: "note", native, logId: note.noteId, sequence, note: projected });
+      notes.push(projected);
+    }
+    if (rows.length === panel.logs.rows.length) return panel;
+    const updated = { ...panel, logs: { ...panel.logs, rows, notes } };
+    if (behind.has(panel)) behind.add(updated);
+    return updated;
+  };
   return {
     runPanel: (runId) => panels.get(runId),
     deliveredBehindRow: (panel) => behind.has(panel),
@@ -83,12 +110,22 @@ export function createRowStore(): RowStoreWriter {
           continue;
         }
         if (row.key !== openRun) continue;
-        panels.set(row.key, row.value);
         const revision = rowRevision?.(row.key);
         if (row.value.state === "available" && revision !== undefined && row.value.detail.rowRevision < revision) behind.add(row.value);
+        panelBase = row.value;
+        panels.set(row.key, withCommittedNotes(row.value));
         changed = true;
       }
       if (changed) notify();
+    },
+    applyRunNotes: ({ runId, notes }) => {
+      if (runId !== openRun) return;
+      for (const note of notes) committedNotes.set(note.native.order, note);
+      if (panelBase === undefined) return;
+      const panel = withCommittedNotes(panelBase);
+      if (panel === panels.get(runId)) return;
+      panels.set(runId, panel);
+      notify();
     },
     applyNotification: row => {
       if (inbox?.actorId !== row.actorId || inbox.list.rows === undefined) return;
@@ -98,8 +135,10 @@ export function createRowStore(): RowStoreWriter {
       notify();
     },
     reset: () => {
-      if (panels.size === 0 && status === undefined && inbox === undefined && settings === undefined) return;
+      if (panels.size === 0 && committedNotes.size === 0 && status === undefined && inbox === undefined && settings === undefined) return;
       panels.clear();
+      committedNotes.clear();
+      panelBase = undefined;
       status = undefined;
       inbox = undefined;
       settings = undefined;
@@ -113,6 +152,10 @@ export function createRowStore(): RowStoreWriter {
       if (statusChanged || listChanged) notify();
     },
     open: (runId) => {
+      if (runId !== openRun) {
+        committedNotes.clear();
+        panelBase = undefined;
+      }
       openRun = runId;
       let changed = false;
       for (const key of [...panels.keys()]) {

@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { openLogDatabases } from "../sqlite/profile-local-databases.js";
 import { LogWriterRequestSchema, LogWriterStartSchema, type DebugAppendResult, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 import { createLogWriterBatch } from "./log-writer-batch.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 
 function run(port: NonNullable<typeof parentPort>) {
   const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
@@ -10,9 +11,11 @@ function run(port: NonNullable<typeof parentPort>) {
   try { databases.reconcile(); }
   catch (error) { databases.close(); throw error; }
   const debug: { sequence: number; eventId: string; result: DebugAppendResult }[] = [];
+  let notes: TimelineEventRecord[] = [];
   const acknowledge = (through: number) => {
-    port.postMessage({ kind: "committed", through, debug });
+    port.postMessage({ kind: "committed", through, debug, notes });
     debug.length = 0;
+    notes = [];
   };
   const batch = createLogWriterBatch<Extract<LogWriterRequest, { kind: "append" }>>(maxWaitMs, entries => {
     const records = entries.flatMap(({ mutation }) => mutation.kind === "append-debug" ? [mutation.record] : []);
@@ -25,7 +28,7 @@ function run(port: NonNullable<typeof parentPort>) {
       debug.push({ sequence, eventId: mutation.record.eventId, result: outcome.result });
       return outcome.row === undefined ? [] : [{ kind: "append", row: outcome.row }];
     });
-    if (mutations.length > 0) databases.apply(mutations);
+    if (mutations.length > 0) notes = databases.apply(mutations);
   }, acknowledge);
   port.on("message", (raw: unknown) => {
     const request = LogWriterRequestSchema.parse(raw);
@@ -45,7 +48,7 @@ function run(port: NonNullable<typeof parentPort>) {
     }
     if (request.kind === "flush") { batch.flush(last); return; }
     batch.drain();
-    if (request.kind === "reconcile") databases.reconcile();
+    if (request.kind === "reconcile") { databases.reconcile(); notes = []; }
     else databases.close();
     acknowledge(last);
     if (request.kind === "close") port.close();

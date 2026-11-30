@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { it } from "vitest";
 import { z } from "zod";
 import { readAssistantFailurePatterns } from "../../../../../src/backend/app/composition/dashboard/assistant-failure-patterns.js";
 import { createDashboardReadHost } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
+import { runRecordColumns } from "../../../../../src/backend/storage/sqlite/run-record-row.js";
+import { runSettlementColumns } from "../../../../../src/backend/storage/sqlite/run-settlement-row.js";
+import { createRunSearchIndex } from "../../../../../src/backend/storage/sqlite/run-search-index.js";
+import { createRunTerminalEvidenceResult, deriveTerminalFailureDigest } from "../../../../../src/models/run/result.js";
+import { FailureRecordSchema } from "../../../../../src/models/trust/failure.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import type { Fingerprint } from "../../../../../src/rules/identity/ids.js";
-import { testWorkerPorts } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
-import { instantOffsetOf, makeWorld, runRecordOf, uuidOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { instantOffsetOf, makeWorld, runRecordOf, traceOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { scaledMs } from "../../../../support/time-scale.js";
 
 const descriptor = personLookupDescriptor;
 const laneEntry = new URL("../../../../support/helpers/backend/failure-pattern-lane-observer.js", import.meta.url);
@@ -19,26 +24,59 @@ const runsInMonth = 3_000;
 const runNumberOf = (seed: number) => runsInMonth - seed + 21;
 const samplesSchema = z.strictObject({ outcome: z.enum(["completed", "failed"]), durations: z.array(z.number().nonnegative()).nonempty() });
 
-function seedFailure(database: DashboardWorld["database"], workerId: string, seed: number, at: string, schemaHash: Fingerprint) {
-  const runId = uuidOf(seed), failureId = uuidOf(seed + runsInMonth);
-  const seeded = runRecordOf({ seed, runNumber: runNumberOf(seed), descriptor, enqueuedAt: at });
-  const record = { ...seeded, input: { ...seeded.input, parsed: { ...seeded.input.parsed, schemaHash } } };
-  database.authority.runs.enqueue(record);
-  const claimed = database.authority.runs.claimNext({ workflow: descriptor.id, workerId, now: at });
-  assert.ok(claimed.state === "claimed");
-  const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
-  const validating = database.authority.runs.transition({ runId, expectedVersion: claimed.run.version, claim, now: at,
-    lifecycle: { state: "validating", workerId, claimedAt: at, heartbeatAt: at } });
-  assert.ok(validating.state === "applied");
-  const { run } = validating;
-  return database.terminalizeFailure(descriptor, {
-    failure: { failureId, fingerprint: HASH_A, runId, traceId: run.envelope.traceId, workflowId: descriptor.id, attempt: 1,
-      code: "UNEXPECTED_PAGE_STATE", summary: "Private fixture failure", transient: false, writeState: "not-attempted",
-      occurredAt: at, causeChain: [{ code: "UNEXPECTED_PAGE_STATE", summary: "Private fixture cause", role: "primary", transient: false }],
-      remediation: [{ kind: "operator-action", message: "Correct the input" }] },
-    authorization: { kind: "failed", runId, workflowId: descriptor.id, attempt: 1, descriptorVersion: descriptor.version,
-      contractFingerprint: descriptor.contractFingerprint, expectedVersion: run.version, claim, authorizedAt: at, failureId },
-  }).run;
+function failureRows(seed: number, schemaHash: Fingerprint) {
+  const at = instantOffsetOf(-Math.ceil((seed - 1) / 104));
+  const failure = FailureRecordSchema.parse({ failureId: uuidOf(seed + runsInMonth), fingerprint: HASH_A,
+    runId: uuidOf(seed), traceId: traceOf(seed), workflowId: descriptor.id, attempt: 1,
+    code: "UNEXPECTED_PAGE_STATE", summary: "Private fixture failure", transient: false, writeState: "not-attempted",
+    occurredAt: at, causeChain: [{ code: "UNEXPECTED_PAGE_STATE", summary: "Private fixture cause", role: "primary", transient: false }],
+    remediation: [{ kind: "operator-action", message: "Correct the input" }] });
+  const seeded = runRecordOf({ seed, runNumber: runNumberOf(seed), descriptor, enqueuedAt: at, version: 4,
+    lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId, errorSummary: failure.summary } });
+  const run = { ...seeded, input: { ...seeded.input, parsed: { ...seeded.input.parsed, schemaHash } } };
+  const { completion, envelope } = run;
+  assert.ok(completion?.kind === "failed");
+  const result = createRunTerminalEvidenceResult(run, { kind: "failed-evidence", failureDigest: deriveTerminalFailureDigest(failure),
+    authorization: { kind: "failed", runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt, descriptorVersion: envelope.descriptorVersion,
+      contractFingerprint: envelope.contractFingerprint, expectedVersion: completion.expectedVersion, claim: completion.claim,
+      authorizedAt: completion.authorizedAt, failureId: failure.failureId } });
+  return { failure, run: runRecordColumns(run), result: runSettlementColumns(run, result) };
+}
+
+function seedFailures(path: string, generation: number, now: string) {
+  const raw = new DatabaseSync(path);
+  try {
+    const schemaHash = deriveSchemaHash(descriptor.canonicalInput, "output");
+    const latest = failureRows(1, schemaHash);
+    const runColumns = Object.keys(latest.run), resultColumns = Object.keys(latest.result);
+    const insertRun = raw.prepare(`INSERT INTO runs(${runColumns.join(",")}) VALUES(${runColumns.map(() => "?").join(",")})`);
+    const insertResult = raw.prepare(`INSERT INTO run_results(${resultColumns.join(",")}) VALUES(${resultColumns.map(() => "?").join(",")})`);
+    const insertFailure = raw.prepare("INSERT INTO run_failures(id,run_id,fingerprint,code,payload_json,resolution_json,resolution_version,created_at) VALUES(?,?,?,?,?,?,1,?)");
+    const insert = ({ run, result, failure }: ReturnType<typeof failureRows>) => {
+      insertRun.run(...Object.values(run));
+      insertFailure.run(failure.failureId, failure.runId, failure.fingerprint, failure.code, canonicalJsonStringify(failure),
+        '{"status":"unresolved","version":1}', failure.occurredAt);
+      insertResult.run(...Object.values(result));
+    };
+    const search = createRunSearchIndex(raw);
+    search.installTracking();
+    raw.exec("BEGIN IMMEDIATE");
+    insert(latest);
+    for (let seed = 2; seed <= runsInMonth; seed++) insert(failureRows(seed, schemaHash));
+    let publication = search.rebuild({ restart: true, limit: 500 }, generation, now);
+    while (publication.state === "building") publication = search.rebuild({ restart: false, limit: 500 }, generation, now);
+    assert.equal(publication.state, "published");
+    raw.exec("COMMIT");
+    // Settle fixture writes before measuring the read-only lane.
+    const checkpoint = raw.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    assert.deepEqual({ ...checkpoint }, { busy: 0, log: 0, checkpointed: 0 });
+    return latest.run;
+  } catch (error) {
+    if (raw.isTransaction) raw.exec("ROLLBACK");
+    throw error;
+  } finally {
+    raw.close();
+  }
 }
 
 it("reads 30 days of indexed terminal failures within the served read-lane slice bound", async () => {
@@ -46,25 +84,13 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
   const world = await makeWorld({ profileFixture: async () => profile });
   try {
     const { database, clock } = world;
-    testWorkerPorts(database, clock, { path: profile.path, descriptor, poolIndex: 1 });
-    const slot = database.authority.workerSlots.list(descriptor.id).find(row => row.poolIndex === 1);
-    assert.ok(slot);
-    assert.equal(database.rebuildRunSearchIndex({ restart: true, limit: 1 }).state, "published");
-    const schemaHash = deriveSchemaHash(descriptor.canonicalInput, "output");
-    const latest = database.withAuthorityTransaction(() => {
-      for (let seed = runsInMonth; seed >= 2; seed--) {
-        seedFailure(database, slot.workerId, seed, instantOffsetOf(-Math.ceil((seed - 1) / 104)), schemaHash);
-      }
-      return seedFailure(database, slot.workerId, 1, instantOffsetOf(0), schemaHash);
-    });
+    const latest = seedFailures(profile.path, database.getMeta().authorityGeneration, clock.now().toISOString());
     const lanes = createDashboardReadHost({ admission: profile.admission, database, clock, entry: laneEntry });
     try {
       await lanes.ready;
-      // The seeded WAL must finish its startup checkpoint before comparing SQLite data versions.
-      await vi.waitFor(() => assert.equal(lanes.status().checkpoints.at(-1)?.walBytesAfter, 0), { timeout: scaledMs(2_000) });
       const before = database.changeKey();
       const signal = new AbortController().signal;
-      const example = { runId: latest.envelope.runId, day: "2026-08-03", number: runNumberOf(1), version: latest.version };
+      const example = { runId: latest.id, day: "2026-08-03", number: runNumberOf(1), version: latest.version };
       const group = { workflow: descriptor.id, workflowLabel: descriptor.label, step: "Step unavailable",
         code: "UNEXPECTED_PAGE_STATE", count: 1, dryRun: false, runs: [example] };
       for (let trial = 0; trial < 5; trial++) {
@@ -81,6 +107,7 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
       .map(line => samplesSchema.parse(JSON.parse(line)));
     assert.equal(observations.length, 6);
     const samples = observations.slice(0, 5);
+    assert.equal(observations.at(-1)?.outcome, "completed");
     assert.ok(samples.every(({ outcome, durations }) => outcome === "completed" && durations.length > 1));
     const peaks = samples.map(({ durations }) => Math.max(...durations));
     console.info(`assistant failure patterns | ${String(runsInMonth)} runs in 30 days | served slice counts ${samples.map(({ durations }) => durations.length).join(", ")} | peak slice ms ${peaks.map(ms => ms.toFixed(2)).join(", ")}`);

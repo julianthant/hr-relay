@@ -30,6 +30,8 @@ import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
@@ -141,6 +143,7 @@ describe("selected Analytics population", () => {
     const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
       lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
     try {
+      await lanes.ready;
       const signingKey = FingerprintSchema.parse("1".repeat(64));
       const pending = lanes.read(heldActivityRead, { signingKey, request: { kind: "population", range } }, barrier.options);
       try {
@@ -153,6 +156,40 @@ describe("selected Analytics population", () => {
           .parse(JSON.parse((await pending).body)).body;
         expect(laneSelection.population).toEqual(expected.population);
         expect(laneSelection.snapshot.populationDigest).toEqual(expected.snapshot.populationDigest);
+      } finally { barrier.release(); await pending.catch(() => {}); }
+    } finally { await lanes.close(); }
+  });
+
+  it("keeps Activity timing readable when a step note commits between slices", async () => {
+    const f = await fixture();
+    f.add(100, { lifecycle: done(100) });
+    f.publish();
+    const logs = openLogDatabases(f.profile.path, f.profile.stateRoot);
+    cleanup.unshift(logs.close);
+    logs.reconcile();
+    const timing = openTimelineLogReader(f.profile.stateRoot, f.profile.admission.profileBinding, 500);
+    cleanup.unshift(timing.close);
+    const expected = createActivityPopulationService({ ...f.input, ...{ timing } }).read(range);
+    const barrier = sliceBarrier();
+    const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
+      lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
+    try {
+      await lanes.ready;
+      const signingKey = FingerprintSchema.parse("1".repeat(64));
+      const pending = lanes.read(heldActivityRead, { signingKey, readLogTiming: true, request: { kind: "population", range } }, barrier.options);
+      try {
+        await barrier.started();
+        const before = timing.highWaterMark();
+        createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }).emitNote({
+          workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" },
+          level: "step", message: "Unrelated continuation note",
+        });
+        logs.reconcile();
+        expect(timing.highWaterMark()).toBeGreaterThan(before);
+        barrier.release();
+        const actual = z.strictObject({ state: z.literal("served"), body: ActivityPopulationSelectionSchema })
+          .parse(JSON.parse((await pending).body)).body;
+        expect(actual.snapshot.populationDigest).toEqual(expected.snapshot.populationDigest);
       } finally { barrier.release(); await pending.catch(() => {}); }
     } finally { await lanes.close(); }
   });

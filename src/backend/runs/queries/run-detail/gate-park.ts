@@ -59,6 +59,8 @@ import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dash
 import { MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, PARKED_WRITE_RECORDS, withdrawnFileAgainLabel, REFERENCE_CHECK_REVIEW_TEXT, parkedWriteRecordId, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
 import { projectDecision, rowActionOption, type ServedOption } from "../../decisions/project-decision.js";
 import { decisionAnswerer, type DecisionAnswerer } from "../../decisions/decision-answer.js";
+import { hasProtectedWorkbookReference } from "../../start/protected-input.js";
+import { runCanaryValueTest } from "../../projections/served-run-projection.js";
 
 
 function settledGateWire(
@@ -136,9 +138,11 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
   const comparison = referenceComparisonForGate(gateId);
   if (comparison !== undefined && arms !== undefined) {
     const check = hireReviewCheckpoint(deps, authority, comparison, CompareReferenceFields.output, true);
+    const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
+    const show = (value: string) => privateValue(value) ? "Protected value" : value;
     const lines = check?.mismatches.map(item =>
-      `${item.sheet}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${item.expected}”, workflow “${item.actual}”`) ?? [];
-    for (const sheet of check?.missingRows ?? []) lines.push(`Not in ${sheet}`);
+      `${show(item.sheet)}, row ${item.row} · ${spreadsheetField(item.field).label}: spreadsheet “${show(item.expected)}”, workflow “${show(item.actual)}”`) ?? [];
+    for (const sheet of check?.missingRows ?? []) lines.push(`Not in ${show(sheet)}`);
     if (check?.missingKey !== undefined) {
       lines.push(`${spreadsheetField(check.missingKey).label} is unavailable. The selected worksheets could not be checked.`);
     }
@@ -151,10 +155,10 @@ function reviewBeforeWriteDecision(deps: RunDetailQueryDeps, authority: RunRecor
   if (gateId !== ONBOARDING_WRITE_REVIEW_GATE || arms === undefined) return undefined;
   const review = hireReviewFacts(deps, authority);
   return review === undefined ? undefined
-    : hireReviewDecision(review.mode, review.match, review.plan.employee, arms, gateId, authority.version);
+    : hireReviewDecision(review.mode, review.match, review.plan.employee, arms, gateId, authority.version,
+      hasProtectedWorkbookReference(retainedRunProtectedBindings(authority)));
 }
 
-/** Only the authenticated parked gate serves both values for a difference. */
 function referenceReviewDecision(deps: RunDetailQueryDeps, authority: RunRecord, arms: readonly Readonly<{ value: string; label: string; hint?: string }>[],
   gateId: string, lines: readonly string[]): RunDecisionWire | undefined {
   if (lines.length === 0) return undefined;
@@ -224,9 +228,8 @@ type HireNames = Pick<z.infer<typeof HirePlanSchema>["employee"], "firstName" | 
   | "preferredFirstName" | "preferredMiddleName" | "preferredLastName" | "ssn">;
 const nameParts = (first: string, middle: string, last: string) => `last ${last}, first ${first}${middle === "" ? "" : `, middle ${middle}`}`;
 
-/** The split legal names, and preferred names where they differ, are served before approval because the hire writes them; an unconfirmed match lists every dropped hit with its reason. No SSN or date of birth is served. */
 export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<typeof SearchPersonMatchOutputSchema>, names: HireNames,
-  arms: readonly Readonly<{ value: string; label: string; hint?: string }>[], gateId: string, expectedVersion: number): RunDecisionWire | undefined {
+  arms: readonly Readonly<{ value: string; label: string; hint?: string }>[], gateId: string, expectedVersion: number, protectedRoster = false): RunDecisionWire | undefined {
   const choices = safeHireReviewChoices(mode, match, names);
   if (choices === undefined) return undefined;
   const unconfirmed = match.hits.length > 0 && match.confirmed.length === 0, count = match.hits.length;
@@ -241,11 +244,14 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
       hint: arm.hint,
       input: { kind: "candidate" as const, table: {
         title: unconfirmed ? "UCPath matches" : "Confirmed UCPath matches",
-        columns: [{ id: "name", label: "Name" }, { id: "eid", label: "Employee ID" }, ...unconfirmed ? [{ id: "check", label: "UCPath check" }] : []],
-        rows: choices.existing.map(person => ({ id: person.emplId, name: person.name, eid: person.emplId, cells: [
-          { columnId: "name", value: person.name }, { columnId: "eid", value: maskedEid(person.emplId) },
-          ...person.reason === undefined ? [] : [{ columnId: "check", value: person.reason, tone: "attention" as const }],
-        ] })),
+        columns: [{ id: "name", label: protectedRoster ? "Candidate" : "Name" }, { id: "eid", label: "Employee ID" }, ...unconfirmed ? [{ id: "check", label: "UCPath check" }] : []],
+        rows: choices.existing.map((person, index) => {
+          const name = protectedRoster ? `Candidate ${String(index + 1)}` : person.name;
+          return { id: person.emplId, name, eid: person.emplId, cells: [
+            { columnId: "name", value: name }, { columnId: "eid", value: maskedEid(person.emplId) },
+            ...person.reason === undefined ? [] : [{ columnId: "check", value: protectedRoster ? "Unconfirmed" : person.reason, tone: "attention" as const }],
+          ] };
+        }),
       } },
       ...unconfirmed ? { confirm: { title: "Use an unconfirmed employee", body: "Not confirmed in Person Org.",
         confirmLabel: "Use this employee", tone: "destructive" as const } } : {} }];
@@ -256,10 +262,10 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
   const legal = nameParts(names.firstName, names.middleName, names.lastName);
   const preferred = nameParts(names.preferredFirstName, names.preferredMiddleName, names.preferredLastName);
   const context = [
-    `Legal: ${legal}`,
-    ...preferred === legal ? [] : [`Preferred: ${preferred}`],
+    ...protectedRoster ? ["Protected test subject"] : [`Legal: ${legal}`, ...preferred === legal ? [] : [`Preferred: ${preferred}`]],
     ...unconfirmed ? [`UCPath: ${String(count)} ${count === 1 ? "match" : "matches"}, 0 confirmed`, `Searched: ${names.ssn === null ? "name, DOB" : "name, DOB, SSN"}`] : [],
-    ...unpickable.map(hit => `Other name: ${hit.name} (${directIdentifierDisplay(maskedEid(hit.emplId))}, ${hit.reason})`),
+    ...unpickable.map(hit => protectedRoster ? `Other match: ${maskedEid(hit.emplId)}`
+      : `Other name: ${hit.name} (${directIdentifierDisplay(maskedEid(hit.emplId))}, ${hit.reason})`),
     ...unpickable.length === 0 ? [] : ["If one is this person, cancel and file the rehire by hand in UCPath"],
   ].join(" · ");
   // With no eligible arm (a concurrent hire whose hits are all under another name) the card still explains the manual rehire.

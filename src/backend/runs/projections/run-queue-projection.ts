@@ -10,13 +10,17 @@ import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
-import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
+import { assertRunTimelineCompatible, hasRunDescriptorDrift, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { PROTECTED_DISPLAY_NAME_REASON, runCanaryValueTest, RunSubjectTitleSchema, serveRunProjection, type ServedRunProjection } from "./served-run-projection.js";
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
@@ -399,7 +403,7 @@ type WarningVerdict =
 
 // Activity uses the receipt verdict from the surface fold so its aggregate cannot disagree with the row.
 interface SurfaceFold {
-  readonly surface: QueueSurfaceWire;
+  readonly surface: ServedRunProjection<QueueSurfaceWire>;
   readonly warningVerdict: WarningVerdict;
 }
 
@@ -1360,9 +1364,9 @@ export class RunQueueProjection {
     return { label: outcome.label, tone: outcome.tone };
   }
 
-  #pipeline(row: RunFoldRecord | undefined, workflow: string, runTerminal: boolean, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
+  #pipeline(row: RunFoldRecord | undefined, run: RunRecord, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
     if (row === undefined) return [];
-    const descriptor = this.#deps.descriptors.resolve(workflow);
+    const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
     const spanByNode = new Map<string, z.infer<typeof TaskSpanFoldSchema>>();
 
     const executionsByNode = new Map<string, z.infer<typeof TaskSpanFoldSchema>[]>();
@@ -1396,10 +1400,12 @@ export class RunQueueProjection {
       };
     };
     if (descriptor === undefined) {
-      // Without a descriptor, render only observed nodes; never invent a pipeline.
+      const resolveOwner = runTimelineOwnerResolver();
       const observed = new Map<string, { label: string; span: z.infer<typeof TaskSpanFoldSchema> }>();
       for (const span of row.taskSpans) {
-        observed.set(nodeIdOfTaskSpanPath(span.spanPath) ?? span.name, { label: span.name, span });
+        const nodeId = nodeIdOfTaskSpanPath(span.spanPath) ?? span.name;
+        if (resolveOwner(nodeId).kind === "unowned-reference") continue;
+        observed.set(nodeId, { label: span.name, span });
       }
       return [...observed].map(([id, { label, span }]) => {
         const { durationMs, executions } = stepMeasurement(id);
@@ -1412,14 +1418,21 @@ export class RunQueueProjection {
         };
       });
     }
-    return descriptor.timeline.map((category) => {
-      const states = category.nodes.map(({ id }) => {
-        const nodeId = String(id);
-        if (row.openGates.some((gate) => gate.gate === nodeId)) return "blocked";
-        if (row.resolvedGates.some((gate) => gate.gate === nodeId)) return "done";
-        return stepState(spanByNode.get(nodeId));
+    const openGates = new Set(row.openGates.map(gate => gate.gate));
+    const resolvedGates = new Set(row.resolvedGates.map(gate => gate.gate));
+    const recorded = hasRunDescriptorDrift(run, descriptor) ? [
+      ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
+      ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
+    ] : [];
+    return projectRunTimeline(descriptor.timeline, recorded).map((category) => {
+      const members = category.nodes.filter(({ id }) =>
+        referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
+      const states = members.map(({ id }) => {
+        if (openGates.has(id)) return "blocked";
+        if (resolvedGates.has(id)) return "done";
+        return stepState(spanByNode.get(id));
       });
-      const measurements = category.nodes.map(({ id }) => stepMeasurement(String(id)));
+      const measurements = members.map(({ id }) => stepMeasurement(id));
       const measured = measurements.filter((entry) => entry.durationMs !== undefined);
       const executionCounts = measurements.flatMap((entry) => entry.executions === undefined ? [] : [entry.executions]);
       const executions = executionCounts.length === 0 ? undefined : Math.max(...executionCounts);
@@ -1431,7 +1444,7 @@ export class RunQueueProjection {
         id: String(category.key),
         label: category.label,
         state: wait !== null && wait !== undefined && (String(category.key) === wait.nodeId || category.nodes.some(node => String(node.id) === wait.nodeId))
-          ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(states, runTerminal),
+          ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(states, run.lifecycle.state === "terminal"),
         ...(measured.length > 0 ? { durationSec: Math.round(durationMs / 1000) } : {}),
         ...(executions === undefined ? {} : { executions }),
       };
@@ -1465,13 +1478,19 @@ export class RunQueueProjection {
     return { runs: new Map(runs.map(run => [run.envelope.runId, run])), parents, links: new Map(), receipts: new Map(), titles: new Map() };
   }
 
-  #readRun(context: QueueReadContext, runId: string): RunRecord {
+  #projectionRun(context: QueueReadContext, runId: string): RunRecord | undefined {
     const known = context.runs.get(runId);
     if (known !== undefined) return known;
     const existence = this.#deps.reader.read(runId);
-    if (existence.state !== "present" || existence.disposition !== "live") throw new ProjectionDegradedError("run-summary-source-missing");
+    if (existence.state !== "present" || existence.disposition !== "live") return undefined;
     context.runs.set(runId, existence.run);
     return existence.run;
+  }
+
+  #readRun(context: QueueReadContext, runId: string): RunRecord {
+    const run = this.#projectionRun(context, runId);
+    if (run === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
+    return run;
   }
 
   #parentFact(context: QueueReadContext, run: RunRecord): QueueParent | null {
@@ -1514,8 +1533,9 @@ export class RunQueueProjection {
     const known = context.titles.get(run.envelope.runId);
     if (known !== undefined) return known;
     const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    const title = (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId;
+    const title = serveRunProjection(RunSubjectTitleSchema, (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
+      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId,
+      run, id => this.#projectionRun(context, id));
     context.titles.set(run.envelope.runId, title);
     return title;
   }
@@ -1545,6 +1565,7 @@ export class RunQueueProjection {
   }
 
   #facts(
+    context: QueueReadContext,
     authority: RunRecord,
     descriptor: AnyWorkflowDescriptor | undefined,
     status: QueueSurfaceWire["status"],
@@ -1583,6 +1604,7 @@ export class RunQueueProjection {
       return current;
     };
     const chips: { label: string; value: string }[] = [];
+    const privateValue = runCanaryValueTest(authority, id => this.#projectionRun(context, id));
     for (const detail of descriptor.details) {
       if (detail.display === "badge") continue;
       if (detail.when !== undefined) {
@@ -1596,6 +1618,10 @@ export class RunQueueProjection {
         ? workflowPlanning(descriptor).title(authority.input.parsed.value) : factValue(source);
       if (resolved === undefined) return { state: "absent", reason: `detail ${detail.key} has no verified value` };
       if (resolved === null || typeof resolved === "string" && resolved.trim() === "") continue;
+      if (privateValue(resolved)) {
+        chips.push({ label: detail.label, value: "Redacted" });
+        continue;
+      }
       if (detail.display === "person-name") {
         if (typeof resolved !== "string") throw new ProjectionDegradedError("detail-person-name-invalid");
         chips.push({ label: detail.label, value: titleCasePersonName(resolved) });
@@ -1663,7 +1689,7 @@ export class RunQueueProjection {
     const displayName: QueueSurfaceWire["displayName"] = authority.displayName === undefined
       ? { state: "absent", reason: "the operator has not renamed this run" }
       : retainedRunProtectedBindings(authority).length > 0
-        ? { state: "absent", reason: "the operator's display name is withheld because this run carries protected input" }
+        ? { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON }
         : { state: "present", value: authority.displayName };
     const pending = pendingInterruptOf(authority);
     const pauseUnavailable = interruptTransition(authority, { kind: "pause" }).state === "refused";
@@ -1673,6 +1699,7 @@ export class RunQueueProjection {
     const claim = runClaim(authority);
     const interrupt = claim === undefined ? undefined : stepInterruptOf(authority, this.#deps.authority.writeInFlight?.(queued.runId) === true);
     const notStarting = this.#notStarting(queued.workflow, status);
+    const serve = (value: unknown) => serveRunProjection(QueueSurfaceWireSchema, value, authority, id => this.#projectionRun(context, id));
     const base = {
       runId: queued.runId,
       itemId: queued.itemId,
@@ -1713,7 +1740,7 @@ export class RunQueueProjection {
         ? { state: "absent", reason: "the start plan proposed no subtitle" }
         : { state: "present", value: row?.queued.subtitle },
       outcome: this.#resultOutcome(authority, receipt, descriptor?.outcomeProjection),
-      facts: this.#facts(authority, descriptor, status, receipt),
+      facts: this.#facts(context, authority, descriptor, status, receipt),
       status,
       operatorWait,
       ...(notStarting === undefined ? {} : { notStarting }),
@@ -1722,7 +1749,7 @@ export class RunQueueProjection {
         : pauseControl.state === "pause-pending" ? { state: "present", value: "Restarts this step on Resume" }
         : pauseControl.state === "paused" ? { state: "present", value: "Pause recorded. Resume to continue." } : this.#liveMessage(authority, status),
       warnings: this.#warnings(warningVerdict),
-      pipeline: this.#pipeline(row, queued.workflow, authority.lifecycle.state === "terminal", delegationWait),
+      pipeline: this.#pipeline(row, authority, delegationWait),
       panelKind: panelKindOf(shape, reviewAvailable),
       availableSections: [
         "logs",
@@ -1755,7 +1782,7 @@ export class RunQueueProjection {
     if (operation) {
       return {
         warningVerdict,
-        surface: QueueSurfaceWireSchema.parse({
+        surface: serve({
           ...base,
           surfaceKind: "operation",
           memberRunIds: memberChildIds,
@@ -1771,7 +1798,7 @@ export class RunQueueProjection {
     }
     return {
       warningVerdict,
-      surface: QueueSurfaceWireSchema.parse({ ...base, surfaceKind: surfaceKindOf(shape) }),
+      surface: serve({ ...base, surfaceKind: surfaceKindOf(shape) }),
     };
   }
 

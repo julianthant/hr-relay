@@ -26,10 +26,9 @@ import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js
 import { routeWithoutTakeovers } from "./navigation/url-state.js";
 import type { AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { resolveDateSelection, routeForStartedRun } from "./navigation/date-state-model.js";
-import { RunLaunchHost } from "../surfaces/run-start/run-launch.js";
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { PanelRight } from "lucide-react";
-import {useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode } from "react";
+import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode } from "react";
 import { CommandRequestSchema, BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
@@ -77,7 +76,8 @@ import { QueueHeader } from '../surfaces/queue/queue-header.js';
 import { AssistantLauncher } from '../surfaces/shell/assistant-launcher.js';
 import type { QueueHandlers } from "../surfaces/queue/queue.js";
 import { QueuePanel,type QueueFilterScope } from "../surfaces/queue/queue.js";
-import { RenameRunDialog,type PendingRename } from "../surfaces/run-detail/identity/run-identity.js";
+import type { PendingRename } from "../surfaces/run-detail/identity/run-identity.js";
+import { preloadable } from "../lib/preloadable.js";
 import { SessionPanel, SessionsProvider } from "../surfaces/sessions/session-panel.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
 import {
@@ -120,6 +120,12 @@ activeTakeover,
 routeForCrossDateSearchResult,
 type AppRouteState
 } from "./navigation/url-state.js";
+
+/** Dialogs off the first screen load after it is revealed, so their code stays out of the entry bundle. */
+const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch.js").then(module => module.RunLaunchHost));
+const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
+const RunLaunchHost = runLaunchHost.Component;
+const RenameRunDialog = renameRunDialog.Component;
 
 
 const NO_QUEUE_ROWS: readonly QueueSurfaceWire[] = Object.freeze([]);
@@ -198,6 +204,10 @@ export function LoadedApp({
  * only the monotonic time since that instant arrived, and every live elapsed */
   const client = useDashboardClient();
   const firstScreenRevealed = useContext(FirstScreenRevealedContext);
+  useEffect(() => {
+    if (!firstScreenRevealed) return;
+    for (const dialog of [runLaunchHost, renameRunDialog]) dialog.preload().catch((error: unknown) => { window.reportError(error); });
+  }, [firstScreenRevealed]);
   const authorityEpoch = useMemo(() => Object.freeze({ client, bootstrap: boot, profileTarget }), [client, boot, profileTarget]);
   const lifecycle = useApplicationLifecycle(client, authorityEpoch);
   const application = lifecycle.resource.state === "loaded" ? lifecycle.resource.value : undefined;
@@ -1109,7 +1119,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       {workflowComposition.harness?.Host && <workflowComposition.harness.Host />}
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${launch.open}`} sentence="Couldn't open Start run." className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
-      <RunLaunchHost
+      <Suspense fallback={null}><RunLaunchHost
         controller={launch}
         hidden={route.settings !== undefined || !firstScreenRevealed}
         onFixCheck={(section, settingsTarget) => setRoute(current => ({ ...current, settings: section, settingsTarget, settingsFrom: "run" }))}
@@ -1127,7 +1137,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
           if (!setActiveWorkflowId(intakeWorkflowId)) return;
           setRoute({ ...route, intake: intakeSessionId });
         }}
-      />
+      /></Suspense>
       </PanelBoundary>
 
       <QuitDialog requested={quitRequested} canQuit={application?.state === "ready" && application.pause !== "pause-pending" && !applicationBusy && !quitting} onDismiss={() => setQuitRequested(false)} onQuit={quitApplication} />
@@ -1150,7 +1160,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       />
 
       {/* Rename uses the projected row version; stale drafts must not overwrite newer names. */}
-      <RenameRunDialog
+      <Suspense fallback={null}><RenameRunDialog
         pending={pendingRename}
         onCancel={() => setPendingRename(null)}
         onConfirm={(confirmed, name) => {
@@ -1163,7 +1173,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
             requestedAt: confirmed.requestedAt,
           });
         }}
-      />
+      /></Suspense>
     </div>
     </SessionsProvider>
     </DashboardCommandBindingProvider>

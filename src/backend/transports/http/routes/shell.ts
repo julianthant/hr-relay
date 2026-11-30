@@ -99,7 +99,7 @@ export function registerShellRoutes(app: DashboardApp, deps: ShellRouteDeps): vo
       lastEventId: c.req.header("Last-Event-ID") ?? query.cursor,
       lastProjectionGeneration: rawGeneration === undefined ? query.projectionGeneration : Number(rawGeneration),
     });
-    const connection = await deps.hub.connect({ ...query.topics, ...resume });
+    const connection = await deps.hub.connect({ ...query.topics, ...resume }, c.req.raw.signal);
     const stream = dashboardEventStreamBody(connection, lifecycle);
     return new Response(stream, {
       status: 200,

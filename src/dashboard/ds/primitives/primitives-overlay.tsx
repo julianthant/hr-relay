@@ -450,6 +450,7 @@ export const TooltipProvider = TooltipPrimitive.Provider;
 export function Tooltip({
   content,
   side = "top",
+  align,
   collisionBoundary,
   open,
   shortcut,
@@ -462,6 +463,7 @@ export function Tooltip({
   /** The key chord, drawn as a chip after the text. */
   shortcut?: ReactNode;
   side?: "top" | "right" | "bottom" | "left";
+  align?: "start" | "center" | "end";
   collisionBoundary?: Element | null;
   /** Set false to hold the tooltip closed (for example while the trigger's own menu is open). */
   open?: false;
@@ -473,6 +475,7 @@ export function Tooltip({
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
           side={side}
+          {...(align === undefined ? {} : { align })}
           sideOffset={8}
           collisionBoundary={collisionBoundary}
           collisionPadding={8}

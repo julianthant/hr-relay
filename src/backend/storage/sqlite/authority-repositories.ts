@@ -48,6 +48,8 @@ import type { DelegationAuthenticationMemo, authenticateDelegationGroup, readDel
 import type { createExclusiveSessionLeaseRepository } from "./exclusive-session-leases.js";
 import type { AssistantM1HistoryRepository } from "./assistant-history.js";
 import type { AssistantProposalRepository } from "./assistant-proposals.js";
+import type { AssistantChainRepository } from "./assistant-chains.js";
+import type { RunWatchStore } from "./assistant-run-watches.js";
 import type { FailureTerminalizationStorageStep, SuccessTerminalizationStorageStep } from "./run-terminal-contracts.js";
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord, DiagnosticAttachmentStorageRecord } from "./storage-records.js";
 import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./write-commit-contracts.js";
@@ -451,6 +453,8 @@ export type AuthorityRepositories = Readonly<{
   assistantAuthorization: ReturnType<typeof createAssistantAuthorizationRepository>;
   assistantHistory: AssistantM1HistoryRepository;
   assistantProposals: AssistantProposalRepository;
+  assistantChains: AssistantChainRepository;
+  assistantRunWatches: RunWatchStore;
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: TimelineRepository;
   runs: RunRepository;

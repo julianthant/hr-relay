@@ -6,7 +6,7 @@ import { systemClock } from '../../../rules/time/clock.js';
 import { ChatGptAccountContext, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries } from '../../client/index.js';
-import type { AssistantDataTarget, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
+import type { AssistantDataTarget, AssistantRunWatchEvent, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema, type AssistantModelCatalog, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
@@ -52,11 +52,16 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   let state = history?.read() ?? emptyState(), binding = initialBinding;
   let outstanding: { requestId: number; prompt: string; abort: AbortController; binding: Binding } | undefined;
   let retired = false;
+  let chainPreview: string | undefined;
   let conversationId = history?.conversationId ?? crypto.randomUUID();
   const listeners = new Set<() => void>();
   function publish(next: AssistantState) { if (retired) return; state = next; history?.retain(state); for (const listener of listeners) listener(); }
+  const withoutChainPreview = () => chainPreview === undefined ? state : { ...state, messages: state.messages.filter(message => message.id !== chainPreview) };
   function abort() {
-    if (outstanding !== undefined) publish(assistantReducer(state, { type: 'uncertain', requestId: outstanding.requestId }));
+    if (outstanding !== undefined) {
+      publish(assistantReducer(withoutChainPreview(), { type: 'uncertain', requestId: outstanding.requestId }));
+      chainPreview = undefined;
+    }
     outstanding?.abort.abort(); outstanding = undefined;
   }
   /** Session chips carry the served status and Stop; a failed re-read keeps the last views. */
@@ -65,6 +70,20 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     try { await history.refresh(); } catch { return; }
     const restored = history.read();
     if (restored !== undefined) publish({ ...state, sessions: restored.sessions ?? [] });
+  }
+  async function refreshProgress(signal: AbortSignal, current: () => boolean) {
+    if (client.assistantConversation === undefined) return;
+    try {
+      const view = await client.assistantConversation(conversationId, signal);
+      if (signal.aborted || !current() || view.chain === undefined && chainPreview === undefined) return;
+      const next = withoutChainPreview();
+      const chain = view.chain;
+      chainPreview = chain === undefined ? undefined : `chain-${chain.id}`;
+      const messages = chain === undefined ? next.messages : [...next.messages, {
+        id: `chain-${chain.id}`, role: "assistant" as const, text: replyText(chain.parts), parts: chain.parts,
+      }];
+      publish({ ...next, messages, sessions: view.sessions });
+    } catch { /* progress remains at the last served snapshot */ }
   }
   const preferenceText = (view: AssistantModelPreferenceView) => `Assistant model: ${assistantModelLabel(view.preference.slug)} (${ASSISTANT_EFFORT_LABELS[view.preference.effort]}).`;
   /** Saves a model and effort through the shared executor; the same path for the chat command and the pickers. */
@@ -97,6 +116,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     const request = { requestId, prompt, abort: new AbortController(), binding };
     outstanding = request;
     const current = () => !retired && outstanding === request && !request.abort.signal.aborted && binding === request.binding;
+    const progress = new AbortController();
+    const progressSignal = AbortSignal.any([request.abort.signal, progress.signal]);
+    let progressTimer: ReturnType<typeof setTimeout> | undefined;
+    const watchProgress = () => {
+      if (client.assistantConversation === undefined || progressSignal.aborted || !current()) return;
+      progressTimer = setTimeout(() => { void refreshProgress(progressSignal, current).then(watchProgress); }, 500);
+    };
     const notifyEdit = (message: AssistantMessage) => {
       const edit = message.parts?.find(part => part.kind === "text" && part.editId !== undefined);
       if (edit?.kind === "text" && edit.editId !== undefined) request.binding.toast?.({ tone: "success", title: "Edit applied", key: edit.editId });
@@ -107,13 +133,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       try {
         const stored = await history?.outcome(messageId);
         if (stored !== undefined && current()) {
-          publish(assistantReducer(state, { type: 'settle', requestId, message: { ...stored, id: 'assistant-' + requestId } }));
+          publish(assistantReducer(withoutChainPreview(), { type: 'settle', requestId, message: { ...stored, id: 'assistant-' + requestId } }));
           notifyEdit(stored);
           if (stored.parts?.some(part => part.kind === 'session') === true) await refreshSessions();
           return;
         }
       } catch { /* the outcome stays unknown, as the fallback states */ }
-      if (current()) publish(assistantReducer(state, fallback));
+      if (current()) publish(assistantReducer(withoutChainPreview(), fallback));
     };
     /** Stores the local line first, so its revision is cached before anything (the automatic title) reacts to the published reply. */
     const complete = async (message: string) => {
@@ -142,6 +168,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         await complete(saved.kind === "saved" ? preferenceText(saved.view) : saved.text);
         return;
       }
+      watchProgress();
       const envelope = await client.assistantRespond({ conversationId, expectedRevision: history?.revision() ?? 1, messageId, approvalMode,
         message: prompt, ...(binding.subjectRef === undefined ? {} : { subjectRef: binding.subjectRef }), ...(staged?.length ? { attachments: [...staged] } : {}) }, request.abort.signal);
       if (envelope.receipt !== undefined) history?.receipt(envelope.receipt);
@@ -152,7 +179,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       }
       const message = presentResult(envelope.result, requestId);
       notifyEdit(message);
-      publish(assistantReducer(state, { type: "settle", requestId, message }));
+      publish(assistantReducer(withoutChainPreview(), { type: "settle", requestId, message }));
       if (envelope.result.state === 'answered' && envelope.result.reply.navigation !== undefined) {
         request.binding.onNavigation?.(envelope.result.reply.navigation, envelope.result.reply.acceptedTurn.conversationId);
       }
@@ -163,13 +190,18 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         await readBack(assistantSetupCommand(prompt) === undefined ? { type: "fail", requestId } : { type: "uncertain", requestId });
       }
     } finally {
-      if (outstanding === request) outstanding = undefined;
+      progress.abort(); clearTimeout(progressTimer);
+      if (outstanding === request) { outstanding = undefined; chainPreview = undefined; }
     }
   }
   return Object.freeze({
     snapshot: () => state,
     subscribe(listener: () => void) { if (retired) return () => {}; listeners.add(listener); return () => { listeners.delete(listener); }; },
     abort,
+    restoreProgress(signal: AbortSignal) {
+      const owner = binding;
+      return refreshProgress(signal, () => !retired && binding === owner && outstanding === undefined);
+    },
     retire() {
       if (retired) return;
       abort();
@@ -236,6 +268,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   });
 }
 
+const WATCH_POLL_MS = 15_000;
+const WATCH_LINES = { finished: 'Open the chat for the run.', failed: 'Open the chat for the run.', 'needs-you': 'It waits for you. Open the chat for the run.' } as const;
+/** One toast per watch event: finished and failed clear themselves, needs-you stays until clicked. */
+export function watchToast(event: AssistantRunWatchEvent): Parameters<NonNullable<Binding["toast"]>>[0] {
+  return { tone: event.state === 'finished' ? 'success' : event.state === 'failed' ? 'danger' : 'warning', title: event.title, description: WATCH_LINES[event.state],
+    key: event.id, ...(event.state === 'needs-you' ? { sticky: true } : {}) };
+}
 export function useAssistantController(client: AssistantQueries, authority: unknown, subjectRef?: string, shellMounted = true, chatId = "default", commands?: DashboardCommandBinding, options?: { history?: AssistantHistory; preferenceChanged?: Binding["preferenceChanged"]; readModels?: boolean; toast?: Binding["toast"]; onNavigation?: Binding["onNavigation"] }) {
   const { history, preferenceChanged, readModels = true, toast, onNavigation } = options ?? {};
   const accountPort = useContext(ChatGptAccountContext);
@@ -256,7 +295,19 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     for (const current of controllers.values()) current.bind({ authority: bindingAuthority, ...(subjectRef === undefined ? {} : { subjectRef }), commands, preferenceChanged, toast, onNavigation });
   }, [controller, controllers, bindingAuthority, subjectRef, commands, accountPort, preferenceChanged, toast, onNavigation]);
   useEffect(() => () => { if (controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' }); else controller.abort(); }, [controller]);
+  useEffect(() => {
+    if (history === undefined || !controller.snapshot().restored) return;
+    const request = new AbortController();
+    void controller.restoreProgress(request.signal);
+    return () => request.abort();
+  }, [controller, history]);
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
+  useEffect(() => {
+    if (history === undefined || toast === undefined) return;
+    const stop = history.onWatch(events => { for (const event of events) toast(watchToast(event)); });
+    const timer = setInterval(() => { void history.poll(); }, WATCH_POLL_MS);
+    return () => { stop(); clearInterval(timer); };
+  }, [history, toast]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
   // An unreadable usage meter is not a sign-in failure; a turn that gets no reply is the failure signal.

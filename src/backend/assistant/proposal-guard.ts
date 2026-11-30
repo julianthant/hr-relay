@@ -18,6 +18,7 @@ export interface AssistantProposalGuard {
   receipt(runId: string): RunEvidenceReceipt | undefined;
   preflight(descriptor: AnyWorkflowDescriptor, signal: AbortSignal): Promise<ProposalCheckFailure | undefined>;
 }
+export type ProposalDuplicate = Readonly<{ run: RunRecord; status: "filed" | "completed" | "waiting" | "queued" | "running" }>;
 
 export function guardsStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean): boolean {
   if (dryRun) return false;
@@ -47,41 +48,42 @@ function runSubject(descriptor: AnyWorkflowDescriptor, run: RunRecord): string |
   return proposalSubject(descriptor, run.input.parsed.value);
 }
 
+const isRealDuplicate = (run: RunRecord) => !run.envelope.dryRun && (run.lifecycle.state !== "terminal" || run.lifecycle.outcome === "done");
+
 export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subjects: ReadonlySet<string>, applying?: ApplyingStart) {
-  const bySubject = new Map<string, RunRecord[]>();
+  const bySubject = new Map<string, ProposalDuplicate[]>();
   for (const run of guard.runs(descriptor.id, applying)) {
-    if (run.envelope.dryRun || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done") continue;
+    if (!isRealDuplicate(run)) continue;
     const subject = runSubject(descriptor, run);
     if (subject === undefined || !subjects.has(subject)) continue;
-    if (run.lifecycle.state === "terminal") {
-      const receipt = guard.receipt(run.envelope.runId);
-      if (receipt === undefined) continue;
-      assertTrustEvidenceIdentity(run, receipt, "receipt");
-      if (receipt.result !== "verified-done" || receipt.confidence !== "verified") continue;
-    }
     const rows = bySubject.get(subject) ?? [];
-    rows.push(run);
+    rows.push({ run, status: duplicateStatus(run, guard) });
     bySubject.set(subject, rows);
   }
   return bySubject;
 }
 
 /** A start planner refusal can also come from an active dry run. */
-export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): RunRecord | undefined {
-  return guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
-    && run.lifecycle.state !== "terminal" && runSubject(descriptor, run) === subject);
+export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): ProposalDuplicate | undefined {
+  const run = guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
+    && (run.lifecycle.state !== "terminal" || isRealDuplicate(run)) && runSubject(descriptor, run) === subject);
+  return run === undefined ? undefined : { run, status: duplicateStatus(run, guard) };
 }
 
-export function duplicateStatus(run: RunRecord): "filed" | "waiting" | "queued" | "running" {
-  if (run.lifecycle.state === "terminal") return "filed";
+function duplicateStatus(run: RunRecord, guard: AssistantProposalGuard): ProposalDuplicate["status"] {
+  if (run.lifecycle.state === "terminal") {
+    const receipt = guard.receipt(run.envelope.runId);
+    if (receipt !== undefined) assertTrustEvidenceIdentity(run, receipt, "receipt");
+    return receipt?.result === "verified-done" && receipt.confidence === "verified" ? "filed" : "completed";
+  }
   if (run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause?.state === "paused") return "waiting";
   return run.lifecycle.state === "queued" ? "queued" : "running";
 }
 
-export function duplicateReason(run: RunRecord): string {
+export function duplicateReason({ run, status }: ProposalDuplicate): string {
   if (run.lifecycle.state === "terminal") {
     const [, month, day] = searchPartitionDay(new Date(run.lifecycle.endedAt)).split("-");
-    return `already filed ${String(Number(month))}/${String(Number(day))}`;
+    return `already ${status} ${String(Number(month))}/${String(Number(day))}`;
   }
-  return `already ${duplicateStatus(run)}${run.envelope.dryRun ? " (dry run)" : ""}`;
+  return `already ${status}${run.envelope.dryRun ? " (dry run)" : ""}`;
 }

@@ -4,6 +4,7 @@ import { readRunPreviewResult } from "../../../models/run/result.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
 import { readTimelineRecords, timelineNoteLocation } from "../../storage/events/timeline-reader.js";
+import { isLiveRunNote } from "../../storage/events/log-mutations.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { maskObservedOcrSsn } from "../../../models/trust/evidence-classification.js";
 import { z } from "zod";
@@ -13,11 +14,13 @@ import {
   ObservedLogRowWireSchema,
   LogRowWireSchema,
   NotePageSchema,
+  NoteWireSchema,
   type RunDetailSectionResponse,
 } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import type { TimelineLine } from "../../storage/events/timeline-reader.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import {
   NoteWireSchema as NoteAtRestSchema,
   projectNoteForOperator,
@@ -31,6 +34,7 @@ import { resolveObservationOrigin } from "../../../models/events/data-observatio
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
+import { runCanaryValueTest, serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
@@ -219,6 +223,35 @@ function producerOf(
   };
 }
 
+function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefined, authority: RunRecord, runId: string): Extract<RunLogScanEntry, { kind: "note" }> | undefined {
+  if (record.payload.kind !== "note") return undefined;
+  const line = timelineNoteLocation(record);
+  const note = parseNoteLine(line);
+  if (note.workflow !== line.file.workflow) {
+    throw new Error(
+      `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
+      + `workflow ${note.workflow}; refusing a note whose durable partition and identity disagree`,
+    );
+  }
+  if (!("runId" in note) || note.runId !== runId) return undefined;
+  assertRunLogIdentity("note", note, line, runId, row, authority);
+  const projected = projectNoteForOperator(note);
+  if (!("runId" in projected)) throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
+  // Lease-end captures have no step to anchor in Logs.
+  if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) return undefined;
+  return { kind: "note", line, note: projected };
+}
+
+export function projectCommittedRunNotes(authority: RunRecord, notes: readonly TimelineEventRecord[], getRun: (id: string) => RunRecord | undefined) {
+  return notes.map(record => {
+    const entry = runNoteEntry(record, undefined, authority, authority.envelope.runId);
+    if (entry === undefined || !isLiveRunNote(record)) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
+    const row = LogRowWireSchema.parse(logRowOf(entry, record.cursor));
+    if (row.kind !== "note") throw new LogIdentityRefusedError("committed run note projected as a different row");
+    return serveRunProjection(NoteWireSchema, row.note, authority, getRun);
+  });
+}
+
 function logLinesForRun(
   deps: RunDetailQueryDeps,
   row: RunFoldRecord | undefined,
@@ -229,40 +262,8 @@ function logLinesForRun(
     const matches: RunLogScanEntry[] = [];
 
     for (const record of readTimelineRecords(deps.timeline, 0, runId).records) {
-      if (record.payload.kind !== "note") continue;
-      const line = timelineNoteLocation(record);
-      const note = parseNoteLine(line);
-      if (note.workflow !== line.file.workflow) {
-        throw new Error(
-          `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
-          + `workflow ${note.workflow}; refusing a note whose durable partition and identity disagree`,
-        );
-      }
-      if ("runId" in note && note.runId === runId) {
-        assertRunLogIdentity("note", note, line, runId, row, authority);
-        const projected = projectNoteForOperator(note);
-        if (!("runId" in projected)) {
-          throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
-        }
-        // A lease-end capture is saved with the run's diagnostics but anchors no step, so it has no place in a step's log.
-        if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) continue;
-        matches.push({
-          kind: "note",
-          line,
-          note: {
-            runId: projected.runId,
-            attempt: projected.attempt,
-            traceId: projected.traceId,
-            spanPath: projected.spanPath,
-            ts: projected.ts,
-            level: projected.level,
-            message: projected.message,
-            fields: projected.fields,
-            action: projected.action,
-            confirmedAction: projected.confirmedAction,
-          },
-        });
-      }
+      const entry = runNoteEntry(record, row, authority, runId);
+      if (entry !== undefined) matches.push(entry);
     }
     const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
     const historical = hasRunDescriptorDrift(authority, descriptor);
@@ -284,7 +285,7 @@ function logLinesForRun(
   return scan();
 }
 
-/** A retained observation as served; rows written before the OCR SSN rule are masked on read too. */
+/** Reapply current privacy rules when serving retained observations. */
 function retainedObservation(event: Extract<SpanEventWire, { t: "data.observed" }>): Extract<SpanEventWire, { t: "data.observed" }> {
   return { ...event, points: event.points.map((point) => ({ ...point,
     values: point.values.map((value) => maskObservedOcrSsn(RedactedFieldSchema.parse(value))),
@@ -319,9 +320,28 @@ function logInstantOf(entry: RunLogScanEntry): string {
 }
 
 function logIdOf(entry: RunLogScanEntry): string {
-  return deterministicUuid(`log:${entry.line.file.path}:${String(entry.line.lineNumber)}`);
+  return logIdAt(entry.line);
 }
 
+const logIdAt = (line: { file: { path: string }; lineNumber: number }) =>
+  deterministicUuid(`log:${line.file.path}:${String(line.lineNumber)}`);
+
+export function searchRunStepNotes(authority: RunRecord, query: string, source: Readonly<{
+  stepNoteKeys(runId: string): readonly { id: string; cursor: number }[];
+  searchStepNotes(query: string, runId: string): readonly TimelineEventRecord[];
+}>) {
+  const runId = authority.envelope.runId;
+  const matchedNoteIds = source.searchStepNotes(query, runId).map(record => {
+    if (record.payload.kind !== "note" || !("runId" in record.payload.note) || record.payload.note.level !== "step") {
+      throw new LogIdentityRefusedError("log-search-step-note-invalid");
+    }
+    const line = timelineNoteLocation(record);
+    assertRunLogIdentity("note", record.payload.note, line, runId, undefined, authority);
+    return logIdAt(line);
+  });
+  const indexedNoteIds = source.stepNoteKeys(runId).map(({ id, cursor }) => logIdAt({ file: { path: `timeline:${id}` }, lineNumber: cursor }));
+  return { runId, matchedNoteIds, indexedNoteIds };
+}
 type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWireSchema>["displayFields"]>[number],
   { value: string }> & { point: ObservedDataPointWire };
 
@@ -488,6 +508,7 @@ function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, ro
     return DryRunPreviewWireSchema.parse(authority.lifecycle.state !== "terminal" ? { state: "pending" }
       : { state: "unavailable", reason: authority.lifecycle.outcome === "done" ? "preview-result-unreadable" : "preview-not-completed" });
   }
+  const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
   const stopped = new Set(row?.taskSpans.filter(span => span.attempt === result.attempt && span.notRunReason === "required-evidence-unavailable")
     .map(span => nodeIdOfTaskSpanPath(span.spanPath)));
   return DryRunPreviewWireSchema.parse({ state: "available", coverage: preview.coverage.state, stages: preview.steps.map((step, index) => {
@@ -506,7 +527,8 @@ function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, ro
       detail: detail + (preview.coverage.state === "partial" && index === preview.steps.length - 1
         ? preview.coverage.reason === "historical-first-transaction-only" ? " Historical partial preview; later stages were not recorded."
           : " Delegated work was dispatched without waiting for its preview." : ""),
-      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample => `${sample.field}: ${canonicalJsonStringify(sample.value)}`).join("; ") } }),
+      ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample =>
+        `${sample.field}: ${privateValue(sample.value) ? "Redacted" : canonicalJsonStringify(sample.value)}`).join("; ") } }),
     };
   }) });
 }
@@ -558,9 +580,10 @@ export function buildRunLogsWhole(
   runId: string,
   row: RunFoldRecord | undefined,
   authority: RunRecord,
-): RunLogsSection {
+): { section: "logs"; payload: ServedRunProjection<RunLogsSection["payload"]> } {
   const entries = logLinesForRun(deps, row, authority, runId);
-  return logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  const { payload } = logsPage(deps, runId, authority, row, { id: "whole", entries }, 0, entries.length);
+  return { section: "logs", payload: serveRunProjection(NotePageSchema, payload, authority, id => deps.authority.getRun(id)) };
 }
 
 function logsPage(

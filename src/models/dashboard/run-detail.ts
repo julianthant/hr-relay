@@ -152,9 +152,10 @@ export const TimelineReplaySourceSchema = z.strictObject({
   claimGeneration: z.number().int().positive().optional(),
 });
 
-/** ONE member node's contribution to a categorical step, served so the step's hover detail can name what folded into it without the client re-deriving the graph. */
+/** One displayed substep, with the exact node IDs whose events belong to it. */
 export const TimelineStepMemberWireSchema = z.strictObject({
   nodeId: NodeIdSchema.optional(),
+  additionalNodeIds: z.array(NodeIdSchema).min(1).optional(),
   categoryKey: TimelineCategoryKeySchema.optional(),
   label: z.string().min(1),
   state: TimelineStepStateSchema,
@@ -472,6 +473,14 @@ export const DryRunPreviewWireSchema = z.discriminatedUnion("state", [
     sample: z.strictObject({ label: z.literal("dry-run sample"), value: z.string().min(1) }).optional(),
   })) }),
 ]);
+
+export const RunLogSearchQuerySchema = z.string().trim().min(1).max(256);
+export const RunLogSearchResponseSchema = z.strictObject({
+  runId: RunIdSchema,
+  indexedNoteIds: z.array(z.uuid()),
+  matchedNoteIds: z.array(z.uuid()),
+});
+export type RunLogSearchResponse = z.output<typeof RunLogSearchResponseSchema>;
 
 export const NotePageSchema = z.strictObject({
   runId: RunIdSchema,

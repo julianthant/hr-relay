@@ -14,6 +14,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
 import { availableSections } from "./run-detail/availability.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -24,10 +25,13 @@ import {
   RunDetailWireSchema,
   RunCaptureAvailabilityWireSchema,
   RunDetailSectionResponseSchema,
+  RunLogSearchQuerySchema,
+  RunLogSearchResponseSchema,
   NotePageSchema,
   TimelineStepWireSchema,
   NativeRunEventWireSchema,
   type RunDetailWire,
+  type RunDetailSectionResponse,
   type RunCaptureAvailabilityWire,
   type TimelineDuration,
   type TimelineStepWire,
@@ -49,17 +53,21 @@ import {
   DiagnosticBundleBytesMissingError,
   TargetNotFoundError,
 } from "../commands/refusals.js";
-import type { RunDetailQueryDeps, RunDetailDescriptorView } from "./run-detail-types.js";
+import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireCanonicalRun, SectionNameSchema } from "./run-read.js";
 import { assertRunTimelineCompatible, hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import type { RunPanel } from "../../../models/dashboard/subscription.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { requireTrustRun } from "../trust/run-reader.js";
-import { buildRunLogsWhole, createRunNoteScanCache, type RunNoteScanCache } from "./run-logs.js";
+import { buildRunLogsWhole, createRunNoteScanCache, projectCommittedRunNotes, searchRunStepNotes, type RunNoteScanCache } from "./run-logs.js";
+import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { buildRunSection, readRunSection } from "./run-sections.js";
 import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
 import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
@@ -160,7 +168,7 @@ function replaySourceOf(
 
 
 function buildTimelineSteps(
-  timeline: NonNullable<RunDetailDescriptorView["timeline"]>,
+  timeline: ReturnType<typeof projectRunTimeline>,
   row: RunFoldRecord,
   runTerminal: boolean,
   runCancelled: boolean,
@@ -168,6 +176,7 @@ function buildTimelineSteps(
   wait: DelegationWaitState | null | undefined,
   typed: ReadonlyMap<string, TypedStepView>,
   untaken: ReadonlySet<string>,
+  referenceReviews: ReadonlySet<string>,
 ): TimelineStepWire[] {
   type SpanFold = RunFoldRecord["taskSpans"][number];
   const spansByNode = new Map<string, SpanFold[]>();
@@ -230,8 +239,16 @@ function buildTimelineSteps(
   };
 
   const steps = timeline.flatMap((category) => {
-    const members = category.nodes.filter(node => !untaken.has(node.id)).map(memberOf);
+    const members = category.nodes.filter(node =>
+      referenceComparisonForGate(node.id) === undefined ? !untaken.has(node.id) : referenceReviews.has(node.id)).map(memberOf);
     if (members.length === 0) return [];
+    const referenceCheck = category.referenceCheck;
+    const checks = members.filter(member => referenceCheck?.nodeIds.includes(member.nodeId));
+    const [firstCheck, ...laterChecks] = checks;
+    const checkIds = new Set(laterChecks.map(check => check.nodeId));
+    const checkDurations = checks.flatMap(check => check.durationMs === undefined ? [] : [check.durationMs]);
+    const checkStates = checks.map(check => check.state);
+    const checkState = foldCategoryState(checkStates.map(state => state === "replayed" ? "done" : state), true);
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);
     const maxExecutions = Math.max(...members.map((member) => member.executions));
@@ -243,15 +260,25 @@ function buildTimelineSteps(
         ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(members.map((member) => member.state), runTerminal),
       ...(measured.length > 0 ? { durationSec: Math.round(totalMs / 1000) } : {}),
       ...(maxExecutions >= 2 ? { executions: maxExecutions } : {}),
-      members: members.map((member) => ({
-        nodeId: member.nodeId,
-        categoryKey: category.key,
-        label: member.label,
-        state: member.state,
-        ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
-        ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
-        ...(member.notRunReason === undefined ? {} : { notRunReason: member.notRunReason }),
-      })),
+      members: members.filter(member => !checkIds.has(member.nodeId)).map(member => {
+        if (referenceCheck !== undefined && member === firstCheck && laterChecks.length > 0) return {
+          nodeId: member.nodeId,
+          additionalNodeIds: [...checkIds],
+          categoryKey: category.key,
+          label: referenceCheck.label,
+          state: checkState === "done" && checkStates.includes("skipped") ? "skipped" : checkState,
+          ...(checkDurations.length === 0 ? {} : { durationSec: Math.round(checkDurations.reduce((sum, ms) => sum + ms, 0) / 1000) }),
+        };
+        return {
+          nodeId: member.nodeId,
+          categoryKey: category.key,
+          label: member === firstCheck && referenceCheck !== undefined ? referenceCheck.label : member.label,
+          state: member.state,
+          ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
+          ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
+          ...(member.notRunReason === undefined ? {} : { notRunReason: member.notRunReason }),
+        };
+      }),
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
@@ -266,7 +293,7 @@ export function buildRunDetail(
   deps: RunDetailQueryDeps,
   runId: string,
   captures?: RunCaptureAvailabilityWire,
-): RunDetailWire {
+): ServedRunProjection<RunDetailWire> {
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
@@ -289,10 +316,12 @@ export function buildRunDetail(
       return latestByNode.get(nodeId);
     },
   };
-  let timeline = descriptorView?.timeline;
+  const declaredTimeline = descriptorView?.timeline;
+  let timeline = declaredTimeline === undefined ? undefined : projectRunTimeline(declaredTimeline);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }
+  const descriptorDrift = hasRunDescriptorDrift(authority, descriptorView);
   const olderDescriptor = descriptorView?.version !== authority.envelope.descriptorVersion
     || descriptorView?.contractFingerprint !== authority.envelope.contractFingerprint;
   const skipTimeline = row !== undefined && row.taskSpans.length === 0 && row.openGates.length === 0 && row.resolvedGates.length === 0;
@@ -302,14 +331,21 @@ export function buildRunDetail(
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
       timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: id => deps.authority.listGateResults(id) },
-    }, row, skipTimeline ? undefined : nativeRecords, hasRunDescriptorDrift(authority, descriptorView));
-    if (timeline !== undefined && historicalNodes.size > 0) {
-      const keys = new Set(timeline.map(category => category.key));
-      let key = "historical-steps";
-      for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
+    }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
+    if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
+      const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
-      timeline = [...timeline, { key, label: "Historical steps",
-        nodes: [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id })) }];
+      const recorded = [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id }));
+      timeline = projectRunTimeline(declaredTimeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
+        .map(node => referenceComparisonForGate(node.id) === undefined ? node : { ...node, label: "Review reference spreadsheet differences" }));
+
+      const historical = recorded.filter(node => resolveDeclaredOwner(node.id).kind === "undeclared");
+      if (historical.length > 0) {
+        const keys = new Set(timeline.map(category => category.key));
+        let key = "historical-steps";
+        for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
+        timeline = [...timeline, { key, label: "Historical steps", nodes: historical }];
+      }
     }
   }
   const nativeOf = (record: (typeof nativeRecords)[number], nodeId?: string): NativeRunEventWire => {
@@ -321,14 +357,16 @@ export function buildRunDetail(
     return NativeRunEventWireSchema.parse({ eventId: record.eventId, order: record.cursor, runId: event.runId, traceId: event.traceId,
       attempt: event.attempt, spanPath: event.spanPath, ...(nodeId === undefined ? {} : { nodeId }) });
   };
+  const resolveOwner = runTimelineOwnerResolver(timeline);
   const categoryOf = (nodeId: string | undefined) => {
     if (timeline === undefined) return undefined;
-    const matches = timeline.filter(category => category.nodes.some(node => node.id === nodeId));
-    if (matches.length !== 1) throw new LogIdentityRefusedError("timeline node has no unique declared category");
-    const match = matches[0];
-    if (match === undefined) throw new LogIdentityRefusedError("timeline category identity is missing");
-    return match.key;
+    const owner = resolveOwner(nodeId);
+    if (owner.kind !== "owned") throw new LogIdentityRefusedError("timeline node has no unique declared category");
+    return owner.step.key;
   };
+  const omitUnownedReference = (nodeId: string | undefined) =>
+    (timeline === undefined || descriptorDrift)
+    && resolveOwner(nodeId).kind === "unowned-reference";
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
@@ -348,10 +386,12 @@ export function buildRunDetail(
     state: "absent",
     reason: "a gate is not a task span; the executor measures no duration for it",
   } as const;
+  const referenceReviews = new Set([...(row?.openGates ?? []), ...(row?.resolvedGates ?? [])].map(gate => gate.gate));
   const untaken = untakenBranchNodes(row);
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (nodeId !== undefined && untaken.has(nodeId)) continue;
+    if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
+      || referenceComparisonForGate(nodeId) !== undefined && !referenceReviews.has(nodeId))) continue;
     const state = taskStateOf(span.outcome);
     // A skip without its recorded reason cannot imply a guarded condition or cancellation.
     const spanReason = spanNotRunReason(span, nodeId);
@@ -381,6 +421,7 @@ export function buildRunDetail(
     if (record.payload.kind !== "span") continue;
     const event = record.payload.event;
     if (event.t !== "gate.opened" && event.t !== "gate.resolved") continue;
+    if (omitUnownedReference(event.gate)) continue;
     timelineEvents.push({ at: event.ts, label: `gate:${event.gate}`, state: event.t === "gate.opened" ? "blocked" : "done",
       notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
       native: nativeOf(record, event.gate), categoryKey: categoryOf(event.gate) });
@@ -445,7 +486,7 @@ export function buildRunDetail(
   const surface = deps.projection.queueSurface(runId);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
-  return RunDetailWireSchema.parse({
+  return serveRunProjection(RunDetailWireSchema, {
     runId,
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
@@ -491,6 +532,7 @@ export function buildRunDetail(
             // Canonical-backed like the review read: the typed values are read against the exact descriptor and its graph.
             canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
             untaken,
+            referenceReviews,
           ),
         }),
     },
@@ -509,7 +551,7 @@ export function buildRunDetail(
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
     availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
-  });
+  }, authority, id => deps.authority.getRun(id));
 }
 
 /** The run-level decision: a failed member's own retry (D9), a cancel that has not settled (D16), a paused run (D13) or an interrupted one (D14); run controls send the queue row's own descriptors. */
@@ -552,6 +594,7 @@ const RunReadRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("detail"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
   z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: SectionNameSchema, cursor: z.string().optional() }),
   z.strictObject({ kind: z.literal("panel"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
+  z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),
 ]);
 const messageRefusals = [TargetNotFoundError, SectionUnavailableError, LogIdentityRefusedError,
   ProjectionDegradedError, DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError] as const;
@@ -572,7 +615,11 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-function laneReply(build: () => object): LaneReply {
+type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema>>
+  | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
+      logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
+
+function laneReply(build: () => ServedLaneProjection): LaneReply {
   try {
     return { state: "served", body: JSON.stringify(build()) };
   } catch (error: unknown) {
@@ -603,9 +650,10 @@ interface RunDetailLaneResources {
 export function defineRunDetailLaneRead(module: string, compose: (context: LaneReadContext, facts: ProcessFacts) => RunDetailLaneResources) {
   const laneResources = new WeakMap<AuthorityDatabase, RunDetailLaneResources & { noteScanCache: RunNoteScanCache }>();
   return defineLaneRead(module, "run-detail", {
-    lane: "navigation", priority: "interactive", timeline: true, processFacts: true, args: RunReadRequestSchema,
+    lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema,
     run(context, request) {
-      return laneReply(() => {
+      const timeline = context.logs.timeline();
+      return timeline.withReadSnapshot(() => laneReply(() => {
         const facts = ProcessFactsSchema.parse(context.processFacts);
         let resources = laneResources.get(context.history);
         if (resources === undefined) {
@@ -613,7 +661,12 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
           laneResources.set(context.history, resources);
         }
         const { deps, noteScanCache } = resources;
-        resources.update(facts, context.history.authority.timelineEvents.highWaterMark());
+        if (request.kind === "log-search") {
+          const run = requireTrustRun(deps.runReader, request.runId);
+          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, request.query, timeline), run);
+        }
+        const logsPosition = timeline.highWaterMark();
+        resources.update(facts, logsPosition);
         if (request.kind === "section") {
           return buildRunSection(deps, request.runId, request.section, request.cursor, noteScanCache);
         }
@@ -622,17 +675,19 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         const logs = readWholePanelLogs(deps, request.runId, detail);
         const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
           .map(name => buildRunSection(deps, request.runId, name));
-        return { detail, logs, sections };
-      });
+        return { detail, logs, logsPosition, sections };
+      }));
     },
   });
 }
 
 type RunLaneDefinition = LaneReadDefinition<z.output<typeof RunReadRequestSchema>, LaneReply>;
-const runReadBindings = new WeakMap<RunDetailQueryDeps, { lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string }>();
+const runReadBindings = new WeakMap<RunDetailQueryDeps, {
+  lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForLogBatch?: () => Promise<void>;
+}>();
 
-export function bindRunDetailReadLane(deps: RunDetailQueryDeps, lanes: DashboardReadLanes, definition: RunLaneDefinition): void {
-  runReadBindings.set(deps, { lanes, definition, revision: 0 });
+export function bindRunDetailReadLane(deps: RunDetailQueryDeps, lanes: DashboardReadLanes, definition: RunLaneDefinition, waitForLogBatch?: () => Promise<void>): void {
+  runReadBindings.set(deps, { lanes, definition, revision: 0, waitForLogBatch });
 }
 
 const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
@@ -646,6 +701,8 @@ async function requestRunRead(
   const binding = runReadBindings.get(deps);
   if (binding === undefined) return undefined;
   signal?.throwIfAborted();
+  await binding.waitForLogBatch?.();
+  signal?.throwIfAborted();
   const withWorkers = request.kind === "panel" || (request.kind === "section" && request.section === "parked-write");
   if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
   const facts = { operatorName: deps.operatorName(), workers: withWorkers ? deps.workerMembers?.() ?? [] : [] };
@@ -654,7 +711,7 @@ async function requestRunRead(
     binding.facts = key;
     binding.revision++;
   }
-  const slot = request.kind === "section" ? `run-section:${request.section}` : "run-detail";
+  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search" : "run-detail";
   const response = await binding.lanes.read(binding.definition, RunReadRequestSchema.parse(request), {
     ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
   });
@@ -675,6 +732,12 @@ export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string,
   const captures = await readRunCaptureAvailability(deps, runId, signal);
   return await requestRunRead(deps, { kind: "detail", runId, captures }, signal, tab)
     ?? JSON.stringify(buildRunDetail(deps, runId, captures));
+}
+
+export async function readRunLogSearchBody(deps: RunDetailQueryDeps, runId: string, query: string, signal?: AbortSignal, tab?: string): Promise<string> {
+  const body = await requestRunRead(deps, { kind: "log-search", runId, query }, signal, tab);
+  if (body === undefined) throw new SectionUnavailableError("step-note search requires a log reader");
+  return body;
 }
 
 export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string, sectionInput: string,
@@ -701,8 +764,15 @@ function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: Run
 }
 
 const LanePanelSchema = z.strictObject({
-  detail: RunDetailWireSchema, logs: NotePageSchema, sections: z.array(RunDetailSectionResponseSchema),
+  detail: RunDetailWireSchema, logs: NotePageSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
 });
+
+export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
+  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes, id => {
+    const parent = deps.runReader?.read(id);
+    return parent?.state === "present" ? parent.run : undefined;
+  });
+}
 
 /** Everything the run panel holds, read by the same queries its routes serve. A refusal throws as the route's would. */
 export async function readRunPanel(
@@ -719,7 +789,7 @@ export async function readRunPanel(
     const sections = panel.detail.captures?.state === "available"
       ? [await readRunSection(deps, runId, "captures", undefined, signal), ...panel.sections] : panel.sections;
     signal.throwIfAborted();
-    return { state: "available", detail: panel.detail, logs: panel.logs, sections };
+    return { state: "available", detail: panel.detail, logs: panel.logs, logsPosition: panel.logsPosition, sections };
   }
   const detail = await readRunDetail(deps, runId, signal);
   signal.throwIfAborted();

@@ -19,6 +19,7 @@ import { spreadsheetsPlugin } from "./spreadsheets/index.js";
 import { settingsPlugin } from "./settings/index.js";
 import { undoPlugin, type AssistantUndoHistory } from "./undo/index.js";
 import { navigationPlugin } from "./navigation/index.js";
+import { watcherPlugin } from "./watcher/index.js";
 
 /** Existing read owners; every getter is read at call time so later composition stays current. */
 export interface AssistantPluginDeps {
@@ -45,12 +46,13 @@ const KIND_TIERS: Readonly<Record<AssistantTool["kind"], readonly AssistantToolT
   read: ["read"], change: ["write-local"], session: ["session"], proposal: ["write-local", "leaves-machine"] };
 
 export function createAssistantPlugins(deps: AssistantPluginDeps, activity?: Parameters<typeof activityPlugin>[0],
-  failurePatterns?: Parameters<typeof failurePatternsPlugin>[0]): readonly AssistantPlugin[] {
+  failurePatterns?: Parameters<typeof failurePatternsPlugin>[0], watcher?: Parameters<typeof watcherPlugin>[0]): readonly AssistantPlugin[] {
   const workflowLabel = (id: string) => deps.facts().facts.find(entry => entry.id === id)?.label ?? id;
   return [workflowsPlugin(() => deps.facts()), runsPlugin(deps, workflowLabel), peoplePlugin(deps, workflowLabel),
     notificationsPlugin(deps), spreadsheetsPlugin(deps), settingsPlugin(deps), undoPlugin(deps), navigationPlugin(deps),
     ...(activity === undefined ? [] : [activityPlugin(activity)]),
-    ...(failurePatterns === undefined ? [] : [failurePatternsPlugin(failurePatterns, id => deps.facts().facts.some(entry => entry.id === id))])];
+    ...(failurePatterns === undefined ? [] : [failurePatternsPlugin(failurePatterns, id => deps.facts().facts.some(entry => entry.id === id))]),
+    ...(watcher === undefined ? [] : [watcherPlugin(watcher)])];
 }
 
 export function assistantToolRegistry(plugins: readonly AssistantPlugin[]): Readonly<{ tools: readonly AssistantTool[]; namespace: AssistantFunctionNamespace }> {
@@ -59,6 +61,9 @@ export function assistantToolRegistry(plugins: readonly AssistantPlugin[]): Read
     || tools.some(tool => !KIND_TIERS[tool.kind].includes(tool.tier))) throw new Error("assistant-tool-registry-invalid");
   const namespace = AssistantFunctionNamespaceSchema.parse({ type: "namespace", name: ASSISTANT_TOOL_NAMESPACE,
     description: "Relay reads local data, applies reversible edits, and proposes run actions. Reads use opaque [[…]] references; proposals need the operator's typed yes.",
-    tools: tools.map(tool => ({ type: "function", name: tool.name, description: tool.description, strict: true, parameters: z.toJSONSchema(tool.parameters) })) });
+    tools: tools.map(tool => {
+      const { $schema: _dialect, ...parameters } = z.toJSONSchema(tool.parameters);
+      return { type: "function", name: tool.name, description: tool.description, strict: true, parameters };
+    }) });
   return Object.freeze({ tools, namespace });
 }

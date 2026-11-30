@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -121,7 +121,14 @@ export function readTestDataFileBytes(shared: TestDataShared, name: string): Rea
   if (!isInside(realpathSync(shared.repoRoot), real)) {
     throw new TestDataConfigError(`test-data file ${name} resolves outside the repository`);
   }
-  const bytes = readFileSync(real);
+  let bytes: Buffer;
+  try {
+    if (!statSync(real).isFile()) throw new TestDataConfigError(`test-data file ${name} is not a regular file`);
+    bytes = readFileSync(real);
+  } catch (error) {
+    if (error instanceof TestDataConfigError) throw error;
+    throw new TestDataConfigError(`test-data file ${name} is unreadable`);
+  }
   if (bytes.byteLength === 0) throw new TestDataConfigError(`test-data file ${name} is empty`);
   if (file.kind === "pdf" && !bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
     throw new TestDataConfigError(`test-data file ${name} is not a PDF document`);

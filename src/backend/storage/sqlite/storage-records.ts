@@ -1,5 +1,6 @@
 import { AssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
 import { AssistantChainRowSchema, AssistantChainStepRowSchema } from "./assistant-chains.js";
+import { AssistantRunWatchRowSchema } from "./assistant-run-watches.js";
 import { ASSISTANT_START_ROWS_MAX, AssistantAttachmentRecordSchema, AssistantConversationRecordSchema, AssistantM1MessageRecordSchema, AssistantProposalSnapshotSchema,
   AssistantProposalStateSchema, AssistantRowResultSchema, AssistantMessageRecordSchema, AssistantModelPreferenceRecordSchema,
   AssistantSessionClaimSchema, AssistantSessionOutcomeSchema } from "../../../models/dashboard/assistant.js";
@@ -64,7 +65,7 @@ const AssistantProposalStorageRowSchema = z.strictObject({
 }, "assistant-proposal-storage-row-mismatch");
 
 const AssistantProposalResultStorageRowSchema = z.strictObject({
-  id: z.uuid(), proposal_id: z.uuid(), ordinal: PositiveIntSchema.max(ASSISTANT_START_ROWS_MAX), command_id: CommandIdSchema.nullable(),
+  id: z.uuid(), proposal_id: z.uuid(), ordinal: PositiveIntSchema.max(5 * ASSISTANT_START_ROWS_MAX), command_id: CommandIdSchema.nullable(),
   state: z.string(), result_json: storedJson(AssistantRowResultSchema),
 }).refine(row => row.state === row.result_json.state && row.command_id === ("commandId" in row.result_json ? row.result_json.commandId : null),
   "assistant-proposal-result-storage-row-mismatch");
@@ -96,6 +97,7 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   assistant_applied_edits: AssistantAppliedEditRowSchema,
   assistant_chains: AssistantChainRowSchema,
   assistant_chain_steps: AssistantChainStepRowSchema,
+  assistant_run_watches: AssistantRunWatchRowSchema,
   run_batches: RunSessionRecordSchema,
   deleted_runs: DeletedRunRecordSchema,
   runs: RunRecordSchema,

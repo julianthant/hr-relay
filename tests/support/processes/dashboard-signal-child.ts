@@ -6,6 +6,7 @@ import { composeDashboardApplication } from "../../../src/backend/app/compositio
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
 import { initializeRegisteredPersonStores, RuntimeCustodyUncertainError } from "../../../src/backend/app/composition/storage-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
+import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireDashboardEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -15,6 +16,22 @@ import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js
 // The dashboard entry as secure bootstrap runs it, on a fixture workspace with OS-assigned ports and fixture pool workers; it owns the real SIGINT/SIGTERM.
 const [workspace, barrier, fault] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "stream-handoff") {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the projection receiver.
+  const requestDay = RunQueueProjection.prototype.requestDashboardDay;
+  mock.method(RunQueueProjection.prototype, "requestDashboardDay", function (this: RunQueueProjection, ...args: Parameters<typeof requestDay>) {
+    const read = requestDay.apply(this, args);
+    if (args[0] !== "2026-11-29" || args[1]?.initialSnapshot !== true) return read;
+    return Promise.resolve(read).then(day => ({
+      ...day, facts: { ...day.facts, position: this.position() + 10_000 }, foldedHere: false,
+      current() {
+        const current = day.current();
+        if (current) process.stdout.write("Stream handoff waiting for projection fold\n");
+        return current;
+      },
+    }));
+  });
+}
 if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "transport-close") {
   process.once("SIGINT", () => {
     if (fault !== "transport-close") {

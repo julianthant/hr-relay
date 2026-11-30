@@ -16,7 +16,10 @@ const DOCUMENT_NUMBER_REFERENCE = {
 } as const;
 
 const ARM_WORKFLOW_KEYS = Object.keys(TestTargetWorkflowArmsSchema.shape) as readonly (keyof typeof TestTargetWorkflowArmsSchema.shape)[];
-assert.deepEqual([...ARM_WORKFLOW_KEYS].sort(), [FINALIZATION_WORKFLOW, PERSON_LOOKUP_WORKFLOW, SEPARATIONS_WORKFLOW].sort());
+assert.deepEqual([...ARM_WORKFLOW_KEYS].sort(), [
+  FINALIZATION_WORKFLOW, PERSON_LOOKUP_WORKFLOW, SEPARATIONS_WORKFLOW,
+  "emergency-contact", "onboarding", "work-study", "crm-doc-download", "i9-check-start",
+].sort());
 
 
 const PERSON_LOOKUP_SUBJECT_LABEL = "person-lookup-canary";
@@ -33,9 +36,12 @@ function armsDeclaredBy(target: TestTargetRegistryEntry): readonly Readonly<{ wo
 
 describe("test target registry architecture", () => {
 
-  it("commits exactly two subjects: the Kuali document addressable by both separations workflows, and the person-lookup live-read canary", () => {
+  it("retains the two existing canaries and adds five Start subjects", () => {
 
-    assert.deepEqual(TEST_TARGET_REGISTRY.targets.map(({ label }) => label), [SOLE_SUBJECT_LABEL, PERSON_LOOKUP_SUBJECT_LABEL]);
+    assert.deepEqual(TEST_TARGET_REGISTRY.targets.map(({ label }) => label), [
+      SOLE_SUBJECT_LABEL, PERSON_LOOKUP_SUBJECT_LABEL, "emergency-contact-canary", "onboarding-canary",
+      "work-study-canary", "crm-doc-download-canary", "i9-check-canary",
+    ]);
     const person = TEST_TARGET_REGISTRY.targets.find(({ label }) => label === PERSON_LOOKUP_SUBJECT_LABEL);
     assert.deepEqual(person === undefined ? undefined : armsDeclaredBy(person), [{ workflow: PERSON_LOOKUP_WORKFLOW, kind: "search-by-eid" }]);
     assert.deepEqual(person?.workflows[PERSON_LOOKUP_WORKFLOW]?.publicInput.subject, { state: "configured", reference: EID_REFERENCE });
@@ -53,7 +59,7 @@ describe("test target registry architecture", () => {
     assert.deepEqual(subject.workflows[FINALIZATION_WORKFLOW]?.publicInput, {});
   });
 
-  it("pins the sole subject's current availability and pending finalization leaves", () => {
+  it("pins the Separations subject's availability and pending finalization leaves", () => {
     const canary = TEST_TARGET_REGISTRY.targets.find(({ label }) => label === SOLE_SUBJECT_LABEL);
     assert.equal(canary?.availability.state, "available");
     assert.equal(canary?.availability.lastObserved, SOLE_SUBJECT_LAST_OBSERVED);
@@ -92,7 +98,10 @@ describe("test target registry architecture", () => {
 
     assert.equal(Object.hasOwn(subject?.workflows[FINALIZATION_WORKFLOW] ?? {}, "secretInput"), false);
 
-    assert.deepEqual([...TEST_DATA_INPUT_NAMES], [DOCUMENT_NUMBER_REFERENCE.name, EID_REFERENCE.name]);
+    assert.deepEqual([...TEST_DATA_INPUT_NAMES], [
+      DOCUMENT_NUMBER_REFERENCE.name, EID_REFERENCE.name, "emergencyContactCanaryPdf", "onboardingCanaryRosterRow",
+      "workStudyCanaryEid", "crmDocDownloadCanaryEid", "i9CheckCanaryPdf", "i9CheckCanaryActionHistory",
+    ]);
     assert.equal(TestDataInputValueSchemas[DOCUMENT_NUMBER_REFERENCE.name].safeParse("4999").success, true);
     assert.equal(TestDataInputValueSchemas[DOCUMENT_NUMBER_REFERENCE.name].safeParse("10800000x").success, false);
     assert.equal(TestDataInputValueSchemas[EID_REFERENCE.name].safeParse("10800000").success, true);
