@@ -6,6 +6,7 @@ import { timelineCheckpointReference } from "../../../../src/models/events/timel
 import { testRunLifecycle, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
@@ -13,6 +14,11 @@ import { deriveGateResultCheckpointFingerprint } from "../../../../src/backend/r
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
 import { RunAbandonedError } from "../../../../src/backend/runtime/execution/run-execution-outcome.js";
+import { runStatePresentation } from "../../../../src/backend/runs/projections/run-state-presentation.js";
+import { lastRunOf } from "../../../../src/backend/runs/projections/worker-cards.js";
+import { createArtifactSinkProjector } from "../../../../src/backend/storage/artifacts/artifact-sink-projector.js";
+import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createXlsxRetentionSink } from "../../../../src/backend/storage/artifacts/xlsx-retention-sink.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
@@ -432,6 +438,45 @@ describe("executor step omission", () => {
     assert.deepEqual(await executeClaimedRun(harness.deps, { ...reclaimed, signal: SIGNAL }), { state: "done", runId: RUN_ID });
     assert.deepEqual(checkpoints(), original);
     assert.deepEqual(invocations, asserted ? ["typed"] : ["observed", "observed!"]);
+  });
+
+  it.each(["before", "after"] as const)("reclaims a projected step after worker loss %s the final acknowledgement", async (point) => {
+    invocations.length = 0;
+    const harness = await harnessFor(projectingDescriptor);
+    const { database, clock, profile, stateRoot } = harness.authority;
+    const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
+    await artifacts.ready;
+    const projector = createArtifactSinkProjector({ authority: database.authority, clock,
+      withAuthorityTransaction: work => database.withAuthorityTransaction(work), lockDir: join(stateRoot, "sink-locks"),
+      sinks: { "xlsx-retention": createXlsxRetentionSink({ workbookPath: join(stateRoot, "retention.xlsx"), artifacts }) } });
+    database.authority.runs.enqueue(queuedRunFor(projectingDescriptor));
+    const first = claim(database, projectingDescriptor);
+    const deps = { ...harness.deps, artifactProjector: projector };
+    const lost = await executeClaimedRun({ ...deps, artifactProjector: { async projectOutbox(...args) {
+      if (point === "after") await projector.projectOutbox(...args);
+      throw new RunAbandonedError("worker lost during blocking artifact projection");
+    } } }, { ...first, signal: SIGNAL });
+    assert.equal(lost.state, "abandoned");
+    const outbox = () => database.authority.generatedArtifacts.get("sink:xlsx-retention")?.updates.map(({ record }) => record.state);
+    assert.deepEqual(outbox(), [point === "after" ? "projected" : "pending"]);
+    const held = database.authority.runs.get(RUN_ID); assert.ok(held);
+    const workerStep = (run: RunRecord) => {
+      const { steps } = runStatePresentation(run, database.authority.runStateFacts);
+      const last = lastRunOf({ claim: { runId: RUN_ID, attempt: run.envelope.attempt }, run, steps, taskIdOf: () => fixtureContract.id });
+      assert.ok(last.state === "present");
+      return last.step;
+    };
+    assert.equal(workerStep(held)?.nodeId, "read");
+    assert.equal(workerStep(held)?.state, point === "after" ? "done" : "open");
+    assert.equal(deps.lifecycle.requeue({ commandId: "dddddddd-0000-4000-8000-000000000000", runId: RUN_ID,
+      expectedVersion: held.version, claim: first.claim, cause: "recovery" }).state, "applied");
+    const reclaimed = claim(database, projectingDescriptor);
+    assert.ok(reclaimed.claim.claimGeneration > first.claim.claimGeneration);
+    assert.deepEqual(await executeClaimedRun(deps, { ...reclaimed, signal: SIGNAL }), { state: "done", runId: RUN_ID });
+    const settled = database.authority.runs.get(RUN_ID); assert.ok(settled);
+    assert.equal(workerStep(settled)?.state, "done");
+    assert.deepEqual(outbox(), ["projected"]);
+    assert.deepEqual(invocations, ["observed", "observed!"]);
   });
 
   it("publishes the producer's output without running the task, and the terminal record cites it as asserted", async () => {

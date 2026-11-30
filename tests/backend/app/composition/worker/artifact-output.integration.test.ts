@@ -15,9 +15,6 @@ import { createCredentialStore } from "../../../../../src/backend/storage/config
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { ArtifactOutboxStorageRecordSchema } from "../../../../../src/models/artifacts/generated-artifact.js";
 import { executeClaimedRun } from "../../../../../src/backend/runtime/execution/run-executor.js";
-import { RunAbandonedError } from "../../../../../src/backend/runtime/execution/run-execution-outcome.js";
-import { runStatePresentation } from "../../../../../src/backend/runs/projections/run-state-presentation.js";
-import { lastRunOf } from "../../../../../src/backend/runs/projections/worker-cards.js";
 import { createContentAddressedArtifactWriter } from "../../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { TraceIdSchema } from "../../../../../src/rules/identity/ids.js";
@@ -31,14 +28,11 @@ import { foundationFixture } from "../../../../support/helpers/database-foundati
 import { createRunRecordServiceTestWorld } from "../../../../support/helpers/backend/run-record-service-world.js";
 import { happySessionHarness, ManualScheduler, recordingEmitter, recordingLogger, sessionManagerFor } from "../../../../support/helpers/phase1f-executor-harness.js";
 
-it.each(["single", "collection", "lost-before-ack", "lost-after-ack"] as const)("publishes a task's %s output through its checkpoint, outbox, worker sink and retained documents path", async example => {
-  const kind = example === "collection" ? "collection" : "single";
+it.each(["single", "collection"] as const)("publishes a task's %s output through its checkpoint, outbox, worker sink and retained documents path", async kind => {
   const f = await foundationFixture(), fileName = `Onboarding Docs ${randomUUID()}.zip`;
   const zip = new JSZip(); zip.file("Worksheet A/Synthetic One/document.pdf", "synthetic one"); zip.file("Worksheet B/Synthetic Two/document.pdf", "synthetic two");
   const bytes = await zip.generateAsync({ type: "nodebuffer" });
-  let invocations = 0;
   const task = defineTask(contract, { sessions: [], async run({ ctx }) {
-    invocations += 1;
     const archive = kind === "single" ? NamedFileArtifactOutputSchema.parse({ artifact: await ctx.artifacts.put(bytes, { mediaType: "application/zip" }), fileName })
       : await fixtureArtifactCollection(ctx.artifacts, await Promise.all([
         { relativePath: "July 6/July 6.zip", person: "Synthetic One", document: "synthetic one" },
@@ -64,42 +58,11 @@ it.each(["single", "collection", "lost-before-ack", "lost-after-ack"] as const)(
     const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: slot.workerId }); assert.equal(claimed.state, "applied");
     if (claimed.state !== "applied") throw new Error("synthetic output run was not claimed");
     const sessions = await sessionManagerFor(happySessionHarness(), f.clock);
-    const lifecycle = testRunLifecycle(f.db, f.clock);
-    const deps = { descriptor, lifecycle, stores: defineTaskStoreRegistry([defineWorkflowStore(descriptor.id, { publishArchive: task })],
+    const result = await executeClaimedRun({ descriptor, lifecycle: testRunLifecycle(f.db, f.clock), stores: defineTaskStoreRegistry([defineWorkflowStore(descriptor.id, { publishArchive: task })],
       { scenarioIds: [scenario], tasks: [{ id: contract.id, effect: "read" }] }), authority: f.db, sessions, emitter: recordingEmitter().emitter, clock: f.clock,
-      ids: sequentialIdFactory("f"), scheduler: new ManualScheduler(f.clock, 0), taskDeadlineMs: 60_000, log: recordingLogger().log, artifacts, artifactProjector };
-    const execute = (run: typeof claimed.run, projector = artifactProjector) =>
-      executeClaimedRun({ ...deps, artifactProjector: projector },
-        { run, claim: { workerId: slot.workerId, claimGeneration: run.claimGeneration }, signal: new AbortController().signal });
-    const workerStep = () => {
-      const run = f.db.authority.runs.get(runId); assert.ok(run);
-      const { steps } = runStatePresentation(run, f.db.authority.runStateFacts);
-      const last = lastRunOf({ claim: { runId, attempt: run.envelope.attempt }, run, steps, taskIdOf: () => contract.id });
-      assert.equal(last.state, "present");
-      return last.state === "present" ? last.step?.state : undefined;
-    };
-    let current = claimed.run;
-    if (example === "lost-before-ack" || example === "lost-after-ack") {
-      const acknowledged = example === "lost-after-ack";
-      const lost = await execute(current, { async projectOutbox(...args) {
-        if (acknowledged) await artifactProjector.projectOutbox(...args);
-        throw new RunAbandonedError("worker lost during blocking artifact projection");
-      } });
-      assert.equal(lost.state, "abandoned");
-      assert.equal(f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`)?.updates[0]?.record.state, acknowledged ? "projected" : "pending");
-      assert.equal(workerStep(), acknowledged ? "done" : "open");
-      const afterLoss = f.db.authority.runs.get(runId); assert.ok(afterLoss);
-      assert.equal(lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: afterLoss.version,
-        claim: { workerId: slot.workerId, claimGeneration: current.claimGeneration }, cause: "recovery" }).state, "applied");
-      const reclaimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: slot.workerId });
-      assert.ok(reclaimed.state === "applied");
-      assert.ok(reclaimed.run.claimGeneration > current.claimGeneration);
-      current = reclaimed.run;
-    }
-    const result = await execute(current);
+      ids: sequentialIdFactory("f"), scheduler: new ManualScheduler(f.clock, 0), taskDeadlineMs: 60_000, log: recordingLogger().log, artifacts, artifactProjector },
+      { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: new AbortController().signal });
     assert.equal(result.state, "done", JSON.stringify(result.state === "failed" ? f.db.authority.failures.get(result.failureId) : result));
-    assert.equal(workerStep(), "done");
-    assert.equal(invocations, 1);
     const file = f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`); assert.ok(file);
     assert.equal(file.mediaType, kind === "single" ? "application/zip" : "application/vnd.relay.artifact-collection+json"); assert.equal(file.state, "ready"); assert.equal(file.head?.generation, 1); assert.equal(file.updates.length, 1);
     assert.equal(file.updates[0]?.record.state, "projected"); assert.equal(file.versions.length, 1); assert.equal(f.db.authority.artifactOutbox.listPending().length, 0);
