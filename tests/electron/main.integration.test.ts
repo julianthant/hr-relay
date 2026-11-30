@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -21,7 +21,8 @@ const electronBinary = z.string().parse(require("electron"));
 const playwrightLoader = join(dirname(require.resolve("playwright-core/package.json")), "lib", "server", "electron", "loader.js");
 
 let root: string;
-let opened: ElectronApplication[];
+// The launched processes, kept apart from the apps because Playwright drops an app's process once it closes.
+let opened: ChildProcess[];
 const questions = new WeakMap<ElectronApplication, string[]>();
 
 interface Launch { path?: string; browser?: boolean }
@@ -50,7 +51,7 @@ async function launch(options: Launch = {}): Promise<ElectronApplication> {
   const app = await _electron.launch({ executablePath: electronWithFixture(options.browser),
     args: [join(repository, "electron", "main.ts"), `--user-data-dir=${join(root, "electron")}`],
     cwd: repository, env: environment(options), timeout: scaledMs(120_000) });
-  opened.push(app);
+  opened.push(app.process());
   const asked: string[] = [];
   questions.set(app, asked);
   createInterface({ input: app.process().stdout! }).on("line", line => {
@@ -141,7 +142,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     opened = [];
   });
   afterEach(async () => {
-    for (const app of opened) if (app.process().exitCode === null) app.process().kill("SIGKILL");
+    for (const child of opened) if (child.exitCode === null) child.kill("SIGKILL");
     rmSync(root, { recursive: true, force: true });
   });
 

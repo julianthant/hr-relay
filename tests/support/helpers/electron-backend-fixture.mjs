@@ -22,7 +22,7 @@ if (process.versions.electron === undefined && process.argv[1]?.endsWith("/scrip
   // Started as Playwright starts it: its own process group, out of reach of the shell's group kill, tied by a pipe.
   const browser = new URL(import.meta.url).searchParams.get("browser");
   if (browser !== null) {
-    spawn(browser, ["--headless", "--remote-debugging-pipe", "--no-first-run", `--user-data-dir=${join(dirname(workspace), "chromium")}`, "about:blank"],
+    spawn(browser, ["--headless", "--remote-debugging-pipe", "--no-first-run", "--use-mock-keychain", "--password-store=basic", `--user-data-dir=${join(dirname(workspace), "chromium")}`, "about:blank"],
       { detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }).unref();
   }
 }
