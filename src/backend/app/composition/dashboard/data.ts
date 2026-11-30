@@ -1,6 +1,6 @@
 import { nodeIdOfTaskSpanPath } from "../../../runs/lifecycle/support.js";
 import { readRerunValues } from "../../../runs/start/rerun-values.js";
-import { createDataQueries } from "../../../runs/queries/data.js";
+import { buildRunSection } from "../../../runs/queries/run-sections.js";
 import type { RunDetailQueryDeps } from "../../../runs/queries/run-detail-types.js";
 
 /** Each composition supplies its own explicit query backing. */
@@ -8,7 +8,8 @@ export function composeDataQueries(deps: RunDetailQueryDeps) {
   // Archived Context reads may reach queries/data; only the live composition
   // imports the descriptor runtime needed by the new source-value reader.
   return {
-    ...createDataQueries(deps),
+    contextData: (runId: string) => buildRunSection(deps, runId, "context-data"),
+    contextAttempts: (runId: string) => buildRunSection(deps, runId, "context-attempts"),
     rerunValues: (request: unknown) => {
       if (deps.canonical === undefined) throw new Error("RERUN_VALUES_NOT_CONFIGURED");
       return readRerunValues({ ...deps.canonical, executions: (runId) => {

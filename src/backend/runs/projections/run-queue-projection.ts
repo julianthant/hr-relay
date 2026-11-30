@@ -14,6 +14,7 @@ import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { PROTECTED_DISPLAY_NAME_REASON, runCanaryValueTest, RunSubjectTitleSchema, serveRunProjection, type ServedRunProjection } from "./served-run-projection.js";
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -399,7 +400,7 @@ type WarningVerdict =
 
 // Activity uses the receipt verdict from the surface fold so its aggregate cannot disagree with the row.
 interface SurfaceFold {
-  readonly surface: QueueSurfaceWire;
+  readonly surface: ServedRunProjection<QueueSurfaceWire>;
   readonly warningVerdict: WarningVerdict;
 }
 
@@ -1465,13 +1466,19 @@ export class RunQueueProjection {
     return { runs: new Map(runs.map(run => [run.envelope.runId, run])), parents, links: new Map(), receipts: new Map(), titles: new Map() };
   }
 
-  #readRun(context: QueueReadContext, runId: string): RunRecord {
+  #projectionRun(context: QueueReadContext, runId: string): RunRecord | undefined {
     const known = context.runs.get(runId);
     if (known !== undefined) return known;
     const existence = this.#deps.reader.read(runId);
-    if (existence.state !== "present" || existence.disposition !== "live") throw new ProjectionDegradedError("run-summary-source-missing");
+    if (existence.state !== "present" || existence.disposition !== "live") return undefined;
     context.runs.set(runId, existence.run);
     return existence.run;
+  }
+
+  #readRun(context: QueueReadContext, runId: string): RunRecord {
+    const run = this.#projectionRun(context, runId);
+    if (run === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
+    return run;
   }
 
   #parentFact(context: QueueReadContext, run: RunRecord): QueueParent | null {
@@ -1514,8 +1521,9 @@ export class RunQueueProjection {
     const known = context.titles.get(run.envelope.runId);
     if (known !== undefined) return known;
     const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    const title = (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId;
+    const title = serveRunProjection(RunSubjectTitleSchema, (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
+      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#foldState.rows.get(run.envelope.runId)?.queued.title ?? run.envelope.runId,
+      run, id => this.#projectionRun(context, id));
     context.titles.set(run.envelope.runId, title);
     return title;
   }
@@ -1545,6 +1553,7 @@ export class RunQueueProjection {
   }
 
   #facts(
+    context: QueueReadContext,
     authority: RunRecord,
     descriptor: AnyWorkflowDescriptor | undefined,
     status: QueueSurfaceWire["status"],
@@ -1583,6 +1592,7 @@ export class RunQueueProjection {
       return current;
     };
     const chips: { label: string; value: string }[] = [];
+    const privateValue = runCanaryValueTest(authority, id => this.#projectionRun(context, id));
     for (const detail of descriptor.details) {
       if (detail.display === "badge") continue;
       if (detail.when !== undefined) {
@@ -1596,6 +1606,10 @@ export class RunQueueProjection {
         ? workflowPlanning(descriptor).title(authority.input.parsed.value) : factValue(source);
       if (resolved === undefined) return { state: "absent", reason: `detail ${detail.key} has no verified value` };
       if (resolved === null || typeof resolved === "string" && resolved.trim() === "") continue;
+      if (privateValue(resolved)) {
+        chips.push({ label: detail.label, value: "Redacted" });
+        continue;
+      }
       if (detail.display === "person-name") {
         if (typeof resolved !== "string") throw new ProjectionDegradedError("detail-person-name-invalid");
         chips.push({ label: detail.label, value: titleCasePersonName(resolved) });
@@ -1663,7 +1677,7 @@ export class RunQueueProjection {
     const displayName: QueueSurfaceWire["displayName"] = authority.displayName === undefined
       ? { state: "absent", reason: "the operator has not renamed this run" }
       : retainedRunProtectedBindings(authority).length > 0
-        ? { state: "absent", reason: "the operator's display name is withheld because this run carries protected input" }
+        ? { state: "absent", reason: PROTECTED_DISPLAY_NAME_REASON }
         : { state: "present", value: authority.displayName };
     const pending = pendingInterruptOf(authority);
     const pauseUnavailable = interruptTransition(authority, { kind: "pause" }).state === "refused";
@@ -1673,6 +1687,7 @@ export class RunQueueProjection {
     const claim = runClaim(authority);
     const interrupt = claim === undefined ? undefined : stepInterruptOf(authority, this.#deps.authority.writeInFlight?.(queued.runId) === true);
     const notStarting = this.#notStarting(queued.workflow, status);
+    const serve = (value: unknown) => serveRunProjection(QueueSurfaceWireSchema, value, authority, id => this.#projectionRun(context, id));
     const base = {
       runId: queued.runId,
       itemId: queued.itemId,
@@ -1713,7 +1728,7 @@ export class RunQueueProjection {
         ? { state: "absent", reason: "the start plan proposed no subtitle" }
         : { state: "present", value: row?.queued.subtitle },
       outcome: this.#resultOutcome(authority, receipt, descriptor?.outcomeProjection),
-      facts: this.#facts(authority, descriptor, status, receipt),
+      facts: this.#facts(context, authority, descriptor, status, receipt),
       status,
       operatorWait,
       ...(notStarting === undefined ? {} : { notStarting }),
@@ -1755,7 +1770,7 @@ export class RunQueueProjection {
     if (operation) {
       return {
         warningVerdict,
-        surface: QueueSurfaceWireSchema.parse({
+        surface: serve({
           ...base,
           surfaceKind: "operation",
           memberRunIds: memberChildIds,
@@ -1771,7 +1786,7 @@ export class RunQueueProjection {
     }
     return {
       warningVerdict,
-      surface: QueueSurfaceWireSchema.parse({ ...base, surfaceKind: surfaceKindOf(shape) }),
+      surface: serve({ ...base, surfaceKind: surfaceKindOf(shape) }),
     };
   }
 
