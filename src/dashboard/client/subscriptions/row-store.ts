@@ -1,5 +1,5 @@
 /** Whole read-model values replace their held rows. A notification publication replaces the notice or group it represents. */
-import { runTimelineOwnerResolver } from "../../../models/dashboard/run-timeline-owner.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import type { RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dashboard/subscription.js";
 import type { z } from "zod";
 import type { NotificationObservationStatusSchema } from "../../../models/notifications/notifications.js";

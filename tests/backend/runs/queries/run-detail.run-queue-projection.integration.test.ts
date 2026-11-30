@@ -59,7 +59,7 @@ describe("THE run/queue projection", () => {
       } else {
         assert.ok(owner);
         assert.equal(owner.state, "blocked");
-        assert.ok(owner.members.some(member => member.additionalNodeIds?.includes(comparison)));
+        assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
         assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
         assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
         assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),

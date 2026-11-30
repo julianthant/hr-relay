@@ -1,4 +1,4 @@
-import { runTimelineOwnerResolver } from "../../../../models/dashboard/run-timeline-owner.js";
+import { runTimelineOwnerResolver } from "../../../../rules/runs/run-timeline-owner.js";
 import { z } from "zod";
 import { CrossDateSearchStateFacetSchema, type CrossDateSearchResult } from "../../../../models/dashboard/search.js";
 import { QueueStatusSchema } from "../../../../models/dashboard/projection.js";

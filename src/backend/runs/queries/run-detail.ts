@@ -64,7 +64,7 @@ import { buildRunSection, readRunSection } from "./run-sections.js";
 import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
 import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
-import { runTimelineOwnerResolver } from "../../../models/dashboard/run-timeline-owner.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";

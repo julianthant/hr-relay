@@ -1,4 +1,4 @@
-import { REFERENCE_FIELDS_PREFIX, REFERENCE_LOOKUP_NODE, referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
+import { REFERENCE_FIELDS_PREFIX, REFERENCE_LOOKUP_NODE, referenceComparisonForGate } from "../../models/processing/workbooks/reference-fields.js";
 
 type OwnerStep = Readonly<{ nodes: readonly Readonly<{ id: string }>[] }>
   | Readonly<{ members: readonly Readonly<{ nodeId?: string; additionalNodeIds?: readonly string[] }>[] }>;

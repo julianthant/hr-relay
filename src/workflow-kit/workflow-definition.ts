@@ -45,7 +45,7 @@ import type {
   WorkflowDescriptorSpec,
 } from "./workflow.js";
 import { defineWorkflowDescriptor, descriptorRuntimeNodes, parseWorkbookRequirement } from "./workflow.js";
-import { runTimelineOwnerResolver } from "../models/dashboard/run-timeline-owner.js";
+import { runTimelineOwnerResolver } from "../rules/runs/run-timeline-owner.js";
 import { CompareReferenceFields, REFERENCE_FIELDS_PREFIX, REFERENCE_LOOKUP_NODE, ReferenceReviewSchema, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
 import { defineReferenceCheck, manualReferenceReview, newReferenceFields, REFERENCE_RESULT_FORM, referenceFieldsAt } from "./reference-check.js";
 import { PersonLookupInput } from "../models/workflows/person-lookup/input.js";
