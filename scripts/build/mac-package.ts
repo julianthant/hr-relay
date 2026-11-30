@@ -7,6 +7,7 @@ import { build as bundle } from "esbuild";
 import builderConfig from "../../electron/electron-builder.json" with { type: "json" };
 import project from "../../package.json" with { type: "json" };
 import { assertDashboardBuildCurrent } from "../../src/backend/app/composition/dashboard/build-identity.js";
+import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { buildBackend } from "./backend.js";
 
 const root = realpathSync(resolve(import.meta.dirname, "../.."));
@@ -53,7 +54,7 @@ function installNode(stage: string, destination: string, arch: MacArch): void {
 
 function installRuntimeDependencies(runtime: string, arch: MacArch): void {
   command("npm", ["ci", "--prefix", runtime, "--omit=dev", "--ignore-scripts", "--os=darwin", `--cpu=${arch}`, "--no-audit", "--no-fund"]);
-  const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: "0", PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: targets[arch].playwright };
+  const env = { ...workerBootstrapEnvironment(), PLAYWRIGHT_BROWSERS_PATH: "0", PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: targets[arch].playwright };
   command(process.execPath, [join(runtime, "node_modules", "playwright", "cli.js"), "install", "--no-shell", "chromium"], env);
   const browsers = join(runtime, "node_modules", "playwright-core", ".local-browsers");
   rmSync(join(browsers, ".links"), { recursive: true });

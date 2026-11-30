@@ -35,16 +35,16 @@ it("emits one runnable bundle per entry that loads without tsx and keeps source 
   assert.deepEqual(files(), before, "the build is deterministic");
 });
 
-it("loads packaged entries after relocating the resource root without creating a compile cache", { timeout: 120_000 }, async () => {
+it("loads the runtime registry after relocating the resource root without creating a compile cache", { timeout: 120_000 }, async () => {
   const resources = join(outdir, "staged");
   const packagedBackend = join(resources, "dist", "backend");
   const repo = fileURLToPath(new URL("../../../", import.meta.url));
   mkdirSync(join(resources, "config"), { recursive: true });
   for (const file of ["package.json", "config/test-data.json"]) copyFileSync(join(repo, file), join(resources, file));
-  await buildBackend(packagedBackend, { "relay-backend": BACKEND_ENTRIES["relay-backend"] }, undefined, resources);
+  await buildBackend(packagedBackend, { "test-data": "src/backend/app/registries/test-data.ts" }, undefined, resources);
   const installed = join(outdir, "installed");
   renameSync(resources, installed);
-  const entry = pathToFileURL(join(installed, "dist", "backend", "relay-backend.js")).href;
+  const entry = pathToFileURL(join(installed, "dist", "backend", "test-data.js")).href;
   const load = () => spawnSync(process.execPath, ["--input-type=module", "--eval",
     `await import(${JSON.stringify(entry)}); process.stdout.write(process.env.PLAYWRIGHT_BROWSERS_PATH);`], { cwd: tmpdir(), encoding: "utf8" });
   const loaded = load();

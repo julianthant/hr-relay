@@ -44,20 +44,18 @@ function showFailure(reason: string): void {
   window.show();
 }
 
-function sidecar(): { node: string; root: string; args: string[]; env: NodeJS.ProcessEnv } {
-  const env = { ...process.env };
+function sidecar(): { node: string; root: string; args: string[] } {
   if (app.isPackaged) {
     const root = realpathSync(join(process.resourcesPath, "relay"));
-    delete env.NODE_OPTIONS;
-    delete env.NODE_COMPILE_CACHE;
-    return { node: join(process.resourcesPath, "node", "bin", "node"), root, args: [join(root, "dist", "backend", "relay-backend.js")], env };
+    return { node: join(process.resourcesPath, "node", "bin", "node"), root, args: [join(root, "dist", "backend", "relay-backend.js")] };
   }
   const root = join(import.meta.dirname, "..");
-  return { node: "node", root, args: ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")], env };
+  return { node: "node", root, args: ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")] };
 }
 
-function startBackend(): void {
-  const { node, root, args, env } = sidecar();
+async function startBackend(): Promise<void> {
+  const { node, root, args } = sidecar();
+  const env = app.isPackaged ? (await import("../src/models/config/secrets.ts")).workerBootstrapEnvironment() : undefined;
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
   const child = spawn(node, args, { cwd: root, env, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
@@ -149,7 +147,7 @@ else {
   });
   app.on("before-quit", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
   app.on("window-all-closed", () => { void quit(); });
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     window = new BrowserWindow({ width: 1280, height: 800, title: "Relay",
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
     window.on("close", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
@@ -163,7 +161,7 @@ else {
       if (credential !== undefined) sessionCredential = credential;
     });
     void window.loadURL(page("Relay is starting", "This takes a few seconds."));
-    try { startBackend(); }
+    try { await startBackend(); }
     catch (error) { showFailure(error instanceof Error ? error.message : String(error)); }
   });
 }
