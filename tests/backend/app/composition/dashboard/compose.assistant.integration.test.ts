@@ -99,6 +99,7 @@ const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.safeExte
 });
 
 const FAILURE_REPORT_TOOL_TOKENS = 152;
+const WATCH_TOOL_TOKENS = 160;
 
 function measureWithoutNavigation(body: string, request: z.infer<typeof AssistantTransportRequestSchema>): number {
   const tools = request.tools.flatMap(namespace => namespace.tools);
@@ -112,14 +113,15 @@ function measureWithoutNavigation(body: string, request: z.infer<typeof Assistan
   const watcher = tools.find(tool => tool.name === "change_run_watch");
   assert.ok(watcher, "the composed assistant offers run watches");
   const watcherBytes = Buffer.byteLength(`,${JSON.stringify(watcher)}`);
-  assert.ok(Math.ceil(watcherBytes / 4) <= 160, "watch tool definition budget");
-  return Math.ceil((Buffer.byteLength(body) - navigationBytes - watcherBytes) / 4);
+  assert.ok(Math.ceil(watcherBytes / 4) <= WATCH_TOOL_TOKENS, "watch tool definition budget");
+  return Math.ceil((Buffer.byteLength(body) - navigationBytes) / 4);
 }
 
 function assertEditBudget(measured: readonly number[], expectedRequests: number, scenario: Readonly<{ name: string; largestRequest: number; total: number }>) {
   assert.equal(measured.length, expectedRequests, scenario.name);
   const peak = Math.max(...measured), total = measured.reduce((sum, count) => sum + count, 0);
-  const peakLimit = scenario.largestRequest + FAILURE_REPORT_TOOL_TOKENS, totalLimit = scenario.total + expectedRequests * FAILURE_REPORT_TOOL_TOKENS;
+  const toolAllowance = FAILURE_REPORT_TOOL_TOKENS + WATCH_TOOL_TOKENS;
+  const peakLimit = scenario.largestRequest + toolAllowance, totalLimit = scenario.total + expectedRequests * toolAllowance;
   console.info(`assistant-edit-budget | ${scenario.name} | ${String(expectedRequests)} | ${String(peak)} / ${String(total)} | ${String(scenario.largestRequest)} / ${String(scenario.total)} | ${String(peakLimit)} / ${String(totalLimit)}`);
   assert.ok(peak <= peakLimit, scenario.name);
   assert.ok(total <= totalLimit, scenario.name);

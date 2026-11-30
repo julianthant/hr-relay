@@ -563,7 +563,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
   composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
-  const watchRevision = database.trackAuthorityTables(["runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
+  const watchRevision = database.trackAuthorityTables(["runs", "deleted_runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
   let observedWatchRevision: number | undefined;
   const reconcileWatches = () => {
     const revision = watchRevision();

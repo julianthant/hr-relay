@@ -3,16 +3,21 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RUN_REFERENCES_TABLE } from "../../../models/config/authority.js";
 import { AssistantRunWatchEventSchema, AssistantRunWatchStateSchema, type AssistantRunWatchEvent } from "../../../models/dashboard/assistant.js";
+import { RunOutcomeSchema, type RunOutcome } from "../../../models/run/record.js";
 import { IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { deletedRunFromRow } from "./deleted-run-row.js";
 
 export type RunWatchScope = Readonly<{ kind: "run" | "batch"; id: string }>;
-export type RunWatchCandidate = Readonly<{ conversationId: string; runId: string; since: string; needsRecorded: boolean }>;
+export type RunWatchIdentity = Readonly<{ runId: string; workflow: string; runNumber: number | null; enqueuedAt: string }>;
+export type RunWatchCandidate = Readonly<{ conversationId: string; runId: string; since: string; cycle: number; enqueuedAt: string | null; needsRecorded: boolean }>;
 export interface RunWatchStore {
-  change(input: Readonly<{ conversationId: string; scope: RunWatchScope; at: string; runIds: readonly string[]; action: "add" | "remove" }>): void;
+  change(input: Readonly<{ conversationId: string; scope: RunWatchScope; at: string; action: "add" | "remove";
+    members: readonly Readonly<{ runId: string; enqueuedAt: string; park: AssistantRunWatchEvent | null }>[] }>): void;
   candidates(now: string): readonly RunWatchCandidate[];
   firstPark(candidate: RunWatchCandidate): string | undefined;
-  observe(event: AssistantRunWatchEvent): void;
+  deletedTerminal(candidate: RunWatchCandidate): (RunWatchIdentity & Readonly<{ outcome: RunOutcome | "history deleted"; endedAt: string }>) | undefined;
+  observe(event: AssistantRunWatchEvent, cycle: number): void;
   pending(now: string): readonly AssistantRunWatchEvent[];
   delivered(id: string): void;
   view(now: string): Readonly<{ events: readonly AssistantRunWatchEvent[]; needsYou: number }>;
@@ -24,11 +29,13 @@ export const ASSISTANT_RUN_WATCHES_STATEMENTS = Object.freeze([
   `CREATE TABLE assistant_run_watches (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('run','batch','needs-you','finished','failed')),
-    target_id TEXT NOT NULL, run_id TEXT NOT NULL, at TEXT NOT NULL,
+    target_id TEXT NOT NULL, run_id TEXT NOT NULL, at TEXT NOT NULL, cycle INTEGER NOT NULL CHECK(cycle>=0),
+    enqueued_at TEXT,
     event_json TEXT CHECK(event_json IS NULL OR json_valid(event_json)),
     message_id TEXT REFERENCES assistant_messages(id) ON DELETE CASCADE,
-    UNIQUE(conversation_id,run_id,kind,target_id),
+    UNIQUE(conversation_id,run_id,cycle,kind,target_id),
     CHECK((kind IN ('run','batch'))=(event_json IS NULL)),
+    CHECK((enqueued_at IS NULL)=(event_json IS NOT NULL)),
     CHECK(kind='batch' OR target_id=run_id),
     CHECK(message_id IS NULL OR (event_json IS NOT NULL AND message_id=id))
   ) STRICT`,
@@ -36,21 +43,27 @@ export const ASSISTANT_RUN_WATCHES_STATEMENTS = Object.freeze([
   `CREATE TRIGGER assistant_run_watches_deliver_once BEFORE UPDATE ON assistant_run_watches
     WHEN NOT (OLD.event_json IS NOT NULL AND OLD.message_id IS NULL AND NEW.message_id IS OLD.id
       AND NEW.id=OLD.id AND NEW.conversation_id=OLD.conversation_id AND NEW.kind=OLD.kind AND NEW.target_id=OLD.target_id
-      AND NEW.run_id=OLD.run_id AND NEW.at=OLD.at AND NEW.event_json=OLD.event_json)
+      AND NEW.run_id=OLD.run_id AND NEW.at=OLD.at AND NEW.cycle=OLD.cycle AND NEW.enqueued_at IS OLD.enqueued_at AND NEW.event_json=OLD.event_json)
     BEGIN SELECT RAISE(ABORT,'assistant-run-watch-immutable'); END`,
 ]);
 
 const ScopeKindSchema = z.enum(["run", "batch"]);
+const CycleSchema = z.number().int().nonnegative();
+const WatchMemberSchema = z.strictObject({ runId: RunIdSchema, enqueuedAt: IsoInstantSchema, park: AssistantRunWatchEventSchema.nullable() });
 const WatchChangeSchema = z.strictObject({ conversationId: z.uuid(), scope: z.strictObject({ kind: ScopeKindSchema, id: z.uuid() }),
-  at: IsoInstantSchema, runIds: z.array(RunIdSchema).readonly(), action: z.enum(["add", "remove"]) });
+  at: IsoInstantSchema, members: z.array(WatchMemberSchema).readonly(), action: z.enum(["add", "remove"]) })
+  .refine(input => input.members.every(member => (input.scope.kind === "batch" || member.runId === input.scope.id) &&
+    (member.park === null || member.park.conversationId === input.conversationId && member.park.target.runId === member.runId && member.park.state === "needs-you")),
+  "assistant-run-watch-member-mismatch");
 export const AssistantRunWatchRowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(),
   kind: z.union([ScopeKindSchema, AssistantRunWatchStateSchema]), target_id: z.uuid(), run_id: RunIdSchema, at: IsoInstantSchema,
+  cycle: CycleSchema, enqueued_at: IsoInstantSchema.nullable(),
   event_json: z.string().nullable(), message_id: z.uuid().nullable(),
 }).transform(row => ({ ...row, event: row.event_json === null ? null : AssistantRunWatchEventSchema.parse(JSON.parse(row.event_json)) }))
   .refine(row => (row.kind === "batch" || row.target_id === row.run_id) && (row.event === null
-    ? row.message_id === null && (row.kind === "run" || row.kind === "batch")
+    ? row.enqueued_at !== null && row.message_id === null && (row.kind === "run" || row.kind === "batch")
     : row.event.id === row.id && row.event.conversationId === row.conversation_id && row.event.state === row.kind
-      && row.event.target.runId === row.run_id && row.event.at === row.at && (row.message_id === null || row.message_id === row.id)),
+      && row.enqueued_at === null && row.event.target.runId === row.run_id && row.event.at === row.at && (row.message_id === null || row.message_id === row.id)),
   "assistant-run-watch-row-mismatch");
 
 interface Ports {
@@ -60,7 +73,9 @@ interface Ports {
   mutate<T>(table: typeof ASSISTANT_RUN_WATCHES_TABLE, work: () => Readonly<{ result: T; changes: number }>): T;
 }
 
-const CandidateRow = z.strictObject({ conversation_id: z.uuid(), run_id: RunIdSchema, since: IsoInstantSchema, needs_recorded: z.literal([0, 1]) });
+const CandidateRow = z.strictObject({ conversation_id: z.uuid(), run_id: RunIdSchema, since: IsoInstantSchema,
+  cycle: CycleSchema, enqueued_at: IsoInstantSchema.nullable(), needs_recorded: z.literal([0, 1]) });
+const TerminalEvidenceRow = z.strictObject({ outcome: RunOutcomeSchema, ended_at: IsoInstantSchema });
 const WatchCount = z.strictObject({ count: z.number().int().nonnegative() });
 
 // Start attribution follows the applied command and the conversation's existing claim, including a chain's claims.
@@ -72,16 +87,18 @@ const sourcesSql = `WITH chats AS (
   UNION ALL
   SELECT s.conversation_id, s.command_id FROM chats JOIN assistant_session_claims s ON s.conversation_id=chats.id
 ), sources AS (
-  SELECT w.conversation_id,w.run_id,w.at FROM chats JOIN assistant_run_watches w ON w.conversation_id=chats.id WHERE w.event_json IS NULL
+  SELECT w.conversation_id,w.run_id,w.at,w.cycle,w.enqueued_at
+  FROM chats JOIN assistant_run_watches w ON w.conversation_id=chats.id WHERE w.event_json IS NULL
   UNION ALL
-  SELECT cl.conversation_id, json_extract(target.value,'$.runId'), c.created_at FROM claims cl JOIN commands c ON c.id=cl.command_id,
+  SELECT cl.conversation_id, json_extract(target.value,'$.runId'), c.created_at, 0, NULL FROM claims cl JOIN commands c ON c.id=cl.command_id,
     json_each(c.outcome_json,'$.result.affectedTargets') target
     WHERE c.family='start' AND json_extract(c.request_json,'$.source')='assistant'
       AND json_extract(c.outcome_json,'$.result.state') IN ('applied','already-applied') AND json_extract(target.value,'$.family')='run'
 ), watched AS (
-  SELECT s.conversation_id,s.run_id,min(s.at) AS since FROM sources s JOIN runs r ON r.id=s.run_id
-    WHERE NOT EXISTS (SELECT 1 FROM assistant_run_watches w WHERE w.conversation_id=s.conversation_id AND w.run_id=s.run_id AND w.kind IN ('finished','failed'))
-    GROUP BY s.conversation_id,s.run_id
+  SELECT s.conversation_id,s.run_id,min(s.at) AS since,s.cycle,max(s.enqueued_at) AS enqueued_at FROM sources s
+    WHERE NOT EXISTS (SELECT 1 FROM assistant_run_watches w WHERE w.conversation_id=s.conversation_id AND w.run_id=s.run_id
+      AND w.cycle=s.cycle AND w.kind IN ('finished','failed'))
+    GROUP BY s.conversation_id,s.run_id,s.cycle
 )`;
 
 export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
@@ -95,10 +112,14 @@ export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
   const events = (now: string, delivery: "pending" | "delivered") => database.prepare(`SELECT w.* FROM assistant_run_watches w
     JOIN assistant_conversations c ON c.id=w.conversation_id WHERE c.profile_id=? AND c.expires_at>?
       AND w.event_json IS NOT NULL AND w.message_id IS ${delivery === "pending" ? "NULL" : "NOT NULL"}
-    ORDER BY w.at,w.kind<>'needs-you',w.id`).all(ports.profileId(), now).map(eventFromRow);
+    ORDER BY w.at,w.cycle,w.kind<>'needs-you',w.id`).all(ports.profileId(), now).map(eventFromRow);
+  const insertEvent = (event: AssistantRunWatchEvent, cycle: number) => Number(database.prepare(
+    `INSERT INTO assistant_run_watches VALUES(?,?,?,?,?,?,?,NULL,?,NULL)
+     ON CONFLICT(conversation_id,run_id,cycle,kind,target_id) DO NOTHING`)
+    .run(event.id, event.conversationId, event.state, event.target.runId, event.target.runId, event.at, cycle, canonicalJsonStringify(event)).changes);
   return Object.freeze<RunWatchStore>({
     change(input) {
-      const { conversationId, scope, at, runIds, action } = WatchChangeSchema.parse(input);
+      const { conversationId, scope, at, members, action } = WatchChangeSchema.parse(input);
       mutate(() => {
         if (database.prepare("SELECT 1 FROM assistant_conversations WHERE id=? AND profile_id=? AND expires_at>?")
           .get(conversationId, ports.profileId(), at) === undefined) throw new Error("assistant-run-watch-chat-stale");
@@ -107,18 +128,25 @@ export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
             .run(conversationId, scope.kind, scope.id);
           return { result: undefined, changes: Number(removed.changes) };
         }
-        const insert = database.prepare(`INSERT INTO assistant_run_watches VALUES(?,?,?,?,?,?,NULL,NULL)
-          ON CONFLICT(conversation_id,run_id,kind,target_id) DO NOTHING`);
+        const nextCycle = database.prepare(`SELECT coalesce(max(cycle)+1,0) AS cycle FROM assistant_run_watches
+          WHERE conversation_id=? AND run_id=? AND kind IN ('finished','failed')`);
+        const insert = database.prepare(`INSERT INTO assistant_run_watches VALUES(?,?,?,?,?,?,?,?,NULL,NULL)
+          ON CONFLICT(conversation_id,run_id,cycle,kind,target_id) DO NOTHING`);
         let changes = 0;
-        for (const runId of runIds) changes += Number(insert.run(randomUUID(), conversationId, scope.kind, scope.id, runId, at).changes);
+        for (const { runId, enqueuedAt, park } of members) {
+          const { cycle } = z.strictObject({ cycle: CycleSchema }).parse(nextCycle.get(conversationId, runId));
+          changes += Number(insert.run(randomUUID(), conversationId, scope.kind, scope.id, runId, at, cycle, enqueuedAt).changes);
+          if (park !== null) changes += insertEvent(park, cycle);
+        }
         return { result: undefined, changes };
       });
     },
     candidates: now => ports.read(() => database.prepare(`${sourcesSql}
-      SELECT w.*, EXISTS(SELECT 1 FROM assistant_run_watches e WHERE e.conversation_id=w.conversation_id AND e.run_id=w.run_id AND e.kind='needs-you') AS needs_recorded
-      FROM watched w ORDER BY w.conversation_id,w.run_id`).all(ports.profileId(), now).map(raw => {
-        const { conversation_id, run_id, since, needs_recorded } = CandidateRow.parse(raw);
-        return { conversationId: conversation_id, runId: run_id, since, needsRecorded: needs_recorded === 1 };
+      SELECT w.*, EXISTS(SELECT 1 FROM assistant_run_watches e WHERE e.conversation_id=w.conversation_id
+        AND e.run_id=w.run_id AND e.cycle=w.cycle AND e.kind='needs-you') AS needs_recorded
+      FROM watched w ORDER BY w.conversation_id,w.run_id,w.cycle`).all(ports.profileId(), now).map(raw => {
+        const { conversation_id, run_id, since, cycle, enqueued_at, needs_recorded } = CandidateRow.parse(raw);
+        return { conversationId: conversation_id, runId: run_id, since, cycle, enqueuedAt: enqueued_at, needsRecorded: needs_recorded === 1 };
       })),
     firstPark: candidate => ports.read(() => {
       const row = database.prepare(`SELECT min(at) AS at FROM (
@@ -132,15 +160,35 @@ export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
       ) WHERE at>=?`).get(candidate.runId, candidate.runId, candidate.since);
       return z.strictObject({ at: IsoInstantSchema.nullable() }).parse(row).at ?? undefined;
     }),
-    observe(input: AssistantRunWatchEvent) {
-      const event = AssistantRunWatchEventSchema.parse(input), runId = event.target.runId;
+    deletedTerminal: candidate => ports.read(() => {
+      const raw = database.prepare("SELECT * FROM deleted_runs WHERE run_id=?").get(candidate.runId);
+      if (raw === undefined) return undefined;
+      const { receipt } = deletedRunFromRow(raw);
+      const terminal = database.prepare(`WITH history AS (
+        SELECT coalesce(json_extract(outcome_json,'$.result.terminal.outcome'),
+          CASE WHEN json_extract(request_json,'$.request.lifecycle.state')='terminal' THEN json_extract(request_json,'$.request.lifecycle.outcome') END,
+          json_extract(request_json,'$.request.terminal.authorization.kind')) AS outcome,
+          coalesce(json_extract(outcome_json,'$.result.terminal.endedAt'),json_extract(request_json,'$.request.lifecycle.endedAt'),
+            json_extract(request_json,'$.request.terminal.authorization.authorizedAt')) AS ended_at,
+          json_extract(outcome_json,'$.result.appliedVersion') AS version
+        FROM commands WHERE family='run-lifecycle' AND state='succeeded' AND json_extract(outcome_json,'$.result.runId')=?
+      ) SELECT outcome,ended_at FROM history WHERE outcome IS NOT NULL AND ended_at>=? ORDER BY version DESC LIMIT 1`)
+        .get(candidate.runId, candidate.since);
+      const evidence = terminal === undefined ? undefined : TerminalEvidenceRow.parse(terminal);
+      const birth = candidate.enqueuedAt ?? z.strictObject({ at: IsoInstantSchema.nullable() }).parse(database.prepare(
+        `SELECT min(created_at) AS at FROM commands WHERE family='run-lifecycle' AND state='succeeded' AND json_extract(outcome_json,'$.result.runId')=?
+          AND json_extract(request_json,'$.operation')='create'`).get(candidate.runId)).at ?? candidate.since;
+      // A tombstone proves terminality even when the command history lacks the exact outcome.
+      return { runId: receipt.runId, workflow: receipt.workflow, runNumber: receipt.runNumber, enqueuedAt: birth,
+        outcome: evidence?.outcome ?? "history deleted", endedAt: evidence?.ended_at ?? receipt.deletedAt };
+    }),
+    observe(input: AssistantRunWatchEvent, inputCycle: number) {
+      const event = AssistantRunWatchEventSchema.parse(input), cycle = CycleSchema.parse(inputCycle), runId = event.target.runId;
       mutate(() => {
-        const inserted = database.prepare(`INSERT INTO assistant_run_watches VALUES(?,?,?,?,?,?,?,NULL)
-          ON CONFLICT(conversation_id,run_id,kind,target_id) DO NOTHING`)
-          .run(event.id, event.conversationId, event.state, runId, runId, event.at, canonicalJsonStringify(event));
+        const inserted = insertEvent(event, cycle);
         const removed = event.state === "needs-you" ? 0 : Number(database.prepare(`DELETE FROM assistant_run_watches
-          WHERE conversation_id=? AND run_id=? AND event_json IS NULL`).run(event.conversationId, runId).changes);
-        return { result: undefined, changes: Number(inserted.changes) + removed };
+          WHERE conversation_id=? AND run_id=? AND cycle=? AND event_json IS NULL`).run(event.conversationId, runId, cycle).changes);
+        return { result: undefined, changes: inserted + removed };
       });
     },
     pending: now => ports.read(() => events(now, "pending")),

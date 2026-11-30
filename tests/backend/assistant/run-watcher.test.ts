@@ -19,8 +19,9 @@ it("delivers a retained park and completion once each even when the chat and wat
     claim: { workerId: "fixture-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) };
   const store: RunWatchStore = {
     change: () => {},
-    candidates: () => [{ conversationId, runId, since: at, needsRecorded: records.has("needs-you") }],
+    candidates: () => [{ conversationId, runId, since: at, cycle: 0, enqueuedAt: at, needsRecorded: records.has("needs-you") }],
     firstPark: () => at,
+    deletedTerminal: () => undefined,
     observe(event) { if (!records.has(event.state)) records.set(event.state, event); },
     pending: () => [...records.values()].filter(event => !delivered.has(event.id)),
     delivered: id => { delivered.add(id); },
@@ -59,13 +60,14 @@ it("watches the active members of the selected batch and removes the requested s
   const watch = createAssistantRunWatcher({ clock, atomic: work => work(), assertCurrent() {},
     run: id => id === selected.envelope.runId ? selected : undefined,
     batch: id => { assert.equal(id, selected.sessionId); return [selected, other, finished]; }, label: () => "Person Lookup", append: () => ({ state: "deferred" }),
-    store: { change: input => { changed.push(input); }, candidates: () => [], firstPark: () => undefined,
+    store: { change: input => { changed.push(input); }, candidates: () => [], firstPark: () => undefined, deletedTerminal: () => undefined,
       observe() {}, pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) },
   });
   watch.change(conversationId, selected.envelope.runId, "batch", "add");
   watch.change(conversationId, selected.envelope.runId, "batch", "remove");
   assert.deepEqual(changed, [
-    { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "add", at: clock.now().toISOString(), runIds: [selected.envelope.runId, other.envelope.runId] },
-    { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "remove", at: clock.now().toISOString(), runIds: [] },
+    { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "add", at: clock.now().toISOString(),
+      members: [selected, other].map(row => ({ runId: row.envelope.runId, enqueuedAt: row.envelope.enqueuedAt, park: null })) },
+    { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "remove", at: clock.now().toISOString(), members: [] },
   ]);
 });
