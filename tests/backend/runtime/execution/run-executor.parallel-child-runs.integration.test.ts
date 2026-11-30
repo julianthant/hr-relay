@@ -55,7 +55,8 @@ it("reconstructs a settled join after the worker is lost before recording its st
   assert.deepEqual(facts(), []);
   const held = f.database.authority.runs.get(runId); assert.ok(held);
   const claim = runClaim(held); assert.ok(claim);
-  assert.equal(f.execution.lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: held.version, claim, cause: "recovery" }).state, "applied");
+  assert.equal(f.execution.lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: held.version,
+    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, cause: "recovery" }).state, "applied");
 
   const resumed = await f.execution.execute(f.run, world.SIGNAL);
   assert.ok(resumed.run?.lifecycle.state === "terminal" && resumed.run.lifecycle.outcome === "done");
@@ -355,6 +356,9 @@ it("propagates a block-parent failure through both waiting ancestors and refresh
   await f.execution.step(f.run, world.SIGNAL);
   await f.execution.step(f.run, world.SIGNAL);
   const v = views(f), changes: string[] = [];
+  v.projection.rebuildFromAuthority();
+  const day = f.run.envelope.enqueuedAt.slice(0, 10);
+  v.projection.recordPublishedDay(day, v.projection.buildDashboardDayWire(day).queueSurfaces);
   v.projection.onChange(change => changes.push(change.kind));
   assert.equal(v.projection.queueSurface(f.run.envelope.runId)?.status, "running");
   f.database.withAuthorityReadSnapshot(() => {
@@ -364,7 +368,7 @@ it("propagates a block-parent failure through both waiting ancestors and refresh
     assert.equal(f.database.authority.dependencies.waitState(f.run.envelope.runId)?.state, "running");
   });
   assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "failed");
-  v.projection.ingestFromTimeline();
+  v.projection.ingestAuthority();
   assert.equal(v.projection.health().state, "live");
   assert.ok(changes.includes("snapshot"));
   const middle = f.database.authority.runs.listChildren(f.run.envelope.runId)[0]; assert.ok(middle);
