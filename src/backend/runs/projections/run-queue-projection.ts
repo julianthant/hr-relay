@@ -18,7 +18,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
-import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
+import { REFERENCE_FIELDS_PREFIX, REFERENCE_LOOKUP_NODE, referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
@@ -1398,10 +1398,13 @@ export class RunQueueProjection {
       };
     };
     if (descriptor === undefined) {
-      // Without a descriptor, render only observed nodes; never invent a pipeline.
+      // Reference helpers need a descriptor to identify their owning step.
       const observed = new Map<string, { label: string; span: z.infer<typeof TaskSpanFoldSchema> }>();
       for (const span of row.taskSpans) {
-        observed.set(nodeIdOfTaskSpanPath(span.spanPath) ?? span.name, { label: span.name, span });
+        const nodeId = nodeIdOfTaskSpanPath(span.spanPath) ?? span.name;
+        if (nodeId === REFERENCE_LOOKUP_NODE || nodeId.startsWith(REFERENCE_FIELDS_PREFIX)
+          || referenceComparisonForGate(nodeId) !== undefined) continue;
+        observed.set(nodeId, { label: span.name, span });
       }
       return [...observed].map(([id, { label, span }]) => {
         const { durationMs, executions } = stepMeasurement(id);

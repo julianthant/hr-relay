@@ -12,6 +12,20 @@ afterEach(cleanup);
 
 describe("THE run/queue projection", () => {
 
+  it("keeps ordinary observed Queue steps and omits reference helpers without a workflow descriptor", async () => {
+    const w = await world({ descriptors: { resolve: () => undefined } });
+    queuedEventOf(w, { seed: 1 });
+    claimEventOf(w, 1);
+    taskEventsOf(w, 1, "crm-source", "done");
+    taskEventsOf(w, 1, "reference-fields-crm-source", "done");
+    taskEventsOf(w, 1, "reference-person-lookup", "done");
+    taskEventsOf(w, 1, "reference-field-review-crm-source");
+
+    const row = w.projection.queueSurface(uuidOf(1));
+    assert.deepEqual(row?.pipeline.map(({ id, label, state }) => ({ id, label, state })),
+      [{ id: "crm-source", label: "crm-source", state: "done" }]);
+  });
+
   it("keeps a re-run node's chip on the CURRENT run attempt when the span path repeats", async () => {
 
     const w = await world();
