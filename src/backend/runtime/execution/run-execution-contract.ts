@@ -105,6 +105,9 @@ export interface ClaimedRunInput {
   readonly signal: AbortSignal;
 }
 
+type StartedStep = Extract<RunStepFact, { kind: "step-started" }>;
+type TaskStepOutcome = "done" | "failed" | "cancelled";
+
 export interface RunExecutionContext {
   readonly deps: RunExecutorDependencies;
   readonly input: ClaimedRunInput;
@@ -121,7 +124,12 @@ export interface RunExecutionContext {
   readonly requireOriginalClaim: (current: RunRecord) => void;
   readonly pauseAtBoundary: () => void;
   readonly workerTransition: (current: RunRecord, lifecycle: RunLifecycle) => RunMutationOutcome;
-  readonly transitionTo: (lifecycle: RunLifecycle, step?: RunStepFact) => Promise<RunRecord>;
+  readonly transitionTo: (lifecycle: RunLifecycle, step?: Readonly<{
+    fact: StartedStep;
+    deliver: (outcome: TaskStepOutcome, at: IsoInstant) => void;
+  }>) => Promise<RunRecord>;
+  readonly taskStepPending: () => boolean;
+  readonly finishTaskStep: (outcome: TaskStepOutcome, recovered?: StartedStep) => void;
   readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{
@@ -133,7 +141,7 @@ export interface RunExecutionContext {
   readonly drainBrowserActions: (spanPath: string, actions: readonly BrowserAction[], screenshotTaskId?: TaskId) => void;
   readonly emit: (event: Readonly<Record<string, unknown>>) => void;
   readonly checkCancellation: (current?: RunRecord) => void;
-  readonly terminalizeAsFailure: (failure: FailureRecord, step?: Extract<RunStepFact, { kind: "step-finished" }>) => Promise<RunExecutionOutcome>;
+  readonly terminalizeAsFailure: (failure: FailureRecord) => Promise<RunExecutionOutcome>;
   readonly boundInputIdentity: (value: unknown) => string;
   readonly labelOf: (node: TaskRuntimeNode) => string;
 }

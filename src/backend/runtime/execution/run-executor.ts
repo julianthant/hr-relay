@@ -1,4 +1,5 @@
 import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
@@ -34,7 +35,7 @@ import type { RunPreviewStep } from "../../../models/run/result.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
 import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 import type { ClaimedRunInput, RunExecutionContext, RunExecutionState, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
-import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError, RunExecutionOutcomeSchema, RunPauseRequestedError, RunTaskInterruptedError, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
+import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError, RunExecutionOutcomeSchema, RunPauseRequestedError, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
 import { prepareRunPlan } from "./run-execution-plan.js";
 import { walkRunPlan } from "./run-execution-walk.js";
 
@@ -134,12 +135,33 @@ export async function executeClaimedRun(
     });
   };
 
+  let activeTaskStep: Parameters<RunExecutionContext["transitionTo"]>[1];
+  const taskStepPending = () => activeTaskStep !== undefined;
+  // The caller owns the enclosing checkpoint, outbox, failure or control transaction.
+  const finishTaskStep: RunExecutionContext["finishTaskStep"] = (outcome, recovered) => {
+    const active = activeTaskStep;
+    const started = recovered ?? active?.fact;
+    if (started === undefined) return;
+    const at = instant();
+    recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null });
+    if (recovered === undefined && active !== undefined) {
+      deps.authority.afterAuthorityCommit(() => {
+        activeTaskStep = undefined;
+        deliverSettlementDiagnostic(() => active.deliver(outcome, at), deps.log);
+      });
+    }
+  };
+
   const transitionTo: RunExecutionContext["transitionTo"] = async (lifecycle, step) => {
+    if (step !== undefined && taskStepPending()) throw new Error("run-task-step-already-started");
     const transition = () => {
       const current = getRun();
       checkCancellation(current);
       const next = requireLifecycleApplied(workerTransition(current, lifecycle));
-      if (step !== undefined) recordSteps(step);
+      if (step !== undefined) {
+        recordSteps(step.fact);
+        deps.authority.afterAuthorityCommit(() => { activeTaskStep = step; });
+      }
       return next;
     };
     const next = step === undefined ? transition() : deps.authority.withAuthorityTransaction?.(transition);
@@ -202,7 +224,7 @@ export async function executeClaimedRun(
   };
 
 
-  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = async (failure, step) => {
+  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = async (failure) => {
     const capture = deps.diagnostics;
     const prepared = capture === undefined ? undefined : await capture.captureForFailure({
       failure,
@@ -221,14 +243,14 @@ export async function executeClaimedRun(
       requireOriginalClaim(current);
       if (repositories !== undefined && pendingInterruptOf(current) === "pause-requested"
         && authenticateDelegationRetryPause(repositories, descriptor, current, initial.version)) {
-        if (step !== undefined) recordSteps({ ...step, outcome: "cancelled" });
+        finishTaskStep("cancelled");
         requireLifecycleApplied(deps.lifecycle.acknowledgePause({
           commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, commandId: current.pause?.commandId }),
           runId, claim,
         }));
         return "held";
       }
-      if (step !== undefined) recordSteps(step);
+      finishTaskStep("failed");
       const authorization = buildTerminalAuthorization({
         run: current,
         authorizedAt: instant(),
@@ -249,7 +271,6 @@ export async function executeClaimedRun(
         `run ${runId} has a diagnostic capture port but no authority transaction to settle its bundle with the failure`,
       );
     }
-    if (step !== undefined && deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
     const settled = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(settle);
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     if (settled === "held") {
@@ -347,7 +368,7 @@ export async function executeClaimedRun(
 
     const context: RunExecutionContext = {
       deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, omissionPlan, instant, getRun,
-      requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, recordSteps, runningLifecycle, runSpanIdentity,
+      requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, taskStepPending, finishTaskStep, recordSteps, runningLifecycle, runSpanIdentity,
       drainBrowserActions, emit, checkCancellation, terminalizeAsFailure, boundInputIdentity, labelOf,
     };
     const state: RunExecutionState = {
@@ -377,20 +398,18 @@ export async function executeClaimedRun(
 
   const handleInterruption = async (error: unknown):
     Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> => {
-    const step = error instanceof RunTaskInterruptedError ? error.step : undefined;
     const settleControl = async <Result>(settle: () => Result): Promise<Result> => {
-      if (step !== undefined && deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
       const result = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(() => {
-        if (step !== undefined) recordSteps(step.fact);
+        finishTaskStep("cancelled");
         return settle();
       });
-      step?.deliver();
       await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return result;
     };
     let failure = error;
     // An aborted run settles a requested pause or cancellation from durable state; any other abort abandons.
-    if ((input.signal.aborted || step !== undefined) && failure instanceof RunAbandonedError && !(failure instanceof RunPauseRequestedError)) {
+    if ((input.signal.aborted || taskStepPending()) && (failure instanceof RunAbandonedError || failure instanceof WorkerLogChannelError)
+      && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) {
       try {
         const current = getRun(); requireOriginalClaim(current); checkCancellation(); checkPause(current);
         // Resume withdrew the pause that stopped this step: release the run to continue from its checkpoint.
@@ -426,13 +445,10 @@ export async function executeClaimedRun(
         }, descriptor)));
       } catch (cancellation) { failure = cancellation; }
     }
-    if (step !== undefined && failure === error) {
-      recordSteps(step.fact);
-      step.deliver();
-      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
-    }
     if (failure instanceof RunAbandonedError || (failure instanceof RunLifecycleRefusedError
       && failure.outcome.state === "refused" && failure.outcome.refusal.reason === "lost")) {
+      if (failure === error && input.signal.aborted && taskStepPending() && failure instanceof RunAbandonedError
+        && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) await settleControl(() => undefined);
       return { state: "handled", outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: failure.message }) };
     }
     return { state: "unhandled", failure };

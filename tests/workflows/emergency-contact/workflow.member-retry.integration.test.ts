@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, afterEach, beforeEach, it } from "vitest";
+import { afterAll, afterEach, beforeEach, it, vi } from "vitest";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { assertDelegationRetryUnwritten, delegationAccountingExecution } from "../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -232,6 +232,30 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   assert.deepEqual(finalRows.receipts.find(row => row.id === nextReceiptRow.id), nextReceiptRow);
 });
 
+function observeRefusedStep(f: Fixture, runId: string, nodeId: string) {
+  const native = f.canonical.lifecycle.terminalize.bind(f.canonical.lifecycle);
+  let execution: string | undefined;
+  let settled = false;
+  f.hooks.onSpan = event => {
+    if (event.t === "span.started" && event.kind === "task" && event.runId === runId && event.spanPath.includes(`/${nodeId}#`)) {
+      execution = event.spanPath;
+    }
+  };
+  const spy = vi.spyOn(f.canonical.lifecycle, "terminalize").mockImplementation((...args) => {
+    const request = CanonicalTerminalizeRequestSchema.parse(args[0]);
+    if (request.kind === "failure" && request.terminal.authorization.runId === runId) {
+      assert.ok(execution);
+      assert.equal(request.terminal.failure.code, "RUN_CONTINUATION_REFUSED");
+      assert.deepEqual(f.database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+        fact.kind === "step-finished" && fact.execution === execution ? [fact.outcome] : []), ["failed"]);
+      f.database.afterAuthorityCommit(() => { settled = true; });
+      assert.equal(settled, false, "the finish and terminal failure share the open authority transaction");
+    }
+    return native(...args);
+  });
+  return { assertCommitted: () => { assert.ok(settled); }, restore: () => { spy.mockRestore(); delete f.hooks.onSpan; } };
+}
+
 it("refuses a changed fresh approved snapshot before adopting a Retry accounting prerequisite", async () => {
   const f = fixture;
   await f.canonical.execute(f.parentRun, signal());
@@ -245,7 +269,9 @@ it("refuses a changed fresh approved snapshot before adopting a Retry accounting
   const groups = canonicalJsonStringify(dependencyState());
   const snapshotReads = f.control.snapshotReads;
   f.control.changeApprovedSnapshot = true;
-  const refreshed = await f.canonical.step(f.parentRun, signal());
+  const step = observeRefusedStep(f, f.parentRun.envelope.runId, "approved-records");
+  const refreshed = await f.canonical.step(f.parentRun, signal()).finally(step.restore);
+  step.assertCommitted();
   assert.equal(refreshed.outcome.state, "failed");
   assert.ok(refreshed.outcome.state === "failed");
   const failure = f.database.authority.failures.get(refreshed.outcome.failureId); assert.ok(failure);
@@ -283,7 +309,9 @@ it("refuses a changed fresh approved record before adopting an unwritten member 
   const originalAuthority = authorityIds(), envelope = canonicalJsonStringify(f.current().envelope), recordReads = f.control.recordReads;
   f.clock.advanceWall(1_000);
   f.control.changeApprovedRecord = true;
-  const refreshed = await f.canonical.step(f.parentRun, signal());
+  const step = observeRefusedStep(f, replacement.envelope.runId, "approved-record");
+  const refreshed = await f.canonical.step(f.parentRun, signal()).finally(step.restore);
+  step.assertCommitted();
   assert.equal(refreshed.run.envelope.runId, replacement.envelope.runId);
   assert.ok(refreshed.outcome.state === "failed");
   const failure = f.database.authority.failures.get(refreshed.outcome.failureId); assert.ok(failure);
@@ -301,6 +329,45 @@ it("refuses a changed fresh approved record before adopting an unwritten member 
   assert.equal(canonicalJsonStringify(f.current().envelope), envelope);
   assert.equal(f.current().pause?.state, "paused");
   assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 0]);
+});
+
+it.each(["pause", "cancel"] as const)("settles a pending %s at a Retry accounting boundary before an abort arrives", async control => {
+  const f = fixture;
+  await f.canonical.execute(f.parentRun, signal());
+  await replaceAndResume(f);
+  const runId = f.parentRun.envelope.runId;
+  const liveSignal = signal();
+  let execution: string | undefined;
+  let committed = false;
+  const assertFinishInTransaction = () => {
+    assert.ok(execution);
+    assert.deepEqual(f.database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution === execution ? [fact.outcome] : []), ["cancelled"]);
+    f.database.afterAuthorityCommit(() => { committed = true; });
+    assert.equal(committed, false);
+  };
+  const lifecycle = f.canonical.lifecycle;
+  const terminalize = lifecycle.terminalize.bind(lifecycle), acknowledge = lifecycle.acknowledgePause.bind(lifecycle);
+  const spy = control === "cancel" ? vi.spyOn(lifecycle, "terminalize").mockImplementation((...args) => {
+    assert.equal(CanonicalTerminalizeRequestSchema.parse(args[0]).kind, "cancelled");
+    assertFinishInTransaction();
+    return terminalize(...args);
+  }) : vi.spyOn(lifecycle, "acknowledgePause").mockImplementation((...args) => {
+    assertFinishInTransaction();
+    return acknowledge(...args);
+  });
+  f.hooks.onSpan = event => {
+    if (event.t !== "span.started" || event.kind !== "task" || event.runId !== runId || !event.spanPath.includes("/approved-records#")) return;
+    execution = event.spanPath;
+    const command = f.runCommand("pause", f.current());
+    assert.equal(f.canonical.kernel.execute(control === "pause" ? command : { ...command, type: "cancel" }).state, "applied");
+  };
+  const { outcome } = await f.canonical.step(f.parentRun, liveSignal).finally(() => { spy.mockRestore(); delete f.hooks.onSpan; });
+  assert.equal(liveSignal.aborted, false);
+  assert.deepEqual(outcome, { state: "abandoned", runId, reason: control === "cancel" ? "cancelled" : "paused" });
+  assert.equal(committed, true);
+  assert.equal(runClaim(f.current()), undefined);
+  assert.equal(runStatePresentation(f.current(), f.database.authority.runStateFacts).steps.find(step => step.spanPath === execution)?.outcome, "cancelled");
 });
 
 it("retries a member whose first approved-record read failed before a checkpoint", async () => {

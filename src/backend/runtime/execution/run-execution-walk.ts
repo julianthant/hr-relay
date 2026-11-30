@@ -137,7 +137,6 @@ export async function walkRunPlan(
     taskId: string | undefined,
     error: unknown,
     secondaryCauses: readonly FailureEvidenceCause[] = [],
-    step?: Parameters<typeof terminalizeAsFailure>[1],
   ): Promise<RunExecutionOutcome> => terminalizeAsFailure(buildNodeFailureRecord({
     run: getRun(),
     failureId: deps.ids.uuid(),
@@ -148,7 +147,7 @@ export async function walkRunPlan(
     occurredAt: instant(),
     writes: deps.authority.withAuthorityTransaction?.(repositories => AuthenticatedRunContinuation.authenticate(repositories, getRun().envelope)
       .writeRunIds().flatMap(id => repositories.writeIntents.listByRun(id))) ?? [],
-  }), step);
+  }));
 
   const abortReason = (fallback: string): RunAbandonedError => new RunAbandonedError(
     input.signal.reason instanceof Error ? input.signal.reason.message : fallback,
