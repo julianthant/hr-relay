@@ -305,7 +305,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useEffect(() => {
     if (history === undefined || toast === undefined) return;
     const stop = history.onWatch(events => { for (const event of events) toast(watchToast(event)); });
-    const timer = setInterval(() => { void history.poll().catch(() => undefined); }, WATCH_POLL_MS);
+    const timer = setInterval(() => { void history.poll(); }, WATCH_POLL_MS);
     return () => { stop(); clearInterval(timer); };
   }, [history, toast]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);

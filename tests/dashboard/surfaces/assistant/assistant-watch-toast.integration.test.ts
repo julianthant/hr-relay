@@ -32,12 +32,12 @@ it('shows one toast per watch event, sticky only when it needs the operator, and
     await act(async () => root?.render(createElement(Harness)));
   };
   await mount(history);
-  assert.deepEqual(toasts, [], 'the first read of a profile shows none of its earlier events');
+  assert.equal(toasts.length, 0, 'the first read of a profile shows none of its earlier events');
   served.push(event('finished', 'Separations #4 finished', chat), event('failed', 'Separations #5 failed', chat), event('needs-you', 'Separations #6 needs you', chat));
   await act(async () => { await history.poll(); await history.poll(); });
   assert.deepEqual(toasts.map(({ tone, title, sticky }) => [tone, title, sticky === true]), [
     ['success', 'Separations #4 finished', false], ['danger', 'Separations #5 failed', false], ['warning', 'Separations #6 needs you', true]]);
-  assert.ok(toasts.every(({ description }) => description !== undefined && description.length > 0));
+  assert.ok(toasts.every(item => (item.description ?? '').length > 0));
   history = await open(); await mount(history);
   await act(async () => { await history.poll(); });
   assert.equal(toasts.length, 3, 'a reload repeats nothing');

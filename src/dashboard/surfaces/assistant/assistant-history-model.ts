@@ -206,7 +206,7 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
       return () => { if (watcher === receive) watcher = undefined; };
     },
     /** Re-reads the served chats so a run that finished meanwhile shows its toast and chat line. */
-    poll: () => reload(),
+    poll: async () => { try { await reload(); } catch { notice = ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE; changed(); } },
     read: (id: string) => { const conversation = conversations.get(id); return conversation === undefined ? undefined : restoredState(conversation); },
     revision: requireRevision,
     /** Re-reads one chat, so its session chips show current status and Stop. */
