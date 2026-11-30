@@ -38,9 +38,9 @@ function migrateTo36(database: DatabaseSync): void {
 }
 
 describe("query index migration 37", () => {
-  it("is schema version 37, under the current schema 52, and changes no table", () => {
+  it("is schema version 37, under the current schema 53, and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 52);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 53);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -61,8 +61,11 @@ describe("query index migration 37", () => {
       assert.ok(conversationUpdate);
       assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)
         && !laterObjectChanges.has(object.name) && !laterTables.has(object.tbl_name)),
-        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object =>
-          object.name === "assistant_conversations_change_update" ? { ...object, sql: conversationUpdate } : object));
+        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object => {
+          if (object.name === "assistant_conversations_change_update") return { ...object, sql: conversationUpdate };
+          if (object.name === "assistant_attachments") return { ...object, sql: object.sql?.replace("BETWEEN 1 AND 4", "BETWEEN 1 AND 10") };
+          return object;
+        }));
       assert.deepEqual(after.filter(object => object.name in QUERY_INDEXES).map(object => [object.name, object.sql]).sort(),
         Object.entries(QUERY_INDEXES).map(([name, index]) => [name, `CREATE INDEX ${name} ON ${index.on}`]).sort());
       assert.deepEqual(rows(database), stored);

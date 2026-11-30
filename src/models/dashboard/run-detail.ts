@@ -152,9 +152,10 @@ export const TimelineReplaySourceSchema = z.strictObject({
   claimGeneration: z.number().int().positive().optional(),
 });
 
-/** ONE member node's contribution to a categorical step, served so the step's hover detail can name what folded into it without the client re-deriving the graph. */
+/** One displayed substep, with the exact node IDs whose events belong to it. */
 export const TimelineStepMemberWireSchema = z.strictObject({
   nodeId: NodeIdSchema.optional(),
+  additionalNodeIds: z.array(NodeIdSchema).min(1).optional(),
   categoryKey: TimelineCategoryKeySchema.optional(),
   label: z.string().min(1),
   state: TimelineStepStateSchema,

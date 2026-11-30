@@ -15,7 +15,7 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from "./start-plan.js";
 import { AssistantModelPreferenceSchema, AssistantModelSlugSchema } from "../config/assistant-model-preference.js";
 
 export const ASSISTANT_DEFAULT_MODEL = "gpt-6.1-sol";
-export const ASSISTANT_ATTACHMENTS_PER_SEND = 4;
+export const ASSISTANT_ATTACHMENTS_PER_SEND = 10;
 export const ASSISTANT_DEFAULT_EFFORT = "medium";
 export const ASSISTANT_MODEL_COMMAND = '/assistant-model';
 export const AssistantModelPreferenceViewSchema = z.strictObject({

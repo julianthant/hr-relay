@@ -1,3 +1,4 @@
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { NoteWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -29,16 +30,14 @@ export function hasRunDescriptorDrift(run: RunRecord,
 
 function compatibleNodes(timeline: NonNullable<RunDetailDescriptorView["timeline"]>, allowHistoricalNodes: boolean) {
   const historicalNodes = new Set<string>();
-  const categories = new Map<string, string | null>();
-  for (const category of timeline) {
-    if (category.key === undefined) throw new LogIdentityRefusedError("timeline category identity is missing");
-    for (const node of category.nodes) categories.set(node.id, categories.has(node.id) ? null : category.key);
-  }
+  if (timeline.some(category => category.key === undefined)) throw new LogIdentityRefusedError("timeline category identity is missing");
+  const resolveOwner = runTimelineOwnerResolver(timeline);
   const node = (id: string | undefined) => {
-    if (id === undefined || categories.get(id) === null || !allowHistoricalNodes && !categories.has(id)) {
+    const owner = resolveOwner(id);
+    if (id === undefined || owner.kind === "ambiguous" || !allowHistoricalNodes && owner.kind !== "owned") {
       throw new LogIdentityRefusedError("timeline node has no unique declared category");
     }
-    if (!categories.has(id)) historicalNodes.add(id);
+    if (owner.kind !== "owned") historicalNodes.add(id);
   };
   return { node, historicalNodes };
 }

@@ -10,7 +10,7 @@ import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
-import { assertRunStateTimelineCompatible, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
+import { assertRunStateTimelineCompatible, hasRunDescriptorDrift, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
 import { runStatePresentation, type StepPresentation } from "./run-state-presentation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -20,6 +20,9 @@ import { PROTECTED_DISPLAY_NAME_REASON, runCanaryValueTest, RunSubjectTitleSchem
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
@@ -1333,7 +1336,8 @@ export class RunQueueProjection {
     if (state.revision === 0) return [];
     const { workflow, runId } = run.envelope;
     const runTerminal = run.lifecycle.state === "terminal";
-    const settledGates = new Set<string>(this.#deps.authority.listGateResults(runId).map(result => result.gateId));
+    const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
+    const resolvedGates = new Set<string>(this.#deps.authority.listGateResults(runId).map(result => result.gateId));
     const descriptor = this.#deps.descriptors.resolve(workflow);
     const spanByNode = new Map<string, StepPresentation>();
 
@@ -1368,10 +1372,12 @@ export class RunQueueProjection {
       };
     };
     if (descriptor === undefined) {
-      // Without a descriptor, render only observed nodes; never invent a pipeline.
+      const resolveOwner = runTimelineOwnerResolver();
       const observed = new Map<string, { label: string; span: StepPresentation }>();
       for (const span of state.steps) {
-        observed.set(nodeIdOfTaskSpanPath(span.spanPath) ?? span.name, { label: span.name, span });
+        const nodeId = nodeIdOfTaskSpanPath(span.spanPath) ?? span.name;
+        if (resolveOwner(nodeId).kind === "unowned-reference") continue;
+        observed.set(nodeId, { label: span.name, span });
       }
       return [...observed].map(([id, { label, span }]) => {
         const { durationMs, executions } = stepMeasurement(id);
@@ -1384,14 +1390,21 @@ export class RunQueueProjection {
         };
       });
     }
-    return descriptor.timeline.map((category) => {
-      const states = category.nodes.map(({ id }) => {
-        const nodeId = String(id);
-        if (run.lifecycle.state === "parked-gate" && run.lifecycle.gateId === nodeId) return "blocked";
-        if (settledGates.has(nodeId)) return "done";
-        return stepState(spanByNode.get(nodeId));
+    const openGates = new Set(row.openGates.map(gate => gate.gate));
+    const resolvedGates = new Set(row.resolvedGates.map(gate => gate.gate));
+    const recorded = hasRunDescriptorDrift(run, descriptor) ? [
+      ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
+      ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
+    ] : [];
+    return projectRunTimeline(descriptor.timeline, recorded).map((category) => {
+      const members = category.nodes.filter(({ id }) =>
+        referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
+      const states = members.map(({ id }) => {
+        if (openGates.has(id)) return "blocked";
+        if (resolvedGates.has(id)) return "done";
+        return stepState(spanByNode.get(id));
       });
-      const measurements = category.nodes.map(({ id }) => stepMeasurement(String(id)));
+      const measurements = members.map(({ id }) => stepMeasurement(id));
       const measured = measurements.filter((entry) => entry.durationMs !== undefined);
       const executionCounts = measurements.flatMap((entry) => entry.executions === undefined ? [] : [entry.executions]);
       const executions = executionCounts.length === 0 ? undefined : Math.max(...executionCounts);

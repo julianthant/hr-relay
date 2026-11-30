@@ -1,9 +1,19 @@
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, it } from "vitest";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { claimEventOf, DAY, taskEventsOf, traceOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
+
+import { onboardingModule } from "../../../support/helpers/registered-workflows.js";
+import { runsPlugin } from "../../../../src/backend/assistant/plugins/runs/index.js";
+import { AssistantToolRefusal } from "../../../../src/backend/assistant/plugins/plugin.js";
+import { createAssistantReferenceTable } from "../../../../src/backend/assistant/references.js";
+import { LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
+import { createRowStore } from "../../../../src/dashboard/client/subscriptions/row-store.js";
+import { NativeRunEventWireSchema, NoteWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 
 const {world, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createRunQueueProjectionTestWorld();
 
@@ -11,6 +21,104 @@ const {world, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createRu
 afterEach(cleanup);
 
 describe("THE run/queue projection", () => {
+
+  it.each([
+    { mode: "present", queueStep: "crm-data", queueState: "blocked" },
+    { mode: "missing", queueStep: "crm-source", queueState: "done" },
+    { mode: "drifted", queueStep: "crm-data", queueState: "blocked" },
+  ])("routes the same recorded nodes through Queue, Run Detail, Assistant and live notes ($mode)",
+    async ({ mode, queueStep, queueState }) => {
+      const source = "crm-source", comparison = "reference-fields-crm-source", gate = "reference-field-review-crm-source";
+      const original = onboardingModule.descriptor;
+      const descriptor = mode === "missing" ? undefined : mode === "present" ? original : {
+        ...original, version: original.version + 1,
+        timeline: original.timeline.map(step => ({ ...step,
+          nodes: step.nodes.filter(node => node.id !== comparison && node.id !== gate),
+        })),
+      };
+      const descriptors = { resolve: () => descriptor };
+      const w = await world({ descriptors });
+      queuedEventOf(w, { seed: 1, workflow: original.id, descriptor: original });
+      claimEventOf(w, 1);
+      taskEventsOf(w, 1, source, "done");
+      taskEventsOf(w, 1, comparison, "done");
+      const runId = uuidOf(1), traceId = traceOf(1), at = w.clock.now().toISOString();
+      w.writer.emit({ t: "gate.opened", ts: at, workflow: original.id, runId, attempt: 1, traceId, spanPath: traceId, gate });
+
+      const pipeline = w.projection.queueSurface(runId)?.pipeline;
+      assert.ok(pipeline);
+      assert.equal(pipeline.find(step => step.id === queueStep)?.state, queueState);
+      assert.ok(pipeline.every(step => !["reference-check", comparison, gate].includes(step.id)));
+      const detailOf = () => buildRunDetail({ runReader: w.runReader, stateRoot: w.stateRoot, timeline: w.timeline,
+        projection: w.projection, authority: w.authority, descriptors }, runId);
+      const detail = detailOf();
+      const owner = detail.timeline.steps?.find(step => step.key === "crm-data");
+      if (mode === "missing") {
+        assert.equal(detail.timeline.steps, undefined);
+        assert.deepEqual(detail.timeline.events.map(event => event.native?.nodeId), [source]);
+      } else {
+        assert.ok(owner);
+        assert.equal(owner.state, "blocked");
+        assert.ok(owner.members.some(member => member.additionalNodeIds?.some(nodeId => nodeId === comparison)));
+        assert.ok(owner.members.some(member => member.nodeId === gate && member.state === "blocked"));
+        assert.ok(detail.timeline.steps?.every(step => step.key !== "historical-steps" && step.key !== "reference-check"));
+        assert.deepEqual(detail.timeline.events.map(event => [event.native?.nodeId, event.categoryKey]),
+          [[source, "crm-data"], [comparison, "crm-data"], [gate, "crm-data"]]);
+      }
+
+      let served = detail;
+      const unused = () => { throw new Error("not read by read_run_logs"); };
+      const tool = runsPlugin({ runDetail: () => served, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
+        notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused }, id => id)
+        .tools.find(candidate => candidate.name === "read_run_logs");
+      assert.ok(tool?.kind === "read");
+      const references = createAssistantReferenceTable(3), run = references.issue("R", runId, "selected run", runId, detail.rowRevision);
+      const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+        operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
+      const read = () => tool.invoke({ run, last: 5 }, context);
+      const refuses = (error: unknown) => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_READ_UNAVAILABLE";
+      if (owner === undefined) await assert.rejects(read, refuses);
+      else {
+        const result = await read();
+        assert.deepEqual(result, { total: 3, steps: [
+          { at, label: source, stepLabel: owner.label, state: "done", skipped: null },
+          { at, label: comparison, stepLabel: owner.label, state: "done", skipped: null },
+          { at, label: `gate:${gate}`, stepLabel: owner.label, state: "blocked", skipped: null },
+        ] });
+      }
+
+      const undeclared = "reference-fields-unknown-source";
+      const note = (nodeId: string, index: number) => {
+        const order = 10 + index, eventId = uuidOf(order);
+        const native = { eventId, order, runId, attempt: 1, traceId, nodeId, spanPath: `${traceId}/${nodeId}#1` };
+        return { ...NoteWireSchema.parse({ native, noteId: eventId, runId, sequence: order, at, level: "info", message: nodeId }),
+          native: NativeRunEventWireSchema.parse(native) };
+      };
+      const notes = [source, comparison, gate, undeclared].map(note);
+      const rows = createRowStore();
+      rows.open(runId);
+      rows.apply([StreamRowSchema.parse({ model: "run-panel", key: runId, value: { state: "available", detail,
+        logsPosition: 8, sections: [], logs: { runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+      } })]);
+      const update = DashboardStreamEnvelopeSchema.parse({ type: "run-notes", runId, projectionGeneration: 7, notes });
+      assert.equal(update.type, "run-notes");
+      rows.applyRunNotes(update);
+      const panel = rows.runPanel(runId);
+      assert.ok(panel?.state === "available");
+      assert.deepEqual(panel.logs.notes.map(entry => entry.native?.nodeId), owner === undefined ? [] : [source, comparison, gate]);
+
+      const [event] = detail.timeline.events;
+      assert.ok(event?.native);
+      served = { ...detail, timeline: { ...detail.timeline, events: [{ ...event,
+        native: NativeRunEventWireSchema.parse({ ...event.native, nodeId: undeclared }),
+      }] } };
+      await assert.rejects(read, refuses);
+      if (mode === "present") {
+        taskEventsOf(w, 1, undeclared, "done");
+        assert.throws(detailOf, LogIdentityRefusedError);
+        assert.deepEqual(w.projection.queueSurface(runId)?.pipeline, pipeline);
+      }
+    });
 
   it("keeps a re-run node's chip on the CURRENT run attempt when the span path repeats", async () => {
 
