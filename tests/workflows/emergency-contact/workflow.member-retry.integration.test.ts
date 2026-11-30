@@ -19,6 +19,8 @@ import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from
 import { runWorkerLoop } from "../../../src/backend/runtime/workers/worker-loop.js";
 import { createDebugEventWriter } from "../../../src/backend/logs/debug-events.js";
 import { workerRunLifecyclePort } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { buildTerminalAuthorization } from "../../../src/backend/runs/lifecycle/terminal-authorization.js";
+import type { RunDiagnosticCapture } from "../../../src/workflow-kit/diagnostics.js";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../src/backend/processing/providers/ocr-approved-snapshot-adapter.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
@@ -529,21 +531,28 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     if (pauseFirst) assert.deepEqual(f.current().pause, operatorPause);
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), writes);
   };
-  const diagnostics = !diagnosticCapture ? undefined : {
-    captureForFailure: async (context: { failure: { failureId: string }; configFingerprint: string; descriptorFingerprint: string }) => {
+  const diagnostics: RunDiagnosticCapture | undefined = !diagnosticCapture && !failureAdmission ? undefined : {
+    captureForFailure: async (context) => {
       assert.equal(captured, false);
       captured = true;
       const original = f.current(); assert.ok(runClaim(original));
       assert.equal(original.lifecycle.state, "running");
       assert.equal(original.pause, undefined);
-      const open = accountingSteps().findLast(step => step.spanPath.includes("/read-result#") && step.endedAt === undefined);
-      assert.ok(open);
-      interruptedExecution = open.spanPath;
+      if (diagnosticCapture) {
+        const open = accountingSteps().findLast(step => step.spanPath.includes("/read-result#") && step.endedAt === undefined);
+        assert.ok(open);
+        interruptedExecution = open.spanPath;
+      }
       if (pauseFirst) {
         assert.equal(f.canonical.kernel.execute(f.runCommand("pause", original)).state, "applied");
         assert.equal(f.current().pause?.state, "requested");
       }
-      if (!settlementRetry) retryHeldParent();
+      if (failureAdmission) {
+        // Commit the competing Retry before the executor takes its settlement transaction.
+        const { failure } = context;
+        const authorization = buildTerminalAuthorization({ run: original, authorizedAt: failure.occurredAt, consequence: { kind: "failed", failure } });
+        assert.equal(lifecycle.terminalize({ kind: "failure", commandId: randomUUID(), terminal: { authorization, failure } }, f.root.descriptor).state, "refused");
+      } else if (!settlementRetry) retryHeldParent();
       settling = true;
       return DiagnosticBundleSchema.parse({ bundleId: randomUUID(), runId: original.envelope.runId,
         origin: { kind: "failure", failureId: context.failure.failureId }, createdAt: f.clock.now().toISOString(),
@@ -667,7 +676,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   });
   } finally { f.database.withAuthorityTransaction = transaction; }
   assert.equal(reached, true);
-  assert.equal(discarded, diagnosticCapture ? 1 : 0);
+  assert.equal(discarded, diagnostics === undefined ? 0 : 1);
   // The hold check and its acknowledgment must share the first outer transaction after capture: no Retry or Pause can commit between them.
   if (settlementRetry) assert.deepEqual(holdAcknowledged, { transactionDepth: 1, outerTransaction: 1 });
   if (diagnosticCapture) assert.deepEqual(f.database.authority.failures.listByRun(f.parentRun.envelope.runId), []);
