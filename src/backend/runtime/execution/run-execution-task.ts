@@ -537,7 +537,16 @@ export function createTaskExecution(
           + "outbox rows, and this composition wires no artifact sink projector",
         ));
       }
-      await projector.projectOutbox(pending);
+      const settle = record.runId !== runId || record.attempt !== envelope.attempt ? undefined : () => {
+        const prefix = `${envelope.traceId}/${node.id}#${String(record.claimGeneration)}.`;
+        const prior = deps.authority.authority.runStateFacts.list(runId).findLast(({ fact }) =>
+          "execution" in fact && fact.attempt === record.attempt && fact.execution.startsWith(prefix));
+        if (prior?.fact.kind === "step-started") {
+          recordSteps({ kind: "step-finished", attempt: record.attempt, execution: prior.fact.execution,
+            at: instant(), outcome: "done", notRunReason: null });
+        }
+      };
+      await projector.projectOutbox(pending, settle);
     } catch (error) {
       if (error instanceof WorkerLogChannelError) throw error;
       return await failNode(node, node.uses.id, error);
@@ -687,13 +696,17 @@ export function createTaskExecution(
 
           commitGeneratedCheckpoint({withTransaction, checkpoint:record, updates:outboxRows,
             ...(deps.publishCheckpoint === undefined ? {} : { publish: deps.publishCheckpoint })});
-          // A task cannot finish before every artifact outbox row is acknowledged.
-          await projector.projectOutbox(outboxRows.map((row) => String(row.outboxId)));
+          await projector.projectOutbox(outboxRows.map(row => row.outboxId), () => {
+            const at = instant();
+            recordSteps(completion("done", at));
+            deps.authority.afterAuthorityCommit(() => { completedAt = at; });
+          });
+          if (completedAt === undefined) throw new Error("artifact-step-completion-unsettled");
         }
         checkpointRecords.set(String(node.id), record);
         outputs[String(node.id)] = value;
       } catch (error) {
-        if (error instanceof WorkerLogChannelError) throw error;
+        if (error instanceof WorkerLogChannelError || completedAt !== undefined) throw error;
         if (input.signal.aborted) {
           emitCompletion("cancelled", recordCompletion("cancelled"));
           throw abortReason(`run ${runId} was aborted during ${contract.id}`);
@@ -712,7 +725,7 @@ export function createTaskExecution(
         await waitForBackoff(backoffMs);
         continue;
       }
-      emitCompletion("done", completedAt ?? recordCompletion("done"));
+      emitCompletion("done", completedAt);
       return undefined;
     }
     throw new Error(`task ${contract.id} exhausted its retry loop without a terminal decision`);

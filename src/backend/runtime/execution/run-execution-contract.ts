@@ -62,7 +62,8 @@ export interface ChildRunExecutor {
   executeChildRuns(context: ChildRunBatchContext): Promise<unknown>;
 }
 export interface RunArtifactProjector {
-  projectOutbox(outboxIds: readonly string[]): Promise<Readonly<{ projected: number }>>;
+  /** For a nonempty batch, settle its authority state inside the final acknowledgement transaction. */
+  projectOutbox(outboxIds: readonly string[], settleBatch?: () => void): Promise<Readonly<{ projected: number }>>;
 }
 
 export interface RunExecutorDependencies {
