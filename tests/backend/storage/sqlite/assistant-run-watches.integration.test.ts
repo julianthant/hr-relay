@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run-watcher.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { updateRunRecord } from "../../../../src/backend/storage/sqlite/run-record-row.js";
@@ -25,7 +26,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
   const now = () => clock.now().toISOString(), enqueuedAt = now();
   const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-upgrade-fixture" };
   const open = (admission: typeof profile.admission) => AuthorityDatabase.open(admission, options, clock,
-    undefined, undefined, undefined, boundProfileCredentials(admission));
+    undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: profile.stateRoot }));
   const run = runRecordOf({ seed: 1, workflow: "person-lookup", runNumber: 1, enqueuedAt });
   const runId = run.envelope.runId, conversationId = randomUUID(), actionId = randomUUID(), commandId = randomUUID();
   try {
