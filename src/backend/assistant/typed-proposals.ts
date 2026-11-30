@@ -196,37 +196,39 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
 const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
 const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?|(?:no|without)(?=\s+on\s*base$))(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
-const filingDirective = /^(?:(?:(?:do not|don't|not)\s+)?(?:file|skip)\b|(?:no|without)\s+on\s*base\b)/u;
+const filingMention = /\b(?:file|filing|on\s*base|skip|don't|not)\b/u;
 const correctionPrefix = /^(?:(?:actually|instead|correction)(?:[,:]?\s+|(?=[.!;]*$))|no(?:[,:]\s*|(?=[.!;]*$)))/u;
 
 function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedProposalPorts["workflowChoices"]>) {
-  let workflowId: string | undefined, onbaseFiling: OnbaseFiling | undefined;
+  let workflowId: string | undefined, onbaseFiling: OnbaseFiling | "unresolved" | undefined;
   for (const statement of text.normalize("NFKC").replaceAll("’", "'").toLowerCase().split(/(?<=[.!?;])|\n/u)) {
-    if (statement.trimEnd().endsWith("?")) continue;
+    if (statement.trimEnd().endsWith("?")) {
+      if (onbaseFiling !== undefined) onbaseFiling = "unresolved";
+      continue;
+    }
     const clauses = statement.split(/(?:,?\s+but\s+|,\s*)(?=(?:actually|instead|correction|no)\b)|\s+and\s+(?=(?:please\s+)?(?:file|skip|do not|don't|use|start|run|without)\b)/u);
     for (const clause of clauses) {
-      const trimmed = clause.trim(), correction = correctionPrefix.exec(trimmed);
+      const trimmed = clause.trim();
+      if (/^[.!;]*$/u.test(trimmed)) continue;
+      const correction = correctionPrefix.exec(trimmed);
       const directive = trimmed.slice(correction?.[0].length ?? 0).replace(/^please\s+/u, "")
         .replace(/[.!;]+$/u, "").replace(/\s+(?:instead|please)$/u, "");
       const filing = onbaseRequest.exec(directive)?.groups;
       if (filing !== undefined) {
         const target = filing.filedTarget ?? filing.skippedTarget;
-        if (target?.startsWith("on") || onbaseFiling !== undefined) onbaseFiling = filing.skip === undefined ? "file" : "skip";
+        if (onbaseFiling !== undefined) onbaseFiling = "unresolved";
+        else if (target?.startsWith("on")) onbaseFiling = filing.skip === undefined ? "file" : "skip";
         continue;
       }
       const request = workflowRequest.exec(directive);
-      if (request === null && filingDirective.test(directive)) {
-        onbaseFiling = undefined;
-        continue;
-      }
       const declined = /^(?:no|not)\s+/u.exec(directive);
       const name = workflowWords(directive.slice(request?.[0].length ?? declined?.[0].length ?? 0)).replace(/ workflow$/u, "");
       const picked = workflows.find(({ id, label }) => name === workflowWords(id) || name === workflowWords(label));
+      if (onbaseFiling !== undefined && (picked === undefined || filingMention.test(trimmed))) onbaseFiling = "unresolved";
       if (picked !== undefined) {
         if (request?.groups?.decline === undefined && declined === null) workflowId = picked.id;
         else if (workflowId === picked.id) workflowId = undefined;
-      } else if (correction !== null) { workflowId = undefined; onbaseFiling = undefined; }
-      else if (request !== null) workflowId = undefined;
+      } else if (correction !== null || request !== null) workflowId = undefined;
     }
   }
   return { workflowId, onbaseFiling };
@@ -485,10 +487,11 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const plugin: AssistantPlugin = { domain: "proposals", tools: [
     tool("propose_workflow_start", "leaves-machine", "Propose one served workflow for 1 to 20 entries. Each entry is an input line (see describe_workflow), a run reference to reuse, or a PDF reference for Emergency Contact. For a PDF batch, use every exact attachment reference. Ask for the workflow and OnBase choice when missing. Set dryRun only if requested." + ask,
     startParameters, async (value, context) => {
-      const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
-      const title = `Start ${descriptor.label}`;
+      const { workflow, entries, dryRun } = startParameters.parse(value);
       const batch = ports.pdfBatch?.(context.conversationId);
       const choices = batch === undefined ? undefined : pdfStartChoices(batch.operatorText, ports.workflowChoices());
+      if (choices?.onbaseFiling === "unresolved") return prompt(onbaseQuestion, dryRun);
+      const descriptor = startable(workflow, dryRun), title = `Start ${descriptor.label}`;
       if (choices !== undefined && choices.workflowId !== descriptor.id) return prompt(workflowQuestion, dryRun);
       if (PDF_START_WORKFLOWS.has(descriptor.id) && ports.pdfBatch !== undefined) {
         if (batch === undefined) return prompt("Attach the PDFs to start Emergency Contact.", dryRun);
