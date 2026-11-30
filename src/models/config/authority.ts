@@ -74,6 +74,7 @@ export const AuthorityTableNameSchema = z.enum([
   ...ASSISTANT_PHASE_ONE_TABLES,
   "assistant_applied_edits",
   ...ASSISTANT_CHAIN_TABLES,
+  "assistant_run_watches",
 ]);
 
 /** The change log every connection reads after another connection commits; derived, never evidence: outside the registry, fingerprints and inspection lists, and rebaselined at open. */

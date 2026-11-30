@@ -5,7 +5,7 @@ import {
   type AssistantM1MessageRecord, type AssistantM1ConversationView, type AssistantM1Settlement, type AssistantAcceptedTurn,
   ASSISTANT_CHATS_MAX, ASSISTANT_CHAT_TTL_MS, type AssistantAttachmentMediaType, type AssistantAttachmentRecord, ASSISTANT_HISTORY_METADATA_MAX_UNITS, ASSISTANT_MESSAGES_MAX, AssistantConversationRecordSchema, AssistantMessageRecordSchema, AssistantM1MessagePayloadSchema, type AssistantM1MessagePayload,
   type AssistantConversationRecord, type AssistantDeliverySchema, type AssistantFailureCode, type AssistantHistoryOperation,
-  type AssistantHistoryResult, type AssistantHistoryView, type AssistantMessageRecord,
+  type AssistantHistoryResult, type AssistantHistoryView, type AssistantMessageRecord, type AssistantReplyPart, type AssistantRunWatchEvent,
 } from "../../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
@@ -128,6 +128,7 @@ export type AssistantM1Acceptance =
     conversationCreatedAt: string; acceptedTurn: AssistantAcceptedTurn; usage: Extract<AssistantM1MessagePayload["recording"], { kind: "accepted-turn" }>["usage"] }>;
 
 type AssistantM1RepeatInput = Readonly<{ conversationId: string; messageId: string; text: string; subjectRef: string | null; attachments: readonly string[]; now: string }>;
+type AppendRunWatchResult = Readonly<{ state: "appended" | "deferred" }>;
 
 export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epoch(): number; afterCommit(publish: () => void): void }>) {
   const { database } = ports, profileId = z.uuid().parse(ports.profileId());
@@ -338,6 +339,23 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           messages: messages(id).map(row => ({ id: row.id, ordinal: row.ordinal, role: row.role, kind: row.kind, payload: row.payload, delivery: row.delivery, code: row.code, actionId: row.actionId,
             attachments: row.kind === "turn" ? fileNames(row.id) : [] })) });
       });
+    },
+    appendRunWatch(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): AppendRunWatchResult {
+      try {
+        return ports.mutate<AppendRunWatchResult>("assistant_messages", () => {
+          const { conversationId, id } = event;
+          if (owned(conversationId, now) === undefined || hasSending(conversationId)) return { result: { state: "deferred" }, changes: 0 };
+          insertMessage({ id, conversationId, ordinal: appendable(conversationId), role: "assistant", kind: "inert", modelText: null,
+            subjectRef: null, actionId: null, delivery: "settled", code: null, payload: AssistantM1MessagePayloadSchema.parse({
+              parts: [part], recording: { kind: "run-watch" },
+            }), createdAt: now, updatedAt: now });
+          bump(conversationId);
+          return withinBudget<AppendRunWatchResult>(now, { result: { state: "appended" }, changes: 1 });
+        });
+      } catch (error) {
+        if (error instanceof AssistantHistoryRefusal && (error.code === "ASSISTANT_CHAT_FULL" || error.code === "ASSISTANT_HISTORY_FULL")) return { state: "deferred" };
+        throw error;
+      }
     },
     /** Stages one validated upload under an owned, unexpired chat; nothing reaches the model until a send claims it. */
     stage(input: Readonly<{ id: string; conversationId: string; mediaType: AssistantAttachmentMediaType; name: string; bytes: Uint8Array; now: string }>): AssistantAttachmentRecord {
