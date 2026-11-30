@@ -100,11 +100,13 @@ it("ends with multiple matches when one Person Org detail contains two assignmen
         async search() {
           return { kind: "detail", detail: {
             observedEid: emplId, displayedName: "Example, Person", employmentInstances: "expanded",
-            cells: [
-              ["0", "08/01/2026", "Active", "SDCMP", "40000000", "000412", "Housing", "004921", "Dining Assistant", "", "0.50", "Student"],
-              ["1", "08/01/2026", "Inactive", "SDCMP", "40000001", "000413", "Housing", "004922", "Office Assistant", "", "0.50", "Student"],
-            ],
-            startDate: "", terminationDate: "", terminationReason: "",
+            instances: [{
+              cells: [
+                ["0", "08/01/2026", "Active", "SDCMP", "40000000", "000412", "Housing", "004921", "Dining Assistant", "", "0.50", "Student"],
+                ["1", "08/01/2026", "Inactive", "SDCMP", "40000001", "000413", "Housing", "004922", "Office Assistant", "", "0.50", "Student"],
+              ],
+              dates: { startDate: "", terminationDate: "", terminationReason: "" },
+            }],
           } };
         },
         async drill() { throw new Error("direct detail expected"); },

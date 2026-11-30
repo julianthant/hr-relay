@@ -508,7 +508,12 @@ describe("strict UCPath Person Org operation", () => {
     const base: PersonOrgPagePort = { search: async () => ({ kind: "grid", rows }), drill: async index => detail(index === 0 ? EID_A : EID_B, index === 0 ? "John Smith" : "John Smith", { department: index === 0 ? "HOUSING/DINING/HOSPITALITY" : "CHEMISTRY" }), returnToResults: async () => rows };
     await assert.rejects(searchPersonOrgWithPagePort(() => undefined, { ...base, returnToResults: async () => [rows[0]] }, { kind: "by-name", name: "Smith, John", keepNonHdh: false }), /results changed/);
     let drills = 0;
-    await assert.rejects(searchPersonOrgWithPagePort(() => undefined, { ...base, drill: async index => { drills++; return { ...await base.drill(index), startDate: drills === 3 ? "10/01/2026" : "" }; } }, { kind: "by-name", name: "Smith, John", keepNonHdh: false }), /selected detail changed/);
+    await assert.rejects(searchPersonOrgWithPagePort(() => undefined, { ...base, drill: async index => {
+      const observed = await base.drill(index);
+      if (++drills !== 3) return observed;
+      const [first, ...rest] = observed.instances;
+      return { ...observed, instances: [{ ...first, dates: { ...first.dates, startDate: "10/01/2026" } }, ...rest] };
+    } }, { kind: "by-name", name: "Smith, John", keepNonHdh: false }), /selected detail changed/);
   });
 
   it("keeps the reviewed non-HDH option explicit", async () => {
