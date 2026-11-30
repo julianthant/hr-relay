@@ -25,30 +25,31 @@ let root: string;
 let opened: ChildProcess[];
 const questions = new WeakMap<ElectronApplication, string[]>();
 
-interface Launch { path?: string; browser?: boolean }
+interface Launch { path?: string; browser?: boolean; failStop?: boolean }
 
-function environment({ path, browser }: Launch = {}): Record<string, string> {
+function environment({ path, ...fixture }: Launch = {}): Record<string, string> {
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-  return { ...env, RELAY_RUNTIME_PROFILE: "staging", NODE_OPTIONS: fixtureOptions(browser), ...(path === undefined ? {} : { PATH: path }) };
+  return { ...env, RELAY_RUNTIME_PROFILE: "staging", NODE_OPTIONS: fixtureOptions(fixture), ...(path === undefined ? {} : { PATH: path }) };
 }
 
-function fixtureOptions(browser = false): string {
+function fixtureOptions({ browser = false, failStop = false }: Launch = {}): string {
   const bound = new URL(fixture);
   bound.searchParams.set("workspace", join(root, "Relay-staging"));
   if (browser) bound.searchParams.set("browser", chromium.executablePath());
+  if (failStop) bound.searchParams.set("failStop", "");
   return `--import ${bound.href}`;
 }
 
 /** Playwright drops NODE_OPTIONS before it starts Electron, so a wrapper restores the sidecar's binding preload. */
-function electronWithFixture(browser?: boolean): string {
+function electronWithFixture(options: Launch): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const wrapper = join(root, "electron-with-fixture.sh");
-  writeFileSync(wrapper, `#!/bin/sh\nNODE_OPTIONS=${quote(fixtureOptions(browser))} exec ${quote(electronBinary)} -r ${quote(playwrightLoader)} "$@"\n`, { mode: 0o700 });
+  writeFileSync(wrapper, `#!/bin/sh\nNODE_OPTIONS=${quote(fixtureOptions(options))} exec ${quote(electronBinary)} -r ${quote(playwrightLoader)} "$@"\n`, { mode: 0o700 });
   return wrapper;
 }
 
 async function launch(options: Launch = {}): Promise<ElectronApplication> {
-  const app = await _electron.launch({ executablePath: electronWithFixture(options.browser),
+  const app = await _electron.launch({ executablePath: electronWithFixture(options),
     args: [join(repository, "electron", "main.ts"), `--user-data-dir=${join(root, "electron")}`],
     cwd: repository, env: environment(options), timeout: scaledMs(120_000) });
   opened.push(app.process());
@@ -221,6 +222,17 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     await new Promise(resolve => { setTimeout(resolve, 1000); });
     assert.equal(app.process().exitCode, null);
     await quitWithoutOrphans(app, false);
+  });
+
+  it("shows the boot log path when the backend fails to stop after Quit is confirmed, then quits", async () => {
+    const app = await launch({ failStop: true });
+    const page = await dashboard(app);
+    await answerQuitDialog(app, "Quit");
+    await app.evaluate(({ app: electron }) => { electron.quit(); });
+    await page.getByText("The backend did not stop cleanly.").waitFor({ timeout: scaledMs(30_000) });
+    await page.getByText(`Boot log: ${join(root, "electron", "backend.log")}`).waitFor();
+    assert.equal(app.process().exitCode, null);
+    assert.deepEqual(await quitWithoutOrphans(app, false), ["Relay could not confirm that no run is active."]);
   });
 
   it("asks the unknown-state question when the lifecycle read stalls, then quits on the next Quit", async () => {

@@ -17,6 +17,10 @@ if (process.versions.electron === undefined && process.argv[1]?.endsWith("/scrip
   const isolation = await import(new URL("../../../src/backend/app/config/runtime-isolation.ts", import.meta.url).href);
   isolation.useCopySigninFixtureWorkspace(workspace);
   if (isolation.applicationDataWorkspace() !== workspace) throw new Error("electron-fixture-binding-unproved");
+  // A stop that ends without the backend's clean-stop receipt.
+  if (new URL(import.meta.url).searchParams.has("failStop")) {
+    process.on("message", message => { if (message?.type === "relay-dashboard-stop") process.exit(1); });
+  }
   // A live descendant that, like a worker, the shell must not leave behind.
   spawn("/bin/sleep", ["600"], { stdio: "ignore" }).unref();
   // Started as Playwright starts it: its own process group, out of reach of the shell's group kill, tied by a pipe.

@@ -90,8 +90,10 @@ function startBackend(): void {
     backend = undefined;
     const clean = code === 0 && signal === null && receipt !== undefined;
     // A clean exit nobody asked for is the dashboard's own Quit.
-    if (stopping || clean) { app.exit(clean ? 0 : 1); return; }
-    showFailure(failure ?? (ready ? "The backend stopped unexpectedly." : "The backend could not start."));
+    if (clean) { app.exit(0); return; }
+    const stopFailed = stopping;
+    stopping = false;
+    showFailure(failure ?? (stopFailed ? "The backend did not stop cleanly." : ready ? "The backend stopped unexpectedly." : "The backend could not start."));
   });
 }
 
