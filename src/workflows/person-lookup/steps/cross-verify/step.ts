@@ -11,7 +11,7 @@ import { personLookupKnownEid, typedCrmIdentity } from "../../../../rules/matchi
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries, inheritStepProof } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";
-import { buildSearching, lookupMethodDisplay, SEARCHING_NODE } from "../searching/step.js";
+import { buildSearching, SEARCHING_NODE } from "../searching/step.js";
 
 /** The CRM search for this person; a person typed by hand under Search for person is searched by the typed name. */
 export function crmQuery(input: z.output<typeof PersonLookupInput>, person?: z.output<typeof SearchPersonOrg.output>, match?: z.output<typeof SearchPersonMatch.output>, typedPerson = false) {
@@ -61,7 +61,6 @@ export const CROSS_VERIFY_STEP = Object.freeze({
       ]
     })),
     { label: "CRM", visibility: "logs", example: "Found", sources: [{ nodeId: "crm-identity", kind: "output", fieldPath: "crmState" }] },
-    { label: "How found", visibility: "logs", display: lookupMethodDisplay, sources: [{ nodeId: "crm-identity", kind: "output", fieldPath: "method" }] },
   ],
   review: {
     // Match mode checks CRM only for the one person it confirmed (shouldCheckCrm in rules/matching/person-lookup.ts).
