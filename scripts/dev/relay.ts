@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, linkSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +66,7 @@ function lockNumbers(directory: string): number[] {
  * publishes n + 1 after n is released or owned by a dead process holds it, so recovery needs no removal by name.
  */
 export function withBrokerLock<T>(directory: string, action: () => T): T {
+  statDirectory(directory, "launcher", 0o700);
   const self = observeProcessIdentity(process.pid);
   if (self.state !== "alive") throw new Error("relay-launcher-identity-unavailable");
   const owner = Buffer.from(JSON.stringify(LockRecordSchema.parse({ pid: process.pid, identity: self.identity })));
@@ -73,9 +74,12 @@ export function withBrokerLock<T>(directory: string, action: () => T): T {
   let held: number | undefined;
   while (held === undefined) {
     const top = lockNumbers(directory).at(-1) ?? 0;
-    const file = top === 0 ? undefined : readPrivateFile(join(directory, `broker.lock.${top}`), { label: "launcher", maxBytes: 4096 });
+    // Records change links and vanish under concurrent publish and cleanup, so they are read plainly inside the checked private directory.
+    let file: string | undefined;
+    try { file = top === 0 ? undefined : readFileSync(join(directory, `broker.lock.${top}`), "utf8"); }
+    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
     let record: z.infer<typeof LockRecordSchema> | undefined;
-    try { record = file === undefined ? undefined : LockRecordSchema.parse(JSON.parse(file.bytes.toString("utf8"))); }
+    try { record = file === undefined ? undefined : LockRecordSchema.parse(JSON.parse(file)); }
     catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
     if (top === 0 || file !== undefined && (record === undefined || "released" in record || !sameOwner(record.pid, record.identity))) {
       if (publishExclusive(directory, `broker.lock.${top + 1}`, owner)) {
@@ -89,10 +93,13 @@ export function withBrokerLock<T>(directory: string, action: () => T): T {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
   for (const number of lockNumbers(directory)) if (number < held) rmSync(join(directory, `broker.lock.${number}`), { force: true });
-  try { return action(); }
-  finally {
-    if (!publishExclusive(directory, `broker.lock.${held + 1}`, Buffer.from(JSON.stringify({ released: true })))) throw new Error("relay-launcher-control-changed");
-  }
+  const next = held + 1;
+  const release = () => publishExclusive(directory, `broker.lock.${next}`, Buffer.from(JSON.stringify({ released: true })));
+  let result: T;
+  try { result = action(); }
+  catch (error) { release(); throw error; }
+  if (!release()) throw new Error("relay-launcher-control-changed");
+  return result;
 }
 
 function publishBroker(directory: string, bytes: Buffer): void {
