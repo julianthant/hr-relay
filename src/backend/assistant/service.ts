@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { aggregateAssistantUsage, type AssistantCallUsage } from "../../models/dashboard/assistant-usage.js";
 import { ASSISTANT_M1_READ_RETRY_FAILURES, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantReplySchema, type AssistantAcceptedTurn, type AssistantHistoryWire, type AssistantM1RespondEnvelope } from "../../models/dashboard/assistant.js";
 import type { AssistantM1Acceptance, AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
+import type { createAssistantRunWatcher } from "./run-watcher.js";
 import { assistantFailurePart, assistantNavigation, assistantSessionPart, readAssistantSession, resolveAssistantReply, type ServerReplyBinding } from "./replies.js";
 import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
@@ -120,6 +121,7 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   /** The typed-yes proposal owner; its tools come through `tools`. */
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
+  readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
   readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;
   /** A session chip's run and its current queue row; a chat read shows the chip's status and Stop from these. */
@@ -216,7 +218,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const open = options.proposals?.open(conversationId), shown = open?.snapshot;
       const retryChain = request.attachments?.length ? false : isChainRetry(request.message);
       const typedYes = options.proposals !== undefined && isTypedYes(request.message), includeAnyway = options.proposals !== undefined && isIncludeAnyway(request.message);
-      const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.at(-1) : undefined;
+      const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch") : undefined;
       const candidate = skipped.get(conversationId);
       const include = candidate !== undefined && candidate.replyId === latest?.id && candidate.epoch === owner.epoch ? candidate.include : undefined;
       const proposalAnswer = typedYes && shown !== undefined && latest?.id === shown.renderedMessageId
@@ -537,7 +539,11 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         throw error;
       } finally { staging = false; }
     },
-    historyView: (): AssistantHistoryWire => ({ ...options.history().list(now()), needsYou: options.proposals?.needsYou() ?? 0 }),
+    historyView: (): AssistantHistoryWire => {
+      const history = options.history().list(now()), watches = options.watchView?.();
+      return { ...history, needsYou: (options.proposals?.needsYou() ?? 0) + (watches?.needsYou ?? 0),
+        ...(watches === undefined ? {} : { watchEvents: [...watches.events] }) };
+    },
     conversation(id: string) {
       const view = options.history().conversation(z.uuid().parse(id), now()), read = options.readSession;
       if (view === undefined) return undefined;
@@ -545,7 +551,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const latest = options.chains?.latest(id);
       const chain = (() => {
         if (options.chains === undefined || latest === undefined || latest.state !== "running" && latest.state !== "stopped") return undefined;
-        const parts = options.chains.render(latest), last = view.messages.at(-1);
+        const parts = options.chains.render(latest), last = view.messages.findLast(message => message.payload.recording.kind !== "run-watch");
         const recording = view.messages.findLast(message => message.role === "operator")?.payload.recording;
         if (latest.state === "stopped" && (recording?.kind === "accepted-turn" && latest.updatedAt !== undefined && recording.acceptedTurn.acceptedAt > latest.updatedAt
           || canonicalJsonStringify(last?.payload.parts[0] ?? null) === canonicalJsonStringify(parts[0]))) return undefined;

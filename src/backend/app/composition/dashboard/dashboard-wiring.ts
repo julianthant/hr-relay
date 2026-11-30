@@ -341,10 +341,12 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   } });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, executeEditCommand: command => commands.execute(command),
     chainStore: database.authority.assistantChains,
+    watchStore: database.authority.assistantRunWatches,
     onRunChange: (runId, listener) => projection.onChange(change => {
       if (change.kind !== "runs" || change.runIds.some(id => id === runId)) listener();
     }),
-    readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel, (input, signal) => readAssistantFailurePatterns(readLanes, input, signal)),
+    readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel,
+      (input, signal) => readAssistantFailurePatterns(readLanes, input, signal), composedAssistant.watcher),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       guard: {
         runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
@@ -561,6 +563,15 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
   composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
+  const watchRevision = database.trackAuthorityTables(["runs", "commands", "write_attempts", "assistant_run_watches", "assistant_messages", "assistant_conversations"], "poll-hint");
+  let observedWatchRevision: number | undefined;
+  const reconcileWatches = () => {
+    const revision = watchRevision();
+    if (revision === undefined || revision === observedWatchRevision) return;
+    composedAssistant.watcher?.reconcile();
+    observedWatchRevision = revision;
+  };
+  reconcileWatches();
   const startHttpServer = input.httpServerStarter ?? startDashboardHttpServer;
   const observation = { clock, debugEvents };
   const server: DashboardHttpServer = input.applicationTransport === undefined ? await startHttpServer({
@@ -586,6 +597,12 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     input.workerProcess?.faultSink?.(JSON.stringify(event));
   });
   startupCleanups.push(() => clearInterval(historyTimer));
+  const watchTimer = setInterval(() => {
+    try { reconcileWatches(); }
+    catch { void debugEvents.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), area: "assistant-run-watcher", reason: "watch-reconcile-failed" }); }
+  }, 1000);
+  watchTimer.unref();
+  startupCleanups.push(() => clearInterval(watchTimer));
 
-  return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, custody });
+  return composeDashboardShutdown({ profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, noteWriter, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopLogWriter, stopWorkerControl, takeWorkerStopFailures: workers.pool.takeShutdownStopFailures, server, gateParkTimer, historyTimer, watchTimer, custody });
 }

@@ -19,6 +19,7 @@ const CURRENT_TABLES = [
   "assistant_model_preference",
   "assistant_proposal_rows",
   "assistant_proposals",
+  "assistant_run_watches",
   "assistant_session_claims",
   "auth_leases",
   "command_audits",
