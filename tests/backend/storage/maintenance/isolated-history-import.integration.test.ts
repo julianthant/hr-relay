@@ -381,7 +381,8 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
     dropRunSearchFts(archive);
     for (const name of indexes) archive.exec(`DROP INDEX ${name}`);
     archive.exec(`ALTER TABLE run_search DROP COLUMN ocr_subject_terms; ALTER TABLE delegation_dependencies DROP COLUMN parent_run_id;
-      DROP TABLE run_requests; DROP TABLE settings_snapshots; DROP TABLE artifacts; UPDATE history_header SET schema_version=39,format=1`);
+      DROP TABLE run_requests; DROP TABLE settings_snapshots; DROP TABLE artifacts; DROP TABLE run_state_facts;
+      UPDATE history_header SET schema_version=39,format=1`);
   } finally { archive.close(); }
   const { client, outbound, spawn } = await openCopyDashboard(copy, clock);
   expect((await client.runDetail(sourceRun.envelope.runId)).runId).toBe(sourceRun.envelope.runId);
@@ -508,6 +509,7 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
   const archive = new DatabaseSync(archivePath);
   try {
     dropRunSearchFts(archive);
+    archive.exec("DROP TABLE run_state_facts");
     const update = archive.prepare("UPDATE settings_snapshots SET payload_json=? WHERE id=?");
     const rows = archive.prepare("SELECT payload_json FROM settings_snapshots").all();
     expect(rows.length).toBeGreaterThan(0);
