@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createConnection, createServer } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createConnection, createServer, type Socket } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { it, vi } from "vitest";
 import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
-import { profileLauncherPort as startLauncherPort, startRelayFromCheckout, type BundledLauncher, type RelayStartOptions } from "../../../scripts/dev/relay-start.js";
+import { profileLauncherPort as startLauncherPort, RELAY_PUBLISHED, startRelayFromCheckout, type BundledLauncher, type RelayStartOptions } from "../../../scripts/dev/relay-start.js";
 import { profileLauncherPort } from "../../../scripts/dev/launcher-bind.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { testProcessImport } from "../../support/compiled-process.js";
@@ -365,7 +365,7 @@ it("lets exactly one of two simultaneous starts build and launch while the other
 });
 
 // Two simultaneous starts through one entry, each with no bundle in its folder: a real build writes its output line, so the lines count builds.
-async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>, builds = 1) {
+async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>, builds = 1, publishEarlier: (outdir: string, events: string) => void = () => undefined) {
   const root = mkdtempSync(join(tmpdir(), "relay-cold-")), directory = join(root, "launcher"), events = join(root, "events");
   // Inside the checkout, as dist/backend is, so the bundles resolve packages from its node_modules.
   const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-"));
@@ -375,6 +375,7 @@ async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>
     'process.send({ type: "hrauto-dashboard-ready" });',
     'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
     ""].join("\n"));
+  publishEarlier(outdir, events);
   const output: string[] = [];
   const load = async () => { await import(pathToFileURL(join(outdir, "relay.js")).href); return await import(pathToFileURL(join(outdir, "app", "relay.js")).href) as BundledLauncher; };
   const start = () => entry({ lockPort, directory, outdir, load, backendArguments: [backend], write: message => { output.push(message); } });
@@ -399,6 +400,48 @@ it("launches once and builds nothing from two simultaneous starts of the bundled
 
 it("builds and launches once from two simultaneous cold relay.cmd starts", { timeout: 120_000 }, async () => {
   await coldStarts(options => startRelayFromCheckout(["start"], { ...options, openWindow: async () => undefined }));
+});
+
+it("rebuilds an incompatible published launcher under the bind before any start imports it", { timeout: 120_000 }, async () => {
+  await coldStarts(options => startRelayFromCheckout(["start"], { ...options, openWindow: async () => undefined }), 1, (outdir, events) => {
+    // A launcher from an earlier source: importing it is recorded beside the launches, and it would answer for the start itself.
+    const earlier = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(events)}, "earlier launcher imported\\n");\nexport const runRelayCommand = async () => 7;\n`;
+    mkdirSync(join(outdir, "app"));
+    writeFileSync(join(outdir, "relay.js"), earlier);
+    writeFileSync(join(outdir, "app", "relay.js"), earlier);
+  });
+});
+
+it("imports nothing in a start that lost the bind until the owner answers that its bundle is published", async () => {
+  const outdir = mkdtempSync(join(tmpdir(), "relay-mid-publication-")), sockets: Socket[] = [], calls: string[] = [], errors: string[] = [];
+  const holder = createServer(socket => { sockets.push(socket); socket.on("error", () => undefined); });
+  await new Promise<void>(resolve => { holder.listen({ host: "127.0.0.1", port: lockPort, exclusive: true }, resolve); });
+  const options: RelayStartOptions = { lockPort, outdir, write: () => undefined, writeError: message => { errors.push(message); }, load: async () => {
+    calls.push("load");
+    return { runRelayCommand: async (args, launcher) => { calls.push(`${args.join()} ${launcher.bind === undefined ? "without" : "with"} the bind`); return 0; } } satisfies BundledLauncher;
+  } };
+  // The owner is between its writes: the entry stub is there and the launcher behind it is not whole.
+  mkdirSync(join(outdir, "app"));
+  writeFileSync(join(outdir, "relay.js"), "");
+  writeFileSync(join(outdir, "app", "relay.js"), "");
+  const loser = startRelayFromCheckout(["start"], options);
+  try {
+    await vi.waitFor(() => { assert.equal(sockets.length, 1); });
+    await new Promise(resolve => { setTimeout(resolve, 300); });
+    assert.deepEqual(calls, [], "the files alone do not release it");
+    sockets[0]?.end(RELAY_PUBLISHED);
+    assert.equal(await loser, 0);
+    assert.deepEqual(calls, ["load", "start without the bind"]);
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
+    assert.equal(await startRelayFromCheckout(["stop"], options), 1);
+    assert.deepEqual(errors, ["Relay is not running."]);
+    assert.deepEqual(calls, ["load", "start without the bind"], "a stop with no owner imports nothing");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    if (holder.listening) await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
+    rmSync(outdir, { recursive: true, force: true });
+  }
 });
 
 it("reads the same launcher bind port as the backend for every profile", () => {

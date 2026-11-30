@@ -1,16 +1,17 @@
 /**
  * relay.cmd and npm run dashboard:prod start here, under plain Node (it imports only Node builtins, so Node runs it without tsx).
- * Its first action is the profile launcher bind, which this process holds for its whole life: it compiles the backend in a
- * short-lived tsx child that receives the bind, then runs the bundled launcher on it. A start that loses the bind builds nothing.
+ * Its first action is the profile launcher bind, which this process holds for its whole life: a short-lived tsx child that receives
+ * the bind builds and publishes the whole bundle, and only then is the bundled launcher imported and run on that bind.
+ * A start that loses the bind builds nothing: it waits on the bind for the owner's publication, then reopens it.
  */
 import { fork } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { readFileSync } from "node:fs";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const ROOT = resolve(import.meta.dirname, "../..");
-const LOSER_WAIT_MS = 120_000;
+const OWNER_WAIT_MS = 120_000;
 const BUILD_FAILED = "Relay could not build its backend. Run npm run build:backend and retain the error.";
 
 /** The options the bundled launcher takes that a start passes through; tests point them at their own bind, folders and backend. */
@@ -27,8 +28,7 @@ export interface RelayStartOptions {
 }
 
 export interface BundledLauncher {
-  runRelayCommand(args: readonly string[], options: RelayStartOptions & { bind?: Server; prepare?: (bind: Server) => Promise<void> }): Promise<number>;
-  buildUnderBind(build: () => Promise<void>): Promise<void>;
+  runRelayCommand(args: readonly string[], options: RelayStartOptions & { bind?: Server }): Promise<number>;
 }
 
 /** This profile's launcher bind port, read as define-runtime-isolation.ts reads it; a test holds the two equal. */
@@ -39,8 +39,8 @@ export function profileLauncherPort(env: NodeJS.ProcessEnv = process.env): numbe
   return profiles[profile].launcherLockPort;
 }
 
-function bind(port: number): Promise<Server | undefined> {
-  const server = createServer(socket => { socket.destroy(); });
+function bind(port: number, answer: (socket: Socket) => void): Promise<Server | undefined> {
+  const server = createServer(answer);
   return new Promise((resolve, reject) => {
     server.once("error", error => { if ("code" in error && error.code === "EADDRINUSE") resolve(undefined); else reject(error); });
     server.listen({ host: "127.0.0.1", port, exclusive: true }, () => { resolve(server); });
@@ -72,32 +72,49 @@ async function sharedLauncher(): Promise<BundledLauncher> {
   return await import(BUNDLED_LAUNCHER) as BundledLauncher;
 }
 
+/** What the bind owner answers on its bind once the bundle it runs is published. */
+export const RELAY_PUBLISHED = "relay-published\n";
+
+/** Asks whoever holds the bind and waits for its answer: true once that owner has published its bundle, false when it went away or is no Relay start. */
+function ownerPublished(port: number, timeout: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    let answer = "";
+    socket.setEncoding("utf8");
+    socket.setTimeout(timeout, () => { socket.destroy(); });
+    socket.on("data", (chunk: string) => { answer = (answer + chunk).slice(0, RELAY_PUBLISHED.length + 1); });
+    socket.on("error", () => { socket.destroy(); });
+    socket.on("close", () => { resolve(answer === RELAY_PUBLISHED); });
+  });
+}
+
 export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
   const outdir = options.outdir ?? join(ROOT, "dist", "backend");
   const lockPort = options.lockPort ?? profileLauncherPort();
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   const writeError = options.writeError ?? (message => { process.stderr.write(`${message}\n`); });
-  const bundle = join(outdir, "app", "relay.js");
   const { load: launcher = sharedLauncher, ...launcherOptions } = options;
   if (args.length > 1 || args[0] !== undefined && !["start", "serve", "stop"].includes(args[0])) { writeError("Relay accepts no argument, start, serve or stop."); return 1; }
-  if (args[0] !== "stop") {
-    const lock = await bind(lockPort);
+  // No launcher code is imported until the bind is held, here or by an owner that answers, and that holder has published the whole bundle.
+  for (const deadline = Date.now() + OWNER_WAIT_MS; ;) {
+    let publish: (published: boolean) => void = () => undefined;
+    const published = new Promise<boolean>(resolve => { publish = resolve; });
+    const lock = await bind(lockPort, socket => {
+      socket.on("error", () => { socket.destroy(); });
+      void published.then(done => { if (done) socket.end(RELAY_PUBLISHED, () => { socket.destroy(); }); else socket.destroy(); });
+    });
     if (lock !== undefined) {
-      const cold = !existsSync(bundle);
-      if (cold) {
-        try { await compile(lock, lockPort, outdir, write); }
-        catch { lock.close(); writeError(BUILD_FAILED); return 1; }
-      }
+      if (args[0] === "stop") { publish(false); lock.close(); writeError("Relay is not running."); return 1; }
+      try { await compile(lock, lockPort, outdir, write); }
+      catch { publish(false); lock.close(); writeError(BUILD_FAILED); return 1; }
       const bundled = await launcher();
-      return await bundled.runRelayCommand(args, { ...launcherOptions, outdir, bind: lock,
-        ...cold ? {} : { prepare: held => bundled.buildUnderBind(() => compile(held, lockPort, outdir, write)) } });
+      publish(true);
+      return await bundled.runRelayCommand(args, { ...launcherOptions, outdir, bind: lock });
     }
-    // The bind owner may still be building the first bundle; this start only reopens it.
-    const deadline = Date.now() + LOSER_WAIT_MS;
-    while (!existsSync(bundle) && Date.now() < deadline) await sleep(200);
+    if (await ownerPublished(lockPort, Math.max(1, deadline - Date.now()))) return await (await launcher()).runRelayCommand(args, { ...launcherOptions, outdir });
+    if (Date.now() >= deadline) { writeError("Relay is still starting or building. Try again when it is ready."); return 1; }
+    await sleep(100);
   }
-  if (!existsSync(bundle)) { writeError("Relay is not built yet. Start it first."); return 1; }
-  return await (await launcher()).runRelayCommand(args, { ...launcherOptions, outdir });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

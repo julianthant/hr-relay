@@ -160,12 +160,6 @@ async function reopenRelay(directory: string): Promise<boolean> {
   return true;
 }
 
-/** The bind owner's build, with a public reason when it fails. */
-export async function buildUnderBind(build: () => Promise<void>): Promise<void> {
-  try { await build(); }
-  catch (error) { throw new RelayPublicFailure("Relay could not build its backend. Run npm run build:backend and retain the error.", { cause: error }); }
-}
-
 /** Reopen's answer when no live launcher owns the broker. */
 export const RELAY_NOT_RUNNING = 3;
 
@@ -254,7 +248,7 @@ async function runLauncher(directory: string, options: RelayLauncherOptions, bin
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      // Only the bind owner builds (relay-start.ts passes its build here), so no losing start rebuilds bundles a live launcher's workers load.
+      // Runs only in the bind owner, never in a start that lost the bind.
       await options.prepare?.(bind);
       child = spawn(process.execPath, options.backendArguments
         ?? (options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(options.outdir, "relay-backend.js")]),

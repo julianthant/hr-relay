@@ -31,8 +31,9 @@ owns the contract fingerprint and build id.
 `src/backend/app/host/backend-entry.ts` registers into `dist/backend/app/`, each behind a `dist/backend/<entry>.js` file that
 turns on Node's compile cache; packages stay in `node_modules`. Only `buildRelay` writes `dist/backend`, and only while it holds
 the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
-`scripts/dev/relay-start.ts` under plain Node: it takes the bind first, builds in a short-lived tsx child that receives the bind, then
-runs the bundled launcher on it, so the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
+`scripts/dev/relay-start.ts` under plain Node: it takes the bind first, builds in a short-lived tsx child that receives the bind, and
+only then imports and runs the bundled launcher on it. The build goes into a fresh sibling folder and is published with one directory
+rename, so `dist/backend` is never written in place; a start that loses the bind waits on the bind for the owner's publication. So the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
 its entry through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#conventions) own worktree naming and lifecycle.
 
