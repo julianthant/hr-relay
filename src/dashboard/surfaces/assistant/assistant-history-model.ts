@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import {
   ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, AssistantModelPreferenceViewSchema, type AssistantM1ConversationWire, type AssistantFailureCode,
-  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
+  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
 import { deriveStableUuid } from '../../../rules/identity/stable-uuid.js';
 import { systemClock } from '../../../rules/time/clock.js';
@@ -20,6 +20,7 @@ const PENDING_REPLY = 'This request is still waiting for its reply.';
 const IMPORT_NOTICES = { 'unknown': "The previous request's outcome is unknown. Do not retry it.", 'proposal-expired': 'The previous request expired. Ask again.' } as const;
 const IMPORT_NAMESPACE = 'relay-assistant-history-import';
 const OLD_KEY = 'relay-assistant-history:';
+const WATCH_SEEN_KEY = 'relay-assistant-watch-seen:';
 
 // The old tab history, read once for its forward conversion.
 const OldMessage = z.strictObject({ id: z.string().max(100), role: z.enum(['operator', 'assistant']), text: z.string().max(8000),
@@ -89,6 +90,19 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
   const block = (text: string) => { notice = text; blocked = true; };
   const listeners = new Set<() => void>();
   const changed = () => { for (const listener of listeners) listener(); };
+  // Watch events already shown, kept per profile so a reload never repeats one; the first read of a profile shows none of the earlier ones.
+  const seenKey = WATCH_SEEN_KEY + profileId;
+  let seen: Set<string> | undefined;
+  try { const stored = localStorage.getItem(seenKey); if (stored !== null) seen = new Set(z.array(z.string()).parse(JSON.parse(stored))); } catch { /* unreadable: treated as the first read */ }
+  let fresh: AssistantRunWatchEvent[] = [];
+  let watcher: ((events: readonly AssistantRunWatchEvent[]) => void) | undefined;
+  const announce = (events: readonly AssistantRunWatchEvent[] = []) => {
+    const shown = seen;
+    if (shown !== undefined) fresh.push(...events.filter(event => !shown.has(event.id) && !fresh.some(held => held.id === event.id)));
+    seen = new Set(events.map(event => event.id));
+    try { localStorage.setItem(seenKey, JSON.stringify([...seen])); } catch { /* the events can show again after a reload */ }
+    if (watcher !== undefined && fresh.length > 0) { const batch = fresh; fresh = []; watcher(batch); }
+  };
   const write = async (operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> => {
     const result = await client.assistantHistoryWrite(operation, signal);
     if (result.state === 'refused') {
@@ -101,7 +115,7 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
   /** Boot loads the open conversation only; a re-read refreshes it and the chats already opened; the one-time import check loads all. */
   const reload = async (all = false) => {
     const list = await client.assistantHistory(signal);
-    view = list; assistantNeeds.reportProposals(list.needsYou);
+    view = list; assistantNeeds.reportProposals(list.needsYou); announce(list.watchEvents);
     const open = view.selectedId ?? view.chats[0]?.id;
     const loaded = await Promise.all(view.chats.filter(chat => all || chat.id === open || conversations.has(chat.id)).map(chat => client.assistantConversation(chat.id, signal)));
     conversations.clear(); for (const conversation of loaded) conversations.set(conversation.id, conversation);
@@ -110,7 +124,7 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
   const refresh = async (id: string) => {
     // A turn can open or answer a proposal, so the needs-you count is re-read with the chat.
     const [conversation, list] = await Promise.all([client.assistantConversation(id, signal), client.assistantHistory(signal)]);
-    assistantNeeds.reportProposals(list.needsYou);
+    assistantNeeds.reportProposals(list.needsYou); announce(list.watchEvents);
     conversations.set(id, conversation);
     view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title: conversation.title, revision: conversation.revision } : chat) };
     changed();
@@ -185,6 +199,14 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     profileId, chats, notice: () => notice, blocked: () => blocked,
     subscribe(this: void, listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     has: (id: string) => conversations.has(id),
+    /** Receives each watch event once, those held since the last receiver left included; the served chat line is already in the rows. */
+    onWatch(receive: (events: readonly AssistantRunWatchEvent[]) => void) {
+      watcher = receive;
+      if (fresh.length > 0) { const batch = fresh; fresh = []; receive(batch); }
+      return () => { if (watcher === receive) watcher = undefined; };
+    },
+    /** Re-reads the served chats so a run that finished meanwhile shows its toast and chat line. */
+    poll: async () => { try { await reload(); } catch { notice = ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE; changed(); } },
     read: (id: string) => { const conversation = conversations.get(id); return conversation === undefined ? undefined : restoredState(conversation); },
     revision: requireRevision,
     /** Re-reads one chat, so its session chips show current status and Stop. */
