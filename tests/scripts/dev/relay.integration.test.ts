@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it, vi } from "vitest";
 import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
+import { launchRelay } from "../../../scripts/build/backend.js";
 import { testProcessImport } from "../../support/compiled-process.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../src/backend/storage/private-path.js";
 import { observeProcessIdentity } from "../../../src/backend/storage/admission/process-identity.js";
@@ -356,5 +357,32 @@ it("lets exactly one of two simultaneous starts build and launch while the other
     signals.emit("SIGTERM"); writeFileSync(join(root, "release"), "release");
     assert.deepEqual(await Promise.all(starts), [0, 0]);
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("builds and launches once through relay.cmd's no-bundle entry while a simultaneous start reopens it", { timeout: 120_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-cold-launch-")), directory = join(root, "launcher"), events = join(root, "events");
+  // Inside the checkout, as dist/backend is, so the build resolves packages from its node_modules.
+  const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-launch-"));
+  const backend = join(root, "backend.cjs");
+  writeFileSync(backend, [
+    `require("node:fs").appendFileSync(${JSON.stringify(events)}, "launched\\n");`,
+    'process.send({ type: "hrauto-dashboard-ready" });',
+    'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
+    ""].join("\n"));
+  const opened: string[] = [];
+  const launch = () => launchRelay(["start"], { lockPort, directory, write: () => undefined, backendArguments: [backend],
+    openWindow: async () => { opened.push("opened"); } }, outdir);
+  const starts = [launch(), launch()];
+  try {
+    assert.equal(await Promise.race(starts), 0, "the start that lost the bind reopens the owner and exits");
+    assert.equal(readFileSync(events, "utf8"), "launched\n", "one backend");
+    assert.deepEqual(opened, ["opened", "opened"]);
+    assert.ok(existsSync(join(outdir, "relay.js")) && existsSync(join(outdir, "app", "relay-backend.js")), "the bind owner built the bundle");
+    assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
+    assert.deepEqual(await Promise.all(starts), [0, 0]);
+  } finally {
+    if (existsSync(join(directory, "broker.json"))) await stopRelay(directory).catch(() => undefined);
+    rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true });
   }
 });

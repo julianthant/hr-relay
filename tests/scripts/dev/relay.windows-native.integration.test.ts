@@ -124,7 +124,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("lets exactly one of two simultaneous batch starts without a bundle build and launch while the other reopens it", async () => {
+  it("lets exactly one of two simultaneous batch starts without a bundle build and launch while the other reopens it", { timeout: 120_000 }, async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-cmd-cold-"));
     const directory = join(root, "launcher"), events = join(root, "events");
     mkdirSync(join(root, "scripts", "build"), { recursive: true });
@@ -135,20 +135,19 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       probe.once("error", reject);
       probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
     });
-    // Stands in for the build script's launch mode: the real launcher from source, with a recorded build and a test backend.
+    const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cmd-cold-"));
     const backend = join(root, "backend.js");
     writeFileSync(backend, [
       `require("node:fs").appendFileSync(${JSON.stringify(events)}, "launched\\n");`,
       'process.send({ type: "hrauto-dashboard-ready" });',
       'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
       ""].join("\n"));
+    // The real launch mode and build, pointed at this test's bind, control folder, bundle folder and backend.
     writeFileSync(join(root, "scripts", "build", "backend.ts"), [
       'const { appendFileSync } = require("node:fs");',
-      `void import(${JSON.stringify(new URL("../../../scripts/dev/relay.ts", import.meta.url).href)}).then(async ({ runRelayCommand }) => {`,
-      `  process.exitCode = await runRelayCommand(process.argv.slice(3), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, write: () => undefined,`,
-      `    backendArguments: [${JSON.stringify(backend)}],`,
-      `    openWindow: async () => { appendFileSync(${JSON.stringify(events)}, "opened\\n"); },`,
-      `    prepare: async () => { appendFileSync(${JSON.stringify(events)}, "build\\n"); await new Promise(resolve => { setTimeout(resolve, 1000); }); } });`,
+      `void import(${JSON.stringify(new URL("../../../scripts/build/backend.ts", import.meta.url).href)}).then(async ({ launchRelay }) => {`,
+      `  process.exitCode = await launchRelay(process.argv.slice(3), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, write: () => undefined,`,
+      `    backendArguments: [${JSON.stringify(backend)}], openWindow: async () => { appendFileSync(${JSON.stringify(events)}, "opened\\n"); } }, ${JSON.stringify(outdir)});`,
       "});", ""].join("\n"));
     const start = () => {
       const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd")],
@@ -163,12 +162,13 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       const starts = [start(), start()];
       const loser = await Promise.race(starts);
       assert.equal(loser.code, 0, loser.output);
-      assert.equal(readFileSync(events, "utf8"), "build\nlaunched\nopened\nopened\n", "one build, one backend, and the loser reopened its window");
+      assert.equal(readFileSync(events, "utf8"), "launched\nopened\nopened\n", "one backend, and the loser reopened its window");
+      assert.ok(existsSync(join(outdir, "relay.js")), "the bind owner built the bundle");
       assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
       const results = await Promise.all(starts);
       assert.deepEqual(results.map(result => result.code), [0, 0], results.map(result => result.output).join("\n"));
-      assert.equal(readFileSync(events, "utf8"), "build\nlaunched\nopened\nopened\n");
-    } finally { rmSync(root, { recursive: true, force: true }); }
+      assert.equal(readFileSync(events, "utf8"), "launched\nopened\nopened\n");
+    } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });
 
   it("locates actual Edge and loads the app URL in its dedicated profile", async () => {

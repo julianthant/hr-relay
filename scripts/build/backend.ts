@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
+import type { RelayLauncherOptions } from "../dev/relay.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
@@ -78,17 +79,20 @@ export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: 
 }
 
 /** Everything a start needs built: the Windows observer policy and the backend bundles. */
-export async function buildRelay(): Promise<void> {
+export async function buildRelay(outdir: string = BACKEND_BUILD_DIR): Promise<void> {
   prepareWindowsObserverPolicy(ROOT);
-  await buildBackend();
+  await buildBackend(outdir);
+}
+
+/** relay.cmd's start with no bundle yet: the launcher, run from source, takes the profile bind first, builds under it, then starts the bundled backend. */
+export async function launchRelay(args: readonly string[], options: Omit<RelayLauncherOptions, "prepare"> = {}, outdir: string = BACKEND_BUILD_DIR): Promise<number> {
+  const { buildUnderBind, runRelayCommand } = await import("../dev/relay.js");
+  return runRelayCommand(args, { backendArguments: [join(outdir, "relay-backend.js")], ...options, prepare: () => buildUnderBind(() => buildRelay(outdir)) });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === "launch") {
-    // relay.cmd with no bundle yet: the launcher takes the profile bind first, builds under it, then starts the bundled backend.
-    const { runRelayCommand } = await import("../dev/relay.js");
-    process.exitCode = await runRelayCommand(process.argv.slice(3), { backendArguments: [join(BACKEND_BUILD_DIR, "relay-backend.js")] });
-  } else {
+  if (process.argv[2] === "launch") process.exitCode = await launchRelay(process.argv.slice(3));
+  else {
     await buildRelay();
     process.stdout.write(`Built the backend into ${relative(ROOT, BACKEND_BUILD_DIR)}.\n`);
   }
