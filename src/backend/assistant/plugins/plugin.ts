@@ -52,6 +52,7 @@ export interface AssistantProposalTool extends Omit<AssistantReadTool, "kind" | 
 }
 export interface AssistantChangeContext extends AssistantToolContext {
   readonly acceptedTurn: AssistantAcceptedTurn;
+  readonly selectedRunId?: string;
   readonly editReads: Map<string, string>;
 }
 /** Prepares a reversible edit. Only the turn settlement transaction calls the returned function. */
