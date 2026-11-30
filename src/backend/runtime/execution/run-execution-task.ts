@@ -636,13 +636,14 @@ export function createTaskExecution(
         recordSteps(completion(outcome, at));
         return at;
       };
-      const emitCompletion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) =>
-        deliverSettlementDiagnostic(() => emit({
+      const emitCompletion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) => {
+        emit({
           t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
           outcome,
           ...(outcome !== "failed" ? {} : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
             errorSummary: `task ${contract.id} failed; inspect its structured failure record` }),
-        }), deps.log);
+        });
+      };
       const failureCauses: FailureEvidenceCause[] = [];
       let completedAt: ReturnType<typeof instant> | undefined;
       try {
@@ -722,7 +723,7 @@ export function createTaskExecution(
         const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
         if (!retryable) {
           const outcome = await failNode(node, contract.id, taskError, failureCauses);
-          emitCompletion("failed", failedAt);
+          deliverSettlementDiagnostic(() => emitCompletion("failed", failedAt), deps.log);
           await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           return outcome;
         }
