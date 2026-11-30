@@ -26,7 +26,7 @@
     "entrypoint": "src/cli.ts",
     "commands": {
       "dashboard": "tsx scripts/dev/dashboard.ts",
-      "dashboard:prod": "tsx scripts/dev/secure-env-bootstrap.ts cli dashboard --prod",
+      "dashboard:prod": "node dist/backend/secure-env-bootstrap.js cli dashboard --prod",
       "cli": "tsx scripts/dev/secure-env-bootstrap.ts cli"
     },
     "stateRoot": ".tracker/data",

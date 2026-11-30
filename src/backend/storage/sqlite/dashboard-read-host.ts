@@ -15,7 +15,7 @@ import { fileStatus, sameDirectory } from "../file-identity.js";
 import { existingDatabaseLocation } from "./authority-connection.js";
 import { AuthoritySnapshotChangedError } from "./authority-errors.js";
 import type { AuthorityDatabase } from "./authority-database.js";
-import { workerExecArgv } from "./backup-inspection-worker.js";
+import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { admitReadLane, openReadLane, prepareReadLaneStart, readLaneLogSources, ReadLaneNameSchema, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 
 
@@ -272,7 +272,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   const owner = requireRuntimeAdmission(input.admission);
   const { database, clock } = input;
   const policy = { ...WAL_CHECKPOINT_DEFAULTS, ...input.checkpoint };
-  const entry = input.entry ?? new URL("./dashboard-read-lane.js", import.meta.url);
+  const entry = input.entry ?? backendEntry(new URL("./dashboard-read-lane.js", import.meta.url));
   const names = [...new Set<ReadLaneName>(input.lanes ?? ["navigation"])];
   const starts = new Map(names.map(name => [name, prepareReadLaneStart(owner, database, name)] as const));
   const navigationStart = starts.get("navigation");

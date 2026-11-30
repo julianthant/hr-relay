@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +69,62 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       assert.equal(await closed, 1);
       assert.equal(output.includes(" at "), false);
     } finally { if (!child.stdin.writableEnded) child.stdin.end("\r\n"); if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("hands stop and a live reopen to the launcher without building, and starts nothing when the build fails", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-cmd-build-"));
+    mkdirSync(join(root, "scripts", "build"), { recursive: true });
+    mkdirSync(join(root, "dist", "backend"), { recursive: true });
+    copyFileSync(fileURLToPath(new URL("../../../relay.cmd", import.meta.url)), join(root, "relay.cmd"));
+    writeFileSync(join(root, "scripts", "build", "backend.ts"), "process.exit(3);\n");
+    writeFileSync(join(root, "dist", "backend", "relay.js"), [
+      'const fs = require("node:fs"), path = require("node:path"), args = process.argv.slice(2);',
+      'if (args[0] === "reopen" && (args.length > 2 || args[1] !== undefined && args[1] !== "start")) process.exit(1);',
+      'if (args[0] === "reopen") { fs.writeFileSync(path.join(__dirname, "reopened"), "reopened"); process.exit(fs.existsSync(path.join(__dirname, "live")) ? 0 : 3); }',
+      'fs.writeFileSync(path.join(__dirname, "launched"), JSON.stringify(args));', ""].join("\n"));
+    const run = async (args: readonly string[]) => {
+      const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd"), ...args],
+        { env: { ...process.env, RELAY_NODE: process.execPath }, stdio: ["pipe", "pipe", "pipe"] });
+      let output = "";
+      child.stdout.on("data", chunk => { output += String(chunk); });
+      child.stderr.on("data", chunk => { output += String(chunk); });
+      child.stdin.end("\r\n");
+      const code = await new Promise<number | null>(resolve => { child.once("close", resolve); });
+      return { code, output };
+    };
+    const launched = join(root, "dist", "backend", "launched");
+    try {
+      const stop = await run(["stop"]);
+      assert.equal(stop.code, 0, stop.output);
+      assert.deepEqual(JSON.parse(readFileSync(launched, "utf8")), ["stop"]);
+      assert.doesNotMatch(stop.output, /could not build/u);
+      rmSync(launched);
+      const start = await run([]);
+      assert.equal(start.code, 1);
+      assert.match(start.output, /Relay could not build its backend/u);
+      assert.equal(existsSync(launched), false);
+      assert.ok(existsSync(join(root, "dist", "backend", "reopened")));
+      writeFileSync(join(root, "dist", "backend", "live"), "live");
+      const reopen = await run([]);
+      assert.equal(reopen.code, 0, reopen.output);
+      assert.doesNotMatch(reopen.output, /could not build/u);
+      assert.equal(existsSync(launched), false);
+      rmSync(join(root, "dist", "backend", "reopened"));
+      for (const args of [["start", "extra"], ["other"], [""], ["start", ""], ["", "start"]]) {
+        const invalid = await run(args);
+        assert.equal(invalid.code, 1, invalid.output);
+        assert.match(invalid.output, /Relay accepts no argument, start or stop/u);
+        assert.equal(existsSync(join(root, "dist", "backend", "reopened")), false);
+        assert.equal(existsSync(launched), false);
+      }
+      rmSync(join(root, "dist", "backend", "relay.js"));
+      for (const args of [["other"], [""], ["start", ""]]) {
+        const unbuilt = await run(args);
+        assert.equal(unbuilt.code, 1, unbuilt.output);
+        assert.match(unbuilt.output, /Relay accepts no argument, start or stop/u);
+        assert.doesNotMatch(unbuilt.output, /could not build/u);
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("locates actual Edge and loads the app URL in its dedicated profile", async () => {

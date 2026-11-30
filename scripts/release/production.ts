@@ -130,7 +130,7 @@ export function productionRelease(report: (message: string) => void) {
       if (git("rev-parse", `refs/tags/${tag}^{commit}`) !== commit) throw new Error("The fetched tag does not match the promotion merge commit.");
       git("switch", "--detach", `refs/tags/${tag}`);
       npm("ci");
-      npm("run", "web:build");
+      npm("run", "build");
     },
     async restartDashboard() {
       const directory = mkdtempSync(join(tmpdir(), "relay-release-"));
@@ -138,7 +138,7 @@ export function productionRelease(report: (message: string) => void) {
       await close();
       const fd = openSync(log, "wx", 0o600);
       const child = (() => {
-        try { return spawn("npm", ["run", "dashboard:prod"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] }); }
+        try { return spawn(process.execPath, [join(checkout, "dist", "backend", "secure-env-bootstrap.js"), "cli", "dashboard", "--prod"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] }); }
         finally { closeSync(fd); }
       })();
       let startupError: Error | undefined;
