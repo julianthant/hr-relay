@@ -14,16 +14,21 @@ export interface WorkflowDescriptorResolver {
 
 export type RunCommand = Extract<CommandRequest, { family: "run" }>;
 
-export function resolveDescriptorOrReject(
-  dependencies: CommandKernelDependencies,
-  request: CommandRequest,
-  workflowId: string,
-): AnyWorkflowDescriptor {
-  const descriptor = (request.family === "gate" ? dependencies.readableDescriptors ?? dependencies.descriptors : dependencies.descriptors).resolve(workflowId);
+function requireWorkflowDescriptor(resolver: WorkflowDescriptorResolver, request: CommandRequest, workflowId: string): AnyWorkflowDescriptor {
+  const descriptor = resolver.resolve(workflowId);
   if (descriptor === undefined) {
-    reject(request, "target-not-found", `workflow ${workflowId} is not registered; the command names an unknown target`);
+    reject(request, "target-not-found", `workflow ${workflowId} is not registered in this build`);
   }
   return descriptor;
+}
+
+export function resolveDescriptorOrReject(dependencies: CommandKernelDependencies, request: CommandRequest, workflowId: string): AnyWorkflowDescriptor {
+  const resolver = request.family === "gate" ? dependencies.readableDescriptors ?? dependencies.descriptors : dependencies.descriptors;
+  return requireWorkflowDescriptor(resolver, request, workflowId);
+}
+
+export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
+  requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
 }
 
 export function requireDescriptorMatchesEnvelope(

@@ -6,6 +6,7 @@ import { afterEach, it } from 'vitest';
 import { DashboardApp } from '../../../src/dashboard/app/dashboard-app.js';
 import { createDashboardClient, DashboardClientError, type DashboardClient } from '../../../src/dashboard/client/index.js';
 import { IdentityGateDetailWireSchema, RunDetailSectionResponseSchema } from '../../../src/models/dashboard/run-detail.js';
+import { DashboardDayWireSchema } from '../../../src/models/dashboard/projection.js';
 import { FIXTURE_IDENTITY_GATE } from '../../support/fixtures/dashboard/run-detail/gates-park.js';
 import { DashboardClientProvider } from '../../../src/dashboard/state/client-context.js';
 import { RowRevisionSchema } from '../../../src/models/dashboard/primitives.js';
@@ -19,6 +20,57 @@ Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); window.history.replaceState(null, '', '/'); });
+
+it('keeps Queue, run detail and attempt history usable with a retained undeclared workflow', async () => {
+  const current = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.queuedRun);
+  const retained = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.runningRun);
+  assert(current?.parent === null && retained?.parent === null);
+  const workflowId = 'retired-workflow';
+  const displayName = 'Retained run name';
+  const earlierName = 'Earlier retained run';
+  const earlier = { ...retained, runId: '00000000-0000-4000-8000-000000000025', workflowId,
+    startedAt: new Date(Date.parse(retained.startedAt) - 60_000).toISOString(), displayName: { state: 'present', value: earlierName } };
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE,
+    queueSurfaces: [current, earlier, { ...retained, workflowId, attempt: 2, displayName: { state: 'present', value: displayName } }],
+    attemptHistory: [current, earlier, retained].map(({ runId, startedAt, endedAt }) => ({ runId, startedAt, endedAt })),
+    workflowCounts: [
+      { workflowId: current.workflowId, count: 1, statusCounts: [{ status: current.status, count: 1 }] },
+      { workflowId, count: 2, statusCounts: [{ status: retained.status, count: 2 }] },
+    ],
+  });
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: 'http://fixture.test', fetchImpl: async (url, init) => app.request(url, init) });
+  const client: DashboardClient = { ...transport, subscribeDay: input => {
+    input.onDay(day);
+    input.onState({ state: 'live' });
+    return streamingRunPanel(input, client);
+  } };
+  window.history.replaceState(null, '', `/?day=${day.day}`);
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: servedLogsComposition }) })));
+
+  const currentRow = host.querySelector(`[data-demo-row-id="${current.runId}"]`);
+  const retainedRow = host.querySelector(`[data-demo-row-id="${retained.runId}"]`);
+  assert.ok(currentRow?.textContent?.includes(current.title));
+  assert.ok(retainedRow?.textContent?.includes(displayName));
+  assert.ok(retainedRow?.textContent?.includes('Unavailable workflow'));
+  const open = retainedRow?.querySelector<HTMLButtonElement>('[data-queue-open]');
+  assert(open);
+  await act(async () => open.click());
+  const detail = host.querySelector('.dashboard-log-column');
+  assert.ok(detail?.textContent?.includes('Unavailable workflow'));
+  assert.ok(detail?.textContent?.includes(displayName));
+  assert.ok(host.querySelector(`[data-demo-row-id="${current.runId}"]`), 'opening a retained run keeps the current Queue available');
+
+  const trigger = retainedRow?.querySelector<HTMLButtonElement>('button[aria-label^="Attempts for"]');
+  assert(trigger);
+  await act(async () => trigger.click());
+  const attempts = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts.every(attempt => attempt.textContent?.includes('Unavailable workflow')));
+  await act(async () => attempts[0]?.click());
+  assert.ok(detail?.textContent?.includes(earlierName));
+});
 
 it('shows the day-loading failure for a selected run instead of calling the run absent', async () => {
   const run = FIXTURE_DAY_WIRE.queueSurfaces[0];

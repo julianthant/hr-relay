@@ -219,6 +219,12 @@ it("reads as unavailable when the notice's source is truly gone", async () => {
   const current = onboardingRun();
   const regular = await queuedDeps(current, onboarding, 4, QUEUED_TITLE);
   assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, read: () => ({ state: "absent", runId: current.envelope.runId }) }), { state: "unavailable" });
-  assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, descriptor: () => undefined }), { state: "unavailable" });
   assert.deepEqual(notificationDisplayContext(notice("command", [{ kind: "command-result", commandId: "11111111-1111-4111-8111-111111111111" }]), regular), { state: "unavailable" });
+});
+
+it("reads the stored name of a linked run whose workflow is unavailable", async () => {
+  const current = onboardingRun({ displayName: "Retained run name" });
+  const regular = await queuedDeps(current, onboarding, 4, QUEUED_TITLE);
+  assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, descriptor: () => undefined }),
+    { state: "available", workflow: "Unavailable workflow", subject: "Retained run name" });
 });

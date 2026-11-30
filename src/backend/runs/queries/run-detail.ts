@@ -503,6 +503,7 @@ export function buildRunDetail(
       ...(authority.envelope.retryOf === undefined ? {} : { retryOf: authority.envelope.retryOf }),
       traceId: authority.envelope.traceId,
       workflowId: authority.envelope.workflow,
+      ...(descriptorView === undefined ? { workflowUnavailable: true } : {}),
       ...(row === undefined ? {} : { actorId: row.queued.actorId }),
 
       title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)

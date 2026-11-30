@@ -53,6 +53,49 @@ describe("run arms", () => {
     return singleAppliedRunId(result);
   }
 
+  it("refuses to schedule an undeclared stored run and admits administrative cleanup", async () => {
+    const descriptors = [rejectActiveDescriptor];
+    const harness = await createHarness(undefined, { descriptors });
+    const runId = startOne(harness, rejectActiveDescriptor, "10800000");
+    const source = harness.database.authority.runs.get(runId);
+    assert.ok(source);
+    descriptors.length = 0;
+
+    for (const type of ["bump", "pause", "resume"] as const) {
+      const result = harness.kernel.execute(runCommand(type, runId, source.version));
+      assert.ok(result.state === "rejected");
+      assert.match(result.message, /not registered in this build/u);
+    }
+    assert.equal(harness.database.authority.runs.get(runId)?.version, source.version);
+
+    assert.equal(harness.kernel.execute(runCommand("rename", runId, source.version, { payload: { displayName: "Retained run" } })).state, "applied");
+    assert.equal(harness.database.authority.runs.get(runId)?.displayName, "Retained run");
+    assert.equal(harness.kernel.execute(runCommand("cancel", runId, source.version + 1)).state, "applied");
+    const retry = harness.kernel.execute(runCommand("retry", runId, source.version + 2));
+    assert.ok(retry.state === "rejected");
+    assert.match(retry.message, /not registered in this build/u);
+    assert.equal(harness.kernel.execute(runCommand("delete", runId, source.version + 2)).state, "applied");
+    assert.ok(harness.database.authority.deletedRuns.get(runId));
+  });
+
+  it("refuses to cancel a claimed run whose workflow is undeclared", async () => {
+    const descriptors = [rejectActiveDescriptor];
+    const harness = await createHarness(undefined, { descriptors });
+    const runId = startOne(harness, rejectActiveDescriptor, "10800000");
+    const { workerId } = testAdmittedWorker(harness.database, harness.clock, {
+      path: join(harness.stateRoot, "state.db"), workflow: rejectActiveDescriptor.id, poolIndex: 1, browserSystems: [],
+    });
+    assert.equal(harness.database.authority.runs.claimNext({ workflow: rejectActiveDescriptor.id, workerId, now: NOW }).state, "claimed");
+    const claimed = harness.database.authority.runs.get(runId);
+    assert.ok(claimed);
+    descriptors.length = 0;
+
+    const cancel = harness.kernel.execute(runCommand("cancel", runId, claimed.version));
+    assert.ok(cancel.state === "rejected");
+    assert.match(cancel.message, /not registered in this build/u);
+    assert.deepEqual(harness.database.authority.runs.get(runId), claimed);
+  });
+
   it("retries a terminal run into a fresh linked run and refuses an active item", async () => {
     const harness = await createHarness();
     const runId = startOne(harness, rejectActiveDescriptor, "10800000");

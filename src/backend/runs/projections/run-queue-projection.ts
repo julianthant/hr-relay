@@ -1459,15 +1459,15 @@ export class RunQueueProjection {
   }
 
 
-  #session(authority: RunRecord, operation: boolean): QueueSurfaceWire["session"] {
+  #session(authority: RunRecord, operation: boolean, workflowUnavailable: boolean): QueueSurfaceWire["session"] {
     if (authority.sessionId === undefined) return { state: "absent", reason: "no session grouping was recorded for this run or its retry source" };
     const batch = this.#deps.authority.getRunBatch(authority.sessionId);
     if (batch === undefined || batch.workflow !== authority.envelope.workflow) throw new Error(`workflow batch ${authority.sessionId} is missing or belongs to another workflow`);
     const capabilities = this.#deps.queueCapabilities?.(authority.envelope.workflow);
-    const sessionScoped = capabilities?.sessionItemScope === true && authority.envelope.parent === undefined;
+    const sessionScoped = (workflowUnavailable || capabilities?.sessionItemScope === true) && authority.envelope.parent === undefined;
     return { state: "present", sessionId: batch.sessionId, itemScope: sessionScoped ? "session" : "workflow",
       origin: batch.origin,
-      presentation: { layout: sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
+      presentation: { layout: !workflowUnavailable && sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
         groupInQueue: batch.groupInQueue, version: PositiveIntSchema.parse(batch.version), startedAt: batch.startedAt } };
   }
 
@@ -1695,7 +1695,7 @@ export class RunQueueProjection {
     const pauseUnavailable = interruptTransition(authority, { kind: "pause" }).state === "refused";
     const pauseControl: NonNullable<QueueSurfaceWire["pauseControl"]> = { expectedVersion: authority.version,
       state: pauseUnavailable ? "unavailable" : pending === "pause-requested" ? "pause-pending" : pending === "paused" ? "paused" : "running",
-      ...(pauseUnavailable ? {} : { command: pending === "none" ? "pause" as const : "resume" as const }) };
+      ...(descriptor === undefined || pauseUnavailable ? {} : { command: pending === "none" ? "pause" as const : "resume" as const }) };
     const claim = runClaim(authority);
     const interrupt = claim === undefined ? undefined : stepInterruptOf(authority, this.#deps.authority.writeInFlight?.(queued.runId) === true);
     const notStarting = this.#notStarting(queued.workflow, status);
@@ -1704,6 +1704,7 @@ export class RunQueueProjection {
       runId: queued.runId,
       itemId: queued.itemId,
       workflowId: queued.workflow,
+      ...(descriptor === undefined ? { workflowUnavailable: true } : {}),
       traceId: queued.traceId,
       attempt: queued.attempt,
       parent: this.#parentWire(context, authority),
@@ -1725,7 +1726,7 @@ export class RunQueueProjection {
 
       priority: authority.envelope.priority,
       runNumber: this.#runNumber(authority),
-      session: this.#session(authority, operation),
+      session: this.#session(authority, operation, descriptor === undefined),
       linkedRuns: this.#linkedRuns(children, context),
       startedAt: queued.enqueuedAt,
       updatedAt: authority.updatedAt,
@@ -1759,7 +1760,9 @@ export class RunQueueProjection {
         ...(authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "failed" ? ["failure"] : []),
       ],
 
-      actions: queueRowActions(descriptor?.actions, {
+      actions: queueRowActions(descriptor === undefined
+        ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
+        : descriptor.actions, {
         pauseControl,
         interrupted: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "interrupted",
         status,

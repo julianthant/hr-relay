@@ -16,7 +16,9 @@ import { useApplicationLifecycle } from "../state/application-lifecycle-model.js
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { dsLayer } from "../ds/theme/tokens.js";
-import { workflowSource, type WorkflowComposition } from "./workflow-sources.js";
+import { readWorkflowSource, storedRunWorkflowSource, workflowSource, type WorkflowComposition } from "./workflow-sources.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
+import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
 import type { NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import { useViewState, type RouteSetter } from "./navigation/view-route-model.js";
 import { buildWorkflowCatalog, servedLaunchWorkflows } from "../surfaces/workflows/workflow-catalog-model.js";
@@ -57,7 +59,7 @@ import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../sur
 import { serverLocalDay } from "../surfaces/shell/date-navigation-model.js";
 import { formatTime } from "../lib/date-format.js";
 import { LogSample } from "../surfaces/run-detail/logs/log-sample.js";
-import { queueScopeWorkflow, queueKeyboardEntries, queueMemberKey, queueMemberSelection, queueRenameDraft } from "../surfaces/queue/queue-model.js";
+import { queueScopeWorkflow, queueKeyboardEntries, queueMemberKey, queueMemberSelection, queueRenameDraft, queueRowTitle } from "../surfaces/queue/queue-model.js";
 import type { QueueBatch, QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import {
   attentionQueueKeys,
@@ -256,10 +258,14 @@ export function LoadedApp({
 
   const { selectedWorkflowId: chosenWorkflowId, setSelectedWorkflowId: requestActiveWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(workflows.some(flow => workflowSource(flow.id, workflowComposition.sources) === "served")
     ? workflows.filter(flow => workflowSource(flow.id, workflowComposition.sources) === "served") : workflowCatalog);
-  const workflowSurfaces = useMemo(() => shownDay?.queueSurfaces.filter(row => row.parent !== null || workflowSource(row.workflowId, dataSources) === "served"), [shownDay, dataSources]);
+  const shownRunRows = useMemo(() => shownDay?.queueSurfaces.map(row =>
+    row.workflowUnavailable !== true && storedRunWorkflowSource(row, dataSources) === "unavailable"
+      ? { ...row, workflowUnavailable: true as const, actions: [] } : row), [shownDay, dataSources]);
+  const workflowSurfaces = useMemo(() => shownRunRows?.filter(row => storedRunWorkflowSource(row, dataSources) !== "hidden"), [shownRunRows, dataSources]);
+  const unavailableRunScopes = useMemo(() => new Set<string>(workflowSurfaces?.filter(row => row.workflowUnavailable === true && isQueueTopLevel(row)).map(row => row.workflowId)), [workflowSurfaces]);
   const shownQueueRows = workflowSurfaces ?? NO_QUEUE_ROWS;
   const queueRows = dayWire === undefined ? NO_QUEUE_ROWS : shownQueueRows;
-  const selectedRow = dayWire?.queueSurfaces.find(row => row.runId === route.run);
+  const selectedRow = dayWire === undefined ? undefined : shownRunRows?.find(row => row.runId === route.run);
   // A stream reset names a new day stream, so the row held from before it is never shown again.
   const dayStream = dayState.stream ?? dayState.request;
   const logIdentity = useMemo(() => ({ client, authorityEpoch, actorId: boot.actor.id, day, runId: route.run, dayStream }), [client, authorityEpoch, boot.actor.id, day, route.run, dayStream]);
@@ -267,13 +273,14 @@ export function LoadedApp({
   if (selectedRow !== undefined) retainedLogRow.current = { identity: logIdentity, row: selectedRow };
   else if (dayResource.state !== "loading" || retainedLogRow.current?.identity !== logIdentity) retainedLogRow.current = undefined;
   // Back to a kept day with its run open shows that run's kept row; its logs stay display-only until the day is fresh.
-  const heldLogRow = selectedRow === undefined && dayResource.state === "loading" ? retainedLogRow.current?.row ?? keptDay?.queueSurfaces.find(row => row.runId === route.run) : undefined;
+  const heldLogRow = selectedRow === undefined && dayResource.state === "loading" ? retainedLogRow.current?.row ?? shownRunRows?.find(row => row.runId === route.run) : undefined;
   // A held row carries no command authority: its actions are dropped and Logs gets no action handler until the day is fresh.
   const heldLogView = useMemo(() => heldLogRow === undefined ? undefined : { ...heldLogRow, actions: [] }, [heldLogRow]);
   const logRow = selectedRow ?? heldLogView;
-  const activeWorkflowId = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, dayWire?.queueSurfaces ?? NO_QUEUE_ROWS)) ?? route.view?.workflow ?? chosenWorkflowId;
+  const requestedWorkflowId = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, shownRunRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
+  const activeWorkflowId = requestedWorkflowId !== undefined && !unavailableRunScopes.has(requestedWorkflowId) ? requestedWorkflowId : chosenWorkflowId;
   const queueWorkflowAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
-    || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
+    || unavailableRunScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
   const authority: DashboardAuthority = useMemo(() => Object.freeze({ epoch: authorityEpoch, profileTarget, catalog: workflowCatalog,
     now: clock.now, today, day, dayState,
     selection: Object.freeze({ route, workflowId: activeWorkflowId }) }), [authorityEpoch, profileTarget, workflowCatalog, clock, today, day, dayState, route, activeWorkflowId]);
@@ -397,17 +404,20 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
 
   const workflowLabels = useMemo(() => {
     const labels = new Map(workflowCatalog.map(workflow => [workflow.id, workflow.label]));
-    for (const row of shownDay?.queueSurfaces ?? []) {
+    for (const row of shownRunRows ?? []) {
       if (row.parent !== null) labels.set(row.parent.workflowId, row.parent.label);
       for (const link of row.linkedRuns) labels.set(link.workflowId, link.label);
       if (row.surfaceKind === "operation") for (const member of row.recordMembers?.members ?? []) labels.set(member.target.workflowId, member.target.label);
     }
+    for (const row of shownRunRows ?? []) {
+      if (row.workflowUnavailable === true) labels.set(row.workflowId, UNAVAILABLE_WORKFLOW_LABEL);
+    }
     return labels;
-  }, [workflowCatalog, shownDay]);
+  }, [workflowCatalog, shownRunRows]);
   const workflowLabelOf = useCallback((workflowId: string): string => workflowLabels.get(workflowId) ?? workflowId, [workflowLabels]);
   const scopedStatusCounts = useMemo(
-    () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId),
-    [shownDay, activeWorkflowId],
+    () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId, unavailableRunScopes),
+    [shownDay, activeWorkflowId, unavailableRunScopes],
   );
 
   /** Use the status vocabulary for filter text so labels and empty states agree. */
@@ -590,7 +600,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     return confirmed;
   }, [commandScope, commandFeedback, executor, client, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
 
-  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused") ?? [];
+  const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true) ?? [];
   const resumeAll = () => {
     if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
@@ -725,7 +735,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     void dispatchCommand(action, { runId: surface.runId, expectedVersion: action.expectedVersion }, { renameAnswer: next, source: "queue" });
   }, [dayWire, dispatchCommand, toast]);
   const { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
-    allRows: shownDay?.queueSurfaces, attemptHistory: shownDay?.attemptHistory, rows: shownQueueRows, activeWorkflowId, kept: dayWire === undefined, filter, selectedRunId: route.run,
+    allRows: shownRunRows, attemptHistory: shownDay?.attemptHistory, rows: shownQueueRows, activeWorkflowId, kept: dayWire === undefined, filter, selectedRunId: route.run,
     openWells, now: clock.now, sort, selectRun, openRelatedRun, selectedMember: route.view?.queueMember, openMember: openQueueMember, onWells,
     setBatchGrouping, runQueueAction, renameTitle: renameQueueTitle,
   });
@@ -814,7 +824,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   useEffect(() => { document.title = `${pageName} — Relay`; }, [pageName]);
   const servedWorkflowCounts = useMemo(() => {
     const childWorkflows = new Set(shownDay?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
-    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || workflowSource(count.workflowId, dataSources) === "served");
+    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || readWorkflowSource(count.workflowId, dataSources) === "served");
   }, [shownDay, dataSources]);
   const setLaunchOpen = launch.setOpen;
   const onRailSelect = useCallback((id: string) => { selectWorkflow(id); }, [selectWorkflow]);
@@ -871,7 +881,8 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     } };
   const servedNeedsYou = railInbox?.state.state === "ready" ? railInbox.state.items.filter(item => !item.read && item.priority === true).length : 0;
   useEffect(() => { assistantNeeds.report(servedNeedsYou); }, [servedNeedsYou]);
-  const canOpenRegisteredWorkflow = useCallback((id: string) => workflows.some(flow => flow.id === id), [workflows]);
+  const canOpenRegisteredWorkflow = useCallback((id: string, row: QueueSurfaceWire) =>
+    storedRunWorkflowSource(row, dataSources) === "unavailable" || workflows.some(flow => flow.id === id), [dataSources, workflows]);
   const notificationContext = useRef({ day, rows: queueRows, canOpenRegisteredWorkflow, canSelectWorkflowId });
   notificationContext.current = { day, rows: queueRows, canOpenRegisteredWorkflow, canSelectWorkflowId };
   const notificationNavigation = useRef(0);
@@ -909,7 +920,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     const context = notificationContext.current;
     const row = (destination.kind === "run" || destination.kind === "failure") && destination.day === context.day
       ? context.rows.find(item => item.runId === destination.runId) : undefined;
-    if (row !== undefined && !context.canOpenRegisteredWorkflow(row.workflowId)) {
+    if (row !== undefined && !context.canOpenRegisteredWorkflow(row.workflowId, row)) {
       refused(formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_WORKFLOW_UNAVAILABLE", {})).text);
       return;
     }
@@ -1081,7 +1092,10 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
               <div className="dashboard-log-column">
             <PanelBoundary resetKey={route.run ?? ""} sentence="Couldn't show this run.">
             {route.run !== undefined && logRow !== undefined && dateSelection.state === "valid" ? (
-              LogPreview !== undefined && (logRow.parent === null || workflowComposition.harness?.logsChildRows === true)
+              logRow.workflowUnavailable === true ? <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
+                <EmptyState title={UNAVAILABLE_WORKFLOW_LABEL} description={queueRowTitle(logRow)} />
+              </PanelBody></Panel>
+              : LogPreview !== undefined && (logRow.parent === null || workflowComposition.harness?.logsChildRows === true)
               ? <LogPreview selection={{ row: logRow, workflowLabel: workflowLabelOf(logRow.workflowId) }} onAction={logAction} />
               : <LogSample key={`${route.run}:${route.view?.logFailure?.failureId ?? ""}`} confirm={confirmLogDecision} onAction={logAction}
                 reviewOpen={route.section === "review"} reviewFocus={route.view?.queueMember?.kind === "record" ? route.view.queueMember.record : undefined}
@@ -1110,7 +1124,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       </div>
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
+      <HubShell subjectRef={selectedRow === undefined || storedRunWorkflowSource(selectedRow, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
         if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
         else void onProfileLogout();
       })} />

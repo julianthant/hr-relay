@@ -79,6 +79,7 @@ export const RunIdentityWireSchema = z.strictObject({
   retryOf: RunIdSchema.optional(),
   traceId: TraceIdSchema,
   workflowId: WorkflowIdSchema,
+  workflowUnavailable: z.literal(true).optional(),
   actorId: ActorIdSchema.optional(),
   title: z.string().min(1),
   status: QueueStatusSchema,

@@ -4,6 +4,7 @@ import { systemClock } from "../../rules/time/clock.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection, type ActivityPopulationBrowseResult, type ActivityPopulationRun } from "../../models/dashboard/activity-population.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { DashboardClientError } from "../client/errors.js";
@@ -27,7 +28,7 @@ function refused(): DashboardClientError {
 function runRecord(row: ActivityPopulationRun, selection: ActivityPopulationSelection): ActivityRunRecord {
   const registration = selection.report.workflows.find(workflow => workflow.workflowId === row.workflowId)?.registration;
   return { id: row.runId, displayId: row.runId, subject: row.title, day: row.day, workflowId: row.workflowId,
-    workflowLabel: registration?.state === "registered" ? registration.label : row.workflowId,
+    workflowLabel: registration?.state === "registered" ? registration.label : UNAVAILABLE_WORKFLOW_LABEL,
     status: row.status === "done" ? "completed" : row.status,
     seconds: row.durationMs === null ? null : row.durationMs / 1000, attempt: row.attempt, readback: row.readback };
 }

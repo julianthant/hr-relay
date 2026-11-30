@@ -218,7 +218,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
+  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
   const applicationLifecycle = createApplicationLifecycle({ database,
+    workflowRegistered: workflowId => readableDescriptors.resolve(workflowId) !== undefined,
     requestQuit: input.requestApplicationQuit ?? resolveQuit,
     ...(input.updateHost === undefined ? {} : { updateHost: input.updateHost }),
     onFailure: reportSupervisorFault,
@@ -231,7 +233,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const nativeKernel = createCommandKernel({
     commandNotices: notificationInbox,
     ensureReceipt: runId => trustReads.trust.ensureReceipt(runId),
-    readableDescriptors: { resolve: workflowId => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor },
+    readableDescriptors,
     workbookRows: createRunWorkbookService({ database, clock,
       resolveDescriptor: workflowId => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor }),
     applicationQuitAvailable: true,
