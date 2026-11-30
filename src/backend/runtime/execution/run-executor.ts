@@ -34,7 +34,7 @@ import type { RunPreviewStep } from "../../../models/run/result.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
 import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 import type { ClaimedRunInput, RunExecutionContext, RunExecutionState, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
-import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError, RunExecutionOutcomeSchema, RunPauseRequestedError, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
+import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError, RunExecutionOutcomeSchema, RunPauseRequestedError, RunTaskInterruptedError, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
 import { prepareRunPlan } from "./run-execution-plan.js";
 import { walkRunPlan } from "./run-execution-walk.js";
 
@@ -202,7 +202,7 @@ export async function executeClaimedRun(
   };
 
 
-  const terminalizeAsFailure = async (failure: FailureRecord): Promise<RunExecutionOutcome> => {
+  const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = async (failure, step) => {
     const capture = deps.diagnostics;
     const prepared = capture === undefined ? undefined : await capture.captureForFailure({
       failure,
@@ -214,10 +214,10 @@ export async function executeClaimedRun(
     const bound = prepared === undefined
       ? failure
       : FailureRecordSchema.parse({ ...failure, diagnosticBundleId: prepared.bundleId });
-    checkCancellation();
     // The member-Retry hold check and failure admission share one transaction so no Retry or Pause commits between them.
-    const settle = (repositories?: AuthorityRepositories): "held" | "settled" | RunTerminalAdmissionLostError => {
+    const settle = (repositories?: AuthorityRepositories): "held" | "settled" => {
       const current = getRun();
+      checkCancellation(current);
       requireOriginalClaim(current);
       if (repositories !== undefined && pendingInterruptOf(current) === "pause-requested"
         && authenticateDelegationRetryPause(repositories, descriptor, current, initial.version)) {
@@ -227,6 +227,7 @@ export async function executeClaimedRun(
         }));
         return "held";
       }
+      if (step !== undefined) recordSteps(step);
       const authorization = buildTerminalAuthorization({
         run: current,
         authorizedAt: instant(),
@@ -237,7 +238,7 @@ export async function executeClaimedRun(
         terminal: { failure: bound, authorization },
       }, descriptor);
       if (outcome.state === "refused" && outcome.refusal.reason === "lost")
-        return new RunTerminalAdmissionLostError(outcome, authorization.expectedVersion);
+        throw new RunTerminalAdmissionLostError(outcome, authorization.expectedVersion);
       requireLifecycleApplied(outcome);
       if (prepared !== undefined && capture !== undefined) capture.persist(prepared);
       return "settled";
@@ -247,8 +248,8 @@ export async function executeClaimedRun(
         `run ${runId} has a diagnostic capture port but no authority transaction to settle its bundle with the failure`,
       );
     }
+    if (step !== undefined && deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
     const settled = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(settle);
-    if (settled instanceof RunTerminalAdmissionLostError) throw settled;
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     if (settled === "held") {
       disposed = true;
@@ -375,9 +376,20 @@ export async function executeClaimedRun(
 
   const handleInterruption = async (error: unknown):
     Promise<{ state: "handled"; outcome: RunExecutionOutcome } | { state: "unhandled"; failure: unknown }> => {
+    const step = error instanceof RunTaskInterruptedError ? error.step : undefined;
+    const settleControl = async <Result>(settle: () => Result): Promise<Result> => {
+      if (step !== undefined && deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
+      const result = deps.authority.withAuthorityTransaction === undefined ? settle() : deps.authority.withAuthorityTransaction(() => {
+        if (step !== undefined) recordSteps(step.fact);
+        return settle();
+      });
+      step?.deliver();
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+      return result;
+    };
     let failure = error;
     // An aborted run settles a requested pause or cancellation from durable state; any other abort abandons.
-    if (input.signal.aborted && failure instanceof RunAbandonedError && !(failure instanceof RunPauseRequestedError)) {
+    if ((input.signal.aborted || step !== undefined) && failure instanceof RunAbandonedError && !(failure instanceof RunPauseRequestedError)) {
       try {
         const current = getRun(); requireOriginalClaim(current); checkCancellation(); checkPause(current);
         // Resume withdrew the pause that stopped this step: release the run to continue from its checkpoint.
@@ -391,11 +403,10 @@ export async function executeClaimedRun(
         checkCancellation(current);
         // Resume can withdraw Pause between a lost terminal admission and this read.
         if (!(failure instanceof RunTerminalAdmissionLostError) || current.version > failure.admissionVersion) {
-          const released = requireLifecycleApplied(deps.lifecycle.acknowledgePause({
+          const released = await settleControl(() => requireLifecycleApplied(deps.lifecycle.acknowledgePause({
             commandId: lifecycleCommandId("executor-pause", { runId, generation: claim.claimGeneration, ...(current.pause === undefined ? {} : { commandId: current.pause.commandId }) }),
             runId, claim,
-          }));
-          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+          })));
           const unpausedReason = failure instanceof RunPauseRequestedError ? "resumed" : "requeued";
           return { state: "handled", outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: released.pause === undefined ? unpausedReason : "paused" }) };
         }
@@ -408,14 +419,16 @@ export async function executeClaimedRun(
     }
     if (failure instanceof RunCancellationRequestedError) {
       try {
-        const settle = () => requireLifecycleApplied(deps.lifecycle.terminalize({
+        await settleControl(() => requireLifecycleApplied(deps.lifecycle.terminalize({
           kind: "cancelled", commandId: lifecycleCommandId("cancel", { runId, generation: claim.claimGeneration }),
           runId, expectedVersion: getRun().version, claim, endedAt: instant(),
-        }, descriptor));
-        if (deps.authority.withAuthorityTransaction === undefined) settle();
-        else deps.authority.withAuthorityTransaction(settle);
-        await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+        }, descriptor)));
       } catch (cancellation) { failure = cancellation; }
+    }
+    if (step !== undefined && failure === error) {
+      recordSteps(step.fact);
+      step.deliver();
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     }
     if (failure instanceof RunAbandonedError || (failure instanceof RunLifecycleRefusedError
       && failure.outcome.state === "refused" && failure.outcome.refusal.reason === "lost")) {

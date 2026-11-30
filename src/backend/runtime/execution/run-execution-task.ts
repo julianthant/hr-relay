@@ -34,7 +34,7 @@ import { createTaskProvenanceCollector } from "../../runs/provenance/task-proven
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import type { RunExecutionContext, RunExecutionState, TaskRuntimeNode } from "./run-execution-contract.js";
 import type { RunExecutionPlan } from "./run-execution-plan.js";
-import { RunAbandonedError, type RunExecutionOutcome } from "./run-execution-outcome.js";
+import { RunAbandonedError, RunCancellationRequestedError, RunTaskInterruptedError, type RunExecutionOutcome } from "./run-execution-outcome.js";
 
 export interface RunProviderWiring {
   readonly adapters: ProviderAdapterRegistry;
@@ -112,7 +112,8 @@ export function createTaskExecution(
   context: RunExecutionContext,
   state: RunExecutionState,
   preparedPlan: RunExecutionPlan,
-  failNode: (node: RuntimeFlowNode, taskId: string | undefined, error: unknown, secondaryCauses?: readonly FailureEvidenceCause[]) => Promise<RunExecutionOutcome>,
+  failNode: (node: RuntimeFlowNode, taskId: string | undefined, error: unknown, secondaryCauses?: readonly FailureEvidenceCause[],
+    step?: Parameters<RunExecutionContext["terminalizeAsFailure"]>[1]) => Promise<RunExecutionOutcome>,
   abortReason: (fallback: string) => RunAbandonedError,
 ) {
   const {
@@ -631,17 +632,18 @@ export function createTaskExecution(
       });
       const completion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) =>
         ({ kind: "step-finished" as const, attempt: envelope.attempt, execution: spanPath, at, outcome, notRunReason: null });
-      const recordCompletion = (outcome: "done" | "cancelled" | "failed") => {
-        const at = instant();
-        recordSteps(completion(outcome, at));
-        return at;
-      };
       const emitCompletion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) => {
-        emit({
+        deliverSettlementDiagnostic(() => emit({
           t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
           outcome,
           ...(outcome !== "failed" ? {} : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
             errorSummary: `task ${contract.id} failed; inspect its structured failure record` }),
+        }), deps.log);
+      };
+      const interrupted = (message: string) => {
+        const at = instant();
+        return new RunTaskInterruptedError(message, {
+          fact: completion("cancelled", at), deliver: () => emitCompletion("cancelled", at),
         });
       };
       const failureCauses: FailureEvidenceCause[] = [];
@@ -706,11 +708,11 @@ export function createTaskExecution(
         checkpointRecords.set(String(node.id), record);
         outputs[String(node.id)] = value;
       } catch (error) {
-        if (error instanceof WorkerLogChannelError || completedAt !== undefined) throw error;
+        if (completedAt !== undefined) throw error;
         if (input.signal.aborted) {
-          emitCompletion("cancelled", recordCompletion("cancelled"));
-          throw abortReason(`run ${runId} was aborted during ${contract.id}`);
+          throw interrupted(abortReason(`run ${runId} was aborted during ${contract.id}`).message);
         }
+        if (error instanceof WorkerLogChannelError) throw error;
         if (error instanceof RunAbandonedError || (refreshedRetained || refreshedMember) && error instanceof RunContinuationRefusedError) throw error;
         const loginFailure = browserLoginFailure(error);
         const nestedTaskError = taskErrorCause(error);
@@ -719,14 +721,21 @@ export function createTaskExecution(
           : loginFailure !== undefined
           ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
           : wrapUnhandledTaskError(contract.id, error);
-        const failedAt = recordCompletion("failed");
+        const failedAt = instant();
+        const failed = completion("failed", failedAt);
         const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
         if (!retryable) {
-          const outcome = await failNode(node, contract.id, taskError, failureCauses);
-          deliverSettlementDiagnostic(() => emitCompletion("failed", failedAt), deps.log);
-          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+          const outcome = await failNode(node, contract.id, taskError, failureCauses, failed).catch((error: unknown) => {
+            if (error instanceof RunCancellationRequestedError) throw interrupted(error.message);
+            throw error;
+          });
+          if (outcome.state === "failed") {
+            emitCompletion("failed", failedAt);
+            await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+          }
           return outcome;
         }
+        recordSteps(failed);
         emitCompletion("failed", failedAt);
         await waitForBackoff(backoffMs);
         continue;

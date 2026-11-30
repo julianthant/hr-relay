@@ -1,4 +1,4 @@
-import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { readRunCheckpoint, RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -111,10 +111,13 @@ export async function walkRunPlan(
   const markUnavailable = (node: RuntimeFlowNode): void => {
     previewOnly.add(String(node.id));
     dryRunSteps.set(String(node.id), { nodeId: node.id, state: "unavailable", reason: "requires-unsubmitted-output" });
-    deps.taskNotes?.emitRunLog({ workflow: descriptor.id,
+    const notes = deps.taskNotes;
+    if (notes === undefined) return;
+    const run = getRun();
+    deliverSettlementDiagnostic(() => notes.emitRunLog({ workflow: descriptor.id,
       address: { runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath: `${envelope.traceId}/${node.id}` },
       level: "warn", message: "Dry run: this stage is unavailable because it requires an unsubmitted result.",
-    }, getRun());
+    }, run), deps.log);
   };
   const branchExcluded = new Set<string>();
 
@@ -134,6 +137,7 @@ export async function walkRunPlan(
     taskId: string | undefined,
     error: unknown,
     secondaryCauses: readonly FailureEvidenceCause[] = [],
+    step?: Parameters<typeof terminalizeAsFailure>[1],
   ): Promise<RunExecutionOutcome> => terminalizeAsFailure(buildNodeFailureRecord({
     run: getRun(),
     failureId: deps.ids.uuid(),
@@ -144,7 +148,7 @@ export async function walkRunPlan(
     occurredAt: instant(),
     writes: deps.authority.withAuthorityTransaction?.(repositories => AuthenticatedRunContinuation.authenticate(repositories, getRun().envelope)
       .writeRunIds().flatMap(id => repositories.writeIntents.listByRun(id))) ?? [],
-  }));
+  }), step);
 
   const abortReason = (fallback: string): RunAbandonedError => new RunAbandonedError(
     input.signal.reason instanceof Error ? input.signal.reason.message : fallback,
@@ -159,13 +163,13 @@ export async function walkRunPlan(
 
   const recordCheckpointReplay = (nodeId: string, record: RunCheckpointRecord): void => {
     const now = deps.clock.now();
-    deps.authority.authority.timelineEvents.append({ schemaVersion: 1,
+    deliverSettlementDiagnostic(() => deps.authority.authority.timelineEvents.append({ schemaVersion: 1,
       eventId: lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId: nodeId, claimGeneration: claim.claimGeneration }),
       workflow: descriptor.id, scope: { kind: "run", runId }, occurredAt: now.toISOString(),
       recordedAt: now.toISOString(), retentionDate: localDatePart(now), source: { kind: "native" },
       payload: { kind: "checkpoint-replayed", runId, workflow: descriptor.id, attempt: envelope.attempt,
         claimGeneration: claim.claimGeneration, checkpoint: timelineCheckpointReference(record) },
-    });
+    }), deps.log);
   };
 
   const CONDITION_SKIP = { outcome: "skipped", notRunReason: "condition-false" } as const;
@@ -186,8 +190,10 @@ export async function walkRunPlan(
         repositories.runStateFacts.step(runId, claim, finished);
       });
     }
-    emit({ t: "span.started", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name });
-    emit({ t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end });
+    deliverSettlementDiagnostic(() => emit({ t: "span.started", kind: "task", ts: at,
+      ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name }), deps.log);
+    deliverSettlementDiagnostic(() => emit({ t: "span.ended", kind: "task", ts: at,
+      ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end }), deps.log);
   };
   const stepFinished = (execution: string): boolean => deps.authority.authority.runStateFacts.list(runId).some(({ fact }) =>
     fact.kind === "step-finished" && fact.attempt === envelope.attempt && fact.execution === execution);
@@ -428,10 +434,14 @@ export async function walkRunPlan(
           }
           previewOnly.add(String(node.id));
           dryRunSteps.set(String(node.id), { nodeId: node.id, state: "publication-preview" });
-          deps.taskNotes?.emitRunLog({ workflow: descriptor.id,
-            address: { runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath: `${envelope.traceId}/${node.id}` },
-            level: "step", message: "Dry run: this save was prepared and checked. Nothing was saved.",
-          }, getRun());
+          const notes = deps.taskNotes;
+          if (notes !== undefined) {
+            const run = getRun();
+            deliverSettlementDiagnostic(() => notes.emitRunLog({ workflow: descriptor.id,
+              address: { runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath: `${envelope.traceId}/${node.id}` },
+              level: "step", message: "Dry run: this save was prepared and checked. Nothing was saved.",
+            }, run), deps.log);
+          }
           continue;
         }
         const outcome = await executeTaskNode(node, scope);
@@ -589,7 +599,9 @@ export async function walkRunPlan(
               interruptBeforeFence(node.id);
               return await failNode(node, node.commit.uses.id, error);
             }
-            emit({
+            dryRunSteps.set(String(node.id), { nodeId: node.id, state: "transaction-preview", preview, samples: preview.outcome.state === "would-prepare" ? samples : [] });
+            previewOnly.add(String(node.id));
+            deliverSettlementDiagnostic(() => emit({
               t: "transaction.previewed",
               ...runSpanIdentity,
               node: node.id,
@@ -598,9 +610,7 @@ export async function walkRunPlan(
                 ? preview.outcome.subject.state
                 : "not-observed",
               externalCommit: "none",
-            });
-            dryRunSteps.set(String(node.id), { nodeId: node.id, state: "transaction-preview", preview, samples: preview.outcome.state === "would-prepare" ? samples : [] });
-            previewOnly.add(String(node.id));
+            }), deps.log);
             continue;
           }
           const raw = await withBrowserActionNotes(clock, () => deps.writeSequencer!.executeTransaction({

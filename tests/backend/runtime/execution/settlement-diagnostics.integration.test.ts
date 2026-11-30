@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
+import { RunControlAbortError } from "../../../../src/backend/runtime/execution/run-execution-outcome.js";
 import { WriteParkedError } from "../../../../src/backend/runtime/execution/run-execution-write.js";
+import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { WorkerLogChannelError } from "../../../../src/backend/storage/events/log-mutations.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { createRunExecutorTestWorld, directUcpathSearchFixtureTask, registryWithUcpathSearch } from "../../../support/helpers/backend/run-executor-world.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
@@ -12,6 +15,90 @@ const runWorld = createRunExecutorTestWorld();
 const writeWorld = createWriteSequencerTestWorld();
 afterEach(runWorld.cleanup);
 afterEach(writeWorld.cleanup);
+
+it.each(["stop", "pause"] as const)("settles a mid-task %s before delivering its cancelled span", async control => {
+  const logger = recordingLogger();
+  const started = Promise.withResolvers<void>();
+  const driver = Promise.withResolvers<never>();
+  const controller = new AbortController();
+  const sessions = sessionFactoryHarness({
+    ucpath: () => ({ ...healthyUcpathDriver(), searchPersonOrg() { started.resolve(); return driver.promise; } }),
+    crm: () => healthyCrmDriver(),
+  });
+  const harness = await runWorld.executorHarness({ sessions });
+  const { database, clock } = harness.authority;
+  const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+  const { runId } = claimed.run.envelope;
+  let stateAtDelivery: unknown;
+  const executing = executeClaimedRun({ ...harness.deps, log: logger.log, emitter: { emit(event) {
+    if (event.t === "span.ended" && event.kind === "task" && event.outcome === "cancelled") {
+      const current = database.authority.runs.get(runId);
+      const finished = database.authority.runStateFacts.list(runId).some(({ fact }) =>
+        fact.kind === "step-finished" && fact.execution === event.spanPath && fact.outcome === "cancelled");
+      stateAtDelivery = { lifecycle: current?.lifecycle.state, pause: current?.pause?.state, finished };
+      throw new WorkerLogChannelError(new Error("injected cancelled span append"));
+    }
+    harness.deps.emitter.emit(event);
+  } } }, { ...claimed, signal: controller.signal });
+
+  try {
+    await started.promise;
+    const lifecycle = testRunService(database, clock);
+    const current = database.authority.runs.get(runId);
+    assert.ok(current);
+    const request = { commandId: lifecycleCommandId(`fixture-${control}`, runId), runId, expectedVersion: current.version };
+    requireLifecycleApplied(control === "pause" ? lifecycle.pause(request) : lifecycle.transition({ ...request,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString() },
+    }));
+    controller.abort(new RunControlAbortError());
+    assert.deepEqual(await executing, { state: "abandoned", runId, reason: control === "stop" ? "cancelled" : "paused" });
+    assert.ok(logger.entries().includes("warn:Settlement diagnostic delivery failed."));
+    const settled = database.authority.runs.get(runId);
+    if (control === "stop") {
+      assert.deepEqual(stateAtDelivery, { lifecycle: "terminal", pause: undefined, finished: true });
+      assert.ok(settled?.lifecycle.state === "terminal");
+      assert.equal(settled.lifecycle.outcome, "cancelled");
+    } else {
+      assert.equal(settled?.pause?.state, "paused");
+      assert.deepEqual(stateAtDelivery, { lifecycle: settled?.lifecycle.state, pause: "paused", finished: true });
+    }
+  } finally {
+    controller.abort(new RunControlAbortError());
+    driver.reject(controller.signal.reason);
+    await executing.catch(() => undefined);
+  }
+});
+
+it("rolls back the failed step with the run failure when terminal settlement is interrupted", async () => {
+  const sessions = sessionFactoryHarness({
+    ucpath: () => ({ ...healthyUcpathDriver(), searchPersonOrg: () => Promise.reject(new Error("synthetic directory failure")) }),
+    crm: () => healthyCrmDriver(),
+  });
+  const stores = registryWithUcpathSearch(directUcpathSearchFixtureTask);
+  const harness = await runWorld.executorHarness({ sessions, stores });
+  const { database, clock } = harness.authority;
+  const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+  const { runId } = claimed.run.envelope;
+  const interrupted = new Error("injected failure settlement rollback");
+  let rolledBackFailureId: string | undefined;
+
+  await assert.rejects(executeClaimedRun({ ...harness.deps, lifecycle: { ...harness.deps.lifecycle, terminalize(...args) {
+    const terminal = requireLifecycleApplied(harness.deps.lifecycle.terminalize(...args));
+    assert.ok(terminal.lifecycle.state === "terminal" && terminal.lifecycle.outcome === "failed");
+    rolledBackFailureId = terminal.lifecycle.failureId;
+    assert.ok(rolledBackFailureId && database.authority.failures.get(rolledBackFailureId));
+    assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) =>
+      fact.kind === "step-finished" && fact.outcome === "failed"));
+    throw interrupted;
+  } } }, { ...claimed, signal: runWorld.SIGNAL }), interrupted);
+
+  assert.ok(rolledBackFailureId);
+  assert.equal(database.authority.failures.get(rolledBackFailureId), undefined);
+  assert.equal(database.authority.runs.get(runId)?.lifecycle.state, "running");
+  assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) => fact.kind === "step-started"));
+  assert.ok(!database.authority.runStateFacts.list(runId).some(({ fact }) => fact.kind === "step-finished"));
+  assert.ok(!harness.emitter.events().some(event => event.t === "span.ended" && event.outcome === "failed"));
+});
 
 it.each(["task completion", "terminal task failure", "verified Save", "fallback parking"] as const)(
   "keeps %s durable when settlement diagnostic delivery fails",
@@ -53,7 +140,11 @@ it.each(["task completion", "terminal task failure", "verified Save", "fallback 
       const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun({ includeCrmDates: true }), clock.now().toISOString());
       const { runId, workflow, itemId } = claimed.run.envelope;
       let durableAtFlush: boolean | undefined;
-      const outcome = await executeClaimedRun({ ...harness.deps, log: logger.log, async flushDiagnostics() {
+      const deliver = { emit(event: Parameters<typeof harness.deps.emitter.emit>[0]) {
+        if (event.t === "span.ended" && event.kind === "task" && event.outcome === "done") throw rejection;
+        harness.deps.emitter.emit(event);
+      } };
+      const outcome = await executeClaimedRun({ ...harness.deps, emitter: deliver, log: logger.log, async flushDiagnostics() {
         const observation = harness.emitter.events().find(event => event.t === "data.observed");
         if (observation?.t !== "data.observed" || durableAtFlush !== undefined) return;
         durableAtFlush = database.authority.runCheckpoints.latest(workflow, itemId, observation.nodeId) !== undefined
@@ -63,11 +154,17 @@ it.each(["task completion", "terminal task failure", "verified Save", "fallback 
       } }, { ...claimed, signal: runWorld.SIGNAL });
       assert.equal(outcome.state, "done");
       assert.equal(durableAtFlush, true);
+      assert.ok(logger.entries().includes("warn:Settlement diagnostic delivery failed."));
     } else {
       const expected = boundary === "verified Save" ? "committed" : "parked";
       let statusAtFlush: string | undefined;
+      let statusAtSpan: string | undefined;
       let checkedAfterClick = false;
-      const harness = await writeWorld.harness({ log: logger.log, async flushDiagnostics() {
+      const harness = await writeWorld.harness({ log: logger.log, beforeSpanDelivery(event, database) {
+        if (event.t !== "span.ended" || event.kind !== "task" || !event.spanPath.includes("/commit#")) return;
+        statusAtSpan = writeWorld.intentByKey(database)?.status;
+        throw rejection;
+      }, async flushDiagnostics() {
         if (checkedAfterClick || !harness.world.events.includes("verify")) return;
         checkedAfterClick = true;
         statusAtFlush = writeWorld.intentByKey(harness.database)?.status;
@@ -90,8 +187,10 @@ it.each(["task completion", "terminal task failure", "verified Save", "fallback 
         assert.equal(harness.database.authority.runCheckpoints.latest(run.envelope.workflow, run.envelope.itemId, WRITE_FIXTURE_NODE_ID), undefined);
       }
       assert.equal(statusAtFlush, expected);
+      assert.equal(statusAtSpan, expected);
       assert.equal(writeWorld.intentByKey(harness.database)?.status, expected);
       assert.equal(harness.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+      assert.ok(logger.entries().some(entry => entry.startsWith("warn:Transaction diagnostic delivery failed.")));
     }
     assert.ok(logger.entries().some(entry => entry === "warn:Settlement diagnostic flush failed."));
   },

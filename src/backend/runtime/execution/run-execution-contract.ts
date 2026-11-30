@@ -133,7 +133,7 @@ export interface RunExecutionContext {
   readonly drainBrowserActions: (spanPath: string, actions: readonly BrowserAction[], screenshotTaskId?: TaskId) => void;
   readonly emit: (event: Readonly<Record<string, unknown>>) => void;
   readonly checkCancellation: (current?: RunRecord) => void;
-  readonly terminalizeAsFailure: (failure: FailureRecord) => Promise<RunExecutionOutcome>;
+  readonly terminalizeAsFailure: (failure: FailureRecord, step?: Extract<RunStepFact, { kind: "step-finished" }>) => Promise<RunExecutionOutcome>;
   readonly boundInputIdentity: (value: unknown) => string;
   readonly labelOf: (node: TaskRuntimeNode) => string;
 }

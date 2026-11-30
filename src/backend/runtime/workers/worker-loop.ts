@@ -26,6 +26,7 @@ import { emitOptionalDiagnostic } from "../../logs/debug-events.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import { executeClaimedRun } from "../execution/run-executor.js";
+import { deliverSettlementDiagnostic } from "../execution/settlement-diagnostics.js";
 import {
   RunControlAbortError,
   RunExecutionOutcomeSchema,
@@ -269,8 +270,8 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       : { browserScreenshotCapture: deps.browserScreenshotCapture }),
     ...(deps.browserActivity === undefined ? {} : { onActivity: deps.browserActivity }),
     ...(deps.browserObservation === undefined ? {} : { onObservation: deps.browserObservation }),
-    onFailure: failure => deps.debugEvents?.emit({ category: "session", phase: "failed", area: "browser-session",
-      code: "BROWSER_SESSION_FAILED", reason: failure.reason, correlationId: failure.sessionId ?? deps.ids.uuid() }, { kind: "worker", workerId }),
+    onFailure: failure => deliverSettlementDiagnostic(() => deps.debugEvents?.emit({ category: "session", phase: "failed", area: "browser-session",
+      code: "BROWSER_SESSION_FAILED", reason: failure.reason, correlationId: failure.sessionId ?? deps.ids.uuid() }, { kind: "worker", workerId }), deps.log),
     onEvent: (event: WorkerSessionEvent): void => {
       const spanPath = browserSessionSpanPath(workflowId, workerId, event.system, event.sessionId);
       if (event.type === "browser-session:start") {
@@ -285,7 +286,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           || event.reason === "fresh-boundary"
           || event.reason === "parked"
           || event.reason === "worker-stop";
-        emit({
+        deliverSettlementDiagnostic(() => emit({
           t: "span.ended", kind: "browser", workerId, spanPath, parentSpanPath: workerPath,
           outcome: clean ? "done" : "failed",
           ...(clean
@@ -294,7 +295,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
               diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
               errorSummary: `browser session closed as ${event.reason}`,
             }),
-        });
+        }), deps.log);
       }
       // resets are lease hygiene, not span boundaries.
     },
@@ -513,7 +514,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       } finally {
         deps.claimTurn?.end();
         for (const state of undeliveredTransitions.splice(0)) {
-          deps.log.warn("Worker lifecycle diagnostic delivery failed.", { workerId, state });
+          deliverSettlementDiagnostic(() => deps.log.warn("Worker lifecycle diagnostic delivery failed.", { workerId, state }), deps.log);
         }
         if (idleDelayMs !== undefined) await boundedWait(deps.scheduler, clock, idleDelayMs, deps.stopSignal, idleWake);
       }
@@ -532,13 +533,13 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     if (closureFailure !== undefined) deps.onClosureUnproved?.(closureFailure);
     const errorSummary = closureFailure !== undefined ? `worker ${workerId} browser session closure is unproved`
       : heartbeatFailure?.message ?? (preflightRefusal === undefined ? undefined : ERROR_CATALOG[preflightRefusal.code].text);
-    emit({ t: "span.ended", kind: "worker", workerId, spanPath: workerPath,
+    deliverSettlementDiagnostic(() => emit({ t: "span.ended", kind: "worker", workerId, spanPath: workerPath,
       outcome: errorSummary === undefined ? "done" : "failed",
       ...(errorSummary === undefined ? {} : {
         diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
         errorSummary,
       }),
-    });
+    }), deps.log);
   } catch (error) {
     drainFailures.push(error);
   }

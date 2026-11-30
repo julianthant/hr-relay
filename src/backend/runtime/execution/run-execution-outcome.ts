@@ -2,6 +2,7 @@ import { z } from "zod";
 import { WriteIntentParkCodeSchema } from "../../storage/sqlite/write-commit-contracts.js";
 import { RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 import { DelegationPendingSchema } from "./durable-child-executor.js";
+import type { RunStepFact } from "../../storage/sqlite/run-state-facts.js";
 
 export const RunExecutionOutcomeSchema = z.discriminatedUnion("state", [
   DelegationPendingSchema.extend({ state: z.literal("yielded-delegation") }),
@@ -30,6 +31,13 @@ export class RunAbandonedError extends Error {
 
 export class RunPauseRequestedError extends RunAbandonedError {}
 export class RunCancellationRequestedError extends RunAbandonedError {}
+
+export class RunTaskInterruptedError extends RunAbandonedError {
+  constructor(message: string, readonly step: Readonly<{
+    fact: Extract<RunStepFact, { kind: "step-finished" }>;
+    deliver: () => void;
+  }>) { super(message); }
+}
 
 /** The worker's abort of the current step for a pause or stop request it read from the run. */
 export class RunControlAbortError extends Error {

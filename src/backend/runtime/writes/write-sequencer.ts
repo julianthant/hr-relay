@@ -1085,10 +1085,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         try { deliver(); } catch { reportDiagnosticFailure(context); }
       }
       try { deps.emitter.emit(end); }
-      catch (error) {
-        reportDiagnosticFailure(context);
-        if (outcome !== "done") throw error;
-      }
+      catch { reportDiagnosticFailure(context); }
     };
     return { log, observe, finish };
   }
@@ -1473,6 +1470,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     context: WriteSequencerContext,
     failure: PostFenceWriteFailure,
     cause: Error = failure,
+    deliverCommitEnd?: () => void,
   ): Promise<never> {
     let closeFailure: string | undefined;
     try {
@@ -1521,6 +1519,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       });
       requireLifecycleApplied(applied);
     });
+    deliverCommitEnd?.();
     await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     if (closeFailure !== undefined) {
       try {
@@ -1542,6 +1541,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     proofSource: "normal-output" | "recovery-probe",
     proofValue: JsonValue,
     outputValue: JsonValue,
+    deliverCommitEnd?: () => void,
   ) {
     try {
       const commitContract = context.node.commit.uses;
@@ -1560,6 +1560,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           checkpoint: built.checkpoint, commit: built.commit,
         }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
       });
+      deliverCommitEnd?.();
       await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return built.outcome;
     } catch (error) {
@@ -2099,6 +2100,12 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     const afterPrepareSpanPath = `${trace}/${String(node.id)}/prepare`;
 
     let retainedIntent: AttemptingIntent | undefined;
+    let commitEnd: ExecutorSpanEvent | undefined;
+    const deliverCommitEnd = () => {
+      if (commitEnd === undefined) return;
+      try { deps.emitter.emit(commitEnd); }
+      catch { reportDiagnosticFailure(context); }
+    };
     const commitInLease: TransactionDriverOperation<unknown> = (driver, ownership, captureScreenshot) => {
       const performCommitAndVerify = async () => {
         const leaseId = deps.ids.uuid();
@@ -2226,11 +2233,14 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           }
           fencedRecord = resolution.intent;
         } catch (error) {
-          throw preserveTaskFailure(context, "commit", error, outcome => deps.emitter.emit(recordCommitFinish(outcome)));
+          throw preserveTaskFailure(context, "commit", error, outcome => {
+            const end = recordCommitFinish(outcome);
+            try { deps.emitter.emit(end); } catch { reportDiagnosticFailure(context); }
+          });
         }
         if (fencedRecord.status !== "attempting") {
           // Keep corrupt fence-result checks outside the pre-fence catch; no emitter may run after a claimed fence.
-          recordCommitFinish("failed");
+          commitEnd = recordCommitFinish("failed");
           throw new PostFenceWriteFailure({
             writeIntentId: fencedRecord.writeIntentId,
             generation: fencedRecord.generation,
@@ -2274,7 +2284,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
             (batch) => bufferedCommitObservations.push(batch),
           );
         } catch (error) {
-          recordCommitFinish("failed");
+          commitEnd = recordCommitFinish("failed");
           throw error;
         }
         try {
@@ -2294,7 +2304,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           commitSettlement = { state: "failed", error: failure };
         }
 
-        const commitEnd = recordCommitFinish(commitSettlement.state);
+        commitEnd = recordCommitFinish(commitSettlement.state);
         let captureFailure: Readonly<{ error: unknown }> | undefined;
         try { await captureScreenshot("after-submit"); }
         catch (error) { captureFailure = { error }; reportDiagnosticFailure(context); }
@@ -2306,7 +2316,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           for (const batch of bufferedCommitObservations) {
             deps.emitter.emit(observedBatchEvent(context, "commit", commitContract.id, batch));
           }
-          deps.emitter.emit(commitEnd);
         } catch (error) {
           emissionFailure = { error };
         }
@@ -2386,7 +2395,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       return completeProtectedWrite({
         performCommitAndVerify,
         settleVerified: async proof => {
-          const settled = await settleVerified(context, proof.intent, "normal-output", proof.proofValue, proof.outputValue);
+          const settled = await settleVerified(context, proof.intent, "normal-output", proof.proofValue, proof.outputValue, deliverCommitEnd);
           // A later lease cleanup failure cannot park a durably committed Save.
           retainedIntent = undefined;
           return settled;
@@ -2412,11 +2421,11 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       );
     } catch (error) {
       if (error instanceof PostFenceWriteFailure) {
-        return parkAfterFence(context, error);
+        return parkAfterFence(context, error, error, deliverCommitEnd);
       }
       if (error instanceof AggregateError && error.cause instanceof PostFenceWriteFailure
         && error.cause.authorityReason.evidence.kind === "settlement") {
-        return parkAfterFence(context, error.cause, error);
+        return parkAfterFence(context, error.cause, error, deliverCommitEnd);
       }
       if (retainedIntent !== undefined) {
         const failure = new PostFenceWriteFailure({
@@ -2430,7 +2439,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           authorityReason: authorityReason(context.run, "post-fence-session-exception", "session", authorityExceptionDetail(error)),
           cause: error,
         });
-        return parkAfterFence(context, failure);
+        return parkAfterFence(context, failure, failure, deliverCommitEnd);
       }
       if (error instanceof FenceLostRaceError) {
         // The staged page is already poison-closed. Route the race winner:
