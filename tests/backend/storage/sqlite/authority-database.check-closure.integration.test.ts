@@ -12,6 +12,9 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { seedCheckClosureStore } from "../../../support/fixtures/storage/check-closure-store.js";
 import { seedAssistantPhaseOne } from "../../../support/helpers/assistant-m1-history-fixture.js";
+import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run-watcher.js";
+import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 
 type Row = Record<string, unknown>;
 type Mutation = Readonly<{ label: string; apply: (raw: DatabaseSync) => boolean }>;
@@ -86,6 +89,19 @@ describe("authority check closure", () => {
   beforeAll(async () => {
     store = await seedCheckClosureStore();
     const { profileId } = store.database.getMeta();
+    const { assistantHistory: history, assistantRunWatches: watches, runs } = store.database.authority;
+    const watchOwner = randomUUID();
+    const run = runs.get(QUEUED_RUN.envelope.runId);
+    if (run === undefined) throw new Error("missing closure fixture run");
+    const { envelope: { runId, workflow, enqueuedAt }, version } = run;
+    expect(history.apply({ operation: "create", conversationId: watchOwner, title: "Watch closure" }, NOW).state).toBe("saved");
+    watches.change({ conversationId: watchOwner, scope: { kind: "run", id: runId }, at: NOW, action: "add",
+      members: [{ runId, version, park: { at: NOW, workflow, runNumber: null, enqueuedAt, outcome: "parked" } }] });
+    const watcher = createAssistantRunWatcher({ store: watches, clock: manualClock(new Date(NOW)), assertCurrent() {},
+      atomic: work => store.database.withAuthorityTransaction(work), run: runs.get, batch: () => [], label: () => "Person Lookup",
+      append: (event, part, at) => history.appendRunWatch(event, part, at) });
+    watcher.reconcile();
+    expect(watcher.view().events).toHaveLength(1);
     const authorization = store.database.authority.assistantAuthorization;
     const expiresAt = new Date(Date.parse(NOW) + ASSISTANT_CHAT_TTL_MS).toISOString();
     const chat = authorization.createChat({ id: randomUUID(), profileId, epoch: 1, createdAt: NOW, expiresAt });

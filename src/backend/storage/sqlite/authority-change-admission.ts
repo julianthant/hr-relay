@@ -10,14 +10,15 @@ import { readIntPragma } from "./authority-connection.js";
 import { assertNativeSchema } from "./authority-inspection.js";
 import { type StoredRow, validatedRowByRow, storedRowContext, validateStoredRow, validateAuthorityFamilies, invariantViolations, validateAuthorityRecordSchemas, assertRunReferences } from "./authority-stored-rows.js";
 
-type Dependents = (database: DatabaseSync, key: DependencyKey) => readonly StoredRow[];
+type ClosureKey = DependencyKey | `watch:${string}`;
+type Dependents = (database: DatabaseSync, key: ClosureKey) => readonly StoredRow[];
 
 const RowsSchema = z.array(z.record(z.string(), z.unknown()));
 function selectRows(database: DatabaseSync, sql: string, ...values: SQLInputValue[]): readonly StoredRow[] {
   return RowsSchema.parse(database.prepare(sql).all(...values));
 }
 
-const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim"] as const;
+const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch"] as const;
 type ColumnKeys = Readonly<Partial<Record<typeof COLUMN_KEY_KINDS[number], string>>>;
 
 /** Rows of `table` whose column equals the key's value, for each key kind listed. */
@@ -41,13 +42,15 @@ function byRunReference(table: RunReferenceSource): Dependents {
  * The rows of `table` whose validator reads a row emitting `key`. Most validators read only their own row; the rest read rows
  * owned by the same run, a command's audit or a chat. The keys each row emits are generated SQL in the capture triggers.
  */
-function tableDependents(database: DatabaseSync, table: AuthorityTableName, key: DependencyKey): readonly StoredRow[] {
+function tableDependents(database: DatabaseSync, table: AuthorityTableName, key: ClosureKey): readonly StoredRow[] {
   switch (table) {
     case "command_audits": return [...byColumn(table, { command: "command_id" })(database, key), ...byRunReference(table)(database, key)];
     case "write_intents": return [...byColumn(table, { run: "run_id", intent: "id" })(database, key), ...byRunReference(table)(database, key)];
     case "assistant_actions": return byColumn(table, { chat: "chat_id" })(database, key);
     case "assistant_chains": return byColumn(table, { chain: "id", conversation: "conversation_id" })(database, key);
     case "assistant_chain_steps": return byColumn(table, { chain: "chain_id", proposal: "proposal_id", "session-claim": "session_claim_id" })(database, key);
+    case "assistant_messages": return byColumn(table, { watch: "id" })(database, key);
+    case "assistant_run_watches": return byColumn(table, { conversation: "conversation_id", watch: "id" })(database, key);
     case "run_results": case "run_receipts": case "timeline_events": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
     default: return [];
   }
@@ -91,7 +94,7 @@ export function changeLogHighWater(database: DatabaseSync): number {
 }
 
 function authorityChangeClosure() {
-  return { keys: new Set<DependencyKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
+  return { keys: new Set<ClosureKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
     payloads: new Set<string>() };
 }
 
@@ -102,6 +105,9 @@ function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosur
   if (table === "workbook_payloads" && entry.op !== "delete") closure.payloads.add(String(rowKey[0]));
   const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
+  if (table === "assistant_messages" || table === "assistant_run_watches") {
+    closure.keys.add(`watch:${z.string().min(1).parse(rowKey[0])}`);
+  }
   if (entry.op !== "delete" && table !== RUN_REFERENCES_TABLE && validatedRowByRow(table)) {
     closure.rows.set(`${table}:${JSON.stringify(rowKey)}`, { table, rowKey });
   }
@@ -228,7 +234,7 @@ function validateAuthorityChangeClosure(database: DatabaseSync, closure: ReturnT
 
 function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeof authorityChangeClosure>,
   singletonKeys: readonly DependencyKey[], search: "all" | "progress" | "none"): AuthorityChangeRoute {
-  const keys = new Set<DependencyKey>([...closure.keys, ...singletonKeys]);
+  const keys = new Set<ClosureKey>([...closure.keys, ...singletonKeys]);
   const searchReady = z.object({ search_state: z.string() }).parse(database.prepare("SELECT search_state FROM database_states WHERE id=1").get()).search_state === "ready";
   if (keys.has("profile") || (keys.has("search-publication") && searchReady)) {
     validateAuthorityStore(database, search);
