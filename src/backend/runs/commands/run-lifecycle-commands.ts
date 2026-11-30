@@ -300,7 +300,6 @@ export function executeBump(
   _now: string,
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
-  requireStoredRunWorkflow(dependencies, request, current);
 
   if (current.version !== request.target.expectedVersion) {
     conflict(
@@ -310,6 +309,7 @@ export function executeBump(
       + `${String(request.target.expectedVersion)}; refresh before bumping it`,
     );
   }
+  requireStoredRunWorkflow(dependencies, request, current);
   if (current.lifecycle.state !== "queued") {
     reject(
       request,

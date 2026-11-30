@@ -183,6 +183,7 @@ function dispatchActive(
         case "pause":
         case "resume": {
           const current = requireRun(repositories, request, request.target.runId);
+          if (current.version !== request.target.expectedVersion) conflict(request, current.version, "run version changed");
           requireStoredRunWorkflow(dependencies, request, current);
           const resumeEvidence = request.type === "resume" ? captureDelegationResume(repositories, current.envelope.runId) : [];
           if (resumeEvidence === undefined) reject(request, "policy-refused", "Child retries must settle before resuming their parent.");
@@ -221,7 +222,6 @@ function dispatchActive(
         case "recheck-write":
         case "resolve-write-absent":
         case "fail-read-back":
-          requireStoredRunWorkflow(dependencies, request, requireRun(repositories, request, request.target.runId));
           return executeWriteResolution(dependencies, repositories, request, now, auditId);
       }
       break;

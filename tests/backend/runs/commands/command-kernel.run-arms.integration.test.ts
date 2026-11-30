@@ -62,6 +62,7 @@ describe("run arms", () => {
     descriptors.length = 0;
 
     for (const type of ["bump", "pause", "resume"] as const) {
+      assert.equal(harness.kernel.execute(runCommand(type, runId, source.version + 1)).state, "conflict");
       const result = harness.kernel.execute(runCommand(type, runId, source.version));
       assert.ok(result.state === "rejected");
       assert.match(result.message, /not registered in this build/u);
