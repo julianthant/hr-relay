@@ -24,10 +24,10 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
       request: Readonly<{ selected?: string | undefined; number?: number | undefined }>): AssistantReplyPart {
       options.assertCurrent();
       options.atomic(() => {
-        const requestedId = request.number === undefined ? request.selected : store.runIdByNumber(request.number);
+        const requestedId = request.selected ?? (request.number === undefined ? undefined : store.runIdByNumber(request.number));
         const run = options.run(runId), scopeId = kind === "batch" ? run?.sessionId : runId;
         if (run === undefined || runId !== requestedId || scopeId === undefined
-          || (request.selected !== undefined && request.selected !== runId)) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
+          || (request.number !== undefined && request.number !== run.runNumber)) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
         const scope = { kind, id: scopeId };
         const runs = action === "remove" ? [] : kind === "batch" ? options.batch(scopeId) : [run];
         const members = runs.filter(row => row.lifecycle.state !== "terminal").map(({ envelope, lifecycle, runNumber, version }) => ({
