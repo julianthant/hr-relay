@@ -221,7 +221,9 @@ describe("public onboarding write execution", () => {
     const h = await world.executionFixture(false, { match: "unique", second: "conflicting-worksheet", mode: "new-hire", newHireReceiptEid: EidSchema.parse("10800000") });
     const root = h.start();
     assert.equal((await h.rawExecution.step(root, signal())).outcome.state, "parked-gate");
+    const outdated = h.choice(root);
     h.edit(workbook => { workbook.sheets[1].rows[1].cells[1].value = "Renamed Hire"; });
+    assert.equal(h.kernel.execute(outdated).state, "rejected");
     const resolution = h.section(root).referenceChoices?.[0]?.resolution;
     assert.ok(resolution?.state === "available");
     const picked = resolution.candidates.findIndex(candidate => candidate.sheetId === "people"
