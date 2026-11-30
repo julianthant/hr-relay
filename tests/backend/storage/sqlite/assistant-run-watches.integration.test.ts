@@ -6,8 +6,10 @@ import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { updateRunRecord } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { aggregateAssistantUsage } from "../../../../src/models/dashboard/assistant-usage.js";
 import { RunRecordSchema, runClaim } from "../../../../src/models/run/record.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -63,6 +65,9 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
       using raw = new DatabaseSync(profile.path);
       restoreSchema52RunWatches(raw);
       assert.equal(updateRunRecord(raw, parked), 1);
+      const search = createRunSearchIndex(raw);
+      search.installTracking();
+      assert.equal(search.rebuild({ restart: true, limit: 10 }, readMetaRow(raw).authority_generation, parkedAt).state, "published");
     }
     clock.advanceWall(1000);
     assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, clock),
