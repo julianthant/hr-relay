@@ -23,8 +23,8 @@ export const CrmDocumentRowCandidateSchema = z.strictObject({
 });
 const capturedName = z.strictObject({ firstName: cell, lastName: cell, middleName: cell });
 /** A row the operator may choose: its name cells stay as captured, and the chosen row is validated before it is used. */
-export const CrmDocumentRowCapturedCandidateSchema = CrmDocumentRowCandidateSchema.safeExtend({
-  row: CrmWorksheetPersonSchema.shape.reference.safeExtend({ names: z.strictObject({ legalName: capturedName, livedName: capturedName.nullable() }) }),
+export const CrmDocumentRowCapturedCandidateSchema = CrmDocumentRowCandidateSchema.extend({
+  row: CrmWorksheetPersonSchema.shape.reference.extend({ names: z.strictObject({ legalName: capturedName, livedName: capturedName.nullable() }) }),
 });
 export const CrmDocumentRowResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), selected: CrmDocumentRowCandidateSchema }),
