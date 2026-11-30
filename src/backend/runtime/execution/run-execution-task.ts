@@ -536,6 +536,7 @@ export function createTaskExecution(
           "execution" in fact && fact.attempt === record.attempt && fact.execution.startsWith(prefix));
         if (prior?.fact.kind === "step-started") retainTaskStep({ fact: prior.fact });
       }
+      await transitionTo(runningLifecycle(node.id));
       pauseAtBoundary();
       if (input.signal.aborted) throw abortReason(`run ${runId} was aborted during artifact replay`);
       const projector = deps.artifactProjector;
