@@ -182,7 +182,11 @@ it("requires complete queue and search rows to cross the serving boundary", asyn
     serve.mockClear();
     const rows = await read();
     assert.equal(rows.length, 1);
-    const projected = serve.mock.calls.flatMap(([calledWith], index) => calledWith === schema ? [serve.mock.results[index]?.value] : []);
+    const projected = serve.mock.calls.flatMap(([calledWith], index) => {
+      if (calledWith !== schema) return [];
+      const value: unknown = serve.mock.results[index]?.value;
+      return [schema.parse(JSON.parse(JSON.stringify(value)))];
+    });
     assert.deepEqual(rows, projected, "row bypassed serveRunProjection");
     return rows;
   };
