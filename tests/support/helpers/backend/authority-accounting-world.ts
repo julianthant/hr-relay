@@ -536,6 +536,13 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
     { table: "assistant_messages", prepare: db => { db.authority.assistantHistory.apply({ operation: "create", conversationId: ASSISTANT_CHAT_ID, title: "Chat" }, NOW); }, mutate: db => {
       assert.equal(db.authority.assistantHistory.apply({ operation: "local", conversationId: ASSISTANT_CHAT_ID, expectedRevision: 1, messageId: randomUUID(), text: "Assistant verification completed." }, NOW).state, "saved");
     } },
+    { table: "assistant_run_watches", prepare: db => {
+      assert.equal(db.authority.assistantHistory.apply({ operation: "create", conversationId: ASSISTANT_CHAT_ID, title: "Chat" }, NOW).state, "saved");
+      assert.equal(db.authority.runs.enqueue(QUEUED_RUN).state, "inserted");
+    }, mutate: db => {
+      db.authority.assistantRunWatches.change({ conversationId: ASSISTANT_CHAT_ID, scope: { kind: "run", id: RUN_ID },
+        at: NOW, action: "add", members: [{ runId: RUN_ID, version: QUEUED_RUN.version, park: null }] });
+    } },
     { table: "assistant_attachments", prepare: db => {
       assert.equal(db.authority.assistantHistory.apply({ operation: "create", conversationId: ASSISTANT_CHAT_ID, title: "Attachment accounting" }, NOW).state, "saved");
     }, mutate: db => {
