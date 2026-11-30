@@ -38,7 +38,7 @@ const crmCheck = (found: boolean): readonly Step[] => [
   gesture("cross-verify", "crm", "opened", "crm.onboarding.record", "CRM onboarding record"),
   gesture("cross-verify", "crm", "read", "crm.onboarding.record", "CRM onboarding record"),
   ...(found ? [{ kind: "capture", node: "cross-verify" } as const] : []),
-  observed("crm-identity", "Cross-check identity", "crm", [["read", "CRM", found ? "Found" : "Not found"], ["read", "How found", found ? "Employee ID agrees with CRM" : "No match"]]),
+  observed("crm-identity", "Cross-check identity", "crm", [["read", "CRM", found ? "Found" : "Not found"]]),
   { kind: "log", node: "crm-identity", message: "Identity cross-check", fields: { method: found ? "eid-match" : "no-match", candidates: "1" } },
 ];
 const status = (state: string, crm: string, note?: string): readonly Step[] => [
@@ -47,12 +47,12 @@ const status = (state: string, crm: string, note?: string): readonly Step[] => [
 ];
 
 const SCENARIO_STEPS: Readonly<Record<PersonLookupLogScenario, readonly Step[]>> = {
-  success: [...searchUcpath(1), observed("search-identity", "Search for person", "ucpath", [["read", "How found", "UCPath search"]]), ...crmCheck(true), ...status("Active", "Found")],
-  "multiple-matches": [...searchUcpath(3), observed("search-identity", "Search for person", "ucpath", [["read", "How found", "Multiple matches"]]),
+  success: [...searchUcpath(1), ...crmCheck(true), ...status("Active", "Found")],
+  "multiple-matches": [...searchUcpath(3),
     ...status("Multiple matches", "Not checked", "Several people match this search")],
-  "no-match": [...searchUcpath(0), observed("search-identity", "Search for person", "ucpath", [["read", "How found", "No match"]]), ...crmCheck(false), ...status("Not found", "Not found")],
-  "crm-off": [...searchUcpath(1), observed("search-identity", "Search for person", "ucpath", [["read", "How found", "UCPath search"]]), ...status("Active", "Not checked")],
-  failed: [...searchUcpath(1), observed("search-identity", "Search for person", "ucpath", [["read", "How found", "UCPath search"]]),
+  "no-match": [...searchUcpath(0), ...crmCheck(false), ...status("Not found", "Not found")],
+  "crm-off": [...searchUcpath(1), ...status("Active", "Not checked")],
+  failed: [...searchUcpath(1),
     gesture("cross-verify", "crm", "opened", "crm.onboarding.record", "CRM onboarding record")],
 };
 
