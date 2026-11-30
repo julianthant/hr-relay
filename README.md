@@ -98,7 +98,7 @@ npm run web:build
 npm run dashboard:prod
 ```
 
-Open http://127.0.0.1:3938 after the server starts. `dashboard:prod` takes the profile's launcher lock, rebuilds the backend bundle under it and serves the production bundle; a second start prints the same address instead of rebuilding.
+Open http://127.0.0.1:3938 after the server starts. `dashboard:prod` runs under plain Node: it takes the profile's launcher lock, rebuilds the backend bundle under it in a short-lived child and serves the production bundle; a second start prints the same address instead of rebuilding.
 For development in a feature checkout, run `npm run dashboard` and open http://127.0.0.1:5174.
 `npm run backend` and `npm run web` start the development servers in separate terminals.
 See the [Windows setup guide](docs/guides/windows.md).

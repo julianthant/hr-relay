@@ -16,7 +16,7 @@
     "profile:development": "tsx scripts/profiles/profile-copy.ts development",
     "dashboard": "tsx scripts/dev/dashboard.ts",
     "backend": "tsx scripts/dev/dashboard.ts --backend-only",
-    "dashboard:prod": "tsx scripts/build/backend.ts launch serve",
+    "dashboard:prod": "node scripts/dev/relay-start.ts serve",
     "web": "tsx scripts/dev/dashboard.ts --web-only",
     "web:build": "vite build --config vite.dashboard.config.ts",
     "app": "electron electron/main.ts",

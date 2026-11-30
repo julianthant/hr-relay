@@ -1,21 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
-import type { Server } from "node:net";
-import type { RelayLauncherOptions } from "../dev/relay.js";
+import { Server } from "node:net";
+import { z } from "zod";
 import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
 const SOURCE_META = /import\.meta\.(?:(url)\b|(dirname)\b|resolve\(\s*(["'])(\.{1,2}\/[^"']+)\3\s*\))/gu;
-// Only a package resolve stays on the bundle's own meta object: it finds the same node_modules.
+// Only a package resolve stays on the bundle's own import.meta: it finds the same node_modules.
 const UNHANDLED_META = /import\.meta(?!\.resolve\(\s*["'][^."'])/u;
-// Spelled apart so this file's emitted code survives its own rewrite when the launcher bundle includes it.
-const BUNDLE_URL = ["import", "meta", "url"].join(".");
 
 /** Bundled modules keep their source location, so repo-relative reads, worker entries and lane identities match a source run. */
 function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
@@ -26,11 +24,11 @@ function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
       if (UNHANDLED_META.test(text.replace(SOURCE_META, ""))) throw new Error(`relay-backend-build-import-meta-unhandled: ${relative(ROOT, path)}`);
       const fromBundle = (target: string) => JSON.stringify(relative(outdir, target).split(sep).join("/"));
       const contents = text.replace(SOURCE_META, (_match, url: string | undefined, directory: string | undefined, _quote, specifier: string | undefined) => {
-        if (url !== undefined) return `new URL(${fromBundle(path)}, ${BUNDLE_URL}).href`;
-        if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, ${BUNDLE_URL}))`;
+        if (url !== undefined) return `new URL(${fromBundle(path)}, import.meta.url).href`;
+        if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, import.meta.url))`;
         const target = resolve(dirname(path), specifier ?? "");
         const source = target.replace(/\.js$/u, ".ts");
-        return `new URL(${fromBundle(existsSync(source) ? source : target)}, ${BUNDLE_URL}).href`;
+        return `new URL(${fromBundle(existsSync(source) ? source : target)}, import.meta.url).href`;
       });
       return { contents, loader: "ts" };
     });
@@ -41,7 +39,7 @@ function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
 const entryStub = (outdir: string, name: string) => [
   'import { enableCompileCache } from "node:module";',
   'import { fileURLToPath } from "node:url";',
-  `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, ${BUNDLE_URL})));`,
+  `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, import.meta.url)));`,
   `await import("./app/${name}.js");`, "",
 ].join("\n");
 
@@ -80,9 +78,10 @@ async function writeBundles(outdir: string, entries: Readonly<Record<string, str
   }
 }
 
-/** Bundles into a folder of the caller's own; the shared dist/backend is built only by buildRelay. */
+/** Bundles into a private folder of the caller's own, which must neither be nor hold nor sit inside the shared dist/backend; only buildRelay builds that, under the profile bind. */
 export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch): Promise<void> {
-  if (resolve(outdir) === BACKEND_BUILD_DIR) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
+  const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
+  if (inside(BACKEND_BUILD_DIR, resolve(outdir)) || inside(resolve(outdir), BACKEND_BUILD_DIR)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
   await writeBundles(outdir, entries, patch);
 }
 
@@ -107,16 +106,17 @@ export async function buildRelay({ bind, lockPort = profileLauncherPort(), outdi
   } finally { if (own !== undefined) await closeServer(own); }
 }
 
-/** relay.cmd's start with no bundle yet, and npm run dashboard:prod: the launcher, run from source, takes the profile bind first, builds under it, then starts the bundled backend. */
-export async function launchRelay(args: readonly string[], options: Omit<RelayLauncherOptions, "prepare"> = {}): Promise<number> {
-  const { buildUnderBind, runRelayCommand } = await import("../dev/relay.js");
-  const outdir = options.outdir ?? BACKEND_BUILD_DIR;
-  // Its own build, not the launcher's default: that imports this module, which never resolves while this module's top level waits here.
-  return runRelayCommand(args, { ...options, outdir,
-    prepare: bind => buildUnderBind(() => buildRelay({ bind, lockPort: options.lockPort, outdir, write: options.write })) });
-}
+const BoundBuildSchema = z.strictObject({ type: z.literal("relay-build-bound"), lockPort: z.number().int().positive(), outdir: z.string().min(1) });
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === "launch") process.exitCode = await launchRelay(process.argv.slice(3));
-  else await buildRelay();
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  if (process.argv[2] === "bound") {
+    // relay-start.ts's short-lived build: it receives that start's profile bind over IPC and builds under it.
+    process.once("message", (message: unknown, handle: unknown) => {
+      const request = BoundBuildSchema.parse(message);
+      if (!(handle instanceof Server)) throw new Error("relay-build-bind-unproved");
+      void buildRelay({ bind: handle, lockPort: request.lockPort, outdir: request.outdir, write: () => undefined }).then(() => {
+        process.send?.({ type: "relay-built" }, () => { handle.close(); process.disconnect?.(); });
+      }, (error: unknown) => { handle.close(); throw error; });
+    });
+  } else await buildRelay();
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, it } from "vitest";
 import { createServer } from "node:net";
@@ -42,7 +42,10 @@ it("builds the shared bundles only while holding the profile bind", { timeout: 1
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
   });
-  await assert.rejects(buildBackend(BACKEND_BUILD_DIR), /relay-shared-bundle-build-unbound/u);
+  // A private build may neither be, hold nor sit inside the shared tree, so it cannot write or prune dist/backend/app.
+  for (const shared of [BACKEND_BUILD_DIR, join(BACKEND_BUILD_DIR, "app"), dirname(BACKEND_BUILD_DIR), `${BACKEND_BUILD_DIR}${sep}..${sep}backend${sep}app`]) {
+    await assert.rejects(buildBackend(shared), /relay-shared-bundle-build-unbound/u, shared);
+  }
   const holder = createServer(), other = createServer();
   await new Promise<void>(resolve => { holder.listen({ host: "127.0.0.1", port, exclusive: true }, resolve); });
   await new Promise<void>(resolve => { other.listen({ host: "127.0.0.1", port: 0 }, resolve); });

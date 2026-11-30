@@ -17,7 +17,7 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started through `scripts/dev/relay-backend.ts` and stopped through its IPC stop receipt. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
 | `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
-| `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
+| `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay-start.ts` is the plain-Node start that holds the profile bind and builds under it; `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
 | `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns leased PC execution and receipts, and dependency-free `pc-source.ts` owns filtered Git deltas and source identity. |
 | `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the scheduled or dispatched full plan on development. `staging.yml` and staging releases through `production.yml` run the portable plan and require a green full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
 | `scripts/verify/` | Repository privacy and test-target verification. |
@@ -30,7 +30,9 @@ owns the contract fingerprint and build id.
 `npm run web:build` produces the dashboard bundle in `dist/`. `npm run build:backend` bundles every entry that
 `src/backend/app/host/backend-entry.ts` registers into `dist/backend/app/`, each behind a `dist/backend/<entry>.js` file that
 turns on Node's compile cache; packages stay in `node_modules`. Only `buildRelay` writes `dist/backend`, and only while it holds
-the profile launcher bind. The production backend, started by the launcher (`npm run dashboard:prod`, `relay.cmd`), runs that output with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
+the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
+`scripts/dev/relay-start.ts` under plain Node: it takes the bind first, builds in a short-lived tsx child that receives the bind, then
+runs the bundled launcher on it, so the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
 its entry through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#conventions) own worktree naming and lifecycle.
 

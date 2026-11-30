@@ -16,7 +16,7 @@ import { windowsProgramFilesRoots } from "../../src/models/config/secrets.js";
 import { publishWindowsPrivateFile } from "../../src/backend/storage/windows-private-path.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { RelayPublicFailure, relayFailureReason } from "./relay-backend.js";
-import { bindLauncherLock, closeServer, profileLauncherPort } from "./launcher-bind.js";
+import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "./launcher-bind.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const TokenSchema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -138,7 +138,9 @@ export async function openRelayWindow(directory: string, port: number = rebuildR
 export interface RelayLauncherOptions {
   readonly directory?: string;
   readonly lockPort?: number;
-  /** The bundle folder this start builds and runs; the shared dist/backend by default. */
+  /** The profile bind this process already holds; the launcher owns and closes it from here. */
+  readonly bind?: Server;
+  /** The bundle folder whose backend this start runs; the shared dist/backend by default. */
   readonly outdir?: string;
   readonly backendArguments?: readonly string[];
   /** Runs while this start holds the profile bind, which it receives, before the backend starts. */
@@ -169,7 +171,8 @@ export const RELAY_NOT_RUNNING = 3;
 
 export async function startRelay(options: RelayLauncherOptions = {}): Promise<number> {
   const directory = options.directory ?? controlDirectory();
-  const lock = await bindLauncherLock(launcherLockPort(options));
+  if (options.bind !== undefined && !holdsLauncherBind(options.bind, launcherLockPort(options))) throw new Error("relay-launcher-bind-unproved");
+  const lock = options.bind ?? await bindLauncherLock(launcherLockPort(options));
   if (lock === undefined) { await openLiveRelay(directory); return 0; }
   try { return await runLauncher(directory, options, lock); }
   finally { await closeServer(lock); }
@@ -251,10 +254,8 @@ async function runLauncher(directory: string, options: RelayLauncherOptions, bin
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      // Only the bind owner builds, so no losing entry rebuilds bundles a live launcher's workers load; this launcher keeps the code it started with.
-      await (options.prepare ?? (held => buildUnderBind(async () => {
-        await (await import("../build/backend.js")).buildRelay({ bind: held, lockPort: launcherLockPort(options), outdir: options.outdir, write });
-      })))(bind);
+      // Only the bind owner builds (relay-start.ts passes its build here), so no losing start rebuilds bundles a live launcher's workers load.
+      await options.prepare?.(bind);
       child = spawn(process.execPath, options.backendArguments
         ?? (options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(options.outdir, "relay-backend.js")]),
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });

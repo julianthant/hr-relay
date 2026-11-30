@@ -26,7 +26,7 @@
     "entrypoint": "src/cli.ts",
     "commands": {
       "dashboard": "tsx scripts/dev/dashboard.ts",
-      "dashboard:prod": "tsx scripts/build/backend.ts launch serve",
+      "dashboard:prod": "node scripts/dev/relay-start.ts serve",
       "cli": "tsx scripts/dev/secure-env-bootstrap.ts cli"
     },
     "stateRoot": ".tracker/data",
