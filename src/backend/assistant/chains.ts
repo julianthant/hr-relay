@@ -197,11 +197,14 @@ export function createAssistantChains(ports: Readonly<{
         throw new StepFailure(unknown, "The step outcome is unknown.");
       })));
       const completedAttachments = new Set<string>();
-      const completedFileDigests = new Set<string>();
+      const completedFileDigests = new Map<string, number>();
       for (const { row } of applied) {
         if (row.operation.kind !== "workflow-start") continue;
         if (row.operation.attachmentId !== undefined) completedAttachments.add(row.operation.attachmentId);
-        else if (row.display.kind === "file") completedFileDigests.add(FileSubmission.parse(row.operation.submission).document.sha256);
+        else if (row.display.kind === "file") {
+          const { sha256 } = FileSubmission.parse(row.operation.submission).document;
+          completedFileDigests.set(sha256, (completedFileDigests.get(sha256) ?? 0) + 1);
+        }
       }
       const name = operation.kind === "start" ? "propose_workflow_start" : operation.kind === "rerun" ? "propose_rerun" : "propose_run_action";
       const tool = ports.plugins().flatMap(plugin => plugin.tools).find(tool => tool.name === name);
@@ -210,13 +213,21 @@ export function createAssistantChains(ports: Readonly<{
       if (operation.kind === "start") {
         const source = Array.isArray(operation.entries) ? undefined : chain.steps[operation.entries.peopleFrom - 1];
         const completed = source === undefined ? undefined : notes(source, "done");
-        const entries = Array.isArray(operation.entries) ? operation.entries.filter(entry => !entry.some(segment => {
+        const matchedAttachments = new Map<string, Set<string>>();
+        const remaining = Array.isArray(operation.entries) ? operation.entries.filter(entry => !entry.some(segment => {
           if (typeof segment === "string" || segment.kind !== "A") return false;
           if (completedAttachments.has(segment.target)) return true;
           if (completedFileDigests.size === 0) return false;
           const attachment = ports.attachment(chain.conversationId, segment.target);
-          return attachment !== undefined && completedFileDigests.has(attachment.sha256);
-        })).map(entry => expand(entry, local.references))
+          if (attachment === undefined || !completedFileDigests.has(attachment.sha256)) return false;
+          const matched = matchedAttachments.get(attachment.sha256) ?? new Set<string>();
+          matched.add(segment.target);
+          matchedAttachments.set(attachment.sha256, matched);
+          return true;
+        })) : undefined;
+        if ([...completedFileDigests].some(([digest, count]) => matchedAttachments.get(digest)?.size !== count))
+          throw new StepFailure("ASSISTANT_PROPOSAL_REFUSED", "Couldn’t uniquely match the PDFs that already ran.");
+        const entries = remaining !== undefined ? remaining.map(entry => expand(entry, local.references))
           : completed?.phase === "done" ? completed.people?.map(entry => reference(entry, local.references)) : undefined;
         if (entries?.length === 0 && (completedAttachments.size > 0 || completedFileDigests.size > 0)) return undefined;
         if (entries === undefined || entries.length === 0) throw new StepFailure("ASSISTANT_READ_UNAVAILABLE", "No people were found for this step.");
@@ -400,6 +411,11 @@ export function createAssistantChains(ports: Readonly<{
     },
     answer: (chain: AssistantChain, attempt: AssistantM1Attempt, context: AssistantToolContext) => advance(chain.id, attempt, context, false),
     retry: (chain: AssistantChain, attempt: AssistantM1Attempt, context: AssistantToolContext) => advance(chain.id, attempt, context, true),
+    refusePreview(id: string, stepId: string, reason: string) {
+      const chain = get(id), step = chain.steps.find(step => step.id === stepId);
+      if (step?.kind !== "saving") throw refused();
+      progress(chain, "failed", step, "failed", { phase: "failed" }, reason);
+    },
     stopWaitingForAnswer(conversationId: string, expiredProposalId: string) {
       let chain = ports.store.latest(conversationId);
       if (chain?.state !== "waiting-for-yes") return;

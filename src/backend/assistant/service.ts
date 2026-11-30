@@ -240,6 +240,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         : proposalAnswer !== null ? await answerTurn(acceptance)
         : includeAnyway || typedYes && (failedReply || include !== undefined) ? await followProposal() : await runTurn();
       const usage = aggregateAssistantUsage(calls), attempt = accepted;
+      const chainPreview = "parts" in turn && turn.chainId !== undefined && turn.drafts?.[0] !== undefined
+        ? { id: turn.chainId, stepId: turn.drafts[0].stepId } : undefined;
       if ("parts" in turn) {
         try {
           turn.assertCurrent();
@@ -277,6 +279,11 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           const settledRevision = history.settle(attempt, { delivery: "uncertain" in outcome ? "delivery-unknown" : reason === undefined ? "answered" : "refused",
             usage, ...(reason === undefined ? {} : { code: reason }), ...(reply === undefined ? {} : { reply }) }, now());
           if (settledRevision === undefined) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
+          if (chainPreview !== undefined && reply === undefined) {
+            const text = reason === "ASSISTANT_LIMIT" ? "The proposal was too large to review."
+              : reason === undefined ? "The proposal couldn’t be recorded." : ASSISTANT_FAILURES[reason];
+            options.chains?.refusePreview(chainPreview.id, chainPreview.stepId, text);
+          }
           if (reply !== undefined && "parts" in outcome && outcome.proposal !== undefined && canAnswerProposal(outcome.proposal))
             options.proposals?.issue(outcome.proposal, { conversationId, renderedMessageId: reply.id, sourceMessageId: messageId, revision: settledRevision });
           if (reply !== undefined && "parts" in outcome && outcome.chainId !== undefined && outcome.drafts !== undefined)

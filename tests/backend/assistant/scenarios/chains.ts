@@ -95,6 +95,53 @@ export const chainScenarios: readonly AssistantScenario[] = [{
       assert.equal(observation.proposalStarts, 1);
     },
   }],
+}, {
+  name: "Retry refuses an ambiguous legacy completion for byte-identical PDFs",
+  chain: true,
+  legacyPdfRows: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Start Emergency Contact for both attached PDFs.",
+    pdfs: [completedPdf, completedPdf],
+    provider: [plan(pdfBatch)],
+    check(observation) { assert.deepEqual(states(observation), ["waiting-for-yes"]); },
+  }, {
+    message: "yes", provider: [], refusePdf: completedPdf, refusePdfOccurrence: 2,
+    check(observation) {
+      assert.deepEqual(states(observation), ["failed"]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }, {
+    message: "retry", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["failed"]);
+      assert.match(JSON.stringify(reply(observation)), /uniquely match the PDFs that already ran/u);
+      assert.deepEqual(observation.pdfUploads, [completedPdf, completedPdf]);
+      assert.equal(observation.proposalStarts, 1);
+    },
+  }],
+}, {
+  name: "An oversized grouped preview fails durably and can be retried immediately",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: "Dry run Separations for 4502 and then for 4503.",
+    previewTitle: "Synthetic preview title ".repeat(180),
+    provider: [plan(separation("4502"), separation("4503"))],
+    check({ envelope, chainStepStates, activity, proposalStarts }) {
+      assert.ok(envelope.kind === "result" && envelope.result.state === "no-reply");
+      assert.equal(envelope.result.reason, "ASSISTANT_LIMIT");
+      assert.deepEqual(chainStepStates, ["failed", "pending"]);
+      assert.ok(activity?.().rows.some(row => row.label === "Chain failed"));
+      assert.equal(proposalStarts, 0);
+    },
+  }, {
+    message: "retry", provider: [],
+    check(observation) {
+      assert.deepEqual(states(observation), ["waiting-for-yes", "waiting-for-yes"]);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }],
 }, ...[false, true].map(legacyPdfRows => ({
   name: legacyPdfRows ? "Retry re-proposes an unfinished PDF beside a legacy completed row without an attachment ID"
     : "Retry re-proposes only the refused PDF when both attachments have the same name",

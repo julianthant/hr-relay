@@ -81,6 +81,8 @@ export interface AssistantScenario {
     stopDryRun?: boolean;
     pdfs?: readonly string[];
     refusePdf?: string;
+    refusePdfOccurrence?: number;
+    previewTitle?: string;
     preflightFailure?: ProposalCheckFailure;
     check(observation: TurnObservation): void;
   }>[];
@@ -192,6 +194,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         };
         let revokeAtEffect = false, unknownStart = false, stopDryRun = false;
         let failLookup: string | undefined, refusedPdfDigest: string | undefined;
+        let pdfMatches = 0, refusePdfOccurrence = 1;
         const chainLookups: string[] = [];
         const pdfUploads: string[] = [];
         const hasPdfs = scenario.turns.some(turn => turn.pdfs !== undefined);
@@ -237,7 +240,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
               fileName, uploadedAt: at, uploadedBy: "local-operator" });
           } }),
           plans: { plan: (...args: Parameters<typeof proposals.ports.plans.plan>) => {
-            if (refusedPdfDigest !== undefined && pdfPlan.safeParse(args[0]).data?.submissions.some(entry => entry.document.sha256 === refusedPdfDigest))
+            if (refusedPdfDigest !== undefined && pdfPlan.safeParse(args[0]).data?.submissions.some(entry => entry.document.sha256 === refusedPdfDigest)
+              && ++pdfMatches === refusePdfOccurrence)
               throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
             return proposals.ports.plans.plan(...args);
           } },
@@ -329,6 +333,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
           proposals.knobs.failure = turn.preflightFailure ?? scenario.guard?.failure;
+          proposals.knobs.previewTitle = turn.previewTitle;
           if (turn.separationBeforeTurn !== undefined) proposals.separation(...turn.separationBeforeTurn);
           if (turn.fullAccess !== undefined) saveFullAccess(turn.fullAccess);
           revokeAtEffect = turn.revokeAtEffect ?? false;
@@ -336,6 +341,8 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           unknownStart = turn.unknownStart === true;
           stopDryRun = turn.stopDryRun === true;
           refusedPdfDigest = turn.refusePdf === undefined ? undefined : createHash("sha256").update(turn.refusePdf).digest("hex");
+          pdfMatches = 0;
+          refusePdfOccurrence = turn.refusePdfOccurrence ?? 1;
           const attachmentIds: string[] = [];
           for (const pdf of turn.pdfs ?? []) {
             const staged = await service.stage({ conversationId, contentType: "application/pdf", name: "form.pdf",

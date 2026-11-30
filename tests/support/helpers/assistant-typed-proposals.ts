@@ -22,7 +22,7 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
   const inputs = new Map<string, PlannedInputs>(), runs = new Map<string, unknown>(), submitted: { command: CommandRequest; attribution: unknown }[] = [];
   const receipts = new Map<string, RunEvidenceReceipt>();
   const knobs: { configFingerprint: string; workbookVersion: number; submit?: (command: CommandRequest) => unknown; guardReads: number; failure?: ProposalCheckFailure;
-    beforePreflight?: () => Promise<void> } =
+    beforePreflight?: () => Promise<void>; previewTitle?: string } =
     { configFingerprint: hex("b"), workbookVersion: 1, guardReads: 0 };
   const clock = manualClock(new Date(at));
   let plans = 0;
@@ -65,8 +65,8 @@ export function typedProposalFixture(storage: Pick<ReturnType<typeof assistantM1
         fingerprints: { descriptorFingerprint: hex("a"), configFingerprint: knobs.configFingerprint, ingressSchemaHash: hex("c"), canonicalInputSchemaHash: hex("d"),
           inputFingerprint: createHash("sha256").update(JSON.stringify([request.submissions, capturedAt, knobs.workbookVersion])).digest("hex") },
         ...(request.rerunSource === undefined ? {} : { rerun: request.rerunSource }),
-        planned: request.submissions.map(entry => ({ logicalKey: `k${String(++plans)}`, title: request.workflowId === "separations" && typeof entry === "object"
-          && entry !== null && "documentNumber" in entry ? String(entry.documentNumber) : `Lookup ${String(plans)}`, matchKey: `m${String(plans)}` })) } as unknown as StartPlanWire;
+        planned: request.submissions.map(entry => ({ logicalKey: `k${String(++plans)}`, title: knobs.previewTitle ?? (request.workflowId === "separations" && typeof entry === "object"
+          && entry !== null && "documentNumber" in entry ? String(entry.documentNumber) : `Lookup ${String(plans)}`), matchKey: `m${String(plans)}` })) } as unknown as StartPlanWire;
     } },
     plannedInputs: startPlanId => inputs.get(startPlanId),
     runs: { read: runId => ({ state: "present" as const, run: RunRecordSchema.parse(runs.get(runId)), disposition: "live" as const }) },
