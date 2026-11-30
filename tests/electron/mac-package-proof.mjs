@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, readlinkSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 
 const [appPath, architecture, previousDigest] = process.argv.slice(2);
 assert.ok(process.platform === "darwin" && appPath?.endsWith(".app") && ["arm64", "x64"].includes(architecture),

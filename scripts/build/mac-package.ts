@@ -110,6 +110,7 @@ const arch = requested[0];
 if (requested.length > 1 || (arch !== undefined && arch !== "arm64" && arch !== "x64")) {
   throw new Error("Usage: npm run app:package:mac -- [arm64|x64]");
 }
+const architectures: readonly MacArch[] = arch === undefined ? ["arm64", "x64"] : [arch];
 mkdirSync(output, { recursive: true });
 command("npm", ["run", "web:build"]);
-for (const target of arch === undefined ? ["arm64", "x64"] as const : [arch]) await packageMac(target);
+for (const target of architectures) await packageMac(target);
