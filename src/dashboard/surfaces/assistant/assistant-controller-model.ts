@@ -6,7 +6,7 @@ import { systemClock } from '../../../rules/time/clock.js';
 import { ChatGptAccountContext, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries } from '../../client/index.js';
-import type { AssistantDataTarget, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
+import type { AssistantDataTarget, AssistantRunWatchEvent, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema, type AssistantModelCatalog, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
@@ -268,6 +268,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   });
 }
 
+const WATCH_POLL_MS = 15_000;
+const WATCH_LINES = { finished: 'Open the chat for the run.', failed: 'Open the chat for the run.', 'needs-you': 'It waits for you. Open the chat for the run.' } as const;
+/** One toast per watch event: finished and failed clear themselves, needs-you stays until clicked. */
+export function watchToast(event: AssistantRunWatchEvent): Parameters<NonNullable<Binding["toast"]>>[0] {
+  return { tone: event.state === 'finished' ? 'success' : event.state === 'failed' ? 'danger' : 'warning', title: event.title, description: WATCH_LINES[event.state],
+    key: event.id, ...(event.state === 'needs-you' ? { sticky: true } : {}) };
+}
 export function useAssistantController(client: AssistantQueries, authority: unknown, subjectRef?: string, shellMounted = true, chatId = "default", commands?: DashboardCommandBinding, options?: { history?: AssistantHistory; preferenceChanged?: Binding["preferenceChanged"]; readModels?: boolean; toast?: Binding["toast"]; onNavigation?: Binding["onNavigation"] }) {
   const { history, preferenceChanged, readModels = true, toast, onNavigation } = options ?? {};
   const accountPort = useContext(ChatGptAccountContext);
@@ -295,6 +302,12 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     return () => request.abort();
   }, [controller, history]);
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
+  useEffect(() => {
+    if (history === undefined || toast === undefined) return;
+    const stop = history.onWatch(events => { for (const event of events) toast(watchToast(event)); });
+    const timer = setInterval(() => { void history.poll(); }, WATCH_POLL_MS);
+    return () => { stop(); clearInterval(timer); };
+  }, [history, toast]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
   // An unreadable usage meter is not a sign-in failure; a turn that gets no reply is the failure signal.
