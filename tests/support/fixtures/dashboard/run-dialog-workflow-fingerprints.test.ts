@@ -6,9 +6,10 @@ import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow
 import separations from "./run-dialog-separations.json" with { type: "json" };
 import workStudy from "./run-dialog-work-study.json" with { type: "json" };
 
-it.each([
-  { snapshot: separations, definition: separationsWorkflow },
-  { snapshot: workStudy, definition: workStudyWorkflow },
-])("the saved $snapshot.label dialog uses the current contract fingerprint", ({ snapshot, definition }) => {
-  assert.equal(snapshot.descriptorFingerprint, compileWorkflow(definition).descriptor.contractFingerprint);
+it("the saved Separations dialog uses the current contract fingerprint", () => {
+  assert.equal(separations.descriptorFingerprint, compileWorkflow(separationsWorkflow).descriptor.contractFingerprint);
+});
+
+it("the saved Work-Study dialog uses the current contract fingerprint", () => {
+  assert.equal(workStudy.descriptorFingerprint, compileWorkflow(workStudyWorkflow).descriptor.contractFingerprint);
 });
