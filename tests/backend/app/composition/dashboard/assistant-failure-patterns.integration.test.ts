@@ -10,7 +10,7 @@ import { runSettlementColumns } from "../../../../../src/backend/storage/sqlite/
 import { createRunSearchIndex } from "../../../../../src/backend/storage/sqlite/run-search-index.js";
 import { createRunTerminalEvidenceResult, deriveTerminalFailureDigest } from "../../../../../src/models/run/result.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
-import type { Fingerprint } from "../../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, type Fingerprint } from "../../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { failureRecordOf, instantOffsetOf, makeWorld, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
@@ -23,16 +23,17 @@ const runNumberOf = (seed: number) => runsInMonth - seed + 21;
 const samplesSchema = z.strictObject({ outcome: z.enum(["completed", "failed"]), durations: z.array(z.number().nonnegative()).nonempty() });
 
 function failureRows(seed: number, schemaHash: Fingerprint) {
-  const at = instantOffsetOf(-Math.ceil((seed - 1) / 104));
+  const at = IsoInstantSchema.parse(instantOffsetOf(-Math.ceil((seed - 1) / 104)));
   const failure = { ...failureRecordOf({ seed, code: "UNEXPECTED_PAGE_STATE", workflow: descriptor.id }), occurredAt: at };
   const seeded = runRecordOf({ seed, runNumber: runNumberOf(seed), descriptor, enqueuedAt: at, version: 4,
-    lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId, errorSummary: failure.summary } });
+    lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId, errorSummary: failure.summary,
+      diagnosticSafetyVersion: failure.diagnosticSafetyVersion } });
   const run = { ...seeded, input: { ...seeded.input, parsed: { ...seeded.input.parsed, schemaHash } } };
-  const { completion } = run;
+  const { completion, envelope } = run;
   assert.ok(completion?.kind === "failed");
   const result = createRunTerminalEvidenceResult(run, { kind: "failed-evidence", failureDigest: deriveTerminalFailureDigest(failure),
-    authorization: { kind: "failed", runId: failure.runId, workflowId: descriptor.id, attempt: 1, descriptorVersion: descriptor.version,
-      contractFingerprint: descriptor.contractFingerprint, expectedVersion: completion.expectedVersion, claim: completion.claim,
+    authorization: { kind: "failed", runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt, descriptorVersion: envelope.descriptorVersion,
+      contractFingerprint: envelope.contractFingerprint, expectedVersion: completion.expectedVersion, claim: completion.claim,
       authorizedAt: at, failureId: failure.failureId } });
   return { failure, run: runRecordColumns(run), result: runSettlementColumns(run, result) };
 }
