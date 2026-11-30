@@ -84,7 +84,9 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
         const { events } = timeline;
         context.assertCurrent();
         return JsonValueSchema.parse({ total: events.length, steps: events.slice(-input.last).map(event => {
-          const matches = timeline.steps?.filter(step => step.members.some(member => member.nodeId !== undefined && member.nodeId === event.native?.nodeId)) ?? [];
+          const nodeId = event.native?.nodeId;
+          const matches = nodeId === undefined ? [] : timeline.steps?.filter(step => step.members.some(member =>
+            member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))) ?? [];
           const step = matches.length === 1 ? matches[0] : undefined;
           if (step === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
           return { at: event.at, label: event.label, stepLabel: step.label, state: event.state,

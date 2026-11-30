@@ -62,8 +62,10 @@ export function createRowStore(): RowStoreWriter {
         committedNotes.delete(native.order);
         continue;
       }
-      if (native.attempt > panel.detail.header.attempt || (native.nodeId !== undefined
-        && !panel.detail.timeline.steps?.some(step => step.members.some(member => member.nodeId === native.nodeId)))) continue;
+      const { nodeId } = native;
+      if (native.attempt > panel.detail.header.attempt || (nodeId !== undefined
+        && !panel.detail.timeline.steps?.some(step => step.members.some(member =>
+          member.nodeId === nodeId || member.additionalNodeIds?.includes(nodeId))))) continue;
       const sequence = rows.length;
       const projected = { ...note, sequence };
       rows.push({ kind: "note", native, logId: note.noteId, sequence, note: projected });
