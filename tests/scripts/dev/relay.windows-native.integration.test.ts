@@ -71,13 +71,16 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { if (!child.stdin.writableEnded) child.stdin.end("\r\n"); if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("hands stop to the launcher without building, and starts nothing when the build fails", async () => {
+  it("hands stop and a live reopen to the launcher without building, and starts nothing when the build fails", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-cmd-build-"));
     mkdirSync(join(root, "scripts", "build"), { recursive: true });
     mkdirSync(join(root, "dist", "backend"), { recursive: true });
     copyFileSync(fileURLToPath(new URL("../../../relay.cmd", import.meta.url)), join(root, "relay.cmd"));
     writeFileSync(join(root, "scripts", "build", "backend.ts"), "process.exit(3);\n");
-    writeFileSync(join(root, "dist", "backend", "relay.js"), 'require("node:fs").writeFileSync(require("node:path").join(__dirname, "launched"), JSON.stringify(process.argv.slice(2)));\n');
+    writeFileSync(join(root, "dist", "backend", "relay.js"), [
+      'const fs = require("node:fs"), path = require("node:path"), args = process.argv.slice(2);',
+      'if (args[0] === "reopen") { fs.writeFileSync(path.join(__dirname, "reopened"), "reopened"); process.exit(fs.existsSync(path.join(__dirname, "live")) ? 0 : 3); }',
+      'fs.writeFileSync(path.join(__dirname, "launched"), JSON.stringify(args));', ""].join("\n"));
     const run = async (args: readonly string[]) => {
       const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd"), ...args],
         { env: { ...process.env, RELAY_NODE: process.execPath }, stdio: ["pipe", "pipe", "pipe"] });
@@ -98,6 +101,12 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       const start = await run([]);
       assert.equal(start.code, 1);
       assert.match(start.output, /Relay could not build its backend/u);
+      assert.equal(existsSync(launched), false);
+      assert.ok(existsSync(join(root, "dist", "backend", "reopened")));
+      writeFileSync(join(root, "dist", "backend", "live"), "live");
+      const reopen = await run([]);
+      assert.equal(reopen.code, 0, reopen.output);
+      assert.doesNotMatch(reopen.output, /could not build/u);
       assert.equal(existsSync(launched), false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

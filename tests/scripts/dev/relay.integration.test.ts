@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it, vi } from "vitest";
-import { runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
+import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
 import { testProcessImport } from "../../support/compiled-process.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../src/backend/storage/private-path.js";
 import { observeProcessIdentity } from "../../../src/backend/storage/admission/process-identity.js";
@@ -83,6 +83,17 @@ it("authenticates a separate stop command, waits through a write, and absorbs re
     assert.equal(run.signals.listenerCount("SIGINT"), 0);
     assert.equal(run.signals.listenerCount("SIGTERM"), 0);
   } finally { await run.close(); }
+});
+
+it("reopens a live launcher's window and reports no launcher with a distinct code", async () => {
+  const run = await fixture();
+  try {
+    assert.equal(await runRelayCommand(["reopen"], { directory: run.directory }), 0);
+    assert.equal(run.output.filter(value => value === "opened").length, 2);
+  } finally { await run.close(); }
+  const empty = mkdtempSync(join(tmpdir(), "relay-launcher-"));
+  try { assert.equal(await runRelayCommand(["reopen"], { directory: join(empty, "launcher") }), RELAY_NOT_RUNNING); }
+  finally { rmSync(empty, { recursive: true, force: true }); }
 });
 
 it.each(["failed", "silent"])("refuses success when backend stop is %s", async mode => {
