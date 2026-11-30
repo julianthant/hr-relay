@@ -85,9 +85,6 @@ it("opens shared-lookup records through real routes and keyboard selection witho
   } finally {
     await act(async () => root.unmount());
     await vi.dynamicImportSettled();
-    host.remove();
-    localStorage.clear();
-    window.history.replaceState(null, "", "/");
-    vi.unstubAllGlobals();
+    host.remove(); localStorage.clear(); window.history.replaceState(null, "", "/"); vi.unstubAllGlobals();
   }
 });
