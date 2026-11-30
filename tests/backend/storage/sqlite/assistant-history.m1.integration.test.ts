@@ -18,6 +18,7 @@ function world() {
 
 it("keeps queued turns and their attachment stages across repository restart, promotes only the head, and refuses to revive a removed send", () => {
   const w = world(), conversationId = w.create(), attachmentId = randomUUID();
+  assert.deepEqual(w.history.queueView(conversationId, LATER), { revision: 0, activeId: null, items: [] });
   w.history.stage({ id: attachmentId, conversationId, mediaType: "text/plain", name: "Notes.txt", bytes: new TextEncoder().encode("synthetic notes"), now: LATER });
   const accepted = w.history.accept(w.input(conversationId));
   assert.equal(accepted.state, "accepted");

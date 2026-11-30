@@ -156,7 +156,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     const row = database.prepare("SELECT * FROM assistant_conversations WHERE id=?").get(id);
     if (row === undefined) return undefined;
     const { record, payload } = readConversationRow(row);
-    return { ...record, turnQueue: payload.turnQueue };
+    return { ...record, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
   };
   /** Owned and unexpired, independently of physical cleanup. */
   const owned = (id: string, now: string) => {
@@ -229,13 +229,13 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
   const sendingId = (conversationId: string) => z.strictObject({ id: z.uuid() }).optional().parse(
     database.prepare("SELECT id FROM assistant_messages WHERE conversation_id=? AND delivery='sending'").get(conversationId))?.id;
   const hasSending = (conversationId: string) => sendingId(conversationId) !== undefined;
-  const writeConversationPayload = (id: string, title: string, turnQueue: TurnQueuePayload | undefined) => {
+  const writeConversationPayload = (id: string, title: string, turnQueue: TurnQueuePayload) => {
     database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?")
-      .run(canonicalJsonStringify(ConversationPayloadSchema.parse({ title, ...(turnQueue === undefined ? {} : { turnQueue }) })), id);
+      .run(canonicalJsonStringify(ConversationPayloadSchema.parse({ title, turnQueue })), id);
   };
   /** Reserve one reply slot for a sending turn and a pair for each queued turn. */
   const appendable = (conversationId: string, count = 1) => {
-    const ordinal = nextOrdinal(conversationId), waiting = conversationRow(conversationId)?.turnQueue?.items.length ?? 0;
+    const ordinal = nextOrdinal(conversationId), waiting = conversationRow(conversationId)?.turnQueue.items.length ?? 0;
     if (ordinal + count - 1 + (hasSending(conversationId) ? 1 : 0) + 2 * waiting > ASSISTANT_MESSAGES_MAX) refuse("ASSISTANT_CHAT_FULL");
     return ordinal;
   };
@@ -341,10 +341,10 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     changeQueue(operation: QueueOperation, now: string, preference?: AssistantModelPreference, requiresAnswerable = false): boolean {
       return ports.mutate("assistant_conversations", () => {
         const id = operation.operation === "enqueue" ? operation.request.conversationId : operation.conversationId;
-        const record = requireOwned(id, now), queue = record.turnQueue ?? { revision: 0, items: [] };
-        const messageId = operation.operation === "enqueue" ? operation.request.messageId : operation.messageId;
-        const index = queue.items.findIndex(item => item.request.messageId === messageId);
+        const record = requireOwned(id, now), queue = record.turnQueue;
         const items = [...queue.items];
+        const messageId = operation.operation === "enqueue" ? operation.request.messageId : operation.messageId;
+        const index = items.findIndex(item => item.request.messageId === messageId);
         if (operation.operation === "enqueue") {
           const { subjectRef, attachments, ...input } = AssistantM1RequestSchema.parse(operation.request);
           const request = { ...input, ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments === undefined ? {} : { attachments }) };
@@ -381,13 +381,13 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
     },
     queueHead: (id: string, now: string) => ports.read(() => {
-      const record = requireOwned(id, now), head = record.turnQueue?.items[0];
+      const record = requireOwned(id, now), head = record.turnQueue.items[0];
       return head === undefined || hasSending(id) ? undefined : { ...head, request: { ...head.request, expectedRevision: record.revision } };
     }),
     queueView: (id: string, now: string): AssistantTurnQueue | undefined => ports.read(() => {
       const record = owned(id, now);
       if (record === undefined) return undefined;
-      return { activeId: sendingId(id) ?? null, revision: record.turnQueue?.revision ?? 0, items: (record.turnQueue?.items ?? []).map(({ request }) => ({
+      return { activeId: sendingId(id) ?? null, revision: record.turnQueue.revision, items: record.turnQueue.items.map(({ request }) => ({
         messageId: request.messageId, message: request.message, attachments: (request.attachments ?? []).map(attachment => ({ id: attachment,
           name: AssistantAttachmentNameSchema.parse(files.stagedName(id, attachment) ?? refuse("ASSISTANT_ATTACHMENT_UNAVAILABLE")),
         })),
@@ -466,9 +466,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         }
         if (record.revision !== input.expectedRevision) refuse("ASSISTANT_CONVERSATION_STALE");
         if (hasSending(input.conversationId)) refuse("ASSISTANT_CONVERSATION_BUSY");
-        const queue = record.turnQueue, head = queue?.items[0];
+        const queue = record.turnQueue, head = queue.items[0];
         if (input.queued) {
-          if (queue === undefined || head?.request.messageId !== input.messageId || head.request.message !== input.text
+          if (head?.request.messageId !== input.messageId || head.request.message !== input.text
             || (head.request.subjectRef ?? null) !== input.subjectRef || canonicalJsonStringify(head.request.attachments ?? []) !== canonicalJsonStringify(input.attachments)) {
             throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
           }
