@@ -196,6 +196,7 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
 const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
 const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?|(?:no|without)(?=\s+on\s*base$))(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
+const filingDirective = /^(?:(?:(?:do not|don't|not)\s+)?(?:file|skip)\b|(?:no|without)\s+on\s*base\b)/u;
 const correctionPrefix = /^(?:(?:actually|instead|correction)(?:[,:]?\s+|(?=[.!;]*$))|no(?:[,:]\s*|(?=[.!;]*$)))/u;
 
 function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedProposalPorts["workflowChoices"]>) {
@@ -214,6 +215,10 @@ function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedPropo
         continue;
       }
       const request = workflowRequest.exec(directive);
+      if (request === null && filingDirective.test(directive)) {
+        onbaseFiling = undefined;
+        continue;
+      }
       const declined = /^(?:no|not)\s+/u.exec(directive);
       const name = workflowWords(directive.slice(request?.[0].length ?? declined?.[0].length ?? 0)).replace(/ workflow$/u, "");
       const picked = workflows.find(({ id, label }) => name === workflowWords(id) || name === workflowWords(label));

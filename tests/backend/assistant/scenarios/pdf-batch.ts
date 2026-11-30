@@ -123,6 +123,17 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
     check(observation) { assert.match(JSON.stringify(parts(observation)), /Skip OnBase filing.*Reply yes to start this run/u); },
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
+  name: "An unresolved OnBase correction withdraws the earlier filing choice",
+  budget: { largestRequest: 1540, total: 3080 },
+  pdfRoster: "saved",
+  turns: [{
+    message: "Use Emergency Contact. File to OnBase. Don’t file to OnBase after all.",
+    uploads: [first], provider: [start(1)], check: asksForOnbase,
+  }, {
+    message: "Use Emergency Contact. Skip OnBase. File to OnBase after all.",
+    provider: [start(1)], check: asksForOnbase,
+  }],
+}, {
   name: "A later operator message clears the earlier OnBase choice until explicitly restated",
   budget: { largestRequest: 1852, total: 16084 },
   pdfRoster: "saved",
