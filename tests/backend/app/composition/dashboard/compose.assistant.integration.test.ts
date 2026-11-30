@@ -694,13 +694,12 @@ it.each([
       const planned = await client.executeCommand({ ...envelope, source: "dashboard", family: "worker-browser",
         type: "plan-worker-count", target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
       assert.equal(planned.state, "applied");
-      await vi.waitFor(async () => {
-        const day = await client.dashboardDay(searchPartitionDay(clock.now()));
-        const card = day.workerCards.find(worker => worker.workflowId === workflowId);
-        assert.ok(card);
-        assert.equal(card.stopReason, "setup-refused");
-        assert.equal(card.failureCode, code);
-      });
+      // The plan response waits for the member start, including a failed start's exit settlement.
+      const day = await client.dashboardDay(searchPartitionDay(clock.now()));
+      const card = day.workerCards.find(worker => worker.workflowId === workflowId);
+      assert.ok(card);
+      assert.equal(card.stopReason, "setup-refused");
+      assert.equal(card.failureCode, code);
     } else {
       // Seed the supported saved-but-inactive Settings record. Current saves activate immediately.
       const patch = { "browser.headless": { set: false } };
