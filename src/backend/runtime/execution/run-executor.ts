@@ -19,7 +19,7 @@ import type { Fingerprint, IsoInstant, NodeId } from "../../../rules/identity/id
 import { RunLifecycleSchema, RunRecordSchema, runClaim, type RunLifecycle, type RunRecord } from "../../../models/run/record.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import type { TerminalDependencyEvidence, TerminalNotRunReason } from "../../../models/run/result.js";
-import { FailureRecordSchema, type FailureRecord } from "../../../models/trust/failure.js";
+import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RuntimeScope } from "../../../models/workflow/graph.js";
 import { planStepOmissions } from "../../../models/workflow/step-omission.js";
