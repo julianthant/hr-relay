@@ -40,6 +40,13 @@ function lookupEid(row: RunRecord): string | undefined {
   } catch { throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE'); }
 }
 
+function assistantRunLabel(row: RunRecord, workflow: () => string): string {
+  return protectedSubjectDisplay(row.input.parsed.protectedBindings, () => {
+    const eid = lookupEid(row);
+    return { title: `${workflow()}${row.runNumber === undefined ? '' : ` #${String(row.runNumber)}`}${eid === undefined ? '' : ` · EID ${directIdentifierDisplay(eid)}`}` };
+  }).title;
+}
+
 export function createAssistantPluginDeps(options: Readonly<{
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot'>;
   runDetail: RunDetailQueryDeps;
@@ -55,10 +62,7 @@ export function createAssistantPluginDeps(options: Readonly<{
 }>): AssistantPluginDeps {
   const current = <T>(read: () => T): T => { options.assertCurrent(); const value = read(); options.assertCurrent(); return value; };
   const { clock } = options;
-  const label = (row: RunRecord) => protectedSubjectDisplay(row.input.parsed.protectedBindings, () => {
-    const eid = lookupEid(row), workflow = options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow;
-    return { title: `${workflow}${row.runNumber === undefined ? '' : ` #${String(row.runNumber)}`}${eid === undefined ? '' : ` · EID ${directIdentifierDisplay(eid)}`} · ${row.envelope.enqueuedAt} · attempt ${String(row.envelope.attempt)}` };
-  }).title;
+  const label = (row: RunRecord) => assistantRunLabel(row, () => options.facts().facts.find(fact => fact.id === row.envelope.workflow)?.label ?? row.envelope.workflow);
   return {
     findLookupRuns: eid => current(() => options.database.withAuthorityReadSnapshot(() => {
       const exact = EidSchema.parse(eid), matches: RunRecord[] = [];
@@ -218,6 +222,7 @@ export function composeAssistant(options: Readonly<{
     },
   });
   const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
+    startedRunLabel: row => assistantRunLabel(row, () => options.starts.descriptors.resolve(row.envelope.workflow)?.label ?? row.envelope.workflow),
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
     tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });

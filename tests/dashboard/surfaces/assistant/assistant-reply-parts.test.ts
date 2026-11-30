@@ -63,6 +63,12 @@ it.each(Object.entries(SESSION_CHIP_STATE))("draws a %s run without Stop unless 
   assert.equal(view.host.querySelector("button") === null, true);
 });
 
+it.each([{ state: "done", label: "Done" }, { state: "failed", label: "Failed" }, { state: "cancelled", label: "Stopped" }] as const)("names a terminal run $label", async ({ state, label }) => {
+  const view = await draw([SESSION], { state, meta: state });
+  assert.equal(view.host.querySelector(".reply-session small")?.textContent, label);
+  assert.equal(view.host.querySelector(".reply-spinner, button"), null);
+});
+
 it("claims no progress for a session the server has not described", async () => {
   const view = await draw([SESSION]);
   assert.equal(view.host.textContent, TEXT.label + TEXT.meta);

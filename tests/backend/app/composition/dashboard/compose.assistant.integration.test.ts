@@ -2,7 +2,7 @@ import { editScenarios } from "../../../assistant/scenarios/applied-edits.js";
 import { undoEditScenarios, undoVersionScenarios } from "../../../assistant/scenarios/undo-edits.js";
 import { runWatchScenario } from "../../../assistant/scenarios/run-watch.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, assertOnlyLoopStallWrites, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
-import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantM1Request, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
+import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantDataTarget, type AssistantM1Request, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
 import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
 import type { WorkbookLibraryChangeSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
@@ -46,13 +46,20 @@ import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers
 import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
+import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
+import { ReadActiveStatus } from "../../../../../src/models/workflows/person-lookup/read-active-status.js";
+import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../../../../support/helpers/run-integration-world.js";
+import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
 import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
-import { createAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { createAssistantController, useAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { AssistantReplyParts } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { createAssistantHistory } from "../../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import type { AssistantTypedProposalPorts } from "../../../../../src/backend/assistant/typed-proposals.js";
@@ -291,7 +298,7 @@ it('serves the read tools through authenticated composition without private prov
       commands: database.prepare('SELECT * FROM commands ORDER BY id').all(), audits: database.prepare('SELECT * FROM command_audits ORDER BY id').all(),
     }));
     const before = durable();
-    assert.deepEqual(await ask('Explain this run', subjectRef), { state: 'answered', text: `Person Lookup · EID ${EXECUTOR_EID} · ${run.envelope.enqueuedAt} · attempt ${String(run.envelope.attempt)} is ${detail.header.status}.` });
+    assert.deepEqual(await ask('Explain this run', subjectRef), { state: 'answered', text: `Person Lookup · EID ${EXECUTOR_EID} is ${detail.header.status}.` });
     assert.equal(turns, 3);
     const [read, logs] = outputs;
     assert.deepEqual(z.object({ status: z.string(), version: z.number(), attempt: z.number(), workflow: z.string() }).parse(read),
@@ -676,6 +683,116 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
     assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
     controller.retire();
+  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+});
+
+it.each([
+  { timing: 'after Running paints', label: 'Done' },
+  { timing: 'before the start reply settles', label: 'Done' },
+  { timing: 'after an interruption', label: 'Stopped' },
+])('updates the open Assistant card to $label $timing', async ({ timing, label }) => {
+  await withServedAssistant(async ({ context, transport, origin, clock }) => {
+    const client = createDashboardClient({ baseUrl: origin }), abort = new AbortController();
+    const { assistantHistory, assistantConversation, assistantHistoryWrite } = client;
+    assert.ok(assistantHistory && assistantConversation && assistantHistoryWrite);
+    const history = await createAssistantHistory({ assistantHistory, assistantConversation, assistantHistoryWrite }, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, abort.signal);
+    const chatId = history.chats.selectedId?.(); assert.ok(chatId);
+    const { database } = context, { runs, runCheckpoints, workerSlots } = database.authority;
+    const workflow = personLookupDescriptor.id;
+    function takeRun() {
+      const [slot] = workerSlots.active(workflow); assert.ok(slot);
+      const { workerId } = slot, now = clock.now().toISOString();
+      const claimed = runs.claimNext({ workflow, workerId, now }); assert.ok(claimed.state === 'claimed');
+      const { runId } = claimed.run.envelope, claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+      const times = { workerId, claimedAt: now, heartbeatAt: now };
+      const validating = runs.transition({ runId, expectedVersion: claimed.run.version, now, claim, lifecycle: { state: 'validating', ...times } });
+      assert.ok(validating.state === 'applied');
+      const running = runs.transition({ runId, expectedVersion: validating.run.version, now, claim, lifecycle: { state: 'running', currentNodeId: 'active-status', ...times } });
+      assert.ok(running.state === 'applied');
+      return running.run;
+    }
+    function finish(run: ReturnType<typeof takeRun>) {
+      assert.ok(run.lifecycle.state === 'running');
+      const { envelope } = run, now = clock.now().toISOString();
+      const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: workflow, itemId: envelope.itemId, runId: envelope.runId,
+        nodeId: 'active-status', attempt: envelope.attempt, claimGeneration: run.claimGeneration,
+        output: { schemaHash: deriveSchemaHash(ReadActiveStatus.output, 'output'), value: PERSON_LOOKUP_ACTIVE },
+        descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, implFingerprint: envelope.configFingerprint,
+        provenance: [{ path: 'state', source: 'derived', observedAt: now, originalObservedAt: now }], writtenAt: now });
+      const identity = personLookupTerminalIdentityEvidence(run);
+      for (const entry of identity) if (entry.state === 'resolved') runCheckpoints.insert(entry.checkpoint);
+      runCheckpoints.insert(checkpoint);
+      const built = buildRunResult(personLookupDescriptor, run, [...identity, { state: 'resolved', nodeId: 'active-status', checkpoint },
+        { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], clock);
+      const { runId, workflowId, attempt, descriptorVersion, contractFingerprint, resultDigest } = built.record;
+      const result = database.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
+        contractFingerprint, resultDigest, expectedVersion: run.version, authorizedAt: now,
+        claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration } } }, built.authorization);
+      assert.equal(result.state, 'applied');
+    }
+    transport.setResponse(init => {
+      assert.ok(typeof init.body === 'string');
+      const { model, input } = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), last = input.at(-1);
+      if (last !== undefined && 'type' in last && last.type === 'function_call_output') {
+        const { runs: [token] } = z.strictObject({ runs: z.array(z.string()).length(1) }).parse(JSON.parse(last.output));
+        if (timing === 'before the start reply settles') finish(takeRun());
+        return new Response(completedResponseStream([{ type: 'message', role: 'assistant', status: 'completed',
+          content: [{ type: 'output_text', text: `Started ${token}.` }] }], model, 'resp_run_status_reply'), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return new Response(completedResponseStream([{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', status: 'completed',
+        arguments: JSON.stringify({ workflow, entries: [EXECUTOR_EID] }) }], model, 'resp_run_status_start'), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: origin, pretendToBeVisual: true });
+    const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
+    const actEnvironment = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+    const host = dom.window.document.getElementById('root')!;
+    const root = createRoot(host);
+    let controller!: ReturnType<typeof useAssistantController>, opened: AssistantDataTarget | undefined;
+    function OpenConversation() {
+      controller = useAssistantController(client, 'run-card-test', undefined, false, chatId, undefined, { history, readModels: false });
+      const parts = controller.state.messages.flatMap(message => message.parts ?? []);
+      const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
+      return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });
+    }
+    const card = () => host.querySelector('.reply-session');
+    const waitForStatus = async (status: string) => vi.waitFor(async () => {
+      await act(async () => {});
+      assert.equal(card()?.querySelector('small')?.textContent, status);
+    }, { timeout: 8_000, interval: 50 });
+    try {
+      await act(async () => root.render(createElement(OpenConversation)));
+      await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
+      if (timing !== 'before the start reply settles') {
+        await waitForStatus('Queued');
+        assert.ok(card()?.querySelector('.reply-spinner'));
+        assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
+        const running = takeRun();
+        await waitForStatus('Running');
+        if (label === 'Done') finish(running);
+        else {
+          assert.ok(running.lifecycle.state === 'running');
+          const now = clock.now().toISOString();
+          const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
+            claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
+          assert.equal(stopped.state, 'applied');
+        }
+      }
+      await waitForStatus(label);
+      assert.equal(card()?.querySelector('.reply-spinner, button'), null);
+      const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
+      const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
+      assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
+      await act(async () => link.click());
+      assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
+    } finally {
+      abort.abort();
+      await act(async () => root.unmount());
+      dom.window.close();
+      Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
+      for (const key of globals.keys) { const original = globals.originals.get(key); if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original); }
+    }
   }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
 });
 

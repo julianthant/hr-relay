@@ -3,10 +3,13 @@ import { commandAttemptView } from '../../app/commands/command-outcome.js';
 import { AssistantModelPreferenceCommandRequestSchema, CommandRequestSchema } from '../../../rules/commands/commands.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
 import { systemClock } from '../../../rules/time/clock.js';
+import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import { ChatGptAccountContext, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries } from '../../client/index.js';
-import type { AssistantDataTarget, AssistantRunWatchEvent, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
+import { readWithDeadline } from '../../client/read-deadline.js';
+import type { AssistantDataTarget, AssistantRunWatchEvent, AssistantM1RespondEnvelope, AssistantReceipt, AssistantSessionView, AssistantStageResult } from '../../../models/dashboard/assistant.js';
+import { TERMINAL_QUEUE_STATUSES } from '../../../models/dashboard/projection.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema, type AssistantModelCatalog, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
@@ -24,6 +27,7 @@ type Binding = Readonly<{ authority: unknown; subjectRef?: string;
 }>;
 const ACCOUNT_NOT_CONNECTED = 'Connect ChatGPT to use the assistant.';
 const ACCOUNT_READ_FAILED = 'Relay could not check your ChatGPT account.';
+const SESSION_POLL_MS = 500;
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
 
 type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>['result'];
@@ -54,6 +58,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   let retired = false;
   let chainPreview: string | undefined;
   let conversationId = history?.conversationId ?? crypto.randomUUID();
+  let sessionRead = 0, acceptedSessionRead = 0;
   const listeners = new Set<() => void>();
   function publish(next: AssistantState) { if (retired) return; state = next; history?.retain(state); for (const listener of listeners) listener(); }
   const withoutChainPreview = () => chainPreview === undefined ? state : { ...state, messages: state.messages.filter(message => message.id !== chainPreview) };
@@ -65,11 +70,31 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     outstanding?.abort.abort(); outstanding = undefined;
   }
   /** Session chips carry the served status and Stop; a failed re-read keeps the last views. */
-  async function refreshSessions() {
-    if (history === undefined) return;
-    try { await history.refresh(); } catch { return; }
-    const restored = history.read();
-    if (restored !== undefined) publish({ ...state, sessions: restored.sessions ?? [] });
+  async function refreshSessions(signal?: AbortSignal): Promise<readonly AssistantSessionView[] | undefined> {
+    if (retired || history === undefined) return;
+    const owner = binding, id = conversationId, request = ++sessionRead;
+    let sessions: readonly AssistantSessionView[];
+    try {
+      if (signal === undefined) {
+        await history.refresh();
+        sessions = history.read()?.sessions ?? [];
+      } else {
+        const read = client.assistantConversation;
+        if (read === undefined) return;
+        const view = await readWithDeadline(current => read(id, current), 'DASHBOARD_READ_FAILED', undefined, signal);
+        if (view.id !== id) return;
+        sessions = view.sessions;
+      }
+    } catch { return; }
+    if (retired || signal?.aborted || owner !== binding || id !== conversationId || request < acceptedSessionRead) return;
+    acceptedSessionRead = request;
+    const previous = new Map(state.sessions?.map(session => [session.runId, session]));
+    const next = sessions.map(session => {
+      const held = previous.get(session.runId);
+      return held !== undefined && held.rowRevision > session.rowRevision ? held : session;
+    });
+    if (canonicalJsonStringify(state.sessions ?? []) !== canonicalJsonStringify(next)) publish({ ...state, sessions: next });
+    return next;
   }
   async function refreshProgress(signal: AbortSignal, current: () => boolean) {
     if (client.assistantConversation === undefined) return;
@@ -202,6 +227,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       const owner = binding;
       return refreshProgress(signal, () => !retired && binding === owner && outstanding === undefined);
     },
+    refreshSessions,
     retire() {
       if (retired) return;
       abort();
@@ -309,6 +335,27 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     return () => { stop(); clearInterval(timer); };
   }, [history, toast]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
+  const sessionIds = state.messages.flatMap(message => message.parts?.flatMap(part => part.kind === 'session' ? [part.runId] : []) ?? []).join(',');
+  useEffect(() => {
+    if (history === undefined || client.assistantConversation === undefined || sessionIds === '') return;
+    const runIds = new Set(sessionIds.split(','));
+    const shown = controller.snapshot().sessions?.filter(view => runIds.has(view.runId));
+    if (shown?.length === runIds.size && shown.every(view => TERMINAL_QUEUE_STATUSES.has(view.state))) return;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined, incompleteReads = 0;
+    const update = async () => {
+      const views = await controller.refreshSessions(request.signal);
+      if (request.signal.aborted) return;
+      const sessions = views?.filter(view => runIds.has(view.runId));
+      const live = sessions?.some(view => !TERMINAL_QUEUE_STATUSES.has(view.state));
+      // A projection can briefly omit a changing row; a removed run must not keep a historical chat polling.
+      if (views === undefined || live === true || (sessions?.length ?? 0) < runIds.size && incompleteReads++ < 2) {
+        timer = setTimeout(() => { void update(); }, SESSION_POLL_MS);
+      }
+    };
+    void update();
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [client, controller, history, sessionIds]);
   const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
   // An unreadable usage meter is not a sign-in failure; a turn that gets no reply is the failure signal.
   const usageUnread = resource !== undefined && 'code' in resource && resource.code === 'CHATGPT_USAGE_UNAVAILABLE';
