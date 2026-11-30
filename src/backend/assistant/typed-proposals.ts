@@ -199,7 +199,7 @@ function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedPropo
   let workflowId: string | undefined, onbaseFiling: OnbaseFiling | undefined;
   for (const statement of text.normalize("NFKC").replaceAll("’", "'").toLowerCase().split(/(?<=[.!?;])|\n/u)) {
     if (statement.trimEnd().endsWith("?")) continue;
-    const clauses = statement.split(/(?:\s*,?\s+but\s+|,\s*|\s+and\s+)(?=(?:actually|instead|correction|no|please|file|skip|do not|don't|use|start|run|without|not)\b)/u);
+    const clauses = statement.split(/(?:,?\s+but\s+|,\s*)(?=(?:actually|instead|correction|no)\b)|\s+and\s+(?=(?:please\s+)?(?:file|skip|do not|don't|use|start|run|without)\b)/u);
     for (const clause of clauses) {
       const trimmed = clause.trim(), correction = correctionPrefix.exec(trimmed);
       const directive = trimmed.slice(correction?.[0].length ?? 0).replace(/^please\s+/u, "")

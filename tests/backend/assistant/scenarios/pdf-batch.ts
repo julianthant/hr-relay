@@ -79,7 +79,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(2) }],
 }, {
   name: "The attached batch needs the operator to name Emergency Contact and choose OnBase",
-  budget: { largestRequest: 1733, total: 6449 },
+  budget: { largestRequest: 1745, total: 6483 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact.", uploads: [first], provider: [start(1)],
@@ -148,7 +148,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "Only the latest workflow selection can authorize a proposal for an open PDF batch",
-  budget: { largestRequest: 1933, total: 17094 },
+  budget: { largestRequest: 1922, total: 13805 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact.", uploads: [first], provider: [start(1)], check: asksForOnbase,
