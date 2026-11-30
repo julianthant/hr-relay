@@ -81,7 +81,7 @@ const sharedConfig = defineConfig({
   },
   test: {
     env: { TZ: "America/Los_Angeles" },
-    setupFiles: ["tests/support/duo-ceremony-setup.ts"],
+    setupFiles: ["tests/support/duo-ceremony-setup.ts", "tests/support/dashboard-lazy-import-setup.ts"],
     passWithNoTests: false,
     // One human stream for every Vitest entry point: project, file, suite and
     // full behavior/refusal title. Commands do not layer a second reporter on
