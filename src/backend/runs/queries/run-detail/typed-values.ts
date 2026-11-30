@@ -130,10 +130,12 @@ export function projectTypedSteps(run: RunRecord, descriptor: AnyWorkflowDescrip
       if (entry.step === category.key) continue;
       const spec = descriptor.stepOmissions.find((candidate) => candidate.step === entry.step);
       if (spec === undefined) continue;
+      const typedCategory = descriptor.timeline.find(candidate => candidate.key === entry.step);
       // A retained node in the typed step can pass the asserted values to a later step.
       const sources = new Set(reads);
       for (const nodeId of sources) {
-        if (!spec.keeps?.includes(nodeId)) continue;
+        if (Object.hasOwn(spec.produces, nodeId) || spec.skips?.includes(nodeId)
+          || !typedCategory?.nodes.some(node => node.id === nodeId)) continue;
         for (const dependency of nodes.get(nodeId)?.dependsOn ?? []) sources.add(String(dependency));
       }
       if (!Object.keys(spec.produces).some((nodeId) => sources.has(nodeId))) continue;
