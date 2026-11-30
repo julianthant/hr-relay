@@ -8,7 +8,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const LOSER_WAIT_MS = 120_000;
@@ -23,9 +22,11 @@ export interface RelayStartOptions {
   readonly openWindow?: (directory: string) => Promise<void>;
   readonly write?: (message: string) => void;
   readonly writeError?: (message: string) => void;
+  /** Loads the launcher a test built into its own outdir; the shared bundle's by default. */
+  readonly load?: () => Promise<BundledLauncher>;
 }
 
-interface BundledLauncher {
+export interface BundledLauncher {
   runRelayCommand(args: readonly string[], options: RelayStartOptions & { bind?: Server; prepare?: (bind: Server) => Promise<void> }): Promise<number>;
   buildUnderBind(build: () => Promise<void>): Promise<void>;
 }
@@ -62,9 +63,13 @@ function compile(lock: Server, lockPort: number, outdir: string, write: (message
   });
 }
 
-async function launcher(outdir: string): Promise<BundledLauncher> {
-  await import(pathToFileURL(join(outdir, "relay.js")).href);
-  return await import(pathToFileURL(join(outdir, "app", "relay.js")).href) as BundledLauncher;
+const BUNDLE_ENTRY = "../../dist/backend/relay.js";
+const BUNDLED_LAUNCHER = "../../dist/backend/app/relay.js";
+
+/** The shared bundle's launcher, after its entry turns on the compile cache. */
+async function sharedLauncher(): Promise<BundledLauncher> {
+  await import(BUNDLE_ENTRY);
+  return await import(BUNDLED_LAUNCHER) as BundledLauncher;
 }
 
 export async function startRelayFromCheckout(args: readonly string[], options: RelayStartOptions = {}): Promise<number> {
@@ -73,6 +78,7 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   const writeError = options.writeError ?? (message => { process.stderr.write(`${message}\n`); });
   const bundle = join(outdir, "app", "relay.js");
+  const { load: launcher = sharedLauncher, ...launcherOptions } = options;
   if (args.length > 1 || args[0] !== undefined && !["start", "serve", "stop"].includes(args[0])) { writeError("Relay accepts no argument, start, serve or stop."); return 1; }
   if (args[0] !== "stop") {
     const lock = await bind(lockPort);
@@ -82,8 +88,8 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
         try { await compile(lock, lockPort, outdir, write); }
         catch { lock.close(); writeError(BUILD_FAILED); return 1; }
       }
-      const bundled = await launcher(outdir);
-      return await bundled.runRelayCommand(args, { ...options, outdir, bind: lock,
+      const bundled = await launcher();
+      return await bundled.runRelayCommand(args, { ...launcherOptions, outdir, bind: lock,
         ...cold ? {} : { prepare: held => bundled.buildUnderBind(() => compile(held, lockPort, outdir, write)) } });
     }
     // The bind owner may still be building the first bundle; this start only reopens it.
@@ -91,7 +97,7 @@ export async function startRelayFromCheckout(args: readonly string[], options: R
     while (!existsSync(bundle) && Date.now() < deadline) await sleep(200);
   }
   if (!existsSync(bundle)) { writeError("Relay is not built yet. Start it first."); return 1; }
-  return await (await launcher(outdir)).runRelayCommand(args, { ...options, outdir });
+  return await (await launcher()).runRelayCommand(args, { ...launcherOptions, outdir });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {

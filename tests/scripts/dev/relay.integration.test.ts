@@ -6,12 +6,12 @@ import { createConnection, createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { it, vi } from "vitest";
 import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
-import { profileLauncherPort as startLauncherPort, startRelayFromCheckout, type RelayStartOptions } from "../../../scripts/dev/relay-start.js";
+import { profileLauncherPort as startLauncherPort, startRelayFromCheckout, type BundledLauncher, type RelayStartOptions } from "../../../scripts/dev/relay-start.js";
 import { profileLauncherPort } from "../../../scripts/dev/launcher-bind.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { testProcessImport } from "../../support/compiled-process.js";
@@ -376,7 +376,8 @@ async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>
     'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
     ""].join("\n"));
   const output: string[] = [];
-  const start = () => entry({ lockPort, directory, outdir, backendArguments: [backend], write: message => { output.push(message); } });
+  const load = async () => { await import(pathToFileURL(join(outdir, "relay.js")).href); return await import(pathToFileURL(join(outdir, "app", "relay.js")).href) as BundledLauncher; };
+  const start = () => entry({ lockPort, directory, outdir, load, backendArguments: [backend], write: message => { output.push(message); } });
   const starts = [start(), start()];
   try {
     assert.equal(await Promise.race(starts), 0, "the start that lost the bind reopens the owner and exits");
