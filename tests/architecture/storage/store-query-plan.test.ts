@@ -120,8 +120,10 @@ const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN 
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
     /SEARCH commands USING INDEX commands_child_idx \(parent_id=\?\)/u, `bounded: it orders one ${String(CHANGE_LOG_PAGE_ENTRIES)}-entry change-log page's command groups (their commands, children and referenced parents), since each page's closure is checked on its own`],
-  [/^SELECT \* FROM timeline_events WHERE run_id IN \(SELECT value FROM json_each\(\?\)\) AND kind IN \('run\.queued','run\.claimed'\) ORDER BY run_id,cursor$/u,
-    /SEARCH timeline_events USING INDEX timeline_run_idx \(run_id=\?\)/u],
+  [/^SELECT \* FROM run_state_facts WHERE run_id=\? ORDER BY cursor$/u,
+    /SEARCH run_state_facts USING INDEX run_state_facts_run_idx \(run_id=\?\)/u],
+  [/^SELECT \* FROM run_state_facts WHERE kind='claimed' AND worker_id=\? ORDER BY cursor DESC LIMIT 1$/u,
+    /SEARCH run_state_facts USING INDEX run_state_facts_worker_idx \(worker_id=\?\)/u],
   [/^SELECT \* FROM runs INDEXED BY runs_parent_idx WHERE parent_id IN \(SELECT value FROM json_each\(\?\)\) ORDER BY parent_id,id$/u,
     /SEARCH runs USING INDEX runs_parent_idx \(parent_id=\?\)/u],
   [/^SELECT \* FROM delegation_dependencies WHERE parent_run_id IN \(SELECT value FROM json_each\(\?\)\) ORDER BY parent_run_id,id$/u,

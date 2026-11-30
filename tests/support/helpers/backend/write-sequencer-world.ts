@@ -26,6 +26,7 @@ interface Harness {
   readonly retain: (error: unknown) => Error;
   readonly admitWorker: (poolIndex: number) => void;
   readonly database: AuthorityDatabase;
+  readonly authorityPath: string;
   readonly clock: TestClock;
   readonly manager: WorkerSessionManager;
   readonly sessions: ReturnType<typeof writeFixtureSessions>;
@@ -46,9 +47,11 @@ export function createWriteSequencerTestWorld() {
     onCapture?: (boundary: "step" | "before-submit" | "after-submit" | undefined) => Promise<void>;
     captureFailure?: "before-submit" | "after-submit" | "probe" | "prepare" | "verify";
     log?: ReturnType<typeof recordingLogger>["log"];
+    flushDiagnostics?: () => Promise<void>;
     hooks?: WriteSequencerHooks;
     commitHooks?: AuthorityWriteCommitHooks;
     emitterThrowsOn?: "data.observed" | "failed-task-span" | "transaction.fenced" | "verify-start";
+    beforeSpanDelivery?: (event: Parameters<ReturnType<typeof recordingEmitter>["emitter"]["emit"]>[0], database: AuthorityDatabase) => void;
   }> = {}): Promise<Harness> {
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error } = {};
     retainedWriteSequencerOwners.add(held);
@@ -93,6 +96,7 @@ export function createWriteSequencerTestWorld() {
     const emitter = recordingEmitter();
     const spanSink = {
       emit(event: Parameters<typeof emitter.emitter.emit>[0]): void {
+        options.beforeSpanDelivery?.(event, database);
         const throwOnFailedTaskSpan = options.emitterThrowsOn === "failed-task-span"
           && event.t === "span.ended"
           && event.kind === "task"
@@ -129,6 +133,7 @@ export function createWriteSequencerTestWorld() {
       taskDeadlineMs: 60_000,
       operator: "local-operator",
       log: options.log ?? recordingLogger().log,
+      ...(options.flushDiagnostics === undefined ? {} : { flushDiagnostics: options.flushDiagnostics }),
       ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
     });
     const execute = (context: WriteSequencerContext): Promise<unknown> =>
@@ -150,7 +155,7 @@ export function createWriteSequencerTestWorld() {
       held.failure ??= retainAuthoritySourceClosure([held.primary.error], { admission: held });
       return held.failure;
     };
-    return { world, lifetime: profile.lifetime, retain, admitWorker, database, clock, manager, sessions, scheduler, emitter, ids, sequencer, execute, executeDryRun };
+    return { world, lifetime: profile.lifetime, retain, admitWorker, database, authorityPath: profile.path, clock, manager, sessions, scheduler, emitter, ids, sequencer, execute, executeDryRun };
     } catch (error) {
       held.primary = { error }; held.failure = retainAuthoritySourceClosure([error], { admission: held }); throw held.failure;
     }

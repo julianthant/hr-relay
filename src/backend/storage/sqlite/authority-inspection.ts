@@ -10,6 +10,12 @@ import { readonlyAuthorityImage } from "./readonly-authority-snapshot.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { createRunSearchIndex } from "./run-search-index.js";
+import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
+
+export function predecessorRunSearchSources(database: DatabaseSync, version: number) {
+  if (version >= RUN_STATE_FACTS_SCHEMA_VERSION) return undefined;
+  return (runId: string) => database.prepare("SELECT payload_json FROM timeline_events WHERE run_id=? AND kind='run.queued' ORDER BY cursor").all(runId);
+}
 import { RUN_SEARCH_FTS_MISMATCH_SQL, RUN_SEARCH_FTS_SCHEMA_VERSION } from "./run-search-fts.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { ASSISTANT_HISTORY_MIGRATION } from "./assistant-history.js";
@@ -246,7 +252,7 @@ function checkNativeAuthority(database: DatabaseSync, expectedSchemaVersion: num
   const violations = invariantViolations(database);
   if (violations.length > 0) throw authorityIntegrityError(`authority database invariant validation failed: ${violations.join("; ")}`);
   if (!missingRunSearch) inspectStoredData(() => {
-    createRunSearchIndex(database).validateCoverage(inspectionRunReader(expectedSchemaVersion));
+    createRunSearchIndex(database, predecessorRunSearchSources(database, expectedSchemaVersion)).validateCoverage(inspectionRunReader(expectedSchemaVersion));
     if (schemaVersion >= RUN_SEARCH_FTS_SCHEMA_VERSION) assertRunSearchFts(database);
   });
   checkInspectionPragmas(database, requireOperationalPragmas);
