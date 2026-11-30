@@ -68,8 +68,8 @@ it.each(["parked", "deleted", "recovered"] as const)("delivers a watch for a %s 
   const world = createRunRecordServiceTestWorld();
   try {
     const { database, clock, service, request, runtimeConfig } = await world.fixture();
-    const { assistantHistory: history, assistantRunWatches: store } = database.authority;
-    const run = scenario === "parked" ? world.runningRun(service, request, runtimeConfig) : world.created(service, request);
+    const { assistantHistory: history, assistantRunWatches: store, runs } = database.authority;
+    const run = scenario === "deleted" ? world.created(service, request) : world.runningRun(service, request, runtimeConfig);
     const conversationId = randomUUID(), runId = run.envelope.runId;
     const now = () => clock.now().toISOString(), start = now();
     const watcher = createAssistantRunWatcher({ store, clock, assertCurrent() {}, atomic: work => database.withAuthorityTransaction(work),
@@ -88,24 +88,28 @@ it.each(["parked", "deleted", "recovered"] as const)("delivers a watch for a %s 
     const current = () => {
       const read = service.read(runId); assert.equal(read.state, "present"); return read.run;
     };
-    const transition = (outcome: "interrupted" | "cancelled") => service.transition({ commandId: randomUUID(), runId,
-      expectedVersion: current().version, lifecycle: { state: "terminal", outcome, endedAt: now() } });
+    const cancel = () => service.transition({ commandId: randomUUID(), runId,
+      expectedVersion: current().version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now() } });
 
     if (scenario === "parked") {
       assert.equal(service.transition({ commandId: randomUUID(), runId, expectedVersion: current().version,
         lifecycle: { state: "queued" } }).state, "applied");
     } else if (scenario === "deleted") {
-      const terminal = transition("cancelled");
+      const terminal = cancel();
       assert.ok(terminal.state === "applied" && "run" in terminal);
       clock.advanceWall(1000);
       assert.equal(service.delete({ commandId: randomUUID(), runId, expectedVersion: terminal.run.version }).state, "deleted");
     } else {
-      assert.equal(transition("interrupted").state, "applied");
+      const claimed = current(), claim = runClaim(claimed); assert.ok(claim);
+      const interrupted = runs.transition({ runId, expectedVersion: claimed.version, now: now(),
+        claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
+        lifecycle: { state: "terminal", outcome: "interrupted", endedAt: now() } });
+      assert.equal(interrupted.state, "applied");
       watcher.reconcile();
       assert.equal(watcher.view().events.length, 1);
       assert.equal(service.requeue({ commandId: randomUUID(), runId, expectedVersion: current().version, cause: "recovery" }).state, "applied");
       watcher.change(conversationId, runId, "run", "add");
-      assert.equal(transition("cancelled").state, "applied");
+      assert.equal(cancel().state, "applied");
     }
     watcher.reconcile();
     watcher.reconcile();
