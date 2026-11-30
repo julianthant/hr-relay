@@ -249,16 +249,24 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     vi.advanceTimersByTime(250);
     await Promise.race([capturedValidation.promise, runtime.settled().then(() => { throw new Error("background poll did not capture the validation page"); })]);
     try {
+      expect(afterCommand.pending).toBe(1);
+      const validation = await afterCommand.next();
+      if (validation?.type !== "snapshot") throw new Error("authority did not publish the validating run");
+      expect(validation.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.rowRevision).toBe(validating.run.version);
       expect(database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: validating.run.version, claim: claimIdentity, now,
         lifecycle: { state: "running", currentNodeId: "searching", ...claimTimes } }).state).toBe("applied");
       vi.advanceTimersByTime(250);
     } finally { releaseValidation.resolve(); }
     await runtime.settled();
-    expect(afterCommand.pending).toBe(1);
+    expect(afterCommand.pending).toBe(2);
+    const patch = await afterCommand.next();
+    if (patch?.type !== "change" || patch.day === undefined) throw new Error("authority did not publish the new run revision");
+    expect(patch.day.target.rowRevision).toBe(validating.run.version + 1);
     const running = await afterCommand.next();
     afterCommand.close();
     if (running?.type !== "snapshot") throw new Error("worker authority did not publish running status");
-    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.status).toBe("running");
+    expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId))
+      .toMatchObject({ status: "running", rowRevision: validating.run.version + 1 });
 
     const address = { ts: now, workflow, runId: next.envelope.runId, attempt: next.envelope.attempt, traceId: next.envelope.traceId };
     database.authority.runStateFacts.step(address.runId, claimIdentity, { kind: "step-started", attempt: address.attempt,

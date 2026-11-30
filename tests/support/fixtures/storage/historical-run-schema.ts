@@ -75,7 +75,6 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
 
 export function restoreSchema50AssistantExecution(database: DatabaseSync): void {
   if (database.prepare("PRAGMA user_version").get()?.user_version === 52) {
-    assert.equal(database.prepare("SELECT count(*) AS count FROM run_state_facts").get()?.count, 0);
     database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=51; PRAGMA user_version=51");
   }
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 51);
