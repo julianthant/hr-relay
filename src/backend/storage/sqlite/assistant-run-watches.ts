@@ -37,7 +37,7 @@ const openCycle = `NOT EXISTS (SELECT 1 FROM assistant_run_watches e WHERE e.con
 const watchState = (outcome: string) => outcome === "parked" ? "needs-you" : outcome === "failed" ? "failed" : "finished";
 
 export const ASSISTANT_RUN_WATCHES_TABLE = "assistant_run_watches";
-export const ASSISTANT_RUN_WATCHES_SCHEMA_VERSION = 52;
+export const ASSISTANT_RUN_WATCHES_SCHEMA_VERSION = 53;
 export const ASSISTANT_RUN_WATCHES_STATEMENTS = Object.freeze([
   `CREATE TABLE assistant_run_watches (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,

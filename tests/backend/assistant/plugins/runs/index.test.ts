@@ -63,6 +63,22 @@ it("names each action's served Logs step, including the failed step, without ret
   ] });
 });
 
+it("names the owning step for an additional comparison node", async () => {
+  const detail = failedRun(), [event] = detail.timeline.events;
+  assert.ok(event?.native);
+  const aggregate = RunDetailWireSchema.parse({ ...detail, timeline: {
+    events: [{ ...event, categoryKey: "crm-data", label: "Compare reference fields",
+      native: { ...event.native, nodeId: "reference-fields-crm-source" } }],
+    steps: [{ key: "crm-data", label: "Read and validate hire data", state: "active", members: [{
+      nodeId: "reference-fields-start", additionalNodeIds: ["reference-fields-crm-source"],
+      categoryKey: "crm-data", label: "Check reference spreadsheets", state: "active",
+    }] }],
+  } });
+  assert.deepEqual(await logs(aggregate).read(5), { total: 1, steps: [
+    { at: AT, label: "Compare reference fields", stepLabel: "Read and validate hire data", state: "done", skipped: null },
+  ] });
+});
+
 it("refuses events without one served Logs step instead of inventing a step name", async () => {
   const detail = failedRun(), { events, steps } = detail.timeline, unmatched = NodeIdSchema.parse("unmatched");
   assert.ok(steps);

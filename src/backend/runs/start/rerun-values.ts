@@ -6,7 +6,7 @@ import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { RunExistenceSchema, type RunExistence } from "../../../models/config/authority.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
-import { RerunValuesRequestSchema, RerunValuesResponseSchema,
+import { RerunValuesRequestSchema, RerunValuesSnapshotSchema,
   type RerunValuesRefusalCode, type RerunValuesResponse, type RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { FingerprintSchema, NodeIdSchema } from "../../../rules/identity/ids.js";
@@ -28,7 +28,7 @@ import { workbookInputBinding } from "../workbooks.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { interruptedRetainedSteps, isInterruptedRerunSource } from "./recovery-plan.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { hasProtectedWorkbookReference } from "./protected-input.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
@@ -226,7 +226,8 @@ export function sourceBrowserMode(repositories: AuthorityDatabase["authority"], 
 }
 
 /** One snapshot, only reads. This response carries no plan or repeat authorization. */
-export function readRerunValues(deps: RerunValuesDependencies, input: unknown): RerunValuesResponse {
+export function readRerunValues(deps: RerunValuesDependencies, input: unknown): Extract<RerunValuesResponse, { state: "refused" }>
+  | { state: "available"; snapshot: ServedRunProjection<RerunValuesSnapshot> } {
   const request = RerunValuesRequestSchema.parse(input);
   try {
     const schemaReader = rerunEvidenceReader(deps.database.evidenceSchemaHash?.bind(deps.database));
@@ -457,7 +458,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
       if (sourceInput.state === "available" && descriptor.surfaces.uploadRun?.pdfInput !== undefined
         && !(acceptsExactly(descriptor.canonicalInput, run.input.parsed.value) && acceptsExactly(descriptor.input, sourceInput.value)))
         sourceInput = { state: "unavailable", reason: "incompatible" };
-      const references = hasProtectedWorkbookReference(bindings) ? [] : run.input.workbookReferences ?? [];
+      const references = run.input.workbookReferences ?? [];
       const spreadsheets = references.flatMap((bound) => {
         const { request: picked, snapshot } = parseRunWorkbookReference(bound);
         return "versionId" in snapshot && snapshot.versionId !== undefined ? snapshot.worksheets.map(({ sheetId }) => ({ typeId: picked.typeId,
@@ -467,7 +468,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
       const browserMode = sourceBrowserMode(repositories, run);
       const retainedSteps = !older && isInterruptedRerunSource(repositories, run) && run.envelope.parent === undefined
         ? interruptedRetainedSteps(repositories, descriptor, run) : undefined;
-      return RerunValuesResponseSchema.parse({ state: "available", snapshot: {
+      return { state: "available", snapshot: serveRunProjection(RerunValuesSnapshotSchema, {
         sourceInput,
         source: { runId: request.runId, version: run.version, workflow: descriptor.id,
           descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint, outcome: lifecycle.outcome,
@@ -477,7 +478,7 @@ export function readRerunValues(deps: RerunValuesDependencies, input: unknown): 
         ...(children.length === 0 ? {} : { children }),
         ...(failedMembers.length === 0 ? {} : { failedMembers }),
         ...(typed.length === 0 ? {} : { typed }),
-      } });
+      }, run, id => repositories.runs.get(id)) };
     });
   } catch (error) {
     if (error instanceof RerunRefusedError || error instanceof RunContinuationRefusedError) return { state: "refused", code: "source-invalid" };
