@@ -124,7 +124,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "An unresolved OnBase correction withdraws the earlier filing choice",
-  budget: { largestRequest: 1540, total: 3080 },
+  budget: { largestRequest: 1469, total: 2876 },
   pdfRoster: "saved",
   turns: [{
     message: "Use Emergency Contact. File to OnBase. Don’t file to OnBase after all.",
