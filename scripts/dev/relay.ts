@@ -171,7 +171,7 @@ async function reopenRelay(directory: string): Promise<boolean> {
   return true;
 }
 
-/** relay.cmd runs this before any rebuild, so a live launcher's bundles are never rebuilt under it. */
+/** Reopen's answer when no live launcher owns the broker. */
 export const RELAY_NOT_RUNNING = 3;
 
 export async function startRelay(options: RelayLauncherOptions = {}): Promise<number> {
@@ -258,7 +258,8 @@ async function runLauncher(directory: string, options: RelayLauncherOptions): Pr
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      await options.prepare?.();
+      // Only the bind owner builds, so no losing entry rebuilds bundles a live launcher's workers load; this launcher keeps the code it started with.
+      await (options.prepare ?? (async () => { await (await import("../build/backend.js")).buildRelay(); }))();
       child = spawn(process.execPath, options.backendArguments ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = child;

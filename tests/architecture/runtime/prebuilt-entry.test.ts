@@ -87,17 +87,13 @@ it("runs the production entries from the built bundle", () => {
   assert.match(launcher, /"%RELAY_NODE%" "%~dp0dist\\backend\\relay\.js" %\*/u);
   assert.doesNotMatch(launcher.replace(/^.*scripts\\build\\backend\.ts.*$/mu, ""), /tsx/u);
   const lines = launcher.split(/\r?\n/u);
-  const stop = lines.findIndex(line => line === "if [%1]==[stop] goto launch");
   const build = lines.findIndex(line => line.includes("scripts\\build\\backend.ts"));
-  assert.ok(stop !== -1 && stop < build, "stop reaches the launcher before any rebuild");
-  const reopen = lines.findIndex(line => line === '"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*');
-  assert.ok(reopen !== -1 && reopen < build, "a live launcher reopens before any rebuild");
-  const owned = lines.findIndex(line => line === '(call :owned %*) 9>>"%~dp0relay.lock"');
-  const ownedSection = lines.indexOf(":owned");
-  const ownedReopen = lines.indexOf('"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*', ownedSection);
-  assert.ok(owned !== -1 && owned < ownedSection && ownedSection < ownedReopen && ownedReopen < build && build < lines.indexOf(":launch"),
-    "probe, build and launch run only while relay.cmd holds relay.lock");
+  const built = lines.findIndex(line => line === 'if exist "%~dp0dist\\backend\\relay.js" goto launch');
+  const stop = lines.findIndex(line => line === "if [%1]==[stop] goto launch");
+  assert.ok(built !== -1 && stop !== -1 && built < build && stop < build,
+    "a built checkout and stop go straight to relay.js, which builds only while it holds the profile bind");
+  assert.doesNotMatch(launcher, /relay\.lock/u, "the profile bind is the only start ownership");
   const validated = lines.findIndex(line => line === ":valid");
   assert.equal(lines.some(line => /^if \/i/u.test(line)), false, "commands match case-sensitively, as relay.js does");
-  assert.ok(validated !== -1 && validated < stop && validated < lines.findIndex(line => line.includes("dist\\backend\\relay.js\" goto build")), "arguments are validated before any branch");
+  assert.ok(validated !== -1 && validated < built && validated < stop, "arguments are validated before any branch");
 });

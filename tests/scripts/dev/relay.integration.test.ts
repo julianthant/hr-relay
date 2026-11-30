@@ -314,3 +314,27 @@ it("has a second launcher reopen the winner instead of publishing over it", asyn
     assert.equal(await first, 0); rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("builds nothing in a start that loses the bind to a holder that has not published its broker", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-unpublished-holder-"));
+  const directory = join(root, "launcher"), signals = new EventEmitter(), opened: string[] = [], builds: string[] = [];
+  const holder = createServer();
+  await new Promise<void>(resolve => { holder.listen({ host: "127.0.0.1", port: lockPort, exclusive: true }, resolve); });
+  const loser = runRelayCommand(["start"], { lockPort, directory, write: () => undefined,
+    prepare: async () => { builds.push("loser"); }, openWindow: async () => { opened.push("loser"); } });
+  let winner: Promise<number> | undefined;
+  try {
+    await new Promise(resolve => { setTimeout(resolve, 500); });
+    await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
+    winner = startRelay({ lockPort, directory, signals, prepare: async () => undefined, write: () => undefined, openWindow: async () => { opened.push("winner"); },
+      backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"] });
+    assert.equal(await loser, 0);
+    assert.deepEqual(opened, ["winner", "winner"]);
+    assert.deepEqual(builds, [], "only the bind owner builds");
+  } finally {
+    if (holder.listening) await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
+    signals.emit("SIGTERM"); writeFileSync(join(root, "release"), "release");
+    if (winner !== undefined) assert.equal(await winner, 0);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

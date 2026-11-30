@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
@@ -9,8 +9,10 @@ import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
 const SOURCE_META = /import\.meta\.(?:(url)\b|(dirname)\b|resolve\(\s*(["'])(\.{1,2}\/[^"']+)\3\s*\))/gu;
-// Only a package resolve stays on the bundle's own import.meta: it finds the same node_modules.
+// Only a package resolve stays on the bundle's own meta object: it finds the same node_modules.
 const UNHANDLED_META = /import\.meta(?!\.resolve\(\s*["'][^."'])/u;
+// Spelled apart so this file's emitted code survives its own rewrite when the launcher bundle includes it.
+const BUNDLE_URL = ["import", "meta", "url"].join(".");
 
 /** Bundled modules keep their source location, so repo-relative reads, worker entries and lane identities match a source run. */
 function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
@@ -21,11 +23,11 @@ function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
       if (UNHANDLED_META.test(text.replace(SOURCE_META, ""))) throw new Error(`relay-backend-build-import-meta-unhandled: ${relative(ROOT, path)}`);
       const fromBundle = (target: string) => JSON.stringify(relative(outdir, target).split(sep).join("/"));
       const contents = text.replace(SOURCE_META, (_match, url: string | undefined, directory: string | undefined, _quote, specifier: string | undefined) => {
-        if (url !== undefined) return `new URL(${fromBundle(path)}, import.meta.url).href`;
-        if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, import.meta.url))`;
+        if (url !== undefined) return `new URL(${fromBundle(path)}, ${BUNDLE_URL}).href`;
+        if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, ${BUNDLE_URL}))`;
         const target = resolve(dirname(path), specifier ?? "");
         const source = target.replace(/\.js$/u, ".ts");
-        return `new URL(${fromBundle(existsSync(source) ? source : target)}, import.meta.url).href`;
+        return `new URL(${fromBundle(existsSync(source) ? source : target)}, ${BUNDLE_URL}).href`;
       });
       return { contents, loader: "ts" };
     });
@@ -36,7 +38,7 @@ function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
 const entryStub = (outdir: string, name: string) => [
   'import { enableCompileCache } from "node:module";',
   'import { fileURLToPath } from "node:url";',
-  `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, import.meta.url)));`,
+  `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, ${BUNDLE_URL})));`,
   `await import("./app/${name}.js");`, "",
 ].join("\n");
 
@@ -75,8 +77,13 @@ export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: 
   }
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+/** Everything a start needs built: the Windows observer policy and the backend bundles. */
+export async function buildRelay(): Promise<void> {
   prepareWindowsObserverPolicy(ROOT);
   await buildBackend();
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await buildRelay();
   process.stdout.write(`Built the backend into ${relative(ROOT, BACKEND_BUILD_DIR)}.\n`);
 }
