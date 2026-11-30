@@ -10,7 +10,7 @@ import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
-import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
+import { assertRunTimelineCompatible, hasRunDescriptorDrift, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../models/trust/evidence-identity.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -18,6 +18,9 @@ import { PROTECTED_DISPLAY_NAME_REASON, runCanaryValueTest, RunSubjectTitleSchem
 
 import { z } from "zod";
 import { descriptorRuntimeNodes, workflowDryRunSupport, workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import {
@@ -1361,9 +1364,9 @@ export class RunQueueProjection {
     return { label: outcome.label, tone: outcome.tone };
   }
 
-  #pipeline(row: RunFoldRecord | undefined, workflow: string, runTerminal: boolean, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
+  #pipeline(row: RunFoldRecord | undefined, run: RunRecord, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
     if (row === undefined) return [];
-    const descriptor = this.#deps.descriptors.resolve(workflow);
+    const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
     const spanByNode = new Map<string, z.infer<typeof TaskSpanFoldSchema>>();
 
     const executionsByNode = new Map<string, z.infer<typeof TaskSpanFoldSchema>[]>();
@@ -1397,10 +1400,12 @@ export class RunQueueProjection {
       };
     };
     if (descriptor === undefined) {
-      // Without a descriptor, render only observed nodes; never invent a pipeline.
+      const resolveOwner = runTimelineOwnerResolver();
       const observed = new Map<string, { label: string; span: z.infer<typeof TaskSpanFoldSchema> }>();
       for (const span of row.taskSpans) {
-        observed.set(nodeIdOfTaskSpanPath(span.spanPath) ?? span.name, { label: span.name, span });
+        const nodeId = nodeIdOfTaskSpanPath(span.spanPath) ?? span.name;
+        if (resolveOwner(nodeId).kind === "unowned-reference") continue;
+        observed.set(nodeId, { label: span.name, span });
       }
       return [...observed].map(([id, { label, span }]) => {
         const { durationMs, executions } = stepMeasurement(id);
@@ -1413,14 +1418,21 @@ export class RunQueueProjection {
         };
       });
     }
-    return descriptor.timeline.map((category) => {
-      const states = category.nodes.map(({ id }) => {
-        const nodeId = String(id);
-        if (row.openGates.some((gate) => gate.gate === nodeId)) return "blocked";
-        if (row.resolvedGates.some((gate) => gate.gate === nodeId)) return "done";
-        return stepState(spanByNode.get(nodeId));
+    const openGates = new Set(row.openGates.map(gate => gate.gate));
+    const resolvedGates = new Set(row.resolvedGates.map(gate => gate.gate));
+    const recorded = hasRunDescriptorDrift(run, descriptor) ? [
+      ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
+      ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
+    ] : [];
+    return projectRunTimeline(descriptor.timeline, recorded).map((category) => {
+      const members = category.nodes.filter(({ id }) =>
+        referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
+      const states = members.map(({ id }) => {
+        if (openGates.has(id)) return "blocked";
+        if (resolvedGates.has(id)) return "done";
+        return stepState(spanByNode.get(id));
       });
-      const measurements = category.nodes.map(({ id }) => stepMeasurement(String(id)));
+      const measurements = members.map(({ id }) => stepMeasurement(id));
       const measured = measurements.filter((entry) => entry.durationMs !== undefined);
       const executionCounts = measurements.flatMap((entry) => entry.executions === undefined ? [] : [entry.executions]);
       const executions = executionCounts.length === 0 ? undefined : Math.max(...executionCounts);
@@ -1432,7 +1444,7 @@ export class RunQueueProjection {
         id: String(category.key),
         label: category.label,
         state: wait !== null && wait !== undefined && (String(category.key) === wait.nodeId || category.nodes.some(node => String(node.id) === wait.nodeId))
-          ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(states, runTerminal),
+          ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(states, run.lifecycle.state === "terminal"),
         ...(measured.length > 0 ? { durationSec: Math.round(durationMs / 1000) } : {}),
         ...(executions === undefined ? {} : { executions }),
       };
@@ -1737,7 +1749,7 @@ export class RunQueueProjection {
         : pauseControl.state === "pause-pending" ? { state: "present", value: "Restarts this step on Resume" }
         : pauseControl.state === "paused" ? { state: "present", value: "Pause recorded. Resume to continue." } : this.#liveMessage(authority, status),
       warnings: this.#warnings(warningVerdict),
-      pipeline: this.#pipeline(row, queued.workflow, authority.lifecycle.state === "terminal", delegationWait),
+      pipeline: this.#pipeline(row, authority, delegationWait),
       panelKind: panelKindOf(shape, reviewAvailable),
       availableSections: [
         "logs",

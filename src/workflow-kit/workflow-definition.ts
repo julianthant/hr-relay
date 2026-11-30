@@ -45,7 +45,8 @@ import type {
   WorkflowDescriptorSpec,
 } from "./workflow.js";
 import { defineWorkflowDescriptor, descriptorRuntimeNodes, parseWorkbookRequirement } from "./workflow.js";
-import { CompareReferenceFields, REFERENCE_LOOKUP_NODE, ReferenceReviewSchema, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
+import { runTimelineOwnerResolver } from "../rules/runs/run-timeline-owner.js";
+import { CompareReferenceFields, REFERENCE_FIELDS_PREFIX, REFERENCE_LOOKUP_NODE, ReferenceReviewSchema, referenceComparisonForGate, referenceReviewId } from "../models/processing/workbooks/reference-fields.js";
 import { defineReferenceCheck, manualReferenceReview, newReferenceFields, REFERENCE_RESULT_FORM, referenceFieldsAt } from "./reference-check.js";
 import { PersonLookupInput } from "../models/workflows/person-lookup/input.js";
 import { PersonLookupResultSchema } from "../models/workflows/person-lookup/result.js";
@@ -779,6 +780,45 @@ type CompiledFlow<InputSchema extends z.ZodType, ResultSchema extends z.ZodType>
 
 export const REFERENCE_CHECK_STEP = Object.freeze({ key: "reference-check", label: "Reference spreadsheets" });
 
+interface RunTimelineCategory {
+  readonly key?: string;
+  readonly label: string;
+  readonly system?: string;
+  readonly nodes: readonly Readonly<{ id: string; label: string }>[];
+  readonly referenceCheck?: Readonly<{ label: string; nodeIds: readonly string[] }>;
+}
+
+export function projectRunTimeline(
+  timeline: readonly RunTimelineCategory[],
+  recorded: RunTimelineCategory["nodes"] = [],
+): readonly RunTimelineCategory[] {
+  const reference = timeline.find(category => category.key === REFERENCE_CHECK_STEP.key);
+  if (reference === undefined && recorded.length === 0) return timeline;
+  const owners = timeline.filter(category => category !== reference);
+  const resolveOwner = runTimelineOwnerResolver(owners);
+  const nodesByOwner = new Map<RunTimelineCategory, RunTimelineCategory["nodes"][number][]>();
+  const projected = new Set<string>();
+  for (const node of [...reference?.nodes ?? [], ...recorded]) {
+    if (projected.has(node.id) || resolveOwner(node.id).kind !== "unowned-reference") continue;
+    const owner = resolveOwner(node.id, true);
+    if (owner.kind !== "owned") continue;
+    projected.add(node.id);
+    const nodes = nodesByOwner.get(owner.step);
+    if (nodes === undefined) nodesByOwner.set(owner.step, [node]);
+    else nodes.push(node);
+  }
+  return owners.map(owner => {
+    const additions = nodesByOwner.get(owner);
+    if (additions === undefined) return owner;
+    const nodeIds = additions.filter(node => node.id.startsWith(REFERENCE_FIELDS_PREFIX)).map(node => node.id);
+    return {
+      ...owner,
+      nodes: [...owner.nodes, ...additions],
+      ...(nodeIds.length === 0 ? {} : { referenceCheck: { label: "Check reference spreadsheets", nodeIds } }),
+    };
+  });
+}
+
 function referenceStages<Input extends z.ZodType>(
   definition: NonNullable<WorkflowDefinition["referenceCheck"]>, steps: readonly WorkflowTimelineTuple[], author: WorkflowAuthor<Input>,
 ) {
@@ -792,7 +832,7 @@ function referenceStages<Input extends z.ZodType>(
   const lookupId = REFERENCE_LOOKUP_NODE;
   const lookupName = definition.lookupName;
   const stageIds = ["start", ...(lookupName === undefined ? [] : [lookupId]), ...mapped.map(node => node.id)];
-  const checkId = (suffix: string) => `reference-fields-${suffix}`;
+  const checkId = (suffix: string) => `${REFERENCE_FIELDS_PREFIX}${suffix}`;
   const finalStage = stageIds.at(-1) ?? "start";
   const finalCheck = checkId(finalStage);
   const finalGate = referenceReviewId(finalStage);

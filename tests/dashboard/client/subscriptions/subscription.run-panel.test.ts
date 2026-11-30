@@ -172,6 +172,36 @@ describe("an invalid run panel in a day envelope", () => {
     assert.equal(h.opened.length, 1);
   });
 
+  it("delivers committed notes for an additional timeline node and withholds undeclared nodes", async () => {
+    const { key, panel } = await servedPanel();
+    assert.ok(panel.state === "available");
+    const h = harness(key), stream = h.opened[0];
+    const { attempt, traceId } = panel.detail.header;
+    const row = StreamRowSchema.parse({ model: "run-panel", key, value: { ...panel, logsPosition: 8,
+      logs: { ...panel.logs, rows: [], notes: [] },
+      detail: { ...panel.detail, timeline: { events: [], steps: [
+        { key: "crm-data", label: "Read and validate hire data", state: "active", members: [{
+          nodeId: "reference-fields-start", additionalNodeIds: ["reference-fields-crm-source"],
+          categoryKey: "crm-data", label: "Check reference spreadsheets", state: "active",
+        }] },
+      ] } },
+    } });
+    const notes = [
+      { nodeId: "undeclared-node", order: 9, id: RUN_A },
+      { nodeId: "reference-fields-crm-source", order: 10, id: RUN_B },
+    ].map(({ nodeId, order, id }) => ({
+      native: { eventId: id, order, runId: key, attempt, traceId, nodeId, spanPath: `${traceId}/${nodeId}#1` },
+      noteId: id, runId: key, sequence: order, at: "2026-08-03T10:00:00Z", level: "info", message: nodeId,
+    }));
+    stream?.push(hello("pc:5"));
+    stream?.push(snapshot("pc:5", [row]));
+    stream?.push({ type: "run-notes", runId: key, projectionGeneration: 7, notes });
+    const current = h.rows.runPanel(key);
+    assert.ok(current?.state === "available");
+    assert.deepEqual(current.logs.rows?.map(entry => entry.native?.nodeId), ["reference-fields-crm-source"]);
+    assert.deepEqual(current.logs.notes.map(note => note.message), ["reference-fields-crm-source"]);
+  });
+
   it("refuses the panel whose logs name another run, keeps the queue live, and recovers on the next valid panel", async () => {
     const { key, panel } = await servedPanel();
     const h = harness(key);

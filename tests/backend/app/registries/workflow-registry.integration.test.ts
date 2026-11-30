@@ -17,11 +17,12 @@ import { type DashboardApp } from "../../../../src/backend/transports/http/route
 import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity-selection.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
+import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { workflowDefinitionRegistry } from "../../../../src/workflow-kit/validation/workflow-module-audit.js";
-import { workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../../src/workflow-kit/workflow-definition.js";
+import { projectRunTimeline, workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../../src/workflow-kit/workflow-definition.js";
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupWorkflow } from "../../../../src/workflows/person-lookup/workflow.js";
 import { explorerQueryDeps, readFixtureExplorer } from "../../../support/fixtures/explorer-seams.js";
@@ -152,14 +153,18 @@ describe("workflow definition registry conformance", () => {
           authority: world.authority,
           descriptors: { resolve: (workflowId) => workflowId === id ? descriptor : undefined },
         }, uuidOf(seed));
-        expect(detail.timeline.steps?.map((step) => ({
+        expect(detail.timeline.steps?.map(step => ({
+          key: step.key,
           label: step.label,
-          members: step.members.map((member) => member.label),
-        })), id).toEqual(expectedGroups.map(({ label, nodes }) => ({
+          members: step.members.map(member => ({ label: member.label, nodeIds: [member.nodeId, ...member.additionalNodeIds ?? []] })),
+        })), id).toEqual(projectRunTimeline(descriptor.timeline).map(({ key, label, nodes, referenceCheck }) => ({
+          key,
           label,
-          members: nodes.map((nodeId) => descriptor.timeline
-            .flatMap((group) => group.nodes)
-            .find((node) => String(node.id) === nodeId)?.label),
+          members: nodes.flatMap(node => {
+            if (referenceComparisonForGate(node.id) !== undefined) return [];
+            if (referenceCheck?.nodeIds.includes(node.id)) return node.id === referenceCheck.nodeIds[0] ? [referenceCheck] : [];
+            return [{ label: node.label, nodeIds: [node.id] }];
+          }),
         })));
       }
     } finally {
