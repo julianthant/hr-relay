@@ -8,6 +8,7 @@ import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js
 import { queryQueueSummaries } from "../../../../src/backend/runs/queries/queue-summaries.js";
 import { childExecutionParallelRoot as root, childExecutionParallelModules as modules, childExecutionStores, childWaitModules, childPolicyModules } from "../../../support/fixtures/child-execution-workflows.js";
 import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
+import { RunAbandonedError } from "../../../../src/backend/runtime/execution/run-execution-outcome.js";
 import { plan1TransientFailureStores } from "../../../support/fixtures/plan1-operation-workflows.js";
 
 import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
@@ -29,6 +30,38 @@ const world = createDelegationExecutionWorld({ root,modules });
 afterEach(world.cleanup);
 
 const fixture = world.fixture;
+
+it("reconstructs a settled join after the worker is lost before recording its step", async () => {
+  const f = await fixture(childExecutionStores, "ok", childPolicyModules("cascade", "inline"));
+  const runId = f.run.envelope.runId;
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const transact = f.database.withAuthorityTransaction.bind(f.database);
+  f.database.withAuthorityTransaction = work => transact(repositories => work({ ...repositories,
+    runStateFacts: { ...repositories.runStateFacts, step(id, claim, fact) {
+      if (id === runId && fact.kind === "step-started" && fact.execution.includes("#join-")) {
+        throw new RunAbandonedError("worker lost before recording the settled join");
+      }
+      repositories.runStateFacts.step(id, claim, fact);
+    } },
+  }));
+  try {
+    const lost = await f.execution.execute(f.run, world.SIGNAL);
+    assert.equal(lost.outcomes.at(-1)?.state, "abandoned");
+  } finally { f.database.withAuthorityTransaction = transact; }
+  const evidence = readDelegationEvidence(f.database.authority, runId, "child");
+  const execution = `${f.run.envelope.traceId}/child#join-${evidence.manifest.manifestId}`;
+  const facts = () => f.database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+    "execution" in fact && fact.execution === execution ? [fact.kind === "step-started" ? "started" : fact.outcome] : []);
+  assert.deepEqual(facts(), []);
+  const held = f.database.authority.runs.get(runId); assert.ok(held);
+  const claim = runClaim(held); assert.ok(claim);
+  assert.equal(f.execution.lifecycle.requeue({ commandId: randomUUID(), runId, expectedVersion: held.version, claim, cause: "recovery" }).state, "applied");
+
+  const resumed = await f.execution.execute(f.run, world.SIGNAL);
+  assert.ok(resumed.run?.lifecycle.state === "terminal" && resumed.run.lifecycle.outcome === "done");
+  assert.deepEqual(facts(), ["started", "done"]);
+  assert.deepEqual(readDelegationEvidence(f.database.authority, runId, "child"), evidence);
+});
 
 for (const choice of [
   { visibility: "inline", topLevel: false, pendingMember: true, doneMember: true, failedMember: true },

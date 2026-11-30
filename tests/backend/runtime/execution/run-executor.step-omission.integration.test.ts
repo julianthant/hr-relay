@@ -12,6 +12,7 @@ import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
 import { deriveGateResultCheckpointFingerprint } from "../../../../src/backend/runs/commands/gate-command.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
+import { RunAbandonedError } from "../../../../src/backend/runtime/execution/run-execution-outcome.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
@@ -398,6 +399,39 @@ describe("executor step omission", () => {
         assert.ok(result.status === "fulfilled" && result.value.state === "failed");
       }
     } finally { raw.close(); }
+  });
+
+  it.each(["done", "skipped"] as const)("reclaims a checkpoint after its %s step commits before logging", async (outcome) => {
+    invocations.length = 0;
+    const asserted = outcome === "skipped";
+    const harness = await harnessFor(honestDescriptor);
+    const { database } = harness.authority;
+    database.authority.runs.enqueue(queuedRunFor(honestDescriptor,
+      asserted ? [{ step: "reading", facts: { value: "typed" } }] : undefined));
+    const first = claim(database, honestDescriptor);
+    const execution = taskSpanPath(first.run.envelope.traceId, NodeIdSchema.parse("read"), 1, first.claim.claimGeneration);
+    const lost = await executeClaimedRun({ ...harness.deps, emitter: { emit(event) {
+      if (event.t === "span.ended" && event.kind === "task" && event.spanPath === execution && event.outcome === outcome) {
+        throw new RunAbandonedError("worker lost after checkpoint completion");
+      }
+      harness.deps.emitter.emit(event);
+    } } }, { ...first, signal: SIGNAL });
+    assert.equal(lost.state, "abandoned");
+    const checkpoints = () => database.authority.runCheckpoints.listByAttempt(honestDescriptor.id, first.run.envelope.itemId, "read", first.run.envelope.attempt);
+    const original = checkpoints();
+    assert.equal(original.length, 1);
+    assert.equal(original[0]?.assertion !== undefined, asserted);
+    assert.equal(database.authority.runStateFacts.list(RUN_ID).filter(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution === execution && fact.outcome === outcome).length, 1);
+    const afterLoss = database.authority.runs.get(RUN_ID); assert.ok(afterLoss);
+    assert.equal(harness.deps.lifecycle.requeue({ commandId: "dddddddd-0000-4000-8000-000000000000", runId: RUN_ID,
+      expectedVersion: afterLoss.version, claim: first.claim, cause: "recovery" }).state, "applied");
+
+    const reclaimed = claim(database, honestDescriptor);
+    assert.ok(reclaimed.claim.claimGeneration > first.claim.claimGeneration);
+    assert.deepEqual(await executeClaimedRun(harness.deps, { ...reclaimed, signal: SIGNAL }), { state: "done", runId: RUN_ID });
+    assert.deepEqual(checkpoints(), original);
+    assert.deepEqual(invocations, asserted ? ["typed"] : ["observed", "observed!"]);
   });
 
   it("publishes the producer's output without running the task, and the terminal record cites it as asserted", async () => {

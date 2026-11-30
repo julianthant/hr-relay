@@ -780,9 +780,9 @@ export async function walkRunPlan(
             continue;
           }
           outputs[String(node.id)] = JsonValueSchema.parse(resolution.output);
-          // A settled join reads done, or not needed when it bound no members, once per manifest; its dry-run and dependency accounting stay resolved.
+          // Rebuild the step from this run's authenticated join if the worker was lost before recording it.
           const joinSpanPath = `${envelope.traceId}/${node.id}#join-${evidence.manifest.manifestId}`;
-          if (entry.mode !== "replay-child" && evidence.manifest.join !== "none" && !stepFinished(joinSpanPath)) {
+          if (evidence.parentRunId === runId && evidence.manifest.join !== "none" && !stepFinished(joinSpanPath)) {
             settleStep(node, evidence.manifest.children.length === 0 ? CONDITION_SKIP : { outcome: "done" }, joinSpanPath);
           }
         } catch (error) {
