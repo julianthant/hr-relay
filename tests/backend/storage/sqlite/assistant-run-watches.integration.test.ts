@@ -1,13 +1,103 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run-watcher.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { upgradeProfileAtStartup } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { runClaim } from "../../../../src/models/run/record.js";
+import { updateRunRecord } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { aggregateAssistantUsage } from "../../../../src/models/dashboard/assistant-usage.js";
+import { RunRecordSchema, runClaim } from "../../../../src/models/run/record.js";
+import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { restoreSchema52RunWatches } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
+
+it("delivers one seeded park from schema 52 after the run resumes and the profile restarts", async () => {
+  const profile = await createBoundProfileFixture();
+  const profileId = profile.admission.profileBinding.profileId;
+  const clock = manualClock(new Date("2026-11-28T18:00:00.000Z"));
+  const now = () => clock.now().toISOString(), enqueuedAt = now();
+  const options = { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-upgrade-fixture" };
+  const open = (admission: typeof profile.admission) => AuthorityDatabase.open(admission, options, clock,
+    undefined, undefined, undefined, boundProfileCredentials(admission));
+  const run = runRecordOf({ seed: 1, workflow: "person-lookup", runNumber: 1, enqueuedAt });
+  const runId = run.envelope.runId, conversationId = randomUUID(), actionId = randomUUID(), commandId = randomUUID();
+  try {
+    const database = open(profile.admission);
+    try {
+      database.bindAssistantEpoch(() => 1);
+      const { assistantHistory: history, assistantProposals: { sessions }, commands, commandAudits, runs, runtimeConfig } = database.authority;
+      runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      assert.equal(runs.enqueue(run).state, "inserted");
+      assert.equal(history.apply({ operation: "create", conversationId, title: "Run watch" }, enqueuedAt).state, "saved");
+      const turn = history.accept({ conversationId, messageId: randomUUID(), expectedRevision: 1, text: "Look up this person", modelText: "Look up this person",
+        subjectRef: null, attachments: [], proposalAnswer: null, now: enqueuedAt });
+      assert.equal(turn.state, "accepted");
+      const fingerprint = run.envelope.contractFingerprint;
+      const command = StartCommandRequestSchema.parse({ commandId, requestedAt: enqueuedAt, requestedBy: "local-operator", source: "assistant", family: "start", type: "start-run",
+        target: { workflowId: run.envelope.workflow, startPlanId: randomUUID(), expectedVersion: 1 },
+        payload: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
+          canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint } });
+      assert.equal(sessions.claim({ actionId, approvalMode: "full-access", dryRun: run.envelope.dryRun, contractFingerprint: fingerprint,
+        requestDigest: fingerprint, claimedAt: enqueuedAt, acceptedTurn: turn.acceptedTurn, command }), true);
+      const target = { family: "run", runId } as const;
+      commands.insert(command);
+      commandAudits.insert({ auditId: randomUUID(), request: command, result: { state: "applied", commandId, affectedTargets: [target] },
+        completedAt: enqueuedAt, versionChanges: [{ target, before: 0, after: run.version }], affectedDependencyIds: [] });
+      sessions.settle(actionId, { state: "started", runIds: [runId] });
+      assert.ok(history.settle(turn, { delivery: "answered", usage: aggregateAssistantUsage([]) }, enqueuedAt));
+    } finally { database.close(); }
+    profile.admission.release();
+
+    clock.advanceWall(1000);
+    const parkedAt = now(), parked = RunRecordSchema.parse({ ...run, version: run.version + 1, claimGeneration: 1, updatedAt: parkedAt,
+      lifecycle: { state: "parked-gate", gateId: "approval", resumeAt: "crm-dates", parkedAt } });
+    {
+      using raw = new DatabaseSync(profile.path);
+      restoreSchema52RunWatches(raw);
+      assert.equal(updateRunRecord(raw, parked), 1);
+    }
+    clock.advanceWall(1000);
+    assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, clock),
+      { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: 53, credentials: "unchanged" });
+
+    const admission = profile.machine.admitProfile(profileId);
+    try {
+      const watcher = (database: AuthorityDatabase) => createAssistantRunWatcher({ store: database.authority.assistantRunWatches, clock,
+        assertCurrent() {}, atomic: work => database.withAuthorityTransaction(work), run: id => database.authority.runs.get(id),
+        batch: () => [], label: () => "Person Lookup", append: (event, part, at) => database.authority.assistantHistory.appendRunWatch(event, part, at) });
+      const upgraded = open(admission);
+      let eventId: string;
+      try {
+        const watched = watcher(upgraded);
+        assert.deepEqual(watched.view(), { events: [], needsYou: 1 });
+        assert.equal(upgraded.authority.runs.transition({ runId, expectedVersion: parked.version, now: now(), lifecycle: { state: "queued" } }).state, "applied");
+        const pending = upgraded.authority.assistantRunWatches.pending(now());
+        assert.deepEqual(pending.map(event => [event.runId, event.conversationId, event.state, event.at, event.version]),
+          [[runId, conversationId, "needs-you", parkedAt, parked.version]]);
+        assert.ok(pending[0]);
+        eventId = pending[0].id;
+        watched.reconcile();
+      } finally { upgraded.close(); }
+
+      const restarted = open(admission);
+      try {
+        const watched = watcher(restarted);
+        watched.reconcile();
+        assert.deepEqual(restarted.authority.assistantRunWatches.pending(now()), []);
+        assert.deepEqual(watched.view().events.map(event => [event.id, event.title]), [[eventId, "Person Lookup #1 needs you"]]);
+        const messages = restarted.authority.assistantHistory.conversation(conversationId, now())?.messages;
+        assert.deepEqual(messages?.filter(row => row.payload.recording.kind === "run-watch").map(row => row.id), [eventId]);
+      } finally { restarted.close(); }
+    } finally { admission.release(); }
+  } finally { await profile.close(); }
+});
 
 it("recovers an undelivered watch after close and commits one chat line and marker together", async () => {
   const profile = await createBoundProfileFixture();

@@ -35,6 +35,26 @@ const sources = `SELECT conversation_id, run_id, cycle, run_version FROM assista
 const openCycle = `NOT EXISTS (SELECT 1 FROM assistant_run_watches e WHERE e.conversation_id=s.conversation_id
   AND e.run_id=s.run_id AND e.cycle=s.cycle AND e.kind IN ('finished','failed'))`;
 const watchState = (outcome: string) => outcome === "parked" ? "needs-you" : outcome === "failed" ? "failed" : "finished";
+const observableStates = "('parked-gate','parked-write','terminal')";
+
+function insertObservations(row: "NEW" | "r", runJoin: string, eligible: string): string {
+  return `INSERT INTO assistant_run_watches
+    SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-8'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),
+      s.conversation_id, CASE WHEN ${row}.state<>'terminal' THEN 'needs-you' WHEN ${row}.outcome='failed' THEN 'failed' ELSE 'finished' END,
+      ${row}.id, ${row}.id, json_extract(${row}.lifecycle_json,CASE WHEN ${row}.state='terminal' THEN '$.lifecycle.endedAt' ELSE '$.lifecycle.parkedAt' END),
+      s.cycle, ${row}.version, json_object('workflow',${row}.workflow,'runNumber',${row}.run_number,'enqueuedAt',${row}.enqueued_at,
+        'outcome',coalesce(${row}.outcome,'parked')), NULL
+    FROM (${sources}) s JOIN assistant_conversations c ON c.id=s.conversation_id ${runJoin}
+    WHERE ${eligible} AND s.run_version<${row}.version AND ${openCycle}
+    GROUP BY s.conversation_id,s.run_id,s.cycle
+    ON CONFLICT(conversation_id,run_id,cycle,kind,target_id) DO NOTHING`;
+}
+
+export const ASSISTANT_RUN_WATCH_SEED_ID = "assistant-run-watch-seed";
+export function seedAssistantRunWatchObservations(database: DatabaseSync, now: string): void {
+  database.prepare(insertObservations("r", `JOIN runs r ON r.id=s.run_id AND r.state IN ${observableStates}`, "c.expires_at>?"))
+    .run(IsoInstantSchema.parse(now));
+}
 
 export const ASSISTANT_RUN_WATCHES_TABLE = "assistant_run_watches";
 export const ASSISTANT_RUN_WATCHES_SCHEMA_VERSION = 53;
@@ -59,17 +79,8 @@ export const ASSISTANT_RUN_WATCHES_STATEMENTS = Object.freeze([
     BEGIN SELECT RAISE(ABORT,'assistant-run-watch-immutable'); END`,
   // The run and its observation commit together, including writes from worker processes.
   `CREATE TRIGGER assistant_run_watches_observe AFTER UPDATE OF state ON runs
-    WHEN NEW.state<>OLD.state AND NEW.state IN ('parked-gate','parked-write','terminal') BEGIN
-    INSERT INTO assistant_run_watches
-    SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-8'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),
-      s.conversation_id, CASE WHEN NEW.state<>'terminal' THEN 'needs-you' WHEN NEW.outcome='failed' THEN 'failed' ELSE 'finished' END,
-      NEW.id, NEW.id, json_extract(NEW.lifecycle_json,CASE WHEN NEW.state='terminal' THEN '$.lifecycle.endedAt' ELSE '$.lifecycle.parkedAt' END),
-      s.cycle, NEW.version, json_object('workflow',NEW.workflow,'runNumber',NEW.run_number,'enqueuedAt',NEW.enqueued_at,
-        'outcome',coalesce(NEW.outcome,'parked')), NULL
-    FROM (${sources}) s JOIN assistant_conversations c ON c.id=s.conversation_id
-    WHERE s.run_id=NEW.id AND s.run_version<NEW.version AND c.expires_at>NEW.updated_at AND ${openCycle}
-    GROUP BY s.conversation_id,s.cycle
-    ON CONFLICT(conversation_id,run_id,cycle,kind,target_id) DO NOTHING;
+    WHEN NEW.state<>OLD.state AND NEW.state IN ${observableStates} BEGIN
+    ${insertObservations("NEW", "", "s.run_id=NEW.id AND c.expires_at>NEW.updated_at")};
     DELETE FROM assistant_run_watches WHERE NEW.state='terminal' AND run_id=NEW.id AND run_version<NEW.version AND event_json IS NULL;
   END`,
 ]);

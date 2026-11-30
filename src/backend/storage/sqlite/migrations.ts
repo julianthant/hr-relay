@@ -18,7 +18,7 @@ import { CapturedWorkbookWriteSourceSchema, RunWorkbookReferenceSchema, RunWorkb
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
-import { ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSISTANT_RUN_WATCHES_STATEMENTS, ASSISTANT_RUN_WATCHES_TABLE } from "./assistant-run-watches.js";
+import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSISTANT_RUN_WATCHES_STATEMENTS, ASSISTANT_RUN_WATCHES_TABLE } from "./assistant-run-watches.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
@@ -1240,6 +1240,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   ] },
   { version: ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, statements: [
     ...ASSISTANT_RUN_WATCHES_STATEMENTS, ...changeLogTriggers(ASSISTANT_RUN_WATCHES_TABLE),
+    `SELECT '${ASSISTANT_RUN_WATCH_SEED_ID}'`,
   ] },
 ]);
 
