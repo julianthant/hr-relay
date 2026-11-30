@@ -21,6 +21,8 @@ import { RunLifecycleSchema, RunRecordSchema, runClaim, type RunLifecycle, type 
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import type { TerminalDependencyEvidence, TerminalNotRunReason } from "../../../models/run/result.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
+import type { DiagnosticBundle } from "../../../models/trust/diagnostic.js";
+import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RuntimeScope } from "../../../models/workflow/graph.js";
 import { planStepOmissions } from "../../../models/workflow/step-omission.js";
@@ -226,11 +228,19 @@ export async function executeClaimedRun(
 
   const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = async (failure) => {
     const capture = deps.diagnostics;
-    const prepared = capture === undefined ? undefined : await capture.captureForFailure({
-      failure,
-      configFingerprint: envelope.configFingerprint,
-      descriptorFingerprint: descriptor.contractFingerprint,
-    });
+    let prepared: DiagnosticBundle | undefined;
+    let captureFailure: { cause: unknown } | undefined;
+    if (capture !== undefined) {
+      try {
+        prepared = await capture.captureForFailure({
+          failure,
+          configFingerprint: envelope.configFingerprint,
+          descriptorFingerprint: descriptor.contractFingerprint,
+        });
+      } catch (cause) {
+        captureFailure = { cause };
+      }
+    }
     let disposed = false;
     try {
     const bound = prepared === undefined
@@ -288,6 +298,14 @@ export async function executeClaimedRun(
         try { capture.discard(prepared); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup }); }
       }
       throw error;
+    } finally {
+      if (captureFailure !== undefined) {
+        const { cause } = captureFailure;
+        deliverSettlementDiagnostic(() => deps.log.warn("Failure diagnostic capture failed.", {
+          failureId: failure.failureId,
+          code: serializeErrorCauses(cause)[0]?.code ?? "INTERNAL_FAILURE",
+        }), deps.log);
+      }
     }
   };
 

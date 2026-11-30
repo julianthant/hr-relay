@@ -1,4 +1,4 @@
-import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -628,12 +628,12 @@ export function createTaskExecution(
             errorSummary: `task ${contract.id} failed; inspect its structured failure record` }),
         }),
       });
-      emit({
+      deliverSettlementDiagnostic(() => emit({
         t: "span.started", kind: "task", ts: startedAt,
         ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
         name,
         ...(need === undefined ? {} : { system: need.system }),
-      });
+      }), deps.log);
       const failureCauses: FailureEvidenceCause[] = [];
       try {
         const record = await invokeTask(node, task, scope, need, capabilityWiring, spanPath, failureCauses);

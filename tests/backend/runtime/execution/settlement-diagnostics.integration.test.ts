@@ -16,6 +16,76 @@ const writeWorld = createWriteSequencerTestWorld();
 afterEach(runWorld.cleanup);
 afterEach(writeWorld.cleanup);
 
+it("checkpoints and finishes the same task when its start span is rejected", async () => {
+  const harness = await runWorld.executorHarness();
+  const { database, clock } = harness.authority;
+  const logger = recordingLogger();
+  const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+  const { runId, workflow, itemId } = claimed.run.envelope;
+  let rejectedStep: string | undefined;
+  const outcome = await executeClaimedRun({ ...harness.deps, log: logger.log, emitter: { emit(event) {
+    if (event.t === "span.started" && event.kind === "task" && event.spanPath.includes("/searching#")) {
+      rejectedStep = event.spanPath;
+      throw new WorkerLogChannelError(new Error("injected task start append rejection"));
+    }
+    harness.deps.emitter.emit(event);
+  } } }, { ...claimed, signal: runWorld.SIGNAL });
+
+  assert.equal(outcome.state, "done");
+  assert.ok(rejectedStep);
+  assert.equal(database.authority.runCheckpoints.latest(workflow, itemId, "searching")?.runId, runId);
+  assert.deepEqual(database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+    "execution" in fact && fact.execution === rejectedStep ? [fact.kind === "step-finished" ? fact.outcome : "started"] : []), ["started", "done"]);
+  assert.ok(logger.entries().includes("warn:Settlement diagnostic delivery failed."));
+});
+
+it("commits the original failure and matching step when diagnostic capture rejects", async () => {
+  const original = "synthetic nonretryable task failure";
+  const captureError = Object.assign(new Error("injected diagnostic capture rejection"), { code: "SYNTHETIC_CAPTURE_FAILURE" });
+  const sessions = sessionFactoryHarness({
+    ucpath: () => ({ ...healthyUcpathDriver(), searchPersonOrg: () => Promise.reject(new Error(original)) }),
+    crm: () => healthyCrmDriver(),
+  });
+  const stores = registryWithUcpathSearch(directUcpathSearchFixtureTask);
+  const harness = await runWorld.executorHarness({ sessions, stores });
+  const { database, clock } = harness.authority;
+  const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+  const { runId } = claimed.run.envelope;
+  let execution: string | undefined;
+  let committed = false;
+  let warned: Readonly<{ message: string; fields: unknown }> | undefined;
+  const outcome = await executeClaimedRun({ ...harness.deps,
+    diagnostics: {
+      async captureForFailure({ failure }) { assert.ok(failure.summary.includes(original)); throw captureError; },
+      persist() { throw new Error("unexpected diagnostic persistence"); },
+      discard() { throw new Error("unexpected diagnostic disposal"); },
+    },
+    emitter: { emit(event) {
+      if (event.t === "span.started" && event.kind === "task" && event.spanPath.includes("/searching#")) execution = event.spanPath;
+      harness.deps.emitter.emit(event);
+    } },
+    log: { ...harness.deps.log, warn(message, fields) { warned = { message, fields }; } },
+    lifecycle: { ...harness.deps.lifecycle, terminalize(...args) {
+      const terminal = requireLifecycleApplied(harness.deps.lifecycle.terminalize(...args));
+      assert.ok(terminal.lifecycle.state === "terminal" && terminal.lifecycle.outcome === "failed" && terminal.lifecycle.failureId);
+      assert.ok(database.authority.failures.get(terminal.lifecycle.failureId)?.summary.includes(original));
+      assert.ok(execution);
+      assert.deepEqual(database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+        fact.kind === "step-finished" && fact.execution === execution ? [fact.outcome] : []), ["failed"]);
+      database.afterAuthorityCommit(() => { committed = true; });
+      assert.equal(committed, false);
+      return { state: "applied", run: terminal };
+    } },
+  }, { ...claimed, signal: runWorld.SIGNAL });
+
+  assert.ok(outcome.state === "failed");
+  assert.equal(committed, true);
+  const stored = database.authority.failures.get(outcome.failureId);
+  assert.ok(stored?.summary.includes(original));
+  assert.equal(stored?.diagnosticBundleId, undefined);
+  assert.deepEqual(warned, { message: "Failure diagnostic capture failed.", fields: { failureId: outcome.failureId, code: captureError.code } });
+});
+
 it.each(["stop", "pause"] as const)("settles a mid-task %s before delivering its cancelled span", async control => {
   const logger = recordingLogger();
   const started = Promise.withResolvers<void>();
