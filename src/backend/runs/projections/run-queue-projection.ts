@@ -1888,6 +1888,9 @@ export class RunQueueProjection {
 
   /** The stamp main gives a day read at baseline `cursor`. */
   stampDay(day: string, read: DashboardDayRead, cursor: number): string {
+    if (cursor === this.#cursorValue && read.generation === this.#generationValue && read.facts.position === this.#authorityPosition) {
+      this.recordPublishedDay(day, read.facts.surfaces);
+    }
     return stampDashboardDay(read.dayJson, { day, descriptorHash: this.#deps.descriptorSetHash, generation: read.generation,
       cursor: ProjectionCursorSchema.parse(`pc:${String(cursor)}`) });
   }

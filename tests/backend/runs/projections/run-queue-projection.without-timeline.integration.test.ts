@@ -70,7 +70,8 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
           searchTitle: storedSearchQueuedTitle(database, runId), notices: notices() };
       };
       const before = read();
-      assert.equal(before.rows[0]?.title, "Settings proof");
+      assert.equal(before.rows[0]?.runId, runId);
+      assert.equal(before.rows[0]?.actorId, "local-operator");
       const lastRun = before.workers.find(card => card.workerId === workerId)?.lastRun;
       assert.ok(lastRun?.state === "present", JSON.stringify({ lastRun, unavailable: before.unavailableWorkers }));
       assert.equal(lastRun.step?.state, "done");

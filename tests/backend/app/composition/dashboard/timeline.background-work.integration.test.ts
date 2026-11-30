@@ -212,7 +212,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     }, now, changed));
     clock.advanceMonotonic(60_000);
     vi.advanceTimersByTime(250);
-    await captured.promise;
+    await Promise.race([captured.promise, runtime.settled().then(() => { throw new Error("background poll did not capture the pre-command page"); })]);
     let next: ReturnType<typeof f.create>;
     try {
       next = f.create(826);
@@ -246,7 +246,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
       return page;
     }, now, changed));
     vi.advanceTimersByTime(250);
-    await capturedValidation.promise;
+    await Promise.race([capturedValidation.promise, runtime.settled().then(() => { throw new Error("background poll did not capture the validation page"); })]);
     try {
       expect(database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: validating.run.version, claim: claimIdentity, now,
         lifecycle: { state: "running", currentNodeId: "searching", ...claimTimes } }).state).toBe("applied");

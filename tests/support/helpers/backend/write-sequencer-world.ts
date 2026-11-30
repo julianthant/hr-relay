@@ -26,6 +26,7 @@ interface Harness {
   readonly retain: (error: unknown) => Error;
   readonly admitWorker: (poolIndex: number) => void;
   readonly database: AuthorityDatabase;
+  readonly authorityPath: string;
   readonly clock: TestClock;
   readonly manager: WorkerSessionManager;
   readonly sessions: ReturnType<typeof writeFixtureSessions>;
@@ -150,7 +151,7 @@ export function createWriteSequencerTestWorld() {
       held.failure ??= retainAuthoritySourceClosure([held.primary.error], { admission: held });
       return held.failure;
     };
-    return { world, lifetime: profile.lifetime, retain, admitWorker, database, clock, manager, sessions, scheduler, emitter, ids, sequencer, execute, executeDryRun };
+    return { world, lifetime: profile.lifetime, retain, admitWorker, database, authorityPath: profile.path, clock, manager, sessions, scheduler, emitter, ids, sequencer, execute, executeDryRun };
     } catch (error) {
       held.primary = { error }; held.failure = retainAuthoritySourceClosure([error], { admission: held }); throw held.failure;
     }

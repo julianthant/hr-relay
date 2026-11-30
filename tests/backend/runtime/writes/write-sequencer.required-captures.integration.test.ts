@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { afterEach, describe, it } from "vitest";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
@@ -15,6 +18,21 @@ const screenshotCaptureFailure = (error: unknown): boolean => {
 };
 
 describe("required transaction captures", () => {
+  it("commits the intent before the external action with no timeline database", async () => {
+    const h = await harness();
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.onCommitClick = () => {
+      assert.equal(existsSync(join(dirname(h.authorityPath), "timeline.db")), false);
+      using reader = new DatabaseSync(h.authorityPath, { readOnly: true });
+      const intent = reader.prepare("SELECT status FROM write_intents WHERE run_id=?").get(run.envelope.runId);
+      assert.equal(intent?.status, "attempting");
+    };
+    await h.execute(contextFor(run, claim));
+    assert.equal(intentByKey(h.database)?.status, "committed");
+    assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+  });
+
   for (const role of ["probe", "prepare"] as const) it(`refuses before fence when the ${role} step capture fails`, async () => {
     const h = await harness({ captureFailure: role });
     const claimed = claimRunning(h.database, h.clock);
