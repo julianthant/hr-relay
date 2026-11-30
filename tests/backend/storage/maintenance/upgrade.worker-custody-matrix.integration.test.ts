@@ -1,5 +1,5 @@
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-applied-edits.js";
-import { ASSISTANT_CHAIN_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
+import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
 import { ASSISTANT_CHAIN_OWNERS, ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_OBJECTS, changeLogTriggers } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { ASSISTANT_PROPOSAL_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-proposals.js";
 import assert from "node:assert/strict";
@@ -269,6 +269,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
     ...ASSISTANT_APPLIED_EDITS_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
     ...changeLogTriggers("assistant_applied_edits"),
     ...ASSISTANT_CHAIN_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
+    ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements.filter(sql => sql.startsWith("CREATE TRIGGER ")),
     ...ASSISTANT_CHAIN_TABLES.flatMap(changeLogTriggers),
     ...ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.filter(sql => sql.startsWith("CREATE TRIGGER ")),
   ];

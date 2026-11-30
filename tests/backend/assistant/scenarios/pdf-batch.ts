@@ -41,7 +41,7 @@ const lookup = { tool: "propose_workflow_start", args: { workflow: "person-looku
 // GitHub Actions request sizes plus 10%, rounded up.
 export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   name: "A ten-PDF Emergency Contact batch starts once and an eleventh attachment is refused at send",
-  budget: { largestRequest: 5024, total: 9904 },
+  budget: { largestRequest: 4894, total: 9645 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. Skip OnBase.", uploads: [...scans, pdf("extra.pdf", 1)], provider: [],
@@ -65,7 +65,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], repeatSend: true, check: started(10) }],
 }, {
   name: "A 121-page PDF stays outside approval while the other PDFs start",
-  budget: { largestRequest: 6428, total: 6428 },
+  budget: { largestRequest: 6298, total: 6298 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first, pdf("oversized.pdf", 121), second], provider: [start(3)],
@@ -79,7 +79,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(2) }],
 }, {
   name: "The attached batch needs the operator to name Emergency Contact and choose OnBase",
-  budget: { largestRequest: 1745, total: 6483 },
+  budget: { largestRequest: 1615, total: 5966 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact.", uploads: [first], provider: [start(1)],
@@ -92,7 +92,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "A workflow name in a question does not select it for the attached batch",
-  budget: { largestRequest: 1537, total: 1537 },
+  budget: { largestRequest: 1408, total: 1408 },
   pdfRoster: "saved",
   turns: [{
     message: "Which workflow should I use for these Emergency Contact forms? Skip OnBase.",
@@ -100,7 +100,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "An unnamed PDF batch cannot acquire a workflow from follow-up model calls",
-  budget: { largestRequest: 1634, total: 4735 },
+  budget: { largestRequest: 1504, total: 4347 },
   pdfRoster: "saved",
   turns: [{
     message: `File these for ${SCENARIO_PERSON.eid}.`, uploads: [first], provider: [start(1)], check: asksForWorkflow,
@@ -111,7 +111,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "An OnBase correction resolves within the latest message and needs a workflow in that message",
-  budget: { largestRequest: 1752, total: 6504 },
+  budget: { largestRequest: 1622, total: 5987 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: ["I see the PDF."],
@@ -124,7 +124,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "A later operator message clears the earlier OnBase choice until explicitly restated",
-  budget: { largestRequest: 1982, total: 17373 },
+  budget: { largestRequest: 1852, total: 16084 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
@@ -148,7 +148,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "Only the latest workflow selection can authorize a proposal for an open PDF batch",
-  budget: { largestRequest: 1922, total: 13805 },
+  budget: { largestRequest: 1792, total: 12771 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact.", uploads: [first], provider: [start(1)], check: asksForOnbase,
@@ -174,7 +174,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "Emergency Contact refuses a non-PDF attachment in its batch",
-  budget: { largestRequest: 1559, total: 1559 },
+  budget: { largestRequest: 1430, total: 1430 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. Skip OnBase.", uploads: [first,
