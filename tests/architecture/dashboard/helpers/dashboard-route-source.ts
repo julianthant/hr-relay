@@ -61,6 +61,7 @@ export function dashboardRouteRegistrations(
   entry = API,
   functionName = "createDashboardApp",
   read: (file: string) => string = file => readFileSync(file, "utf8"),
+  inspect?: (route: DashboardRouteRegistration, handler: ts.Expression | undefined) => void,
 ): { registrations: DashboardRouteRegistration[]; violations: string[] } {
   const active = new Set<string>();
   const modules = new Map<string, ReturnType<typeof parseModule>>();
@@ -117,8 +118,12 @@ export function dashboardRouteRegistrations(
           if (!ordered && servesStatic) {
             // Optional static serving contributes no admission middleware.
           } else if (!ordered || path === undefined || !ts.isStringLiteral(path)) unclassified(call);
-          else registrations.push({ method, path: path.text,
-            firstGuard: method === "use" || call.arguments.length > 2 ? firstGuard : undefined });
+          else {
+            const registration = { method, path: path.text,
+              firstGuard: method === "use" || call.arguments.length > 2 ? firstGuard : undefined };
+            registrations.push(registration);
+            inspect?.(registration, call.arguments.at(-1));
+          }
         } else if (!CALLBACKS.has(method)) {
           unclassified(call);
         }

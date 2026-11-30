@@ -45,7 +45,11 @@ const StartCanaryProtectedInputBindingSchema = z.strictObject({
   const expected = { emplId: "workStudyCanaryEid", email: "onboardingCanaryRosterRow" };
   if (expected[binding.inputPath] !== binding.name) ctx.addIssue({ code: "custom", message: "protected input path/name mismatch" });
 });
-export const ProtectedInputBindingSchema = z.union([SeparationsProtectedInputBindingSchema, StartCanaryProtectedInputBindingSchema]);
+const DelegatedCanaryNameBindingSchema = z.strictObject({
+  kind: z.literal("test-data-local"), inputPath: z.enum(["firstName", "lastName"]),
+  name: z.literal("onboardingCanaryI9Name"), sourceId: z.uuid(),
+});
+export const ProtectedInputBindingSchema = z.union([SeparationsProtectedInputBindingSchema, StartCanaryProtectedInputBindingSchema, DelegatedCanaryNameBindingSchema]);
 export const ProtectedInputBindingsSchema = z.array(ProtectedInputBindingSchema).max(3).superRefine((bindings, ctx) => {
   if (new Set(bindings.map(({ inputPath }) => inputPath)).size !== bindings.length)
     ctx.addIssue({ code: "custom", message: "duplicate protected input binding" });

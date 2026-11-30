@@ -12,8 +12,11 @@ import * as captures from "../../../../../src/backend/runs/queries/run-captures.
 import * as streams from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { readTimelineRecords } from "../../../../../src/backend/storage/events/timeline-reader.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
+import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { ActivityPopulationSelectionSchema } from "../../../../../src/models/dashboard/activity-population.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
@@ -98,41 +101,99 @@ it("serves run routes and the stream panel through the composed navigation lane"
 
   const { descriptor } = onboardingModule;
   const { email, mode, roster } = ONBOARDING_INPUT_EXAMPLE;
-  const firstName = "Synthetic", lastName = "Canary";
-  const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
-  const facts = { ...fields, firstName, lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
-    workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
-  const onboardingSeed = runRecordOf({ seed: 62, workflow: descriptor.id, descriptor, dryRun: true, enqueuedAt: NOW });
-  const canary = RunRecordSchema.parse({
-    ...onboardingSeed,
-    envelope: { ...onboardingSeed.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId,
-      stepOmissions: [{ step: "crm-data", facts }],
-    },
-    input: { raw: { email, mode }, ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"), parsed: {
-      schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
-      value: { ...ONBOARDING_INPUT_EXAMPLE, roster: { ...roster, row: { ...roster.row,
-        references: { ...roster.row.references, legalName: `${firstName} ${lastName}` },
-      } } },
-      protectedBindings: [{ kind: "test-data-local", name: "onboardingCanaryRosterRow", inputPath: "email", sourceId: randomUUID() }],
-    } },
-  });
-  database.withAuthorityTransaction(({ runs }) => {
-    assert.equal(runs.enqueue(canary).state, "inserted");
-    timeline.emit(runQueuedSpanEvent({ run: canary, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
-  });
-  const canaryBody = await get("", `${origin}/api/v1/runs/${canary.envelope.runId}`);
-  const canaryDetail = RunDetailWireSchema.parse(JSON.parse(canaryBody));
-  const typedFields = canaryDetail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
-  assert.ok(typedFields);
-  assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
-    { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
-    { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
-  ]);
-  assert.deepEqual(typedFields.find(field => field.key === "city"),
-    { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
-  for (const name of [firstName, lastName]) assert.equal(canaryBody.includes(JSON.stringify(name)), false);
-
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
+  const refusalCopy = new Map<string, string>();
+  let stepLabels: readonly string[] | undefined;
+  for (const [index, lastName] of ["Hand", "Page", "Run", "Step", "Logs", "Search"].entries()) {
+    const canarySeed = 62 + index;
+    const firstName = "Saffrin";
+    const { fields, recordUrl, department, recruitmentNumber } = CrmReadHireData.example;
+    const facts = { ...fields, firstName, lastName, city: lastName, recordUrl, department, recruitmentNumber, personalEmail: email,
+      workEmail: null, middleName: null, ssn: null, addressLine2: null, phone: null };
+    const onboardingSeed = runRecordOf({ seed: canarySeed, workflow: descriptor.id, descriptor, dryRun: true, enqueuedAt: NOW });
+    const canary = RunRecordSchema.parse({
+      ...onboardingSeed,
+      envelope: { ...onboardingSeed.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId,
+        stepOmissions: [{ step: "crm-data", facts }],
+      },
+      input: { raw: { email, mode }, ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"), parsed: {
+        schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output"),
+        value: { ...ONBOARDING_INPUT_EXAMPLE, roster: { ...roster, row: { ...roster.row,
+          references: { ...roster.row.references, legalName: `${firstName} ${lastName}` },
+        } } },
+        protectedBindings: [{ kind: "test-data-local", name: "onboardingCanaryRosterRow", inputPath: "email", sourceId: randomUUID() }],
+      } },
+    });
+    database.withAuthorityTransaction(({ runs }) => {
+      assert.equal(runs.enqueue(canary).state, "inserted");
+      timeline.emit(runQueuedSpanEvent({ run: canary, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
+    });
+    const canaryPath = `${origin}/api/v1/runs/${canary.envelope.runId}`;
+    const canaryBody = await get("", canaryPath);
+    const canaryDetail = RunDetailWireSchema.parse(JSON.parse(canaryBody));
+    const typedFields = canaryDetail.timeline.steps?.find(step => step.key === "crm-data")?.typedValues?.fields;
+    assert.ok(typedFields);
+    assert.deepEqual(typedFields.filter(field => field.key === "firstName" || field.key === "lastName"), [
+      { key: "firstName", label: "First name", withheld: true, mark: "Typed by hand" },
+      { key: "lastName", label: "Last name", withheld: true, mark: "Typed by hand" },
+    ]);
+    assert.deepEqual(typedFields.find(field => field.key === "city"),
+      { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
+    assert.doesNotMatch(canaryBody, /saffrin/iu);
+    const uses = canaryDetail.timeline.steps?.find(step => step.usesTyped !== undefined)?.usesTyped;
+    assert.ok(uses);
+    assert.ok(uses.labels.includes("First name"));
+    assert.equal(uses.line, `Uses values typed by hand: ${uses.labels.join(", ")}`);
+    const servedLabels = canaryDetail.timeline.steps?.map(step => step.label);
+    assert.ok(servedLabels);
+    stepLabels ??= servedLabels;
+    assert.deepEqual(servedLabels, stepLabels);
+
+    const authored = "Run this step by hand. Search the logs on this page.";
+    const address = { runId: canary.envelope.runId, traceId: canary.envelope.traceId, spanPath: canary.envelope.traceId, attempt: canary.envelope.attempt };
+    notes.emitRunLog({ workflow: descriptor.id,
+      address, level: "step", message: authored, fields: { lastName } }, canary);
+    notes.emitRunLog({ workflow: descriptor.id, address, level: "step", message: "Run" }, canary);
+    const canaryLogs = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/logs", canaryPath)));
+    assert.ok(canaryLogs.section === "logs");
+    assert.deepEqual(canaryLogs.payload.nextCursor, { state: "absent", reason: "end-of-page" });
+    assert.deepEqual(canaryLogs.payload.notes.map(({ message, fields }) => ({ message, fields })),
+      [{ message: authored, fields: [{ key: "lastName", kind: "text", value: "Protected test subject" }] }, { message: "Run", fields: undefined }]);
+    const logHits = RunLogSearchResponseSchema.parse(JSON.parse(await get("/log-search?q=search%20the%20logs", canaryPath)));
+    assert.deepEqual(logHits.matchedNoteIds, [canaryLogs.payload.notes[0]?.noteId]);
+    const committed = readTimelineRecords(database.authority.timelineEvents, 0, canary.envelope.runId).records.filter(record => record.payload.kind === "note");
+    assert.deepEqual(runDetails.readCommittedRunNotes(detailDeps, canary.envelope.runId, committed).map(({ message, fields }) => ({ message, fields })),
+      canaryLogs.payload.notes.map(({ message, fields }) => ({ message, fields })));
+
+    const history = ItemAttemptHistoryResponseSchema.parse(JSON.parse(await get("/attempt-history", canaryPath)));
+    assert.equal(history.state, "available");
+    const context = RunDetailSectionResponseSchema.parse(JSON.parse(await get("/context-attempts", canaryPath)));
+    assert.ok(context.section === "context-attempts");
+    assert.deepEqual(context.payload.entries.map(entry => entry.label), ["current-attempt", "requeues", "enqueued-day"]);
+    for (const section of ["context-data", "receipt", "failure"] as const) {
+      const response = RunDetailSectionResponseSchema.parse(JSON.parse(await get(`/${section}`, canaryPath)));
+      assert.equal(response.section, section);
+      const body = JSON.stringify(response).replaceAll(canary.envelope.runId, "run-id");
+      if (index === 0) refusalCopy.set(section, body);
+      else assert.equal(body, refusalCopy.get(section), section);
+    }
+    for (const suffix of ["captures", "review", "parked-write", "identity-gate", "workbook-writes", "people", "context-evidence", `rerun-values?expectedVersion=${canary.version}`,
+      `ocr/commands/${UUID_5}`, "ocr/pages/1?revision=1"]) {
+      const response = await fetch(`${canaryPath}/${suffix}`);
+      assert.ok(response.status >= 400 && response.status < 500, `${suffix}: ${response.status}`);
+      const copy = (await response.text()).replaceAll(canary.envelope.runId, "run-id");
+      if (index === 0) refusalCopy.set(suffix, copy);
+      else assert.equal(copy, refusalCopy.get(suffix), suffix);
+    }
+    const search = CrossDateSearchPageSchema.parse(JSON.parse(await get(`/search?q=${canary.envelope.runId}&scope=run`, `${origin}/api/v1`)));
+    assert.equal(search.results.find(row => row.runId === canary.envelope.runId)?.displayTitle, "Protected test subject");
+    const day = searchPartitionDay(new Date(NOW));
+    const queue = DashboardDayWireSchema.parse(JSON.parse(await get(`/dashboard?day=${day}`, `${origin}/api/v1`)));
+    const queued = queue.queueSurfaces.find(row => row.runId === canary.envelope.runId);
+    assert.ok(queued);
+    assert.equal(queued.title, "Protected test subject");
+    assert.deepEqual(queued.facts, { state: "absent", reason: "run is queued and has not produced a terminal result" });
+  }
   for (let index = 0; index < 201; index++) {
     notes.emitRunLog({ workflow, address: { runId, traceId, attempt, spanPath: traceId },
       level: "step", message: `Recorded note ${String(index)}` }, run);
