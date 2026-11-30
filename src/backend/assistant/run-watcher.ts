@@ -45,16 +45,23 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
     }
   }
   return Object.freeze({
-    change(conversationId: string, runId: string, kind: RunWatchScope["kind"], action: "add" | "remove"): AssistantReplyPart {
+    change(conversationId: string, runId: string, kind: RunWatchScope["kind"], action: "add" | "remove", runNumber?: number): AssistantReplyPart {
       options.assertCurrent();
       options.atomic(() => {
         const run = options.run(runId), scopeId = kind === "batch" ? run?.sessionId : runId;
         if (scopeId === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+        if (runNumber !== undefined && run?.runNumber !== runNumber) throw new AssistantToolRefusal("ASSISTANT_EDIT_REFUSED");
+        const scope = { kind, id: scopeId };
         const at = now();
-        const runs = action === "remove" ? [] : kind === "batch" ? options.batch(scopeId) : run === undefined ? [] : [run];
+        if (action === "remove") {
+          for (const candidate of store.candidates(at, conversationId, scope)) record(candidate, options.run(candidate.runId));
+          store.change({ conversationId, scope, action, at, members: [] });
+          return;
+        }
+        const runs = kind === "batch" ? options.batch(scopeId) : run === undefined ? [] : [run];
         const active = new Map<string, RunRecord>(runs.filter(row => row.lifecycle.state !== "terminal").map(row => [row.envelope.runId, row]));
-        if (action === "add" && active.size === 0) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
-        if (action === "add") for (const candidate of store.candidates(at, conversationId)) {
+        if (active.size === 0) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+        for (const candidate of store.candidates(at, conversationId)) {
           const member = active.get(candidate.runId);
           if (member !== undefined) record(candidate, member);
         }
@@ -63,7 +70,7 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
           return { runId: target.runId, enqueuedAt: target.enqueuedAt, version: row.version,
             park: parked === undefined ? null : event(conversationId, target, "needs-you", parked, "needs you") };
         });
-        store.change({ conversationId, scope: { kind, id: scopeId }, action, at, members });
+        store.change({ conversationId, scope, action, at, members });
       });
       return { kind: "text", runs: [{ kind: "plain", text: action === "add" ? `Watching this ${kind}.` : `Removed the requested watch for this ${kind}.` }] };
     },

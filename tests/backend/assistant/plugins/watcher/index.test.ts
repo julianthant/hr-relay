@@ -28,6 +28,8 @@ it.each([
   ["Watch this batch.", "add", "run"],
   ["Stop watching this run.", "remove", "batch"],
   ["Watch this run and this batch.", "add", "batch"],
+  ["Watch batch #12.", "add", "batch"],
+  ["Watch run #9007199254740993.", "add", "run"],
   ["Tell me when this run is done.", "remove", "run"],
 ])("refuses %s for %s %s", async (text, action, target) => {
   const { change, prepare } = fixture(text);
@@ -36,14 +38,17 @@ it.each([
 });
 
 it.each([
-  ["Watch this run.", "add", "run"],
-  ["Tell me when the batch is done.", "add", "batch"],
-  ["Let me know when this run fails.", "add", "run"],
-  ["Stop watching this run.", "remove", "run"],
-])("admits %s for %s %s", async (text, action, target) => {
+  ["Watch this run.", "add", "run", undefined],
+  ["Tell me when the batch is done.", "add", "batch", undefined],
+  ["Let me know when this run fails.", "add", "run", undefined],
+  ["Stop watching this run.", "remove", "run", undefined],
+  ["Watch run #12.", "add", "run", 12],
+  ["Tell me when run 12 is done.", "add", "run", 12],
+  ["Stop watching run #12.", "remove", "run", 12],
+] as const)("admits %s for %s %s", async (text, action, target, number) => {
   const { change, prepare } = fixture(text);
   const settle = await prepare(action, target);
   assert.equal(change.mock.calls.length, 0);
   settle();
-  assert.deepEqual(change.mock.calls, [[conversationId, runId, target, action]]);
+  assert.deepEqual(change.mock.calls, [[conversationId, runId, target, action, number]]);
 });

@@ -16,7 +16,7 @@ type RunWatchTerminal = Readonly<{ outcome: RunOutcome | "history deleted"; ende
 export interface RunWatchStore {
   change(input: Readonly<{ conversationId: string; scope: RunWatchScope; at: string; action: "add" | "remove";
     members: readonly Readonly<{ runId: string; enqueuedAt: string; version: number; park: AssistantRunWatchEvent | null }>[] }>): void;
-  candidates(now: string, conversationId?: string): readonly RunWatchCandidate[];
+  candidates(now: string, conversationId?: string, scope?: RunWatchScope): readonly RunWatchCandidate[];
   firstPark(candidate: RunWatchCandidate, through?: string): string | undefined;
   firstTerminal(candidate: RunWatchCandidate): RunWatchTerminal | undefined;
   deletedTerminal(candidate: RunWatchCandidate): (RunWatchIdentity & RunWatchTerminal) | undefined;
@@ -176,25 +176,31 @@ export function createAssistantRunWatchRepository(ports: Ports): RunWatchStore {
         return { result: undefined, changes };
       });
     },
-    candidates: (now, conversationId) => ports.read(() => database.prepare(`${sourcesSql}
+    candidates: (now, conversationId, scope) => ports.read(() => database.prepare(`${sourcesSql}
       SELECT w.*, EXISTS(SELECT 1 FROM assistant_run_watches e WHERE e.conversation_id=w.conversation_id
         AND e.run_id=w.run_id AND e.cycle=w.cycle AND e.kind='needs-you') AS needs_recorded
-      FROM watched w WHERE (? IS NULL OR w.conversation_id=?) ORDER BY w.conversation_id,w.run_id,w.cycle`)
-      .all(ports.profileId(), now, conversationId ?? null, conversationId ?? null).map(raw => {
+      FROM watched w WHERE (? IS NULL OR w.conversation_id=?) AND (? IS NULL OR EXISTS(
+        SELECT 1 FROM assistant_run_watches s WHERE s.conversation_id=w.conversation_id AND s.run_id=w.run_id
+          AND s.cycle=w.cycle AND s.kind=? AND s.target_id=?)) ORDER BY w.conversation_id,w.run_id,w.cycle`)
+      .all(ports.profileId(), now, conversationId ?? null, conversationId ?? null, scope?.kind ?? null, scope?.kind ?? null, scope?.id ?? null).map(raw => {
         const { conversation_id, run_id, since, cycle, enqueued_at, after_version, needs_recorded } = CandidateRow.parse(raw);
         return { conversationId: conversation_id, runId: run_id, since, cycle, enqueuedAt: enqueued_at, afterVersion: after_version,
           needsRecorded: needs_recorded === 1 };
       })),
     firstPark: (candidate, through) => ports.read(() => {
+      // shortcut: Write attempts lack a run version, so a timestamp tie needs a versioned lifecycle record.
       const row = database.prepare(`SELECT min(at) AS at FROM (
         SELECT json_extract(c.request_json,'$.request.lifecycle.parkedAt') AS at FROM ${RUN_REFERENCES_TABLE} r
           JOIN commands c ON c.id=json_extract(r.row_key,'$[0]') WHERE r.run_id=? AND r.table_name='commands' AND c.family='run-lifecycle'
           AND c.state='succeeded' AND json_extract(c.outcome_json,'$.result.runId')=r.run_id
           AND json_extract(c.request_json,'$.request.lifecycle.state') IN ('parked-gate','parked-write')
+          AND json_extract(c.outcome_json,'$.result.appliedVersion')>?
         UNION ALL
         SELECT a.created_at FROM write_attempts a JOIN write_intents i ON i.id=a.intent_id
           WHERE i.run_id=? AND a.run_id=i.run_id AND json_extract(a.payload_json,'$.outcome.state')='parked'
-      ) WHERE at>=? AND (? IS NULL OR at<=?)`).get(candidate.runId, candidate.runId, candidate.since, through ?? null, through ?? null);
+          AND (?=0 OR a.created_at>?)
+      ) WHERE at>=? AND (? IS NULL OR at<=?)`).get(candidate.runId, candidate.afterVersion, candidate.runId,
+        candidate.afterVersion, candidate.since, candidate.since, through ?? null, through ?? null);
       return z.strictObject({ at: IsoInstantSchema.nullable() }).parse(row).at ?? undefined;
     }),
     firstTerminal: candidate => ports.read(() => firstTerminal(candidate)),
