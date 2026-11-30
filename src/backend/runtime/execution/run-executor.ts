@@ -1,4 +1,4 @@
-import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { authenticateDelegationRetryPause, delegationAccountingExecution } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
@@ -257,8 +257,8 @@ export async function executeClaimedRun(
     }
     // Emitted after commit so a logging fault can neither roll back the failure nor discard its committed bundle.
     disposed = true;
-    deps.debugEvents?.emit({ category: "worker", phase: "failed", area: "run-execution", reason: "run-failed",
-      code: bound.code, correlationId: bound.failureId }, { kind: "run", runId }, envelope.workflow);
+    deliverSettlementDiagnostic(() => deps.debugEvents?.emit({ category: "worker", phase: "failed", area: "run-execution", reason: "run-failed",
+      code: bound.code, correlationId: bound.failureId }, { kind: "run", runId }, envelope.workflow), deps.log);
     return RunExecutionOutcomeSchema.parse({ state: "failed", runId, failureId: bound.failureId });
     } catch (error) {
       if (!disposed && prepared !== undefined && capture !== undefined) {

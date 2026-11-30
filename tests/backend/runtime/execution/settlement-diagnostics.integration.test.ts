@@ -4,20 +4,49 @@ import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run
 import { WriteParkedError } from "../../../../src/backend/runtime/execution/run-execution-write.js";
 import { WorkerLogChannelError } from "../../../../src/backend/storage/events/log-mutations.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
+import { createRunExecutorTestWorld, directUcpathSearchFixtureTask, registryWithUcpathSearch } from "../../../support/helpers/backend/run-executor-world.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { personLookupQueuedRun, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
+import { healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, recordingLogger, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const runWorld = createRunExecutorTestWorld();
 const writeWorld = createWriteSequencerTestWorld();
 afterEach(runWorld.cleanup);
 afterEach(writeWorld.cleanup);
 
-it.each(["task completion", "verified Save", "fallback parking"] as const)(
-  "keeps %s durable when the worker log acknowledgement rejects",
+it.each(["task completion", "terminal task failure", "verified Save", "fallback parking"] as const)(
+  "keeps %s durable when settlement diagnostic delivery fails",
   async boundary => {
     const logger = recordingLogger();
     const rejection = new WorkerLogChannelError(new Error("injected worker log flush deadline"));
+    if (boundary === "terminal task failure") {
+      const original = "synthetic nonretryable directory failure";
+      const sessions = sessionFactoryHarness({
+        ucpath: () => ({ ...healthyUcpathDriver(), searchPersonOrg: () => Promise.reject(new Error(original)) }),
+        crm: () => healthyCrmDriver(),
+      });
+      const stores = registryWithUcpathSearch(directUcpathSearchFixtureTask);
+      const harness = await runWorld.executorHarness({ sessions, stores });
+      const { database, clock } = harness.authority;
+      const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+      const { runId } = claimed.run.envelope;
+      let failureAtDelivery: string | undefined;
+      const result = await executeClaimedRun({ ...harness.deps, log: logger.log, emitter: { emit(event) {
+        if (event.t === "span.ended" && event.kind === "task" && event.outcome === "failed") {
+          const lifecycle = database.authority.runs.get(runId)?.lifecycle;
+          if (lifecycle?.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
+            && database.authority.failures.get(lifecycle.failureId)?.summary.includes(original)) failureAtDelivery = lifecycle.failureId;
+          throw new WorkerLogChannelError(new Error("injected failed span append"));
+        }
+        harness.deps.emitter.emit(event);
+      } } }, { ...claimed, signal: runWorld.SIGNAL });
+      assert.ok(result.state === "failed");
+      assert.equal(failureAtDelivery, result.failureId);
+      assert.ok(database.authority.failures.get(result.failureId)?.summary.includes(original));
+      assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) =>
+        fact.kind === "step-finished" && fact.outcome === "failed"));
+      assert.ok(logger.entries().includes("warn:Settlement diagnostic delivery failed."));
+      return;
+    }
     if (boundary === "task completion") {
       const harness = await runWorld.executorHarness();
       const { database, clock } = harness.authority;

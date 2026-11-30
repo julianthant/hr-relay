@@ -1,4 +1,4 @@
-import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
+import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -636,14 +636,13 @@ export function createTaskExecution(
         recordSteps(completion(outcome, at));
         return at;
       };
-      const emitCompletion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) => {
-        emit({
+      const emitCompletion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) =>
+        deliverSettlementDiagnostic(() => emit({
           t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
           outcome,
           ...(outcome !== "failed" ? {} : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
             errorSummary: `task ${contract.id} failed; inspect its structured failure record` }),
-        });
-      };
+        }), deps.log);
       const failureCauses: FailureEvidenceCause[] = [];
       let completedAt: ReturnType<typeof instant> | undefined;
       try {
@@ -719,9 +718,15 @@ export function createTaskExecution(
           : loginFailure !== undefined
           ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
           : wrapUnhandledTaskError(contract.id, error);
-        emitCompletion("failed", recordCompletion("failed"));
+        const failedAt = recordCompletion("failed");
         const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
-        if (!retryable) return await failNode(node, contract.id, taskError, failureCauses);
+        if (!retryable) {
+          const outcome = await failNode(node, contract.id, taskError, failureCauses);
+          emitCompletion("failed", failedAt);
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+          return outcome;
+        }
+        emitCompletion("failed", failedAt);
         await waitForBackoff(backoffMs);
         continue;
       }
