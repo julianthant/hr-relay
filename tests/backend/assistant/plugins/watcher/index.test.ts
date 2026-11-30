@@ -19,6 +19,10 @@ const acceptedTurn = AssistantAcceptedTurnSchema.parse({ conversationId, message
 const cases = [
   ["matching number", "Watch run #12.", "Stop watching run #12.", "selected", runId, "run"],
   ["matching selection", "Watch this run.", "Stop watching this run.", "selected", runId, "run"],
+  ["matching selection and number", "Watch this run #12.", "Stop watching selected run #12.", "selected", runId, "run"],
+  ["conflicting selection and number", "Watch this run #13.", "Stop watching this run #13.", "other", runId, null],
+  ["missing selection with number", "Watch selected run #13.", "Stop watching this run #13.", "other", undefined, null],
+  ["number with incidental selection", "Watch the run #13.", "Stop watching run #13.", "other", runId, "run"],
   ["requested batch", "Tell me when the batch is done.", "Stop watching this batch.", "selected", runId, "batch"],
   ["different run number", "Watch run 12.", "Stop watching run 12.", "other", runId, null],
   ["ambiguous workflow-local number", "Watch run 12.", "Stop watching run 12.", "selected", undefined, null, true],
@@ -38,7 +42,8 @@ it.each(cases.flatMap(([name, add, remove, target, selectedRunId, kind, ambiguou
 ]))("binds $action to the operator's target for $name", async ({ action, operatorText, target, selectedRunId, kind, ambiguous }) => {
   const clock = manualClock(new Date(QUEUED_RUN.createdAt));
   const writes: Parameters<RunWatchStore["change"]>[0][] = [];
-  const store: RunWatchStore = { change: input => { writes.push(input); }, runIdByNumber: number => number === 12 && !ambiguous ? runId : undefined,
+  const store: RunWatchStore = { change: input => { writes.push(input); },
+    runIdByNumber: number => ambiguous ? undefined : [selected, other].find(run => run.runNumber === number)?.envelope.runId,
     pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) };
   const watcher = createAssistantRunWatcher({ store, clock, atomic: work => work(), assertCurrent() {},
     run: id => [selected, other].find(row => row.envelope.runId === id), batch: () => [selected, other],
@@ -60,6 +65,7 @@ it.each(cases.flatMap(([name, add, remove, target, selectedRunId, kind, ambiguou
     assert.deepEqual(writes, []);
   } else {
     await apply();
-    assert.deepEqual(writes.map(write => [write.action, write.scope]), [[action, { kind, id: kind === "run" ? runId : sessionId }]]);
+    const expectedId = kind === "batch" ? sessionId : target === "selected" ? runId : otherId;
+    assert.deepEqual(writes.map(write => [write.action, write.scope]), [[action, { kind, id: expectedId }]]);
   }
 });

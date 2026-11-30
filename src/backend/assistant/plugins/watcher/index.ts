@@ -4,7 +4,7 @@ import type { createAssistantRunWatcher } from "../../run-watcher.js";
 import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantPlugin } from "../plugin.js";
 
 const parameters = z.strictObject({ run: referenceSchema("R") });
-const scope = String.raw`(?:this\s+|the\s+|selected\s+)?(run|batch)(?:\s+#?(\d+))?`;
+const scope = String.raw`(?:(this|the|selected)\s+)?(run|batch)(?:\s+#?(\d+))?`;
 const future = String.raw`(?:finishes|ends|fails|completes|needs (?:me|my attention|attention)|is (?:done|finished|complete|blocked)|has (?:finished|failed|ended|completed))`;
 const request = (words: string) => new RegExp(`^(?:please\\s+)?${words}(?:\\s+please)?[.!?]*$`, "iu");
 const intents = {
@@ -28,13 +28,15 @@ export function watcherPlugin(watcher: Pick<ReturnType<typeof createAssistantRun
       const add = intents.add.map(intent => intent.exec(text)).find(match => match !== null);
       const match = add ?? intents.remove.map(intent => intent.exec(text)).find(candidate => candidate !== null);
       if (match === undefined) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
-      const kind = match[1].toLowerCase() === "run" ? "run" : "batch";
-      const number = match[2] === undefined ? undefined : Number(match[2]);
+      const [, modifier, target, ordinal] = match;
+      const kind = target.toLowerCase() === "run" ? "run" : "batch";
+      const number = ordinal === undefined ? undefined : Number(ordinal);
       if (number !== undefined && (kind !== "run" || !Number.isSafeInteger(number) || number < 1)) {
         throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
       }
-      const selected = context.selectedRunId;
-      if (number === undefined && selected === undefined) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
+      const requiresSelection = number === undefined || modifier?.toLowerCase() === "this" || modifier?.toLowerCase() === "selected";
+      const selected = requiresSelection ? context.selectedRunId : undefined;
+      if (requiresSelection && selected === undefined) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
       let runId: string;
       try { runId = context.references.resolve(run, ["R"]).target; }
       catch (error) {
