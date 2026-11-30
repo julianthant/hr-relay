@@ -44,7 +44,8 @@ export function productionRelease(report: (message: string) => void) {
     }
     const cwd = execFileSync("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"], { encoding: "utf8" }).trim().split("\n").at(-1);
     const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8" }).trim();
-    if (cwd !== `n${checkout}` || !command.endsWith("scripts/dev/secure-env-bootstrap.ts cli dashboard --prod")) {
+    // The launcher relay-start.ts runs spawns the bundled backend as `node <checkout>/dist/backend/relay-backend.js`.
+    if (cwd !== `n${checkout}` || !command.endsWith(` ${join(checkout, "dist", "backend", "relay-backend.js")}`)) {
       throw new Error("The dashboard listener is not the production dashboard in the production checkout.");
     }
     return pid;
@@ -130,7 +131,8 @@ export function productionRelease(report: (message: string) => void) {
       if (git("rev-parse", `refs/tags/${tag}^{commit}`) !== commit) throw new Error("The fetched tag does not match the promotion merge commit.");
       git("switch", "--detach", `refs/tags/${tag}`);
       npm("ci");
-      npm("run", "build");
+      npm("run", "web:build");
+      npm("run", "build:backend");
     },
     async restartDashboard() {
       const directory = mkdtempSync(join(tmpdir(), "relay-release-"));
@@ -138,7 +140,7 @@ export function productionRelease(report: (message: string) => void) {
       await close();
       const fd = openSync(log, "wx", 0o600);
       const child = (() => {
-        try { return spawn(process.execPath, [join(checkout, "dist", "backend", "secure-env-bootstrap.js"), "cli", "dashboard", "--prod"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] }); }
+        try { return spawn(process.execPath, [join(checkout, "scripts", "dev", "relay-start.ts"), "serve"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] }); }
         finally { closeSync(fd); }
       })();
       let startupError: Error | undefined;

@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
 
 const OUTPUT = "node_modules/.cache/relay/windows-observer-policy.cjs";
@@ -13,8 +12,7 @@ function outputs(root: string): ReadonlyMap<string, Uint8Array> {
     stdin: { contents: 'export { privatePathRejects } from "./src/backend/storage/private-path.ts";', resolveDir: root },
     bundle: true, platform: "node", target: "node26", format: "cjs", write: false, metafile: true,
     external: ["koffi"], preserveSymlinks: true,
-    // Spelled apart so the launcher bundle's source rewrite leaves this key alone.
-    define: { [["import", "meta", "url"].join(".")]: "__relayPolicyModuleUrl" },
+    define: { "import.meta.url": "__relayPolicyModuleUrl" },
     banner: { js: 'const __relayPolicyModuleUrl = require("node:url").pathToFileURL(__filename).href;' },
   });
   const bytes = build.outputFiles[0]?.contents;
@@ -44,7 +42,7 @@ export function auditWindowsObserverPolicy(root: string): readonly string[] {
   }).map(([path]) => `${path} is missing or stale — run npm run build:observer-policy`);
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import.meta.filename)) {
   const root = resolve(import.meta.dirname, "../..");
   if (process.argv.includes("--check")) {
     const violations = auditWindowsObserverPolicy(root);
