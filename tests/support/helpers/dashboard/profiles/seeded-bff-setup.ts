@@ -214,8 +214,6 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       if (source === undefined) throw new Error("date-proof-source-run-missing");
       seedDateNavigation(database, source);
     }
-    if (input.scriptedRuns !== true) projection.rebuildFromAuthority();
-
     const selectionServices = await input.prepareSelection?.({database,clock,root});
     const services = composeFixtureServices({database,clock,stateRoot,root,projection,spans,descriptors,runIds,selectionServices,productWorkflows:input.productApp===true,liveSettings:input.liveSettings===true,
       scripting: input.scriptedRuns === true ? { profilePath: profile.path, reportWorker: (workerId, activity) => { workers.set(workerId, activity); } } : undefined});
@@ -248,7 +246,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       composeDashboardTimeline({ database, clock, projection, startupCleanups: watcherCleanups, admission: profile.admission,
         lifecycle: services.lifecycle, loggingRepository: database.authority.timelineEvents,
         debugEvents: createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" }) });
-    }
+    } else projection.rebuildFromAuthority();
 
     const server: Server = createServer((req, res) => {
       void (async (): Promise<void> => {

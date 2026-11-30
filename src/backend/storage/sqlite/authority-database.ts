@@ -95,7 +95,7 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
-import { appendRunStateFact, createRunStateFacts, type RunStateFact } from "./run-state-facts.js";
+import { appendRunStateFact, createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
 import { continuationDelegationGroups } from "./run-continuation-delegation.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
@@ -4325,16 +4325,15 @@ export class AuthorityDatabase implements Disposable {
 
   #buildAuthorityRepositories(): AuthorityRepositories {
     const runStateFacts = createRunStateFacts(this.#database);
-    const appendRunFact = (runId: string, fact: RunStateFact, claim?: Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1]) =>
+    const appendRunFact = (runId: string, fact: RunAdmissionFact | RunStepFact, claim?: Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1]) =>
       this.#authorityWrite("run_state_facts", () => {
         const raw = this.#database.prepare("SELECT * FROM main.runs WHERE id=?").get(runId);
         if (raw === undefined) throw new Error("run-state-fact-owner-missing");
         const run = runRecordFromRow(raw);
-        const owner = runClaim(run);
+        const owner = fact.kind === "admitted" ? undefined : runClaim(run);
         if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
-          : fact.attempt !== run.envelope.attempt || owner === undefined || (fact.kind === "claimed"
-            ? run.lifecycle.state !== "claimed" || fact.workerId !== owner.workerId || fact.at !== run.lifecycle.claimedAt
-            : claim === undefined || claim.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
+          : fact.attempt !== run.envelope.attempt || owner === undefined || claim === undefined
+            || claim.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration) {
           throw new Error("run-state-fact-owner-mismatch");
         }
         return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
@@ -4392,7 +4391,6 @@ export class AuthorityDatabase implements Disposable {
           return { position, runIds: [...runIds] };
         }),
         admit: appendRunFact,
-        claim: appendRunFact,
         step: (runId, claim, fact) => appendRunFact(runId, fact, claim),
       },
       runs: this.#buildRunRepository(),
@@ -5728,9 +5726,9 @@ export class AuthorityDatabase implements Disposable {
         updatedAt: request.now,
       });
       this.#writeRunRow(claimed, "update");
-      this.authority.runStateFacts.claim(claimed.envelope.runId, {
-        kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now,
-      });
+      this.#authorityWrite("run_state_facts", () => ({ result: undefined,
+        changes: appendRunStateFact(this.#database, claimed.envelope.runId,
+          { kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now }) }));
       return RunClaimOutcomeSchema.parse({ state: "claimed", run: claimed });
     });
   }

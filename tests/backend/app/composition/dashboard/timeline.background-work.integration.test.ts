@@ -212,7 +212,9 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     }, now, changed));
     clock.advanceMonotonic(60_000);
     vi.advanceTimersByTime(250);
-    await Promise.race([captured.promise, runtime.settled().then(() => { throw new Error("background poll did not capture the pre-command page"); })]);
+    await Promise.race([captured.promise, runtime.settled().then(() => {
+      throw new Error(`background poll did not capture the pre-command page (${String(background.mock.calls.length)} polls, ${projection.logHealth().lastError ?? "no log error"})`);
+    })]);
     let next: ReturnType<typeof f.create>;
     try {
       next = f.create(826);

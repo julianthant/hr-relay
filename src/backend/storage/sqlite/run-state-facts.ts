@@ -26,7 +26,6 @@ export const RunStateFactSchema = z.discriminatedUnion("kind", [
 ]);
 export type RunStateFact = z.infer<typeof RunStateFactSchema>;
 export type RunAdmissionFact = z.infer<typeof AdmittedRunSchema>;
-export type RunClaimFact = z.infer<typeof ClaimedRunSchema>;
 export type RunStepFact = Extract<RunStateFact, { kind: "step-started" | "step-finished" }>;
 
 const RowSchema = z.strictObject({
