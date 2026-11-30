@@ -100,7 +100,7 @@ const RETENTION_CASES_OWNER = "tests/support/processes/credential-source-retenti
 const PROCESS_ENTRYPOINTS = [
   { file: "ec-member-retry-controller.ts", consumers: ["tests/workflows/emergency-contact/workflow.member-retry.crash.integration.test.ts"] },
   { file: "relay-launcher-parent.ts", consumers: ["tests/scripts/dev/relay.windows-native.integration.test.ts"] },
-  { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts", "tests/scripts/dev/relay.windows-native.integration.test.ts"] },
+  { file: "relay-drain-child.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
   { file: "relay-acquiring-launcher.ts", consumers: ["tests/scripts/dev/relay.integration.test.ts"] },
   { file: "debug-event-child.ts", consumers: ["tests/backend/logs/debug-events.integration.test.ts"] },
   { file: "command-custody-worker.ts", consumers: ["tests/backend/runtime/browser/command-browser.integration.test.ts"] },

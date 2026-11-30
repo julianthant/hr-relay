@@ -84,6 +84,12 @@ export async function buildRelay(): Promise<void> {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await buildRelay();
-  process.stdout.write(`Built the backend into ${relative(ROOT, BACKEND_BUILD_DIR)}.\n`);
+  if (process.argv[2] === "launch") {
+    // relay.cmd with no bundle yet: the launcher takes the profile bind first, builds under it, then starts the bundled backend.
+    const { runRelayCommand } = await import("../dev/relay.js");
+    process.exitCode = await runRelayCommand(process.argv.slice(3), { backendArguments: [join(BACKEND_BUILD_DIR, "relay-backend.js")] });
+  } else {
+    await buildRelay();
+    process.stdout.write(`Built the backend into ${relative(ROOT, BACKEND_BUILD_DIR)}.\n`);
+  }
 }

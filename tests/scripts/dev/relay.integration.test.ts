@@ -338,3 +338,23 @@ it("builds nothing in a start that loses the bind to a holder that has not publi
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("lets exactly one of two simultaneous starts build and launch while the other reopens it without building", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-simultaneous-"));
+  const directory = join(root, "launcher"), signals = new EventEmitter(), opened: string[] = [], builds: string[] = [];
+  const start = (name: string) => runRelayCommand(["start"], { lockPort, directory, signals, write: () => undefined,
+    prepare: async () => { builds.push(name); await new Promise(resolve => { setTimeout(resolve, 300); }); },
+    openWindow: async () => { opened.push(name); },
+    backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"] });
+  const starts = [start("first"), start("second")];
+  try {
+    await vi.waitFor(() => { assert.equal(opened.length, 2); }, { timeout: 10_000 });
+    assert.equal(builds.length, 1, "exactly one start builds");
+    assert.deepEqual(opened, [builds[0], builds[0]], "the builder's one backend serves both starts");
+    assert.ok(existsSync(join(root, "child.json")));
+  } finally {
+    signals.emit("SIGTERM"); writeFileSync(join(root, "release"), "release");
+    assert.deepEqual(await Promise.all(starts), [0, 0]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

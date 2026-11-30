@@ -15,15 +15,12 @@ if [%1]==[start] goto valid
 if [%1]==[stop] goto valid
 goto invalid
 :valid
-rem relay.js takes the profile lifetime bind before it builds, so only the owner of that bind rebuilds; any other start reopens the owner's window.
+rem Every start's first action is the launcher taking the profile lifetime bind; only its owner builds, and any other start reopens the owner's window.
 if exist "%~dp0dist\backend\relay.js" goto launch
-if [%1]==[stop] goto launch
-rem A cold checkout has no launcher to hold the bind yet, so it builds the first bundle here.
-"%RELAY_NODE%" --import tsx "%~dp0scripts\build\backend.ts"
-if errorlevel 1 (
-  echo Relay could not build its backend. Run npm run build:backend and retain the error.
-  goto restore
-)
+rem No bundle yet: the launcher runs from source, takes the bind, builds the bundle under it and starts the bundled backend.
+"%RELAY_NODE%" --import tsx "%~dp0scripts\build\backend.ts" launch %*
+set "relay_result=%ERRORLEVEL%"
+goto restore
 :launch
 "%RELAY_NODE%" "%~dp0dist\backend\relay.js" %*
 set "relay_result=%ERRORLEVEL%"

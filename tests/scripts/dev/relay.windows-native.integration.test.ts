@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
-import { openRelayWindow, startRelay } from "../../../scripts/dev/relay.js";
+import { openRelayWindow, stopRelay } from "../../../scripts/dev/relay.js";
 import { windowsSystemRoot } from "../../../src/models/config/secrets.js";
 import { observePid } from "../../../src/backend/storage/admission/process-identity.js";
 import { createPrivateDirectory } from "../../../src/backend/storage/private-path.js";
@@ -73,12 +72,14 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     } finally { if (!child.stdin.writableEnded) child.stdin.end("\r\n"); if (child.exitCode === null && child.signalCode === null) child.kill(); await closed; rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("hands every valid command to relay.js without building, and builds only a cold checkout", async () => {
+  it("hands every valid command to relay.js, or to the launcher from source while no bundle exists", async () => {
     const root = mkdtempSync(join(tmpdir(), "relay-cmd-build-"));
     mkdirSync(join(root, "scripts", "build"), { recursive: true });
     mkdirSync(join(root, "dist", "backend"), { recursive: true });
     copyFileSync(fileURLToPath(new URL("../../../relay.cmd", import.meta.url)), join(root, "relay.cmd"));
-    writeFileSync(join(root, "scripts", "build", "backend.ts"), "process.exit(3);\n");
+    symlinkSync(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
+    writeFileSync(join(root, "scripts", "build", "backend.ts"),
+      'require("node:fs").writeFileSync(require("node:path").join(__dirname, "..", "..", "cold"), JSON.stringify(process.argv.slice(2))); process.exit(3);\n');
     writeFileSync(join(root, "dist", "backend", "relay.js"), [
       'require("node:fs").writeFileSync(require("node:path").join(__dirname, "launched"), JSON.stringify(process.argv.slice(2)));', ""].join("\n"));
     const run = async (args: readonly string[]) => {
@@ -97,7 +98,6 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         const valid = await run(args);
         assert.equal(valid.code, 0, valid.output);
         assert.deepEqual(JSON.parse(readFileSync(launched, "utf8")), args);
-        assert.doesNotMatch(valid.output, /could not build/u);
         rmSync(launched);
       }
       for (const args of [["start", "extra"], ["other"], [""], ["start", ""], ["", "start"], ["stop", ""], ["", "stop"], ["START"], ["Stop"]]) {
@@ -106,63 +106,69 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         assert.match(invalid.output, /Relay accepts no argument, start or stop/u);
         assert.equal(existsSync(launched), false);
       }
+      assert.equal(existsSync(join(root, "cold")), false);
       rmSync(join(root, "dist", "backend", "relay.js"));
-      const cold = await run([]);
-      assert.equal(cold.code, 1);
-      assert.match(cold.output, /Relay could not build its backend/u);
+      for (const args of [[], ["start"], ["stop"]]) {
+        const cold = await run(args);
+        assert.equal(cold.code, 3, cold.output);
+        assert.deepEqual(JSON.parse(readFileSync(join(root, "cold"), "utf8")), ["launch", ...args]);
+        rmSync(join(root, "cold"));
+      }
       assert.equal(existsSync(launched), false);
       for (const args of [["other"], [""], ["start", ""], ["", "start"], ["stop", ""], ["", "stop"], ["START"], ["Stop"]]) {
         const unbuilt = await run(args);
         assert.equal(unbuilt.code, 1, unbuilt.output);
         assert.match(unbuilt.output, /Relay accepts no argument, start or stop/u);
-        assert.doesNotMatch(unbuilt.output, /could not build/u);
+        assert.equal(existsSync(join(root, "cold")), false);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("builds nothing from a batch start that loses the profile bind to a holder that has not published its broker", async () => {
-    const root = mkdtempSync(join(tmpdir(), "relay-cmd-holder-"));
-    const directory = join(root, "launcher"), builds = join(root, "builds"), signals = new EventEmitter(), opened: string[] = [];
+  it("lets exactly one of two simultaneous batch starts without a bundle build and launch while the other reopens it", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-cmd-cold-"));
+    const directory = join(root, "launcher"), events = join(root, "events");
     mkdirSync(join(root, "scripts", "build"), { recursive: true });
-    mkdirSync(join(root, "dist", "backend"), { recursive: true });
     copyFileSync(fileURLToPath(new URL("../../../relay.cmd", import.meta.url)), join(root, "relay.cmd"));
-    writeFileSync(join(root, "scripts", "build", "backend.ts"), `require("node:fs").appendFileSync(${JSON.stringify(builds)}, "batch\\n");\n`);
+    symlinkSync(fileURLToPath(new URL("../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
     const lockPort = await new Promise<number>((resolve, reject) => {
       const probe = createNetServer();
       probe.once("error", reject);
       probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
     });
-    // The real launcher from source, so the batch entry meets the actual profile bind.
-    writeFileSync(join(root, "dist", "backend", "relay.js"), [
-      `import(${JSON.stringify(new URL("../../../scripts/dev/relay.ts", import.meta.url).href)}).then(async ({ runRelayCommand }) => {`,
-      `  process.exitCode = await runRelayCommand(process.argv.slice(2), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, write: () => undefined,`,
-      `    prepare: async () => { require("node:fs").appendFileSync(${JSON.stringify(builds)}, "launcher\\n"); } });`,
+    // Stands in for the build script's launch mode: the real launcher from source, with a recorded build and a test backend.
+    const backend = join(root, "backend.js");
+    writeFileSync(backend, [
+      `require("node:fs").appendFileSync(${JSON.stringify(events)}, "launched\\n");`,
+      'process.send({ type: "hrauto-dashboard-ready" });',
+      'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
+      ""].join("\n"));
+    writeFileSync(join(root, "scripts", "build", "backend.ts"), [
+      'const { appendFileSync } = require("node:fs");',
+      `void import(${JSON.stringify(new URL("../../../scripts/dev/relay.ts", import.meta.url).href)}).then(async ({ runRelayCommand }) => {`,
+      `  process.exitCode = await runRelayCommand(process.argv.slice(3), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, write: () => undefined,`,
+      `    backendArguments: [${JSON.stringify(backend)}],`,
+      `    openWindow: async () => { appendFileSync(${JSON.stringify(events)}, "opened\\n"); },`,
+      `    prepare: async () => { appendFileSync(${JSON.stringify(events)}, "build\\n"); await new Promise(resolve => { setTimeout(resolve, 1000); }); } });`,
       "});", ""].join("\n"));
-    const holder = createNetServer();
-    await new Promise<void>(resolve => { holder.listen({ host: "127.0.0.1", port: lockPort, exclusive: true }, resolve); });
-    const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd")],
-      { env: { ...process.env, RELAY_NODE: process.execPath, NODE_OPTIONS: `--import=${JSON.stringify(testProcessImport())}` }, stdio: ["pipe", "pipe", "pipe"] });
-    let output = "";
-    child.stdout.on("data", chunk => { output += String(chunk); });
-    child.stderr.on("data", chunk => { output += String(chunk); });
-    child.stdin.end("\r\n");
-    const closed = new Promise<number | null>(resolve => { child.once("close", resolve); });
-    let winner: Promise<number> | undefined;
+    const start = () => {
+      const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd")],
+        { env: { ...process.env, RELAY_NODE: process.execPath, NODE_OPTIONS: "" }, stdio: ["pipe", "pipe", "pipe"] });
+      let output = "";
+      child.stdout.on("data", chunk => { output += String(chunk); });
+      child.stderr.on("data", chunk => { output += String(chunk); });
+      child.stdin.end("\r\n");
+      return new Promise<{ code: number | null; output: string }>(resolve => { child.once("close", code => { resolve({ code, output }); }); });
+    };
     try {
-      await new Promise(resolve => { setTimeout(resolve, 1000); });
-      await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
-      winner = startRelay({ lockPort, directory, signals, prepare: async () => undefined, write: () => undefined, openWindow: async () => { opened.push("winner"); },
-        backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"] });
-      assert.equal(await closed, 0, output);
-      assert.deepEqual(opened, ["winner", "winner"]);
-      assert.equal(existsSync(builds), false, "the batch loser ran no build");
-    } finally {
-      if (holder.listening) await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
-      if (child.exitCode === null && child.signalCode === null) child.kill();
-      signals.emit("SIGTERM"); writeFileSync(join(root, "release"), "release");
-      if (winner !== undefined) assert.equal(await winner, 0);
-      rmSync(root, { recursive: true, force: true });
-    }
+      const starts = [start(), start()];
+      const loser = await Promise.race(starts);
+      assert.equal(loser.code, 0, loser.output);
+      assert.equal(readFileSync(events, "utf8"), "build\nlaunched\nopened\nopened\n", "one build, one backend, and the loser reopened its window");
+      assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
+      const results = await Promise.all(starts);
+      assert.deepEqual(results.map(result => result.code), [0, 0], results.map(result => result.output).join("\n"));
+      assert.equal(readFileSync(events, "utf8"), "build\nlaunched\nopened\nopened\n");
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("locates actual Edge and loads the app URL in its dedicated profile", async () => {

@@ -87,13 +87,11 @@ it("runs the production entries from the built bundle", () => {
   assert.match(launcher, /"%RELAY_NODE%" "%~dp0dist\\backend\\relay\.js" %\*/u);
   assert.doesNotMatch(launcher.replace(/^.*scripts\\build\\backend\.ts.*$/mu, ""), /tsx/u);
   const lines = launcher.split(/\r?\n/u);
-  const build = lines.findIndex(line => line.includes("scripts\\build\\backend.ts"));
+  const build = lines.findIndex(line => line === '"%RELAY_NODE%" --import tsx "%~dp0scripts\\build\\backend.ts" launch %*');
   const built = lines.findIndex(line => line === 'if exist "%~dp0dist\\backend\\relay.js" goto launch');
-  const stop = lines.findIndex(line => line === "if [%1]==[stop] goto launch");
-  assert.ok(built !== -1 && stop !== -1 && built < build && stop < build,
-    "a built checkout and stop go straight to relay.js, which builds only while it holds the profile bind");
+  assert.ok(built !== -1 && build === built + 2, "every start goes to the launcher, from source only while no bundle exists, so it takes the profile bind before any build");
   assert.doesNotMatch(launcher, /relay\.lock/u, "the profile bind is the only start ownership");
   const validated = lines.findIndex(line => line === ":valid");
   assert.equal(lines.some(line => /^if \/i/u.test(line)), false, "commands match case-sensitively, as relay.js does");
-  assert.ok(validated !== -1 && validated < built && validated < stop, "arguments are validated before any branch");
+  assert.ok(validated !== -1 && validated < built, "arguments are validated before any branch");
 });
