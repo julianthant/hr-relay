@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import { URL } from "node:url";
 
@@ -19,6 +19,10 @@ if (process.versions.electron === undefined && process.argv[1]?.endsWith("/scrip
   if (isolation.applicationDataWorkspace() !== workspace) throw new Error("electron-fixture-binding-unproved");
   // A live descendant that, like a worker, the shell must not leave behind.
   spawn("/bin/sleep", ["600"], { stdio: "ignore" }).unref();
-  // Playwright starts Chromium in its own process group, out of reach of the shell's group kill.
-  if (new URL(import.meta.url).searchParams.has("browser")) await (await import("playwright")).chromium.launch();
+  // Started as Playwright starts it: its own process group, out of reach of the shell's group kill, tied by a pipe.
+  const browser = new URL(import.meta.url).searchParams.get("browser");
+  if (browser !== null) {
+    spawn(browser, ["--headless", "--remote-debugging-pipe", "--no-first-run", `--user-data-dir=${join(dirname(workspace), "chromium")}`, "about:blank"],
+      { detached: true, stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }).unref();
+  }
 }

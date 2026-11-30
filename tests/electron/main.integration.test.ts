@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { _electron, type ElectronApplication, type Page } from "playwright";
+import { _electron, chromium, type ElectronApplication, type Page } from "playwright";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { z } from "zod";
 import { scaledMs } from "../support/time-scale.js";
@@ -34,7 +34,7 @@ function environment({ path, browser }: Launch = {}): Record<string, string> {
 function fixtureOptions(browser = false): string {
   const bound = new URL(fixture);
   bound.searchParams.set("workspace", join(root, "Relay-staging"));
-  if (browser) bound.searchParams.set("browser", "");
+  if (browser) bound.searchParams.set("browser", chromium.executablePath());
   return `--import ${bound.href}`;
 }
 
