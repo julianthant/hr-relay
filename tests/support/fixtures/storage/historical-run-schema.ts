@@ -2,6 +2,7 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { COMMAND_ROW_STATE_MIGRATION, CURRENT_AUTHORITY_SCHEMA_VERSION, LIST_INDEXES, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { ASSISTANT_CHAIN_OWNERS, CHANGE_LOG_OBJECTS, changeLogTriggers } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { ASSISTANT_HISTORY_MIGRATION, ASSISTANT_M1_HISTORY_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-history.js";
+import { ASSISTANT_PROPOSAL_STATEMENTS } from "../../../../src/backend/storage/sqlite/assistant-proposals.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -72,7 +73,28 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
   }
 }
 
+export function restoreSchema50AssistantExecution(database: DatabaseSync): void {
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 51);
+  assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_chain_steps WHERE operation_json IS NOT NULL OR events_json<>'[]'").get()?.count, 0);
+  assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_proposals WHERE json_type(snapshot_json,'$.chainSteps') IS NOT NULL").get()?.count, 0);
+  database.exec(`DROP TRIGGER assistant_chain_operation_immutable; DROP TRIGGER assistant_chain_events_append_only;
+    DROP INDEX assistant_chains_updated_idx; DROP INDEX assistant_chains_latest_idx;
+    ALTER TABLE assistant_chains DROP COLUMN updated_at;
+    ALTER TABLE assistant_chain_steps DROP COLUMN operation_json;
+    ALTER TABLE assistant_chain_steps DROP COLUMN events_json;
+    ALTER TABLE assistant_proposal_rows RENAME TO assistant_proposal_rows_prior;
+    DROP TRIGGER assistant_proposal_rows_change_delete;
+    DROP TRIGGER assistant_proposal_rows_settle_once;`);
+  for (const statement of ASSISTANT_PROPOSAL_STATEMENTS.filter(statement =>
+    statement.startsWith("CREATE TABLE assistant_proposal_rows ") || statement.startsWith("CREATE TRIGGER assistant_proposal_rows_settle_once ")))
+    database.exec(statement);
+  database.exec("INSERT INTO assistant_proposal_rows SELECT * FROM assistant_proposal_rows_prior; DROP TABLE assistant_proposal_rows_prior");
+  for (const statement of changeLogTriggers("assistant_proposal_rows")) database.exec(statement);
+  database.exec("UPDATE database_states SET schema_version=50; PRAGMA user_version=50");
+}
+
 export function restoreSchema49AssistantChains(database: DatabaseSync): void {
+  if (database.prepare("PRAGMA user_version").get()?.user_version === 51) restoreSchema50AssistantExecution(database);
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 50);
   for (const table of ["assistant_chain_steps", "assistant_chains"]) {
     assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0);
@@ -87,7 +109,7 @@ export function restoreSchema49AssistantChains(database: DatabaseSync): void {
 
 /** Removes the empty edit table to construct a populated schema-46 copy. */
 export function restoreSchema46AssistantEdits(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === 50) restoreSchema49AssistantChains(database);
+  if (Number(database.prepare("PRAGMA user_version").get()?.user_version) >= 50) restoreSchema49AssistantChains(database);
   if (database.prepare("PRAGMA user_version").get()?.user_version === 49) {
     database.exec("DROP INDEX write_intents_activity_confirmed_idx; UPDATE database_states SET schema_version=48; PRAGMA user_version=48");
   }

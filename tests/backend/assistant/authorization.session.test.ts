@@ -87,6 +87,17 @@ it("refuses a plan that would touch another run or refuse an entry", async () =>
   }
 });
 
+it("claims identical requests for separate chain steps once each in the accepted turn", async () => {
+  const s = sessionAuthorizationFixture(), accepted = turn(s.owner), first = randomUUID(), second = randomUUID();
+  const start = (id: string) => s.authorization.start(accepted, { workflowId: "person-lookup", entries: ["10000001"] },
+    "ask", new AbortController().signal, () => {}, { id, claim: (_claim, admit) => admit() });
+  await start(first);
+  await start(second);
+  await assert.rejects(start(first), refused);
+  await assert.rejects(start(second), refused);
+  assert.equal(s.submitted.length, 2);
+});
+
 function held() { let release = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
 for (const fault of ["none", "turn retired", "full access off before planning", "full access off during submit"] as const)
   it(`rechecks the accepted turn and Full access through a held dry-run start (${fault})`, async () => {

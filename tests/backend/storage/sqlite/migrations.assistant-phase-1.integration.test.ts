@@ -12,10 +12,10 @@ import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/a
 import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { restoreSchema42AssistantStorage, restoreSchema45RunSearch, restoreSchema46AssistantEdits, restoreSchema49AssistantChains } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { restoreSchema42AssistantStorage, restoreSchema45RunSearch, restoreSchema46AssistantEdits, restoreSchema49AssistantChains, restoreSchema50AssistantExecution } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
-it.each([42, 44, 46, 49] as const)("upgrades populated schema-%d history to the current version, verifies its backup and settles the retained turn", async fromSchemaVersion => {
+it.each([42, 44, 46, 49, 50] as const)("upgrades populated schema-%d history to the current version, verifies its backup and settles the retained turn", async fromSchemaVersion => {
   const profile = await createBoundProfileFixture();
   const profileId = profile.admission.profileBinding.profileId;
   const options = {
@@ -45,6 +45,7 @@ it.each([42, 44, 46, 49] as const)("upgrades populated schema-%d history to the 
       if (fromSchemaVersion === 42) restoreSchema42AssistantStorage(raw);
       else if (fromSchemaVersion === 46) restoreSchema46AssistantEdits(raw);
       else if (fromSchemaVersion === 49) restoreSchema49AssistantChains(raw);
+      else if (fromSchemaVersion === 50) restoreSchema50AssistantExecution(raw);
       else {
         restoreSchema45RunSearch(raw);
         raw.exec("UPDATE database_states SET schema_version=44; PRAGMA user_version=44");
@@ -56,7 +57,7 @@ it.each([42, 44, 46, 49] as const)("upgrades populated schema-%d history to the 
 
     assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, systemClock),
       { state: "upgraded", fromSchemaVersion, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
-    const added = fromSchemaVersion === 42 ? tables : fromSchemaVersion === 49 ? chainTables : ["assistant_applied_edits", ...chainTables];
+    const added = fromSchemaVersion === 42 ? tables : fromSchemaVersion === 50 ? [] : fromSchemaVersion === 49 ? chainTables : ["assistant_applied_edits", ...chainTables];
     assert.deepEqual(migrationTableNames(CURRENT_AUTHORITY_SCHEMA_VERSION).filter(table => !migrationTableNames(fromSchemaVersion).includes(table)), added);
     {
       using upgraded = new DatabaseSync(profile.path, { readOnly: true });

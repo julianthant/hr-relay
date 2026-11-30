@@ -105,7 +105,7 @@ export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.litera
     return value.type === "object" && strict(value);
   }),
 });
-export const ASSISTANT_MAX_TOOLS = 21;
+export const ASSISTANT_MAX_TOOLS = 22;
 export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal("namespace"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
@@ -437,12 +437,13 @@ export const AssistantSessionOutcomeSchema = z.discriminatedUnion("state", [
 ]);
 export type AssistantSessionOutcome = z.infer<typeof AssistantSessionOutcomeSchema>;
 const AdmittedDuplicateRunIdsSchema = z.array(RunIdSchema).refine(ids => new Set(ids).size === ids.length).optional();
-const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "waiting", "queued", "running"]) }))
+const AdmittedDuplicatesSchema = z.array(z.strictObject({ runId: RunIdSchema, status: z.enum(["filed", "completed", "waiting", "queued", "running"]) }))
   .refine(runs => new Set(runs.map(run => run.runId)).size === runs.length).optional();
 const DuplicateReviewFields = { admittedDuplicateRunIds: AdmittedDuplicateRunIdsSchema, admittedDuplicates: AdmittedDuplicatesSchema };
 /** One reviewed row's closed operation; Relay issues its command only after typed yes. */
 export const AssistantProposalOperationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema, ...DuplicateReviewFields }),
+  z.strictObject({ kind: z.literal("workflow-start"), workflowId: WorkflowIdSchema, submission: JsonValueSchema, reviewed: FingerprintSchema,
+    attachmentId: z.uuid().optional(), ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("rerun"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, selectedStepKeys: StartPlanRequestSchema.shape.selectedStepKeys.unwrap(),
     reviewed: FingerprintSchema, ...DuplicateReviewFields }),
   z.strictObject({ kind: z.literal("run-action"), runId: RunIdSchema, expectedVersion: PositiveIntSchema, action: z.enum(["pause", "resume", "cancel"]) }),
@@ -459,7 +460,11 @@ export type AssistantProposalOptions = z.infer<typeof AssistantProposalOptionsSc
 const AssistantProposalShape = z.strictObject({
   id: z.uuid(), profileId: z.uuid(), conversationId: z.uuid(), revision: PositiveIntSchema, renderedMessageId: z.uuid(), renderedDigest: FingerprintSchema,
   sourceMessageId: z.uuid(), label: ReplyLabelSchema, dryRun: z.boolean(), options: AssistantProposalOptionsSchema.nullable(), createdAt: IsoInstantSchema,
-  rows: z.array(AssistantProposalRowSchema).min(1).max(ASSISTANT_START_ROWS_MAX),
+  rows: z.array(AssistantProposalRowSchema).min(1).max(5 * ASSISTANT_START_ROWS_MAX),
+  chainSteps: z.array(z.strictObject({
+    stepId: z.uuid(), label: ReplyLabelSchema, dryRun: z.boolean(), options: AssistantProposalOptionsSchema.nullable(),
+    rowIds: z.array(z.uuid()).min(1).max(ASSISTANT_START_ROWS_MAX),
+  })).min(1).max(5).optional(),
 });
 /** Digest of everything the operator saw, in order; yes binds to it. */
 export function assistantProposalDigest(snapshot: Omit<z.input<typeof AssistantProposalShape>, "renderedDigest"> & { renderedDigest?: string }): string {
@@ -467,9 +472,19 @@ export function assistantProposalDigest(snapshot: Omit<z.input<typeof AssistantP
   return sha256Hex(canonicalJsonStringify(JsonValueSchema.parse(rendered)));
 }
 /** The exact proposal the operator reviewed; it has no own timeout, only its conversation's retention. */
-export const AssistantProposalSnapshotSchema = AssistantProposalShape.refine(snapshot => snapshot.rows.every((row, index) => row.ordinal === index + 1
-  && row.operation.kind === snapshot.rows[0]?.operation.kind) && (snapshot.options === null) === (snapshot.rows[0]?.operation.kind === "run-action") && new Set(snapshot.rows.map(row => row.id)).size === snapshot.rows.length
-  && snapshot.renderedDigest === assistantProposalDigest(snapshot), "assistant-proposal-snapshot-invalid");
+export const AssistantProposalSnapshotSchema = AssistantProposalShape.refine(snapshot => {
+  const { rows, chainSteps } = snapshot;
+  if (!rows.every((row, index) => row.ordinal === index + 1) || new Set(rows.map(row => row.id)).size !== rows.length
+    || snapshot.renderedDigest !== assistantProposalDigest(snapshot)) return false;
+  const valid = (group: readonly AssistantProposalRow[], options: AssistantProposalOptions | null) =>
+    group.length > 0 && group.every(row => row.operation.kind === group[0]?.operation.kind)
+      && (options === null) === (group[0]?.operation.kind === "run-action");
+  if (chainSteps === undefined) return rows.length <= ASSISTANT_START_ROWS_MAX && valid(rows, snapshot.options);
+  const covered = chainSteps.flatMap(step => step.rowIds);
+  return snapshot.options === null && !snapshot.dryRun && new Set(chainSteps.map(step => step.stepId)).size === chainSteps.length
+    && covered.length === rows.length && covered.every((id, index) => rows[index]?.id === id)
+    && chainSteps.every(step => valid(rows.filter(row => step.rowIds.includes(row.id)), step.options));
+}, "assistant-proposal-snapshot-invalid");
 export type AssistantProposalSnapshot = z.infer<typeof AssistantProposalSnapshotSchema>;
 /** A row's own result; UNKNOWN is terminal and never reclaimed. */
 export const AssistantRowResultSchema = z.discriminatedUnion("state", [
@@ -486,7 +501,7 @@ export const AssistantProposalStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("superseded") }),
 ]);
 export const AssistantProposalRecordSchema = z.strictObject({ snapshot: AssistantProposalSnapshotSchema, lifecycle: AssistantProposalStateSchema,
-  rows: z.array(z.strictObject({ rowId: z.uuid(), result: AssistantRowResultSchema })).min(1).max(ASSISTANT_START_ROWS_MAX) });
+  rows: z.array(z.strictObject({ rowId: z.uuid(), result: AssistantRowResultSchema })).min(1).max(5 * ASSISTANT_START_ROWS_MAX) });
 export type AssistantProposalRecord = z.infer<typeof AssistantProposalRecordSchema>;
 export function assistantSessionAttribution(claim: AssistantSessionClaim): z.infer<typeof AssistantCommandAttributionSchema> {
   const { acceptedTurn: turn } = AssistantSessionClaimSchema.parse(claim);
@@ -530,7 +545,20 @@ export const AssistantM1ConversationViewSchema = AssistantConversationViewSchema
   messages: z.array(AssistantStoredMessageSchema.omit({ text: true }).extend({ payload: AssistantM1MessagePayloadSchema })).max(ASSISTANT_MESSAGES_MAX),
 });
 /** The served chat read: its rows and the current view of each session chip it holds. */
-export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({ sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX) });
+const ChainPlain = z.strictObject({ kind: z.literal("plain"), text: ReplyTextSchema });
+const ChainTextRuns = z.array(ChainPlain).length(1);
+export const AssistantChainProgressSchema = z.strictObject({
+  id: z.uuid(), state: z.enum(["running", "stopped"]),
+  parts: z.array(z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: ChainTextRuns, state: AssistantPlanStepStateSchema })).min(1).max(5) }),
+    z.strictObject({ kind: z.literal("text"), runs: ChainTextRuns }),
+    AssistantSessionPartSchema,
+  ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
+});
+export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({
+  sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
+  chain: AssistantChainProgressSchema.optional(),
+});
 export type AssistantM1ConversationWire = z.infer<typeof AssistantM1ConversationWireSchema>;
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;
 export const AssistantM1SettlementSchema = z.strictObject({ delivery: AssistantDeliverySchema.extract(["answered", "refused", "delivery-unknown"]),
