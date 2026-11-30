@@ -139,19 +139,21 @@ export async function executeClaimedRun(
 
   let activeTaskStep: Parameters<RunExecutionContext["transitionTo"]>[1];
   const taskStepPending = () => activeTaskStep !== undefined;
+  const retainTaskStep: RunExecutionContext["retainTaskStep"] = (step) => {
+    if (taskStepPending()) throw new Error("run-task-step-already-started");
+    activeTaskStep = step;
+  };
   // The caller owns the enclosing checkpoint, outbox, failure or control transaction.
-  const finishTaskStep: RunExecutionContext["finishTaskStep"] = (outcome, recovered) => {
+  const finishTaskStep: RunExecutionContext["finishTaskStep"] = (outcome) => {
     const active = activeTaskStep;
-    const started = recovered ?? active?.fact;
-    if (started === undefined) return;
+    if (active === undefined) return;
+    const { fact: started, deliver } = active;
     const at = instant();
     recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null });
-    if (recovered === undefined && active !== undefined) {
-      deps.authority.afterAuthorityCommit(() => {
-        activeTaskStep = undefined;
-        deliverSettlementDiagnostic(() => active.deliver(outcome, at), deps.log);
-      });
-    }
+    deps.authority.afterAuthorityCommit(() => {
+      activeTaskStep = undefined;
+      if (deliver !== undefined) deliverSettlementDiagnostic(() => deliver(outcome, at), deps.log);
+    });
   };
 
   const transitionTo: RunExecutionContext["transitionTo"] = async (lifecycle, step) => {
@@ -386,7 +388,7 @@ export async function executeClaimedRun(
 
     const context: RunExecutionContext = {
       deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, omissionPlan, instant, getRun,
-      requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, taskStepPending, finishTaskStep, recordSteps, runningLifecycle, runSpanIdentity,
+      requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, retainTaskStep, taskStepPending, finishTaskStep, recordSteps, runningLifecycle, runSpanIdentity,
       drainBrowserActions, emit, checkCancellation, terminalizeAsFailure, boundInputIdentity, labelOf,
     };
     const state: RunExecutionState = {

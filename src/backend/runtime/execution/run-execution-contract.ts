@@ -107,6 +107,10 @@ export interface ClaimedRunInput {
 
 type StartedStep = Extract<RunStepFact, { kind: "step-started" }>;
 type TaskStepOutcome = "done" | "failed" | "cancelled";
+type PendingTaskStep = Readonly<{
+  fact: StartedStep;
+  deliver?: (outcome: TaskStepOutcome, at: IsoInstant) => void;
+}>;
 
 export interface RunExecutionContext {
   readonly deps: RunExecutorDependencies;
@@ -124,12 +128,10 @@ export interface RunExecutionContext {
   readonly requireOriginalClaim: (current: RunRecord) => void;
   readonly pauseAtBoundary: () => void;
   readonly workerTransition: (current: RunRecord, lifecycle: RunLifecycle) => RunMutationOutcome;
-  readonly transitionTo: (lifecycle: RunLifecycle, step?: Readonly<{
-    fact: StartedStep;
-    deliver: (outcome: TaskStepOutcome, at: IsoInstant) => void;
-  }>) => Promise<RunRecord>;
+  readonly transitionTo: (lifecycle: RunLifecycle, step?: PendingTaskStep) => Promise<RunRecord>;
+  readonly retainTaskStep: (step: PendingTaskStep) => void;
   readonly taskStepPending: () => boolean;
-  readonly finishTaskStep: (outcome: TaskStepOutcome, recovered?: StartedStep) => void;
+  readonly finishTaskStep: (outcome: TaskStepOutcome) => void;
   readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{

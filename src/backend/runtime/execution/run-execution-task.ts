@@ -117,7 +117,7 @@ export function createTaskExecution(
 ) {
   const {
     deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, instant, getRun, pauseAtBoundary,
-    transitionTo, taskStepPending, finishTaskStep, runningLifecycle, runSpanIdentity, drainBrowserActions, emit, labelOf,
+    transitionTo, retainTaskStep, taskStepPending, finishTaskStep, runningLifecycle, runSpanIdentity, drainBrowserActions, emit, labelOf,
   } = context;
   const {
     accounting, assertAccounting, canonicalInput, taskIndex, outputs, checkpointRecords,
@@ -530,23 +530,29 @@ export function createTaskExecution(
       if (withTransaction === undefined) throw new Error("generated-artifact-replay-requires-transaction");
       const pending = withTransaction(repositories => pendingGeneratedUpdateIds(repositories, record, specs));
       if (pending.length === 0) return undefined;
-      const projector = deps.artifactProjector;
-      if (projector === undefined) {
-        return await failNode(node, node.uses.id, new Error(
-          `node "${node.id}" replays a checkpoint with ${String(pending.length)} unacknowledged artifact `
-          + "outbox rows, and this composition wires no artifact sink projector",
-        ));
-      }
-      const settle = record.runId !== runId || record.attempt !== envelope.attempt ? undefined : () => {
+      if (record.runId === runId && record.attempt === envelope.attempt) {
         const prefix = `${envelope.traceId}/${node.id}#${String(record.claimGeneration)}.`;
         const prior = deps.authority.authority.runStateFacts.list(runId).findLast(({ fact }) =>
           "execution" in fact && fact.attempt === record.attempt && fact.execution.startsWith(prefix));
-        if (prior?.fact.kind === "step-started") finishTaskStep("done", prior.fact);
-      };
-      await projector.projectOutbox(pending, settle);
+        if (prior?.fact.kind === "step-started") retainTaskStep({ fact: prior.fact });
+      }
+      pauseAtBoundary();
+      if (input.signal.aborted) throw abortReason(`run ${runId} was aborted during artifact replay`);
+      const projector = deps.artifactProjector;
+      if (projector === undefined) {
+        throw new Error(
+          `node "${node.id}" replays a checkpoint with ${String(pending.length)} unacknowledged artifact `
+          + "outbox rows, and this composition wires no artifact sink projector",
+        );
+      }
+      await projector.projectOutbox(pending, () => finishTaskStep("done"));
+      if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
       await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     } catch (error) {
       if (error instanceof WorkerLogChannelError) throw error;
+      if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
+      if (input.signal.aborted) throw abortReason(`run ${runId} was aborted during artifact replay`);
+      pauseAtBoundary();
       return await failNode(node, node.uses.id, error);
     }
     return undefined;
