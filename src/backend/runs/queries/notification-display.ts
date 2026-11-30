@@ -1,6 +1,6 @@
 import type { RunExistence } from "../../../models/config/authority.js";
 import type { NotificationRecord } from "../../../models/notifications/notifications.js";
-import type { NotificationDisplayContext } from "../../../models/dashboard/projection.js";
+import { NotificationDisplayContextSchema, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { resolveResultTitle, resolveSubjectTitle, type SubjectCheckpointSource } from "../projections/run-subject-title.js";
@@ -11,6 +11,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
+import { serveRunProjection } from "../projections/served-run-projection.js";
 
 type DisplayDependencies = {
   read(id: string): RunExistence;
@@ -61,6 +62,13 @@ export function notificationDisplayRunId(record: NotificationRecord, command: Di
 }
 
 function runDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
+  return serveRunProjection(NotificationDisplayContextSchema, projectDisplayContext(run, deps), run, id => {
+    const parent = deps.read(id);
+    return parent.state === "present" ? parent.run : undefined;
+  });
+}
+
+function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
   const { workflow, itemId } = run.envelope;
   const descriptor = deps.descriptor(workflow);
   if (descriptor === undefined) return { state: "unavailable" };

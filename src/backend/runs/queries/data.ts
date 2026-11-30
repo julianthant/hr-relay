@@ -270,7 +270,6 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
     runId, state: archived ? "archived" : "available", entries, observations,
   });
 }
-
 export function buildDataSection(
   deps: RunDetailQueryDeps,
   runId: string,
@@ -298,13 +297,4 @@ export function buildDataSection(
       ],
     },
   });
-}
-
-export function createDataQueries(deps: RunDetailQueryDeps) {
-  return {
-    contextData: (runId: string) => buildDataSection(deps, runId, "context-data"),
-    contextAttempts: (runId: string) => buildDataSection(deps, runId, "context-attempts"),
-    canonical: deps.canonical,
-    source: deps,
-  };
 }

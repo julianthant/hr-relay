@@ -14,6 +14,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
 import { availableSections } from "./run-detail/availability.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -30,6 +31,7 @@ import {
   TimelineStepWireSchema,
   NativeRunEventWireSchema,
   type RunDetailWire,
+  type RunDetailSectionResponse,
   type RunCaptureAvailabilityWire,
   type TimelineDuration,
   type TimelineStepWire,
@@ -269,7 +271,7 @@ export function buildRunDetail(
   deps: RunDetailQueryDeps,
   runId: string,
   captures?: RunCaptureAvailabilityWire,
-): RunDetailWire {
+): ServedRunProjection<RunDetailWire> {
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
@@ -448,7 +450,7 @@ export function buildRunDetail(
   const surface = deps.projection.queueSurface(runId);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
-  return RunDetailWireSchema.parse({
+  return serveRunProjection(RunDetailWireSchema, {
     runId,
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
@@ -512,7 +514,7 @@ export function buildRunDetail(
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
     availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
-  });
+  }, authority, id => deps.authority.getRun(id));
 }
 
 /** The run-level decision: a failed member's own retry (D9), a cancel that has not settled (D16), a paused run (D13) or an interrupted one (D14); run controls send the queue row's own descriptors. */
@@ -576,7 +578,11 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-function laneReply(build: () => object): LaneReply {
+type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema>>
+  | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
+      logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
+
+function laneReply(build: () => ServedLaneProjection): LaneReply {
   try {
     return { state: "served", body: JSON.stringify(build()) };
   } catch (error: unknown) {
@@ -619,7 +625,8 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         }
         const { deps, noteScanCache } = resources;
         if (request.kind === "log-search") {
-          return RunLogSearchResponseSchema.parse(searchRunStepNotes(requireTrustRun(deps.runReader, request.runId), request.query, timeline));
+          const run = requireTrustRun(deps.runReader, request.runId);
+          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, request.query, timeline), run);
         }
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
@@ -724,7 +731,10 @@ const LanePanelSchema = z.strictObject({
 });
 
 export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
-  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes);
+  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes, id => {
+    const parent = deps.runReader?.read(id);
+    return parent?.state === "present" ? parent.run : undefined;
+  });
 }
 
 /** Everything the run panel holds, read by the same queries its routes serve. A refusal throws as the route's would. */

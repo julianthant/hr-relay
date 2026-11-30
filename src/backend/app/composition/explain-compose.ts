@@ -241,5 +241,5 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
     })),
     ...(debug === undefined ? {} : { debugEvents: debug(runId) }),
   };
-  return buildExplainRunView(evidence);
+  return buildExplainRunView(evidence, id => authority.runs.get(id));
 }
