@@ -516,7 +516,6 @@ export class DashboardStreamHub {
     }
     this.#sourcesDisposed = true;
     for (const subscriber of this.#subscribers) this.#closeSubscriber(subscriber);
-    this.#subscribers.clear();
     for (const cancel of this.#retries.values()) cancel();
     this.#retries.clear();
   }
@@ -541,9 +540,15 @@ export class DashboardStreamHub {
     const phase = subscriber.phase;
     subscriber.phase = { state: "closed" };
     subscriber.handedSyncRows.clear();
-    if (phase.state !== "open") return;
-    this.#release(subscriber, phase.outbox);
-    phase.waiter?.(undefined);
+    if (phase.state === "open") {
+      this.#release(subscriber, phase.outbox);
+      phase.waiter?.(undefined);
+    }
+    this.#subscribers.delete(subscriber);
+    for (const source of this.#syncRows) {
+      source.dispatched.delete(subscriber);
+      if (source.owed.delete(subscriber)) this.#armSyncRetry(source);
+    }
   }
 
   #pending(subscriber: Subscriber): number {
@@ -1205,7 +1210,6 @@ export class DashboardStreamHub {
         await framed.promise;
       } catch (error) {
         this.#closeSubscriber(subscriber);
-        this.#subscribers.delete(subscriber);
         throw error;
       } finally { signal?.removeEventListener("abort", abort); }
     } else {
@@ -1244,14 +1248,7 @@ export class DashboardStreamHub {
       get pending(): number {
         return pendingCount();
       },
-      close: (): void => {
-        this.#closeSubscriber(subscriber);
-        this.#subscribers.delete(subscriber);
-        for (const source of this.#syncRows) {
-          source.dispatched.delete(subscriber);
-          if (source.owed.delete(subscriber)) this.#armSyncRetry(source);
-        }
-      },
+      close: (): void => { this.#closeSubscriber(subscriber); },
     });
   }
 }
