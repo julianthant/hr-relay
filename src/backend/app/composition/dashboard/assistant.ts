@@ -2,7 +2,7 @@ import { AssistantAuthorizationError, createAssistantSessionAuthorization } from
 import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
-import { createAssistantTypedProposals, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
+import { createAssistantTypedProposals, latestAssistantPdfBatch, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
 import { assistantChainPlugin, createAssistantChains } from '../../../assistant/chains.js';
 import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
@@ -145,6 +145,7 @@ export function composeAssistant(options: Readonly<{
   onRunChange?: Parameters<typeof createAssistantChains>[0]["onRunChange"];
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
+  workbooks?: () => Pick<WorkbookLibraryService, 'compatibility' | 'catalog'>;
   readPlugins: () => readonly AssistantPlugin[];
   executeEditCommand?(command: LocalEditCommand): CommandResult;
 }>) {
@@ -156,10 +157,34 @@ export function composeAssistant(options: Readonly<{
     return options.starts.submit(command, attribution);
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
-  const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore, plannedInputs: startPlanId => {
-    const record = database.authority.startPlans.get(startPlanId);
-    return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };
-  } });
+  const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    workflowChoices: () => service.facts().facts,
+    plannedInputs: startPlanId => {
+      const record = database.authority.startPlans.get(startPlanId);
+      return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };
+    },
+    ...(options.workbooks === undefined ? {} : { pdfBatch: (conversationId: string) => {
+      const chat = database.authority.assistantHistory.conversation(conversationId, service.clock.now().toISOString());
+      return chat === undefined ? undefined : latestAssistantPdfBatch(chat.messages);
+    } }),
+    pdfRoster: descriptor => database.withAuthorityReadSnapshot(() => {
+      const workbooks = options.workbooks?.();
+      if (workbooks === undefined) return undefined;
+      const workflow = workbooks.compatibility([descriptor]).workflows.find(item => item.workflowId === descriptor.id);
+      if (workflow?.selectionState !== 'available' || workflow.lastUsed === null) return undefined;
+      const catalog = workbooks.catalog();
+      const references = [], names = [];
+      for (const { libraryId, sheetId } of workflow.lastUsed.sources) {
+        const source = workflow.sources.find(item => item.libraryId === libraryId && item.sheetId === sheetId);
+        const workbook = catalog.find(item => item.libraryId === libraryId);
+        const version = workbook?.state.versions.find(item => item.id === source?.versionId);
+        if (source === undefined || workbook === undefined || version === undefined) return undefined;
+        references.push({ entry: 1, libraryId, sheetId, versionId: version.id, expectedVersion: workbook.version });
+        names.push(`${workbook.name} · ${source.sheetName} (${version.name})`);
+      }
+      return { references, names };
+    }),
+  });
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
     fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
   const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
