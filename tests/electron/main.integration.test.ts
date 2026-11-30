@@ -24,29 +24,32 @@ let root: string;
 let opened: ElectronApplication[];
 const questions = new WeakMap<ElectronApplication, string[]>();
 
-function environment(path?: string): Record<string, string> {
+interface Launch { path?: string; browser?: boolean }
+
+function environment({ path, browser }: Launch = {}): Record<string, string> {
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-  return { ...env, RELAY_RUNTIME_PROFILE: "staging", NODE_OPTIONS: fixtureOptions(), ...(path === undefined ? {} : { PATH: path }) };
+  return { ...env, RELAY_RUNTIME_PROFILE: "staging", NODE_OPTIONS: fixtureOptions(browser), ...(path === undefined ? {} : { PATH: path }) };
 }
 
-function fixtureOptions(): string {
+function fixtureOptions(browser = false): string {
   const bound = new URL(fixture);
   bound.searchParams.set("workspace", join(root, "Relay-staging"));
+  if (browser) bound.searchParams.set("browser", "");
   return `--import ${bound.href}`;
 }
 
 /** Playwright drops NODE_OPTIONS before it starts Electron, so a wrapper restores the sidecar's binding preload. */
-function electronWithFixture(): string {
+function electronWithFixture(browser?: boolean): string {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const wrapper = join(root, "electron-with-fixture.sh");
-  writeFileSync(wrapper, `#!/bin/sh\nNODE_OPTIONS=${quote(fixtureOptions())} exec ${quote(electronBinary)} -r ${quote(playwrightLoader)} "$@"\n`, { mode: 0o700 });
+  writeFileSync(wrapper, `#!/bin/sh\nNODE_OPTIONS=${quote(fixtureOptions(browser))} exec ${quote(electronBinary)} -r ${quote(playwrightLoader)} "$@"\n`, { mode: 0o700 });
   return wrapper;
 }
 
-async function launch(path?: string): Promise<ElectronApplication> {
-  const app = await _electron.launch({ executablePath: electronWithFixture(),
+async function launch(options: Launch = {}): Promise<ElectronApplication> {
+  const app = await _electron.launch({ executablePath: electronWithFixture(options.browser),
     args: [join(repository, "electron", "main.ts"), `--user-data-dir=${join(root, "electron")}`],
-    cwd: repository, env: environment(path), timeout: scaledMs(120_000) });
+    cwd: repository, env: environment(options), timeout: scaledMs(120_000) });
   opened.push(app);
   const asked: string[] = [];
   questions.set(app, asked);
@@ -73,7 +76,7 @@ async function backendPid(app: ElectronApplication): Promise<number> {
   const main = app.process().pid;
   assert.ok(main !== undefined);
   return await vi.waitFor(() => {
-    const pid = descendants(main).find(child => execFileSync("ps", ["-o", "command=", "-p", String(child)], { encoding: "utf8" }).includes("relay-backend.ts"));
+    const pid = descendants(main).find(child => command(child).includes("relay-backend.ts"));
     assert.ok(pid !== undefined, "backend sidecar not started");
     return pid;
   }, { timeout: scaledMs(30_000) });
@@ -97,12 +100,31 @@ async function answerQuitDialog(app: ElectronApplication, button: "Quit" | "Canc
   }, { answer: button, marker: QUESTION });
 }
 
+/** Holds the quit dialog open until answerHeldDialog, printing its question. */
+async function holdQuitDialog(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ dialog }, marker) => {
+    dialog.showMessageBox = (async (_window: unknown, options: Electron.MessageBoxOptions) => {
+      process.stdout.write(`${marker}${options.message}\n`);
+      const answer = await new Promise<string>(resolve => { Object.assign(globalThis, { relayAnswerHeldDialog: resolve }); });
+      return { response: options.buttons?.indexOf(answer) ?? -1, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+  }, QUESTION);
+}
+
+async function answerHeldDialog(app: ElectronApplication, button: "Quit" | "Cancel"): Promise<void> {
+  await app.evaluate((_electron, answer) => { (globalThis as unknown as { relayAnswerHeldDialog: (answer: string) => void }).relayAnswerHeldDialog(answer); }, button);
+}
+
+function command(pid: number): string {
+  return execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim();
+}
+
 /** Quits, answering Quit, and returns the questions the shell asked over the app's life. */
 async function quitWithoutOrphans(app: ElectronApplication, backend: boolean): Promise<string[]> {
   const main = app.process().pid;
   assert.ok(main !== undefined);
   const tree = descendants(main);
-  if (backend) assert.ok(tree.some(pid => execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes("relay-backend.ts")));
+  if (backend) assert.ok(tree.some(pid => command(pid).includes("relay-backend.ts")));
   const exited = new Promise<number | null>(resolve => { app.process().once("exit", code => { resolve(code); }); });
   await answerQuitDialog(app, "Quit");
   await app.evaluate(({ app: electron }) => { electron.quit(); });
@@ -165,21 +187,56 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     await quitWithoutOrphans(app, true);
   });
 
-  it("shows the boot log path when the backend crashes and leaves none of its processes", async () => {
-    const app = await launch();
+  it("shows the boot log path when the backend crashes and leaves neither its workers nor its browser", async () => {
+    const app = await launch({ browser: true });
     const page = await dashboard(app);
     const backend = await backendPid(app);
     const tree = await vi.waitFor(() => {
       const found = descendants(backend);
-      const commands = found.map(pid => execFileSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim());
-      assert.ok(commands.includes("/bin/sleep 600"), `backend ${String(backend)} descendants: ${JSON.stringify(commands)}`);
+      const commands = found.map(command);
+      assert.ok(commands.includes("/bin/sleep 600") && commands.some(line => /chrom/iu.test(line)),
+        `backend ${String(backend)} descendants: ${JSON.stringify(commands)}`);
       return found;
-    });
+    }, { timeout: scaledMs(60_000) });
     process.kill(backend, "SIGKILL");
     await page.getByText("The backend stopped unexpectedly.").waitFor({ timeout: scaledMs(30_000) });
     await page.getByText(`Boot log: ${join(root, "electron", "backend.log")}`).waitFor();
     await vi.waitFor(() => { assert.deepEqual([backend, ...tree].filter(alive), []); }, { timeout: scaledMs(30_000) });
     await quitWithoutOrphans(app, false);
+  });
+
+  it("shows the boot log path when the backend crashes while the quit question is open, and Cancel keeps the window", async () => {
+    const app = await launch();
+    const page = await dashboard(app);
+    const backend = await backendPid(app);
+    await holdQuitDialog(app);
+    await app.evaluate(({ app: electron }) => { electron.quit(); });
+    await vi.waitFor(() => { assert.equal(questions.get(app)?.length, 1); });
+    process.kill(backend, "SIGKILL");
+    await page.getByText("The backend stopped unexpectedly.").waitFor({ timeout: scaledMs(30_000) });
+    await page.getByText(`Boot log: ${join(root, "electron", "backend.log")}`).waitFor();
+    assert.equal(app.process().exitCode, null);
+    await answerHeldDialog(app, "Cancel");
+    await new Promise(resolve => { setTimeout(resolve, 1000); });
+    assert.equal(app.process().exitCode, null);
+    await quitWithoutOrphans(app, false);
+  });
+
+  it("asks the unknown-state question when the lifecycle read stalls, then quits on the next Quit", async () => {
+    const app = await launch();
+    const page = await dashboard(app);
+    await page.evaluate(async () => { await fetch("/api/v1/application-lifecycle", { headers: { "x-relay-session": "stalled-read-probe" } }); });
+    await app.evaluate(({ session }) => {
+      const stalled = globalThis as unknown as { stalledReads: number };
+      stalled.stalledReads = 0;
+      session.defaultSession.fetch = async () => { stalled.stalledReads += 1; return await new Promise<never>(() => undefined); };
+    });
+    await answerQuitDialog(app, "Cancel");
+    await app.evaluate(({ app: electron }) => { electron.quit(); });
+    const unconfirmed = "Relay could not confirm that no run is active.";
+    await vi.waitFor(() => { assert.deepEqual(questions.get(app), [unconfirmed]); }, { timeout: scaledMs(15_000) });
+    assert.equal(await app.evaluate(() => (globalThis as unknown as { stalledReads: number }).stalledReads), 1);
+    assert.deepEqual(await quitWithoutOrphans(app, true), [unconfirmed, unconfirmed]);
   });
 
   it("shows the backend's start failure when its port is taken", async () => {
@@ -195,7 +252,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
   });
 
   it("shows the spawn failure and still quits when Node is not on PATH", async () => {
-    const app = await launch("/usr/bin:/bin");
+    const app = await launch({ path: "/usr/bin:/bin" });
     const page = await app.firstWindow();
     await page.getByText("The backend could not start: spawn node ENOENT").waitFor({ timeout: scaledMs(30_000) });
     await page.getByText(`Boot log: ${join(root, "electron", "backend.log")}`).waitFor();

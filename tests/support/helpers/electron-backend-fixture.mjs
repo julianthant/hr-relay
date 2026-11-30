@@ -19,4 +19,6 @@ if (process.versions.electron === undefined && process.argv[1]?.endsWith("/scrip
   if (isolation.applicationDataWorkspace() !== workspace) throw new Error("electron-fixture-binding-unproved");
   // A live descendant that, like a worker, the shell must not leave behind.
   spawn("/bin/sleep", ["600"], { stdio: "ignore" }).unref();
+  // Playwright starts Chromium in its own process group, out of reach of the shell's group kill.
+  if (new URL(import.meta.url).searchParams.has("browser")) await (await import("playwright")).chromium.launch();
 }

@@ -8,6 +8,7 @@ import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } fr
 
 // Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
 const STOP_TIMEOUT_MS = 5 * 60_000;
+const LIFECYCLE_TIMEOUT_MS = 5_000;
 const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
 
 const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-ready") });
@@ -24,7 +25,9 @@ const bootLog = join(app.getPath("userData"), "backend.log");
 let window: BrowserWindow | undefined;
 let backend: ChildProcess | undefined;
 let origin: string | undefined;
-let quitting = false;
+// Asking leaves the backend's own exits to report as failures; only a confirmed stop ends the shell with them.
+let asking = false;
+let stopping = false;
 // The dashboard keeps its session credential in memory; the shell reuses the one it last sent.
 let sessionCredential: string | undefined;
 
@@ -87,7 +90,7 @@ function startBackend(): void {
     backend = undefined;
     const clean = code === 0 && signal === null && receipt !== undefined;
     // A clean exit nobody asked for is the dashboard's own Quit.
-    if (quitting || clean) { app.exit(clean ? 0 : 1); return; }
+    if (stopping || clean) { app.exit(clean ? 0 : 1); return; }
     showFailure(failure ?? (ready ? "The backend stopped unexpectedly." : "The backend could not start."));
   });
 }
@@ -95,26 +98,32 @@ function startBackend(): void {
 /** The number of active runs, or undefined when the backend cannot say. */
 async function activeRuns(): Promise<number | undefined> {
   if (window === undefined || window.isDestroyed() || origin === undefined || sessionCredential === undefined) return undefined;
-  try {
-    const response = await window.webContents.session.fetch(`${origin}/api/v1/application-lifecycle`,
-      { headers: { "x-relay-session": sessionCredential } });
+  const { session } = window.webContents;
+  const credential = sessionCredential;
+  const read = async () => {
+    const response = await session.fetch(`${origin}/api/v1/application-lifecycle`, { headers: { "x-relay-session": credential } });
     if (!response.ok) return undefined;
     const body: unknown = await response.json();
     return typeof body === "object" && body !== null && "targets" in body && Array.isArray(body.targets) ? body.targets.length : undefined;
-  } catch { return undefined; }
+  };
+  const stalled = new Promise<undefined>(resolve => { setTimeout(() => { resolve(undefined); }, LIFECYCLE_TIMEOUT_MS).unref(); });
+  return await Promise.race([read().catch(() => undefined), stalled]);
 }
 
 async function quit(): Promise<void> {
-  if (quitting) return;
+  if (asking || stopping) return;
   if (backend === undefined) { app.exit(0); return; }
-  quitting = true;
-  const runs = await activeRuns();
-  if (runs !== 0 && window !== undefined && !window.isDestroyed()) {
-    const { response } = await dialog.showMessageBox(window, { type: "warning",
-      message: runs === undefined ? "Relay could not confirm that no run is active." : "A run is in progress.",
-      detail: "Quitting stops any active run after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });
-    if (response === 1) { quitting = false; return; }
-  }
+  asking = true;
+  try {
+    const runs = await activeRuns();
+    if (runs !== 0 && window !== undefined && !window.isDestroyed()) {
+      const { response } = await dialog.showMessageBox(window, { type: "warning",
+        message: runs === undefined ? "Relay could not confirm that no run is active." : "A run is in progress.",
+        detail: "Quitting stops any active run after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });
+      if (response === 1) return;
+    }
+  } finally { asking = false; }
+  stopping = true;
   const child = backend;
   if (child === undefined) { app.exit(0); return; }
   if (child.connected) child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }));
