@@ -17,6 +17,7 @@ import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js
 const [workspace, barrier, fault] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
 if (fault === "stream-handoff") {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the projection receiver.
   const requestDay = RunQueueProjection.prototype.requestDashboardDay;
   mock.method(RunQueueProjection.prototype, "requestDashboardDay", function (this: RunQueueProjection, ...args: Parameters<typeof requestDay>) {
     const read = requestDay.apply(this, args);
