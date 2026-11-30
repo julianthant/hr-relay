@@ -12,7 +12,7 @@ rem Stop goes to the running launcher before any rebuild can change the bytes it
 if /i "%~1"=="stop" goto launch
 if not exist "%~dp0dist\backend\relay.js" goto build
 rem A live launcher reopens its window; 3 means none is running, so build and start.
-"%RELAY_NODE%" "%~dp0dist\backend\relay.js" reopen
+"%RELAY_NODE%" "%~dp0dist\backend\relay.js" reopen %*
 set "relay_result=%ERRORLEVEL%"
 if not "%relay_result%"=="3" goto restore
 set "relay_result=1"

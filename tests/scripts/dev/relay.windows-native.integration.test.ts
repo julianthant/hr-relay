@@ -79,6 +79,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     writeFileSync(join(root, "scripts", "build", "backend.ts"), "process.exit(3);\n");
     writeFileSync(join(root, "dist", "backend", "relay.js"), [
       'const fs = require("node:fs"), path = require("node:path"), args = process.argv.slice(2);',
+      'if (args[0] === "reopen" && (args.length > 2 || args[1] !== undefined && args[1] !== "start")) process.exit(1);',
       'if (args[0] === "reopen") { fs.writeFileSync(path.join(__dirname, "reopened"), "reopened"); process.exit(fs.existsSync(path.join(__dirname, "live")) ? 0 : 3); }',
       'fs.writeFileSync(path.join(__dirname, "launched"), JSON.stringify(args));', ""].join("\n"));
     const run = async (args: readonly string[]) => {
@@ -107,6 +108,11 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       const reopen = await run([]);
       assert.equal(reopen.code, 0, reopen.output);
       assert.doesNotMatch(reopen.output, /could not build/u);
+      assert.equal(existsSync(launched), false);
+      rmSync(join(root, "dist", "backend", "reopened"));
+      const invalid = await run(["start", "extra"]);
+      assert.equal(invalid.code, 1, invalid.output);
+      assert.equal(existsSync(join(root, "dist", "backend", "reopened")), false);
       assert.equal(existsSync(launched), false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

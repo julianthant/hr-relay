@@ -105,16 +105,16 @@ export interface RelayLauncherOptions {
   readonly writeError?: (message: string) => void;
 }
 
-/** Opens the live launcher's window; false when no launcher owns the broker. */
-async function reopenRelay(directory: string): Promise<boolean> {
+/** Opens a live launcher's window; otherwise returns the stale broker snapshot it verified, if any. */
+async function reopenRelay(directory: string): Promise<{ opened: true } | { opened: false; stale?: NonNullable<ReturnType<typeof readBroker>> }> {
   const prior = readBroker(directory);
-  if (prior === undefined) return false;
+  if (prior === undefined) return { opened: false };
   const observed = observeProcessIdentity(prior.value.pid);
   if (observed.state !== "alive" || observed.identity.platform !== prior.value.identity.platform
-    || observed.identity.startToken !== prior.value.identity.startToken) return false;
+    || observed.identity.startToken !== prior.value.identity.startToken) return { opened: false, stale: prior };
   const response = await requestBroker(directory, "open");
   if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
-  return true;
+  return { opened: true };
 }
 
 /** relay.cmd runs this before any rebuild, so a live launcher's bundles are never rebuilt under it. */
@@ -122,9 +122,9 @@ export const RELAY_NOT_RUNNING = 3;
 
 export async function startRelay(options: RelayLauncherOptions = {}): Promise<number> {
   const directory = options.directory ?? controlDirectory();
-  if (await reopenRelay(directory)) return 0;
-  const prior = readBroker(directory);
-  if (prior !== undefined) removeBroker(directory, prior);
+  const reopened = await reopenRelay(directory);
+  if (reopened.opened) return 0;
+  if (reopened.stale !== undefined) removeBroker(directory, reopened.stale);
   if (!noSymlinkAncestry(dirname(directory), new Map())) createPrivateDirectory(dirname(directory), { recursive: true, mode: 0o700 });
   createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
   statDirectory(directory, "launcher", 0o700);
@@ -296,8 +296,11 @@ export async function stopRelay(directory = controlDirectory()): Promise<z.infer
 export async function runRelayCommand(args: readonly string[] = process.argv.slice(2), options: RelayLauncherOptions = {}): Promise<number> {
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   try {
-    if (args.length > 1 || args[0] !== undefined && !["start", "stop", "reopen"].includes(args[0])) throw new Error("relay-invalid-command");
-    if (args[0] === "reopen") return await reopenRelay(options.directory ?? controlDirectory()) ? 0 : RELAY_NOT_RUNNING;
+    // relay.cmd passes its own arguments after reopen, so the probe accepts exactly what start accepts.
+    const reopen = args[0] === "reopen";
+    const command = reopen ? args.slice(1) : args;
+    if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
+    if (reopen) return (await reopenRelay(options.directory ?? controlDirectory())).opened ? 0 : RELAY_NOT_RUNNING;
     if (args[0] !== "stop") return await startRelay(options);
     write("Relay is stopping; waiting for active work to drain.");
     const result = await stopRelay(options.directory);

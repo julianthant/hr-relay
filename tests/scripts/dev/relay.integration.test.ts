@@ -13,6 +13,12 @@ import { testProcessImport } from "../../support/compiled-process.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../src/backend/storage/private-path.js";
 import { observeProcessIdentity } from "../../../src/backend/storage/admission/process-identity.js";
 
+const identityHook = vi.hoisted(() => ({ beforeObserve: undefined as ((pid: number) => void) | undefined }));
+vi.mock("../../../src/backend/storage/admission/process-identity.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../src/backend/storage/admission/process-identity.js")>();
+  return { ...actual, observeProcessIdentity: (pid: number) => { identityHook.beforeObserve?.(pid); return actual.observeProcessIdentity(pid); } };
+});
+
 async function fixture(mode = "clean") {
   const root = mkdtempSync(join(tmpdir(), "relay-launcher-"));
   const directory = join(root, "launcher");
@@ -89,11 +95,32 @@ it("reopens a live launcher's window and reports no launcher with a distinct cod
   const run = await fixture();
   try {
     assert.equal(await runRelayCommand(["reopen"], { directory: run.directory }), 0);
-    assert.equal(run.output.filter(value => value === "opened").length, 2);
+    assert.equal(await runRelayCommand(["reopen", "start"], { directory: run.directory }), 0);
+    assert.equal(run.output.filter(value => value === "opened").length, 3);
+    for (const invalid of [["reopen", "start", "extra"], ["reopen", "stop"], ["reopen", "other"]])
+      assert.equal(await runRelayCommand(invalid, { directory: run.directory, writeError: () => undefined }), 1);
+    assert.equal(run.output.filter(value => value === "opened").length, 3);
   } finally { await run.close(); }
   const empty = mkdtempSync(join(tmpdir(), "relay-launcher-"));
   try { assert.equal(await runRelayCommand(["reopen"], { directory: join(empty, "launcher") }), RELAY_NOT_RUNNING); }
   finally { rmSync(empty, { recursive: true, force: true }); }
+});
+
+it("keeps a launcher published after the stale owner was verified", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-stale-race-")), directory = join(root, "launcher"), broker = join(directory, "broker.json");
+  createPrivateDirectory(directory, { mode: 0o700 });
+  const old = spawn(process.execPath, ["-e", "process.stdin.resume()"], { stdio: ["pipe", "ignore", "ignore"] });
+  assert.ok(old.pid);
+  const identity = observeProcessIdentity(old.pid); assert.ok(identity.state === "alive");
+  old.stdin.end(); await new Promise<void>(resolve => { old.once("close", () => { resolve(); }); });
+  writePrivateStage(broker, Buffer.from(JSON.stringify({ port: 1, token: randomBytes(32).toString("hex"), pid: old.pid, identity: identity.identity })));
+  const self = observeProcessIdentity(process.pid); assert.ok(self.state === "alive");
+  const live = Buffer.from(JSON.stringify({ port: 1, token: randomBytes(32).toString("hex"), pid: process.pid, identity: self.identity }));
+  identityHook.beforeObserve = pid => { if (pid === old.pid) { identityHook.beforeObserve = undefined; rmSync(broker); writePrivateStage(broker, live); } };
+  try {
+    await assert.rejects(startRelay({ directory, prepare: async () => { throw new Error("must not start"); } }), /relay-launcher-control-changed/u);
+    assert.equal(readFileSync(broker).equals(live), true);
+  } finally { identityHook.beforeObserve = undefined; rmSync(root, { recursive: true, force: true }); }
 });
 
 it.each(["failed", "silent"])("refuses success when backend stop is %s", async mode => {
