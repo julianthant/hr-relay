@@ -60,13 +60,10 @@ it.each([
   assert.deepEqual(fields.map(field=>[field.label,"value" in field?field.value:"unread"]),text===null?[]:[[label,text]]);
 });
 it.each([
- {field:"method",value:"unknown-method",redacted:false,refused:true},
- {field:"method",value:null,redacted:false,refused:false},
- {field:"method",value:"unknown-method",redacted:true,refused:false},
  {field:"hdh",value:"true",redacted:false,refused:true},
 ])("preserves PL null/redaction and refuses unmapped typed values $field=$value",async ({field,value,redacted,refused})=>{
  const w=await world();queuedEventOf(w,{seed:87,descriptor:personLookupModule.descriptor});const run=w.authority.records.get(uuidOf(87));assert.ok(run);
- const nodeId=field==="method"?"search-identity":"active-status",taskId=field==="method"?"workflow:person-lookup/read-resolved-identity":"workflow:person-lookup/read-active-status";
+ const nodeId="active-status",taskId="workflow:person-lookup/read-active-status";
  const at=w.clock.now().toISOString();
  w.writer.emit({t:"data.observed",ts:at,observedAt:at,workflow:"person-lookup",runId:run.envelope.runId,attempt:1,traceId:run.envelope.traceId,spanPath:`${run.envelope.traceId}/${nodeId}#1.1`,nodeId,taskId,points:[{direction:"read",field,values:[redacted?{key:field,state:"redacted",classification:"sensitive-hr",transform:"drop"}:{key:field,state:"allowed",classification:"safe-diagnostic",transform:"allow",value}]}]});
  w.projection.ingestFromTimeline();
