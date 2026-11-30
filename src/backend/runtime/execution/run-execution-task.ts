@@ -706,7 +706,7 @@ export function createTaskExecution(
         if (!retryable) {
           return await failNode(node, contract.id, taskError, failureCauses);
         }
-        if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
+        if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable", { cause: taskError });
         deps.authority.withAuthorityTransaction(() => finishTaskStep("failed"));
         await waitForBackoff(backoffMs);
         continue;
