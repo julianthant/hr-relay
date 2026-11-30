@@ -50,6 +50,7 @@ export function createWriteSequencerTestWorld() {
     hooks?: WriteSequencerHooks;
     commitHooks?: AuthorityWriteCommitHooks;
     emitterThrowsOn?: "data.observed" | "failed-task-span" | "transaction.fenced" | "verify-start";
+    beforeSpanDelivery?: (event: Parameters<ReturnType<typeof recordingEmitter>["emitter"]["emit"]>[0], database: AuthorityDatabase) => void;
   }> = {}): Promise<Harness> {
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error } = {};
     retainedWriteSequencerOwners.add(held);
@@ -94,6 +95,7 @@ export function createWriteSequencerTestWorld() {
     const emitter = recordingEmitter();
     const spanSink = {
       emit(event: Parameters<typeof emitter.emitter.emit>[0]): void {
+        options.beforeSpanDelivery?.(event, database);
         const throwOnFailedTaskSpan = options.emitterThrowsOn === "failed-task-span"
           && event.t === "span.ended"
           && event.kind === "task"

@@ -19,6 +19,47 @@ const {harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, 
 afterEach(cleanup);
 
 describe("beat ⑤/⑥ — post-fence uncertainty durably parks (never done, never silent)", () => {
+  it.each(["probe", "prepare", "commit", "verify"] as const)("keeps the %s finished fact when diagnostic delivery throws", async role => {
+    let deliveredAfterFinish: boolean | undefined;
+    const h = await harness({ beforeSpanDelivery(event, database) {
+      const delivery = role === "commit" ? "transaction.fenced" : "data.observed";
+      if (event.t !== delivery || !event.spanPath.includes(`/${role}#`)) return;
+      deliveredAfterFinish = database.authority.runStateFacts.list(WRITE_FIXTURE_RUN_ID).some(({ fact }) =>
+        fact.kind === "step-finished" && fact.execution === event.spanPath && fact.outcome === "done");
+      throw new Error("injected transaction diagnostic delivery failure");
+    } });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.verifyResults.push({ state: "present", proof: { transactionId: "T123456" } });
+    let diagnosticFailures = 0;
+    assert.deepEqual(await h.execute({ ...contextFor(run, claim, writeFixtureSaveDescriptor),
+      onDiagnosticDeliveryFailure: () => { diagnosticFailures += 1; } }), {
+      disposition: "committed", proofSource: "normal-output", output: { transactionId: "T123456" }, proof: { transactionId: "T123456" },
+    });
+    assert.equal(deliveredAfterFinish, true);
+    assert.equal(diagnosticFailures, 1);
+    const finished = h.database.authority.runStateFacts.list(WRITE_FIXTURE_RUN_ID).flatMap(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution.includes(`/${role}#`) ? [fact.outcome] : []);
+    assert.deepEqual(finished, ["done"]);
+    assert.equal(intentByKey(h.database)?.status, "committed");
+  });
+
+  it("keeps the dry-run prepare finished fact when observation delivery throws", async () => {
+    let deliveredAfterFinish: boolean | undefined;
+    const h = await harness({ beforeSpanDelivery(event, database) {
+      if (event.t !== "data.observed" || !event.spanPath.includes("/prepare#")) return;
+      deliveredAfterFinish = database.authority.runStateFacts.list(WRITE_FIXTURE_RUN_ID).some(({ fact }) =>
+        fact.kind === "step-finished" && fact.execution === event.spanPath && fact.outcome === "done");
+      throw new Error("injected dry-run diagnostic delivery failure");
+    } });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    const preview = await h.executeDryRun(contextFor(run, claim, writeFixtureDescriptor, true));
+    assert.equal(preview.outcome.state, "would-prepare");
+    assert.equal(deliveredAfterFinish, true);
+    assert.equal(intentByKey(h.database), undefined);
+  });
+
   it("keeps the commit lane and session owned until a deadline-ignoring callback actually settles", async () => {
     const h = await harness();
     const { run, claim } = claimRunning(h.database, h.clock);
