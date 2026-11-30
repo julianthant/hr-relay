@@ -29,7 +29,7 @@ it("delivers a retained park and completion once each even when the chat and wat
   const watcher = () => createAssistantRunWatcher({ store, clock, atomic: work => work(), assertCurrent() {},
     run: () => RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle, ...(lifecycle.state === "terminal" ? { version: 2, claimGeneration: 1, completion: done } : {}) }),
     batch: () => [], label: () => "Person Lookup",
-    append(_event, part) { if (accepting) lines.push(part); return accepting; } });
+    append(_event, part) { if (accepting) lines.push(part); return { state: accepting ? "appended" : "deferred" }; } });
 
   watcher().reconcile();
   assert.equal(store.pending(at).length, 1);
@@ -57,7 +57,7 @@ it("watches the active members of the selected batch and removes the requested s
   const changed: Parameters<RunWatchStore["change"]>[0][] = [], conversationId = randomUUID();
   const watch = createAssistantRunWatcher({ clock, atomic: work => work(), assertCurrent() {},
     run: id => id === selected.envelope.runId ? selected : undefined,
-    batch: id => { assert.equal(id, selected.sessionId); return [selected, other, finished]; }, label: () => "Person Lookup", append: () => false,
+    batch: id => { assert.equal(id, selected.sessionId); return [selected, other, finished]; }, label: () => "Person Lookup", append: () => ({ state: "deferred" }),
     store: { change: input => { changed.push(input); }, candidates: () => [], firstPark: () => undefined,
       observe() {}, pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) },
   });

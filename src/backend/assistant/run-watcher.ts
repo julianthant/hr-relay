@@ -25,7 +25,7 @@ interface WatcherOptions {
   run(runId: string): RunRecord | undefined;
   batch(batchId: string): readonly RunRecord[];
   label(workflowId: string): string;
-  append(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): boolean;
+  append(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): Readonly<{ state: "appended" | "deferred" }>;
 }
 
 export const assistantRunWatchPart = (event: AssistantRunWatchEvent): AssistantReplyPart => ({
@@ -70,7 +70,7 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
         }
       }
       for (const event of store.pending(at)) options.atomic(() => {
-        if (options.append(event, assistantRunWatchPart(event), at)) store.delivered(event.id);
+        if (options.append(event, assistantRunWatchPart(event), at).state === "appended") store.delivered(event.id);
       });
     },
     view() { options.assertCurrent(); return store.view(now()); },
