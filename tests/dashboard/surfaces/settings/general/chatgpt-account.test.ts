@@ -59,17 +59,25 @@ describe("General ChatGPT account", () => {
 });
 
 
-it("shows a rejected account port action in the card with its original failure copy and keeps Connect", async () => {
-  const port = controlledPort({ state: "signed-out" }, { signIn: async () => { throw new Error("synthetic action failure"); } });
+it("replaces Not connected with one status line and one Retry after a rejected sign-in", async () => {
+  let starts = 0;
+  const port = controlledPort({ state: "signed-out" }, { signIn: async () => { starts++; throw new Error("synthetic action failure"); } });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
-  const action = [...host.querySelectorAll("button")].find(button => button.textContent === "Connect");
-  assert.ok(action); await act(async () => action.click());
-  const banner = [...host.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes(ERROR_CATALOG.CHATGPT_CONNECT_FAILED.text));
-  assert.ok(banner); assert.ok(banner.closest(".ds-form-group"));
-  assert.match(banner.textContent ?? "", /ChatGPT did not connect\. Try again\./);
-  assert.equal(banner.querySelectorAll("button").length, 0);
-  assert.ok([...host.querySelectorAll("button")].some(button => button.textContent === "Connect"));
+  const click = async (label: string) => { const found = [...host!.querySelectorAll("button")].find(button => button.textContent === label); assert.ok(found); await act(async () => found.click()); };
+  await click("Connect");
+  const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
+  assert.equal(row.textContent, "ChatGPT" + "Sign-in unavailable. Try again later." + "Retry");
+  assert.equal(row.querySelectorAll('[role="alert"] svg').length, 0);
+  await click("Retry");
+  assert.equal(starts, 2);
+});
+
+it("shows one Retry and no Connect while a held signed-out account cannot be read", () => {
+  const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "unavailable", message: "Account read failed", account: { state: "expired" } }) }));
+  assert.match(html, /Sign-in unavailable\. Try again later\./u);
+  assert.match(html, />Retry</u);
+  assert.doesNotMatch(html, /Not connected|Account read failed|>Connect<|<svg/u);
 });
 
 
