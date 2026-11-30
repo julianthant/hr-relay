@@ -9,7 +9,7 @@ import type { Clock } from "../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import { z } from "zod";
 
-const ActivityActionSchema = z.enum([...CommandActionSchema.options, "request", "proposal", "rerun", "edit-settings", "edit-notifications", "edit-spreadsheets"]);
+const ActivityActionSchema = z.enum([...CommandActionSchema.options, "request", "proposal", "rerun", "edit-settings", "edit-notifications", "edit-spreadsheets", "chain"]);
 const ActivityStatusSchema = z.enum(["applied", "approved", "declined", "proposed", "refused", "reviewed", "started", "unknown"]);
 const ActivityCountSchema = z.strictObject({ action: ActivityActionSchema, status: ActivityStatusSchema, count: z.number().int().positive() });
 export const AssistantActivityCountsSchema = z.array(ActivityCountSchema).max(ActivityActionSchema.options.length * ActivityStatusSchema.options.length);
@@ -70,6 +70,15 @@ export function createAssistantActivityQuery(options: Readonly<{
         return [];
       });
       const since = `${day}T00:00:00.000Z`;
+      const chainStatus = {
+        running: ["Chain in progress", "started"], "waiting-for-yes": ["Chain waiting for yes", "proposed"],
+        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain completed", "applied"],
+      } as const;
+      for (const chain of options.database.authority.assistantChains.activity(since, now)) {
+        if (dayOf(chain.updated_at) !== day) continue;
+        const [label, status] = chainStatus[chain.state];
+        rows.push({ id: chain.id, label, status, action: "chain", at: chain.updated_at });
+      }
       for (const { snapshot, rows: results, answeredAt } of assistantProposals.forActivity(since, now)) {
         for (const { id, operation } of snapshot.rows) {
           const action = operation.kind === "workflow-start" ? "start-run" : operation.kind === "rerun" ? "rerun" : operation.action;
@@ -77,7 +86,8 @@ export function createAssistantActivityQuery(options: Readonly<{
           const label = (run: RunRecord | undefined) => {
             const caption = operation.kind === "workflow-start" ? `Start ${options.workflowLabel(operation.workflowId)}`
               : runLabel(operation.kind === "rerun" ? "rerun" : operation.action, run);
-            return snapshot.dryRun && operation.kind !== "run-action" ? `${caption} (dry run)` : caption;
+            const dryRun = snapshot.chainSteps?.find(step => step.rowIds.includes(id))?.dryRun ?? snapshot.dryRun;
+            return dryRun && operation.kind !== "run-action" ? `${caption} (dry run)` : caption;
           };
           if (id === snapshot.rows[0]?.id && dayOf(snapshot.createdAt) === day) rows.push({ id: snapshot.renderedMessageId, label: `Proposed: ${label(source)}`,
             at: snapshot.createdAt, action, status: "proposed", ...(source === undefined ? {} : { target: runTarget(source) }) });

@@ -8,10 +8,11 @@ import { runReferences } from "../runs/index.js";
 
 const MAX_PEOPLE = 20, MAX_RUNS = 5;
 
-export function peoplePlugin(deps: AssistantPluginDeps, workflowLabel: (id: string) => string): AssistantPlugin {
+export function peoplePlugin(deps: Pick<AssistantPluginDeps, "findLookupRuns" | "search">, workflowLabel: (id: string) => string): AssistantPlugin {
   const parameters = z.strictObject({ query: z.string().trim().min(1).max(160) });
   const Output = z.strictObject({ people: z.array(z.strictObject({ person: referenceSchema("P"), runs: z.array(z.strictObject({
-    run: referenceSchema("R"), workflow: WorkflowIdSchema, status: CrossDateSearchStateFacetSchema, day: z.iso.date() })).max(MAX_RUNS) })).max(MAX_PEOPLE), more: z.boolean() });
+    run: referenceSchema("R"), workflow: WorkflowIdSchema, status: CrossDateSearchStateFacetSchema, day: z.iso.date() })).max(MAX_RUNS) })).max(MAX_PEOPLE),
+    more: z.boolean(), morePeople: z.boolean() });
   return { domain: "people", tools: [{
     kind: "read", tier: "read", name: "find_people",
     description: "Find people by the name the operator typed, or by a person or EID reference. Returns one person reference per distinct person with their most recent runs. An exact EID returns individual Lookup candidates, including queued runs; multiple candidates need disambiguation. Copy references exactly; never write a name yourself.",
@@ -26,7 +27,7 @@ export function peoplePlugin(deps: AssistantPluginDeps, workflowLabel: (id: stri
           person: context.references.issue("P", `eid:${query}`, `EID ${query}`, query),
           runs: candidates.slice(0, MAX_RUNS).map(row => ({ run: context.references.issue("R", row.runId, row.label, row.runId, row.version),
             workflow: "person-lookup", status: row.status, day: row.day })),
-        }], more: candidates.length > MAX_RUNS });
+        }], more: candidates.length > MAX_RUNS, morePeople: false });
       }
       const page = deps.search({ q: query, scope: "subject", facets: {}, limit: 50 });
       context.assertCurrent();
@@ -39,7 +40,8 @@ export function peoplePlugin(deps: AssistantPluginDeps, workflowLabel: (id: stri
         people.set(person, entry);
       }
       const all = [...people.values()];
-      return JsonValueSchema.parse({ people: all.slice(0, MAX_PEOPLE), more: all.length > MAX_PEOPLE || page.totalMatches > page.results.length });
+      const morePeople = all.length > MAX_PEOPLE || page.totalMatches > page.results.length;
+      return JsonValueSchema.parse({ people: all.slice(0, MAX_PEOPLE), more: morePeople, morePeople });
     },
   }] };
 }

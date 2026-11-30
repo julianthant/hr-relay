@@ -26,15 +26,18 @@ it.each([
   ["work-study", "dashboard-input", "unavailable"],
   ["person-lookup", "live-read", "check-run"],
   ["separations", "dry-run", "check-run"],
-])("describes %s fresh-start and rerun capability for chat", async (workflow, start, rerun) => {
-  const facts = assistantWorkflowFacts(served());
+])("describes %s summary, fresh-start and rerun capability for chat", async (workflow, start, rerun) => {
+  const descriptors = served();
+  const descriptor = descriptors.find(entry => entry.id === workflow);
+  assert.ok(descriptor);
+  const facts = assistantWorkflowFacts(descriptors);
   const [describe] = workflowsPlugin(() => facts).tools;
   assert.ok(describe?.kind === "read");
-  const result = z.object({ start: z.unknown(), rerun: z.unknown() }).parse(await describe.invoke({ workflow }, {
+  const result = z.object({ summary: z.string().nullable(), start: z.unknown(), rerun: z.unknown() }).parse(await describe.invoke({ workflow }, {
     signal: new AbortController().signal, references: createAssistantReferenceTable(1), actorId: "local-operator", conversationId: "chat",
     operatorText: "", assertCurrent() {}, assertRetainedCurrent() {},
   }));
-  assert.deepEqual(result, { start, rerun });
+  assert.deepEqual(result, { summary: descriptor.summary ?? null, start, rerun });
 });
 
 it("names the served workflow whose committed facts are stale", () => {
