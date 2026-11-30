@@ -15,7 +15,7 @@ const tsconfig = JSON.parse(readFileSync(join(REPO_ROOT, "tsconfig.json"), "utf8
 };
 
 /** Every root this repo authors code in. Adding one means gating it. */
-const AUTHORED_ROOTS = ["src", "tests", "scripts"] as const;
+const AUTHORED_ROOTS = ["src", "tests", "scripts", "electron"] as const;
 const LINT_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs"]);
 /** The approved root TS inputs in the sole tsconfig program. */
 const EXPECTED_ROOT_TYPESCRIPT_CONFIG_FILES = [
@@ -31,7 +31,7 @@ const rootTypeScriptConfigFiles = tsconfig.include
 
 const EXACT_GATE_COMMANDS = {
   typecheck: "node node_modules/@typescript/native/bin/tsc --noEmit",
-  lint: "oxlint --type-aware --max-warnings 0 src scripts tests vitest.config.ts vite.dashboard.config.ts vite.mocks.config.ts",
+  lint: "oxlint --type-aware --max-warnings 0 src scripts tests electron vitest.config.ts vite.dashboard.config.ts vite.mocks.config.ts",
   test: "vitest run --project unit --project integration --project architecture --project perf",
   "test:coverage": "vitest run --coverage --project unit --project integration --project architecture",
   "test:perf": "vitest run --project perf --passWithNoTests=false",
