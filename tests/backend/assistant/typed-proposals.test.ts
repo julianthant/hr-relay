@@ -50,7 +50,7 @@ it("recognises only the closed typed-yes list, ignoring case, spacing and . , !"
   for (const text of ["yes, but use the dry run", "yes please", "yes?", "ok", "sure", "no", "y", "do it now", "approved"]) assert.equal(isTypedYes(text), false, text);
 });
 
-it("lists a filed document beside the rows covered by yes", async () => {
+it("lists a completed document beside the rows covered by yes", async () => {
   const w = world();
   const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" });
   const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
@@ -63,7 +63,7 @@ it("lists a filed document beside the rows covered by yes", async () => {
   assert.equal(w.f.submitted.length, 1);
 });
 
-it("links the earlier run and excludes its document from yes when its receipt arrives during preflight", async () => {
+it("links a completed run that appears during preflight and excludes its document from yes", async () => {
   const w = world();
   let earlier: ReturnType<typeof w.f.separation> | undefined;
   w.f.knobs.beforePreflight = () => Promise.resolve().then(() => { earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }); });

@@ -48,10 +48,12 @@ function runSubject(descriptor: AnyWorkflowDescriptor, run: RunRecord): string |
   return proposalSubject(descriptor, run.input.parsed.value);
 }
 
+const isRealDuplicate = (run: RunRecord) => !run.envelope.dryRun && (run.lifecycle.state !== "terminal" || run.lifecycle.outcome === "done");
+
 export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subjects: ReadonlySet<string>, applying?: ApplyingStart) {
   const bySubject = new Map<string, ProposalDuplicate[]>();
   for (const run of guard.runs(descriptor.id, applying)) {
-    if (run.envelope.dryRun || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done") continue;
+    if (!isRealDuplicate(run)) continue;
     const subject = runSubject(descriptor, run);
     if (subject === undefined || !subjects.has(subject)) continue;
     const rows = bySubject.get(subject) ?? [];
@@ -64,7 +66,7 @@ export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: An
 /** A start planner refusal can also come from an active dry run. */
 export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): ProposalDuplicate | undefined {
   const run = guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
-    && run.lifecycle.state !== "terminal" && runSubject(descriptor, run) === subject);
+    && (run.lifecycle.state !== "terminal" || isRealDuplicate(run)) && runSubject(descriptor, run) === subject);
   return run === undefined ? undefined : { run, status: duplicateStatus(run, guard) };
 }
 

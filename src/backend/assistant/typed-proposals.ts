@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ASSISTANT_START_ROWS_MAX, AssistantAcceptedTurnSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantAcceptedTurn, type AssistantInline,
-  type AssistantProposalOptions, type AssistantProposalRecord, type AssistantProposalRow, type AssistantProposalSnapshot, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_START_ROWS_MAX, AssistantAcceptedTurnSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantAcceptedTurn, type AssistantInline,
+  type AssistantM1ConversationView, type AssistantProposalOptions, type AssistantProposalRecord, type AssistantProposalRow, type AssistantProposalSnapshot, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import type { WorkbookActiveSelectionSchema } from "../../models/dashboard/workbook-library.js";
+import { PDF_PAGE_LIMIT } from "../../models/processing/extraction/extract-pdf-pages.js";
 import type { RerunValuesResponse } from "../../models/dashboard/rerun-values.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
@@ -24,6 +26,7 @@ import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js"
 import type { AssistantProposalRepository } from "../storage/sqlite/assistant-proposals.js";
 import type { AssistantChainRepository } from "../storage/sqlite/assistant-chains.js";
 import { AssistantAuthorizationError } from "./authorization.js";
+import { AssistantAttachmentRefusal, attachmentPdfPageCount } from "./attachments.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
@@ -77,7 +80,7 @@ const startEffect = (descriptor: AnyWorkflowDescriptor, dryRun: boolean) => {
 /** One row as the operator reviews it: the resolved file, person (name and EID) or document Relay bound, never model wording. */
 function rowRuns(row: Pick<AssistantProposalRow, "title" | "subtitle" | "display">): AssistantInline[] {
   const { display } = row, value = (text: string): AssistantInline => ({ kind: "value", value: text });
-  if (display.kind === "file") return [value(display.fileName)];
+  if (display.kind === "file") return [value(display.fileName), ...(row.subtitle === undefined ? [] : [{ kind: "plain" as const, text: ` · ${row.subtitle}` }])];
   if (display.kind === "person") {
     const name = display.name ?? row.title;
     return [value(name), ...(display.employeeId === undefined || display.employeeId === name ? [] : [{ kind: "plain" as const, text: " · EID " }, value(display.employeeId)])];
@@ -91,8 +94,11 @@ function skippedRuns(row: Parameters<typeof rowRuns>[0], match: ProposalDuplicat
 }
 
 /** How a proposal reads in its reply: what will happen, one bullet per row, the reviewed run options, its effect, and the yes it waits for. */
-export function assistantProposalParts(draft: AssistantProposalDraft, ask = true): AssistantReplyPart[] {
-  const plain = (text: string) => ({ kind: "text" as const, runs: [{ kind: "plain" as const, text }] });
+const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
+type TypedProposalDraft = AssistantProposalDraft & Readonly<{ pdfReview?: readonly string[] }>;
+
+export function assistantProposalParts(draft: TypedProposalDraft, ask = true): AssistantReplyPart[] {
+  if (draft.label === "" && draft.failure !== undefined) return [draft.failure];
   const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
   const count = draft.rows.length;
   const bullets = [...(draft.preview ?? draft.rows.map(rowRuns)), ...(draft.skipped ?? [])];
@@ -101,8 +107,10 @@ export function assistantProposalParts(draft: AssistantProposalDraft, ask = true
     ...(bullets.length === 0 ? [] : [{ kind: "bullets" as const, items: bullets.map(item => [...item]) }]),
     ...(draft.failure !== undefined ? [draft.failure] : count === 0 ? [plain("Every row was skipped.")] : [
       ...options,
+      ...(draft.pdfReview?.map(plain) ?? []),
       plain(draft.effect),
-      ...(ask ? [plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`)] : []),
+      ...(ask ? [plain(draft.pdfReview !== undefined ? `Reply yes to start ${count === 1 ? "this run" : `all ${String(count)} runs`}.`
+        : count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`)] : []),
     ]),
   ];
 }
@@ -123,6 +131,9 @@ export interface AssistantTypedProposalPorts {
   readonly guard: AssistantProposalGuard;
   readonly rerunValues: (request: unknown) => RerunValuesResponse;
   readonly attachment: AssistantPluginDeps["attachment"];
+  pdfBatch?(conversationId: string): ReturnType<typeof latestAssistantPdfBatch>;
+  workflowChoices(): readonly Readonly<{ id: string; label: string }>[];
+  pdfRoster?(descriptor: AnyWorkflowDescriptor): PdfRoster | undefined;
   /** Registers an attached PDF as an OCR source; a local write, like preparing a plan. */
   ocrSources(): Pick<OcrSourceService, "upload">;
   /** Submits one row's command; composition records the attribution with its audit. */
@@ -164,9 +175,68 @@ const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>,
 };
 /** Workflows whose one input is an attached PDF of a fixed OCR form. */
 const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
+type OnbaseFiling = z.infer<typeof EmergencyContactInputSchema.shape.onbaseFiling>;
+type PdfRoster = Readonly<{ references: readonly z.infer<typeof WorkbookActiveSelectionSchema>[]; names: readonly string[] }>;
+type PdfReview = Readonly<{ onbaseFiling: OnbaseFiling; excluded: readonly (readonly AssistantInline[])[] }>;
+const pageLabel = (pages: number) => `${String(pages)} ${pages === 1 ? "page" : "pages"}`;
+const workflowQuestion = "Which workflow should I use for these PDFs?";
+const onbaseQuestion = "Should I file to OnBase or skip OnBase?";
+
+export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["messages"]) {
+  const end = messages.at(-1);
+  if (end?.role !== "operator" || end.kind !== "turn" || end.delivery !== "sending") return undefined;
+  const start = messages.findLastIndex(message => message.role === "operator" && (message.attachments.length > 0
+    || (message.payload.recording.kind === "accepted-turn" && message.payload.recording.acceptedTurn.proposalAnswer !== null)));
+  const attached = messages[start]?.attachments;
+  if (attached === undefined || !attached.some(file => /\.pdf$/iu.test(file.name))) return undefined;
+  const operatorText = end.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
+  return { attachments: attached.map(file => file.id), operatorText };
+}
+
+const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
+const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?|(?:no|without)(?=\s+on\s*base$))(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
+const filingMention = /\b(?:file|filing|on\s*base|skip|don't|not)\b/u;
+const correctionPrefix = /^(?:(?:actually|instead|correction)(?:[,:]?\s+|(?=[.!;]*$))|no(?:[,:]\s*|(?=[.!;]*$)))/u;
+
+function pdfStartChoices(text: string, workflows: ReturnType<AssistantTypedProposalPorts["workflowChoices"]>) {
+  let workflowId: string | undefined, onbaseFiling: OnbaseFiling | "unresolved" | undefined;
+  for (const statement of text.normalize("NFKC").replaceAll("’", "'").toLowerCase().split(/(?<=[.!?;])|\n/u)) {
+    if (statement.trimEnd().endsWith("?")) {
+      if (onbaseFiling !== undefined) onbaseFiling = "unresolved";
+      continue;
+    }
+    const clauses = statement.split(/(?:,?\s+but\s+|,\s*)(?=(?:actually|instead|correction|no)\b)|\s+and\s+(?=(?:please\s+)?(?:file|skip|do not|don't|use|start|run|without)\b)/u);
+    for (const clause of clauses) {
+      const trimmed = clause.trim();
+      if (/^[.!;]*$/u.test(trimmed)) continue;
+      const correction = correctionPrefix.exec(trimmed);
+      const directive = trimmed.slice(correction?.[0].length ?? 0).replace(/^please\s+/u, "")
+        .replace(/[.!;]+$/u, "").replace(/\s+(?:instead|please)$/u, "");
+      const filing = onbaseRequest.exec(directive)?.groups;
+      if (filing !== undefined) {
+        const target = filing.filedTarget ?? filing.skippedTarget;
+        if (onbaseFiling !== undefined) onbaseFiling = "unresolved";
+        else if (target?.startsWith("on")) onbaseFiling = filing.skip === undefined ? "file" : "skip";
+        continue;
+      }
+      const request = workflowRequest.exec(directive);
+      const declined = /^(?:no|not)\s+/u.exec(directive);
+      const name = workflowWords(directive.slice(request?.[0].length ?? declined?.[0].length ?? 0)).replace(/ workflow$/u, "");
+      const picked = workflows.find(({ id, label }) => name === workflowWords(id) || name === workflowWords(label));
+      if (onbaseFiling !== undefined && (picked === undefined || filingMention.test(trimmed))) onbaseFiling = "unresolved";
+      if (picked !== undefined) {
+        if (request?.groups?.decline === undefined && declined === null) workflowId = picked.id;
+        else if (workflowId === picked.id) workflowId = undefined;
+      } else if (correction !== null || request !== null) workflowId = undefined;
+    }
+  }
+  return { workflowId, onbaseFiling };
+}
+
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
 type Rerun = Readonly<{ source: JsonValue; steps: readonly string[] }>;
-type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; attachmentId?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
+type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; subtitle?: string; attachmentId?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
 const duplicateReview = ({ run, status }: ProposalDuplicate) => ({ runId: run.envelope.runId, status });
 type DuplicateReview = ReturnType<typeof duplicateReview>;
 const unreviewedDuplicate = (matches: readonly ProposalDuplicate[], admitted: readonly DuplicateReview[]) => matches.find(({ run, status }) =>
@@ -189,8 +259,10 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     return descriptor;
   }
   /** One row's own plan with the reviewed options; refuses anything beyond exactly that row. */
-  async function planOne(descriptor: AnyWorkflowDescriptor, submission: JsonValue, dryRun: boolean, options: StartOptions, signal: AbortSignal, rerun?: Rerun) {
+  async function planOne(descriptor: AnyWorkflowDescriptor, submission: JsonValue, dryRun: boolean, options: StartOptions, signal: AbortSignal, rerun?: Rerun,
+    roster?: PdfRoster) {
     const request = { workflowId: descriptor.id, submissions: [submission], dryRun, browserMode: options.browserMode, captureBrowserScreenshots: options.captureBrowserScreenshots,
+      ...(roster === undefined ? {} : { workbookReferences: roster.references }),
       ...(rerun === undefined ? {} : { rerunSource: rerun.source, selectedStepKeys: [...rerun.steps] }) };
     if (!guardsStart(descriptor, dryRun)) await ports.plans.prepare?.(request, signal);
     let conflict: ActiveStartConflict | undefined;
@@ -255,16 +327,17 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   }
   const label = (workflowId: string) => ports.descriptors.resolve(workflowId)?.label ?? workflowId;
 
-  function entryDisplay(descriptor: AnyWorkflowDescriptor, entry: StartEntry, subject: string): Pick<AssistantProposalRow, "title" | "display"> {
+  function entryDisplay(descriptor: AnyWorkflowDescriptor, entry: StartEntry, subject: string): Pick<AssistantProposalRow, "title" | "display" | "subtitle"> {
     const canonical = entry.sourceRun?.input.parsed;
     if (canonical !== undefined) return { title: entry.sourceRun?.displayName ?? subject, display: plannedRowDisplay(descriptor.id, canonical) };
-    if (entry.fileName !== undefined) return { title: entry.fileName, display: { kind: "file", fileName: entry.fileName, formType: "emergency-contact" } };
+    if (entry.fileName !== undefined) return { title: entry.fileName, ...(entry.subtitle === undefined ? {} : { subtitle: entry.subtitle }),
+      display: { kind: "file", fileName: entry.fileName, formType: "emergency-contact" } };
     return { title: subject, display: descriptor.inputSubject === "eid" ? { kind: "person", employeeId: subject }
       : descriptor.inputSubject === "document" ? { kind: "document", documentNumber: subject } : { kind: "request" } };
   }
 
   async function prepareStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, title: string, sources: readonly StartEntry[], signal: AbortSignal,
-    check: () => void, admitted = new Map<string, readonly ProposalDuplicate[]>()): Promise<AssistantProposalDraft> {
+    check: () => void, admitted = new Map<string, readonly ProposalDuplicate[]>(), pdf?: PdfReview & Readonly<{ roster: PdfRoster }>): Promise<TypedProposalDraft> {
     check();
     const guarded = guardsStart(descriptor, dryRun);
     const entries = sources.map(entry => ({ entry, subject: guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined }));
@@ -291,19 +364,30 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         preview.push(rowRuns(entryDisplay(descriptor, entry, subject)));
       } else skip(entry, subject, fresh, matches);
     }
-    const draft = () => ({ label: title, dryRun, effect: startEffect(descriptor, dryRun),
-      ...(skipped.length === 0 ? {} : { skipped, include: (nextSignal: AbortSignal, nextCheck: () => void) =>
-        prepareStart(descriptor, dryRun, title, sources, nextSignal, nextCheck, new Map([...admitted, ...skippedMatches])) }) });
+    const draft = () => {
+      const excluded = [...skipped, ...(pdf?.excluded ?? [])];
+      return { label: title, dryRun, effect: startEffect(descriptor, dryRun),
+        ...(pdf === undefined ? {} : { pdfReview: [`Roster · ${pdf.roster.names.join(", ")}`, pdf.onbaseFiling === "file" ? "File to OnBase." : "Skip OnBase filing."] }),
+        ...(excluded.length === 0 ? {} : { skipped: excluded }),
+        ...(skipped.length === 0 ? {} : { include: async (nextSignal: AbortSignal, nextCheck: () => void) => {
+          nextCheck();
+          const next = pdf === undefined ? undefined : ports.pdfRoster?.(descriptor);
+          if (pdf !== undefined && next === undefined) return rosterMissing(dryRun);
+          return prepareStart(descriptor, dryRun, title, sources, nextSignal, nextCheck, new Map([...admitted, ...skippedMatches]),
+            pdf === undefined || next === undefined ? undefined : { ...pdf, roster: next });
+        } }) };
+    };
     if (pending.length === 0) return { ...draft(), options: null, rows: [] };
     const failure = guarded ? await ports.guard.preflight(descriptor, signal) : undefined;
     check();
+    if (pdf !== undefined && !same(pdf.roster, ports.pdfRoster?.(descriptor) ?? null)) return rosterMissing(dryRun);
     if (failure !== undefined) return { ...draft(), options: null, rows: [], preview, failure: assistantFailurePart(failure.code, failure.text) };
     const options = { browserMode: ports.browserMode(), captureBrowserScreenshots: true };
     const plannedEntries: { entry: StartEntry; subject: string | undefined; plan: Awaited<ReturnType<typeof planOne>> }[] = [];
     for (const { entry, subject } of pending) {
       check();
       try {
-        const plan = await planOne(descriptor, entry.submission, dryRun, options, signal, entry.rerun);
+        const plan = await planOne(descriptor, entry.submission, dryRun, options, signal, entry.rerun, pdf?.roster);
         plannedEntries.push({ entry, subject, plan });
       } catch (error) {
         if (!(error instanceof ActiveStartRefusal) || subject === undefined) throw error;
@@ -314,6 +398,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       }
     }
     check();
+    if (pdf !== undefined && !same(pdf.roster, ports.pdfRoster?.(descriptor) ?? null)) return rosterMissing(dryRun);
     if (plannedEntries.length === 0) return { ...draft(), options: null, rows: [] };
     // Verified receipts can arrive while preflight or planning is in progress.
     const currentDuplicates = readDuplicates();
@@ -331,7 +416,8 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const binding = startBinding(reviewed, admittedDuplicates);
       const reviewFields = subject === undefined ? {} : { admittedDuplicates };
       priorities.add(planned.priority);
-      rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
+      const subtitle = entry.subtitle ?? row.subtitle;
+      rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(subtitle === undefined ? {} : { subtitle }),
         display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
         operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding,
           ...(entry.attachmentId === undefined ? {} : { attachmentId: entry.attachmentId }), ...reviewFields }
@@ -347,6 +433,50 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     descriptor.workbookReference === undefined ? undefined : { label: title, dryRun, options: null, rows: [], effect: startEffect(descriptor, dryRun),
       failure: assistantFailurePart("ASSISTANT_PROPOSAL_REFUSED", "Choose the reference spreadsheet in Run.") };
 
+  const prompt = (text: string, dryRun: boolean): AssistantProposalDraft => ({
+    label: "", dryRun, options: null, rows: [], effect: "", failure: plain(text),
+  });
+  const rosterMissing = (dryRun: boolean) => prompt("Choose a current reference spreadsheet in Start run.", dryRun);
+
+  async function preparePdfStart(descriptor: AnyWorkflowDescriptor, title: string, entries: readonly string[], dryRun: boolean, context: AssistantToolContext,
+    attachments: readonly string[], onbaseFiling: OnbaseFiling | undefined): Promise<TypedProposalDraft> {
+    const ids = new Set(entries.map(entry => context.references.resolve(entry, ["A"]).target));
+    if (entries.length !== attachments.length || ids.size !== attachments.length || attachments.length > ASSISTANT_ATTACHMENTS_PER_SEND || attachments.some(id => !ids.has(id))) refuse();
+    const files = attachments.map(id => {
+      const file = ports.attachment(context.conversationId, id);
+      if (file === undefined) throw new AssistantToolRefusal("ASSISTANT_ATTACHMENT_UNAVAILABLE");
+      return file;
+    });
+    if (files.some(file => file.mediaType !== "application/pdf")) return prompt("Emergency Contact accepts PDF attachments only.", dryRun);
+    if (onbaseFiling === undefined) return prompt(onbaseQuestion, dryRun);
+    const roster = ports.pdfRoster?.(descriptor);
+    if (roster === undefined) return rosterMissing(dryRun);
+
+    const excluded: AssistantInline[][] = [], sources: StartEntry[] = [];
+    const admitted: { file: (typeof files)[number]; count: number }[] = [];
+    for (const file of files) {
+      context.assertCurrent();
+      let count: number;
+      try { count = await attachmentPdfPageCount(file.bytes); }
+      catch (error) {
+        if (!(error instanceof AssistantAttachmentRefusal)) throw error;
+        return prompt(`${file.name} could not be read as a PDF.`, dryRun);
+      }
+      context.assertCurrent();
+      if (count > PDF_PAGE_LIMIT) excluded.push([{ kind: "value", value: file.name },
+        { kind: "plain", text: ` · ${pageLabel(count)} · Over the ${String(PDF_PAGE_LIMIT)}-page limit. Split it and send again.` }]);
+      else admitted.push({ file, count });
+    }
+    for (const { file, count } of admitted) {
+      context.assertCurrent();
+      const source = await ports.ocrSources().upload({ actorId: ports.actorId, fileName: file.name, mediaType: file.mediaType, bytes: file.bytes });
+      context.assertCurrent();
+      sources.push({ submission: JsonValueSchema.parse({ document: source.artifact, fileName: file.name, readingId: randomUUID(),
+        roster: null, reading: { kind: "subscription" }, onbaseFiling }), fileName: file.name, attachmentId: file.id, subtitle: pageLabel(count) });
+    }
+    return prepareStart(descriptor, dryRun, title, sources, context.signal, () => context.assertCurrent(), undefined, { roster, onbaseFiling, excluded });
+  }
+
   const startParameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX), dryRun: z.boolean() });
   const rerunParameters = z.strictObject({ run: referenceSchema("R"), dryRun: z.boolean() });
   const runActionParameters = z.strictObject({ run: referenceSchema("R"), action: z.enum(["pause", "resume", "cancel"]) });
@@ -355,11 +485,19 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const ask = " Relay shows the operator what it will do; it runs only after the operator replies yes. Say what you proposed and stop.";
 
   const plugin: AssistantPlugin = { domain: "proposals", tools: [
-    tool("propose_workflow_start", "leaves-machine", "Propose starting one served workflow for 1 to 20 entries. Each entry is one line of that workflow's input format (see describe_workflow), or exactly a run reference to reuse that run's input; "
-      + "for emergency-contact each entry is exactly an attached PDF reference. Use references exactly as given and list every entry asked for. dryRun is true only when the operator asked for a dry run; otherwise the run saves for real." + ask,
+    tool("propose_workflow_start", "leaves-machine", "Propose one served workflow for 1 to 20 entries. Each entry is an input line (see describe_workflow), a run reference to reuse, or a PDF reference for Emergency Contact. For a PDF batch, use every exact attachment reference. Ask for the workflow and OnBase choice when missing. Set dryRun only if requested." + ask,
     startParameters, async (value, context) => {
-      const { workflow, entries, dryRun } = startParameters.parse(value), descriptor = startable(workflow, dryRun);
-      const title = `Start ${descriptor.label}`, blocked = workbookBlocked(descriptor, dryRun, title);
+      const { workflow, entries, dryRun } = startParameters.parse(value);
+      const batch = ports.pdfBatch?.(context.conversationId);
+      const choices = batch === undefined ? undefined : pdfStartChoices(batch.operatorText, ports.workflowChoices());
+      if (choices?.onbaseFiling === "unresolved") return prompt(onbaseQuestion, dryRun);
+      const descriptor = startable(workflow, dryRun), title = `Start ${descriptor.label}`;
+      if (choices !== undefined && choices.workflowId !== descriptor.id) return prompt(workflowQuestion, dryRun);
+      if (PDF_START_WORKFLOWS.has(descriptor.id) && ports.pdfBatch !== undefined) {
+        if (batch === undefined) return prompt("Attach the PDFs to start Emergency Contact.", dryRun);
+        return preparePdfStart(descriptor, title, entries, dryRun, context, batch.attachments, choices?.onbaseFiling);
+      }
+      const blocked = workbookBlocked(descriptor, dryRun, title);
       if (blocked !== undefined) return blocked;
       const sources = await entrySubmissions(descriptor, entries, context);
       if (new Set(sources.map(entry => canonicalJsonStringify(entry.submission))).size !== sources.length) refuse();
@@ -400,7 +538,9 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     let descriptor: AnyWorkflowDescriptor, entry: StartEntry;
     if (operation.kind === "workflow-start") {
       descriptor = startable(operation.workflowId, snapshot.dryRun);
-      entry = { submission: operation.submission, ...(row.display.kind === "file" ? { fileName: row.display.fileName } : {}) };
+      entry = { submission: operation.submission, ...(operation.attachmentId === undefined ? {} : { attachmentId: operation.attachmentId }),
+        ...(row.display.kind === "file" ? { fileName: row.display.fileName,
+        ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }) } : {}) };
     }
     else {
       const run = requireTrustRun(ports.runs, operation.runId);
@@ -410,13 +550,15 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       descriptor = startable(source.workflowId, snapshot.dryRun);
       entry = { ...source, sourceRun: run };
     }
-    if (descriptor.workbookReference !== undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
+    const roster = operation.kind === "workflow-start" && PDF_START_WORKFLOWS.has(descriptor.id) ? ports.pdfRoster?.(descriptor) : undefined;
+    if (descriptor.workbookReference !== undefined && roster === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
     const guarded = guardsStart(descriptor, snapshot.dryRun);
     const subject = guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined;
     try {
-      const fresh = await planOne(descriptor, entry.submission, snapshot.dryRun, snapshot.options, signal, entry.rerun);
+      const fresh = await planOne(descriptor, entry.submission, snapshot.dryRun, snapshot.options, signal, entry.rerun, roster);
       const { planned } = fresh;
       const validate = (applying?: true) => {
+        if (roster !== undefined && !same(roster, ports.pdfRoster?.(descriptor) ?? null)) refuse("ASSISTANT_PROPOSAL_CHANGED");
         const current = subject === undefined ? [] : proposalDuplicates(ports.guard, descriptor, new Set([subject]),
           applying ? { commandId: identity.commandId, startPlanId: planned.startPlanId } : undefined).get(subject) ?? [];
         const binding = startBinding(fresh.reviewed, current.map(duplicateReview));
@@ -463,25 +605,26 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       return error instanceof DuplicateRow ? error.skipped : undefined;
     }
     const { commandId } = command;
-    if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
-    if (subjectKey !== undefined) activeSubjects.add(subjectKey);
     let duplicate: SkippedStart | undefined;
-    active.set(commandId, { command, check() {
-      check();
-      try { checkDuplicates?.(true); }
-      catch (error) {
-        if (!(error instanceof DuplicateRow)) throw error;
-        duplicate = error.skipped;
-        rejectCommandRequest(command, "policy-refused", ERROR_CATALOG.ASSISTANT_PROPOSAL_REFUSED.text);
-      }
-    } });
     let result: CommandResult;
-    try { result = await ports.submit(command, attribution(turn, snapshot, row)); }
-    catch {
-      ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
-      return;
-    }
-    finally {
+    try {
+      if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
+      if (subjectKey !== undefined) activeSubjects.add(subjectKey);
+      active.set(commandId, { command, check() {
+        check();
+        try { checkDuplicates?.(true); }
+        catch (error) {
+          if (!(error instanceof DuplicateRow)) throw error;
+          duplicate = error.skipped;
+          rejectCommandRequest(command, "policy-refused", ERROR_CATALOG.ASSISTANT_PROPOSAL_REFUSED.text);
+        }
+      } });
+      try { result = await ports.submit(command, attribution(turn, snapshot, row)); }
+      catch {
+        ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
+        return;
+      }
+    } finally {
       active.delete(commandId);
       if (subjectKey !== undefined) activeSubjects.delete(subjectKey);
     }
@@ -684,8 +827,16 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       if (skipped.size === 0) return reply;
       if (workflowId === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
       const candidates = [...skipped.values()], admitted = new Map(candidates.map(({ subject, matches }) => [subject, matches]));
-      return { ...reply, include: (nextSignal: AbortSignal, nextCheck: () => void) => prepareStart(
-        startable(workflowId, snapshot.dryRun), snapshot.dryRun, snapshot.label, candidates.map(({ entry }) => entry), nextSignal, nextCheck, admitted) };
+      return { ...reply, include: (nextSignal: AbortSignal, nextCheck: () => void) => {
+        nextCheck();
+        const descriptor = startable(workflowId, snapshot.dryRun), entries = candidates.map(({ entry }) => entry);
+        if (!PDF_START_WORKFLOWS.has(descriptor.id))
+          return prepareStart(descriptor, snapshot.dryRun, snapshot.label, entries, nextSignal, nextCheck, admitted);
+        const onbaseFiling = EmergencyContactInputSchema.parse(entries[0]?.submission).onbaseFiling;
+        const roster = ports.pdfRoster?.(descriptor);
+        return roster === undefined ? Promise.resolve(rosterMissing(snapshot.dryRun))
+          : prepareStart(descriptor, snapshot.dryRun, snapshot.label, entries, nextSignal, nextCheck, admitted, { onbaseFiling, roster, excluded: [] });
+      } };
     },
     /** The command effect hook: a proposal row's command runs only inside its own claim, unchanged, for a still-current turn. */
     /** Open proposals waiting on the operator: the launcher's needs-you count. */

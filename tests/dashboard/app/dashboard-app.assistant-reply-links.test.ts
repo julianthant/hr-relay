@@ -22,6 +22,7 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
+import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";
 import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-storage-doctor-fixtures.js";
 
@@ -118,6 +119,7 @@ async function mount(navigation?: Navigation | ((message: string) => Navigation)
   await act(async () => root?.render(createElement(DashboardClientProvider, { client,
     children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }) })));
   await settle();
+  await loadLazyPages();
   await act(async () => assistantOpen.set(true)); await settle(); await settle();
   const click = async (label: string) => {
     const anchor = [...host.querySelectorAll<HTMLAnchorElement>("a.reply-link")].find(item => item.textContent === label); assert.ok(anchor, label);

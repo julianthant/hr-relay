@@ -3,14 +3,15 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_HISTORY_MIGRATION, ASSISTANT_M1_HISTORY_STATEMENTS, createAssistantM1HistoryRepository } from "../../../src/backend/storage/sqlite/assistant-history.js";
-import { ASSISTANT_ATTACHMENTS_MIGRATION } from "../../../src/backend/storage/sqlite/assistant-attachments.js";
+import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS } from "../../../src/backend/storage/sqlite/assistant-attachments.js";
 import { ASSISTANT_PROPOSAL_STATEMENTS, createAssistantProposalRepository } from "../../../src/backend/storage/sqlite/assistant-proposals.js";
 
 export function assistantM1HistoryFixture(config: Readonly<{ now: string; acceptedAt: string; profileId?: string }>, installedDatabase?: DatabaseSync) {
   const database = installedDatabase ?? new DatabaseSync(":memory:");
   if (installedDatabase === undefined) {
     database.exec("PRAGMA foreign_keys=ON");
-    for (const statement of [...ASSISTANT_HISTORY_MIGRATION.statements, ...ASSISTANT_ATTACHMENTS_MIGRATION.statements, ...ASSISTANT_M1_HISTORY_STATEMENTS]) database.exec(statement);
+    for (const statement of [...ASSISTANT_HISTORY_MIGRATION.statements, ...ASSISTANT_ATTACHMENTS_MIGRATION.statements, ...ASSISTANT_M1_HISTORY_STATEMENTS,
+      ...ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS]) database.exec(statement);
   }
   const profileId = config.profileId ?? randomUUID();
   let epoch = 7, generation = 0, depth = 0, sequence = 0, dirty = false;
