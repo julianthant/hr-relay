@@ -220,15 +220,20 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       scripting: input.scriptedRuns === true ? { profilePath: profile.path, reportWorker: (workerId, activity) => { workers.set(workerId, activity); } } : undefined});
     held.services = services;
     const { app, hub, scripted, notificationInbox } = services;
-    // What the production poll does after a commit: fold the timeline, then reconcile authority no span reports.
+    // Refresh the Queue and process facts after the drive commits.
     const settle = <Result>(result: Result): Result => {
+      projection.ingestAuthority();
       projection.ingestFromTimeline();
       projection.reconcileWorkerAuthority();
       return result;
     };
     const drive: SeededDrive = Object.freeze({
       startQueuedRun: () => settle(startQueuedRun(world)),
-      startQueuedRunAheadOfItsRow: () => startQueuedRun(world),
+      startQueuedRunAheadOfItsRow: () => {
+        const runId = startQueuedRun(world);
+        projection.ingestAuthority();
+        return runId;
+      },
       finishRunningStep: () => settle(finishRunningStep(world)),
       parkRunningRunAtGate: () => settle(parkRunningRunAtGate(world)),
       addRunningNote: (message: string) => settle(addRunningNote(world, message)),

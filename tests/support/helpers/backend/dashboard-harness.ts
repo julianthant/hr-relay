@@ -20,7 +20,7 @@ import { type RunSessionRecord } from "../../../../src/models/run/session.js";
 import { z } from "zod";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { localDatePart, manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { ActorIdSchema, FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
+import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { RunLifecycleSchema, RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { WorkerPoolRecordSchema, type WorkerPoolRecord } from "../../../../src/models/run/worker-pool.js";
@@ -210,6 +210,7 @@ export async function makeWorld(input?: Readonly<{
   reader?: CanonicalRunReader;
   timeline?: TimelineRepository;
   collectRebuilds?: boolean;
+  runStateFacts?: AuthorityFake["runStateFacts"];
   profileFixture?: () => Promise<BoundProfileStorageFixture>;
   busyTimeoutMs?: number;
 
@@ -223,7 +224,7 @@ export async function makeWorld(input?: Readonly<{
   const stateRoot = fixture.stateRoot;
   const clock = manualClock(AT);
   const database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: input?.busyTimeoutMs ?? 500, migrationOwner: "history-dashboard-fixture" }, clock);
-  const authority = authorityFake(database.authority.runStateFacts);
+  const authority = authorityFake(input?.runStateFacts ?? database.authority.runStateFacts);
   held.database = database;
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const synchronizeOwner = (runId: string, visiting = new Set<string>(), fact?: RunStateFact): void => {
@@ -360,10 +361,10 @@ export async function makeWorld(input?: Readonly<{
 
 export function fixtureStateFact(event: z.infer<typeof SpanEventWireSchema>): RunStateFact | undefined {
   if (event.t === "run.queued") return { kind: "admitted", actorId: ActorIdSchema.parse(event.actorId), title: event.title ?? null, subtitle: event.subtitle ?? null };
-  if (event.t === "run.claimed") return { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: event.attempt, at: event.ts };
-  if (event.t === "span.started" && event.kind === "task") return { kind: "step-started", attempt: event.attempt, execution: event.spanPath, name: event.name, at: event.ts };
-  if (event.t === "span.ended" && event.kind === "task") return { kind: "step-finished", attempt: event.attempt, execution: event.spanPath, outcome: event.outcome,
-    notRunReason: event.notRunReason ?? null, at: event.ts };
+  if (event.t === "run.claimed") return { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: PositiveIntSchema.parse(event.attempt), at: IsoInstantSchema.parse(event.ts) };
+  if (event.t === "span.started" && event.kind === "task") return { kind: "step-started", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, name: event.name, at: IsoInstantSchema.parse(event.ts) };
+  if (event.t === "span.ended" && event.kind === "task") return { kind: "step-finished", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, outcome: event.outcome,
+    notRunReason: event.notRunReason ?? null, at: IsoInstantSchema.parse(event.ts) };
   return undefined;
 }
 

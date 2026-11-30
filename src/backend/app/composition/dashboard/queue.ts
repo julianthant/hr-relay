@@ -192,7 +192,7 @@ const QueueDayArgsSchema = z.strictObject({
   day: LocalDateSchema,
 });
 
-/** Queue and Sessions use a replica built on the first day read from the timeline in that read's snapshot. */
+/** Queue and Sessions build the replica from authority inside the day's snapshot. */
 export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day", {
   lane: "navigation", priority: "interactive", processFacts: true, args: QueueDayArgsSchema, sourceProof: "per-read",
   run(context, { day }) {

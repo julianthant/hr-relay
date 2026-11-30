@@ -12,7 +12,7 @@ import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-sett
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
-import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { APP_VERSION, DESCRIPTOR_SET_HASH, notificationRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runningWorkerView } from "../../../support/helpers/backend/fake-worker-port.js";
@@ -31,7 +31,8 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
     assert.equal(claimed.envelope.runId, run.envelope.runId);
     const { runId, attempt, traceId } = claimed.envelope;
     const at = IsoInstantSchema.parse(clock.now().toISOString());
-    const fence = { workerId, claimGeneration: claimed.claimGeneration };
+    const fence = { workerId, claimGeneration: PositiveIntSchema.parse(claimed.claimGeneration) };
+    assert.equal(database.authority.runStateFacts.lastClaim(workerId)?.runId, runId);
     database.withAuthorityTransaction(({ runStateFacts }) => {
       runStateFacts.step(runId, fence, { kind: "step-started", attempt, at, execution: `${traceId}/searching#1.1`, name: "Search" });
       runStateFacts.step(runId, fence, { kind: "step-finished", attempt, at, execution: `${traceId}/searching#1.1`, outcome: "done", notRunReason: null });
@@ -63,14 +64,14 @@ it("rebuilds Queue, worker cards, summaries, run search and notification display
         projection.rebuildFromAuthority();
         assert.equal(projection.health().state, "live");
         const day = projection.buildDashboardDayWire(searchPartitionDay(clock.now()));
-        return { rows: day.queueSurfaces, counts: day.monthCounts, workers: day.workerCards,
+        return { rows: day.queueSurfaces, counts: day.monthCounts, workers: day.workerCards, unavailableWorkers: day.unavailableWorkerCards,
           summaries: database.readRunSummaries(), search: database.authority.runs.search({ q: runId, scope: "run", facets: {}, limit: 1 }),
           searchTitle: storedSearchQueuedTitle(database, runId), notices: notices() };
       };
       const before = read();
       assert.equal(before.rows[0]?.title, "Settings proof");
-      const lastRun = before.workers[0]?.lastRun;
-      assert.ok(lastRun?.state === "present");
+      const lastRun = before.workers.find(card => card.workerId === workerId)?.lastRun;
+      assert.ok(lastRun?.state === "present", JSON.stringify({ lastRun, unavailable: before.unavailableWorkers }));
       assert.equal(lastRun.step?.state, "done");
       assert.equal(before.summaries[0]?.title, "Settings proof");
       assert.deepEqual(before.search.rows[0]?.metadata.actor, { state: "available", value: "local-operator" });

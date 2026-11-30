@@ -73,6 +73,9 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
 }
 
 export function restoreSchema49AssistantChains(database: DatabaseSync): void {
+  if (database.prepare("PRAGMA user_version").get()?.user_version === 51) {
+    database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=50; PRAGMA user_version=50");
+  }
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 50);
   for (const table of ["assistant_chain_steps", "assistant_chains"]) {
     assert.equal(database.prepare(`SELECT count(*) AS count FROM ${table}`).get()?.count, 0);
@@ -87,7 +90,7 @@ export function restoreSchema49AssistantChains(database: DatabaseSync): void {
 
 /** Removes the empty edit table to construct a populated schema-46 copy. */
 export function restoreSchema46AssistantEdits(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === 50) restoreSchema49AssistantChains(database);
+  if (Number(database.prepare("PRAGMA user_version").get()?.user_version) >= 50) restoreSchema49AssistantChains(database);
   if (database.prepare("PRAGMA user_version").get()?.user_version === 49) {
     database.exec("DROP INDEX write_intents_activity_confirmed_idx; UPDATE database_states SET schema_version=48; PRAGMA user_version=48");
   }

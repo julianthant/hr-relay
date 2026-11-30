@@ -29,7 +29,7 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   assert.ok(queue && ts.isClassDeclaration(queue));
   for (const member of queue.members) {
     const name = member.name?.getText(projection);
-    if (name === undefined || !logMembers.has(name)) assert.doesNotMatch(member.getText(projection), timelineAccess, name);
+    if (name === undefined || !logMembers.has(name)) assert.doesNotMatch(member.getText(projection), timelineAccess, name ?? "Queue constructor");
   }
 
   const authority = source("backend/storage/sqlite/authority-database.ts");

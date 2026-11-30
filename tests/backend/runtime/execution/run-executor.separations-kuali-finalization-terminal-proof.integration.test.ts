@@ -21,6 +21,7 @@ function authorityWithoutFinalizationCheckpoint(
   return {
     authority: {
       timelineEvents: authority.timelineEvents,
+      runStateFacts: authority.runStateFacts,
       runs: authority.runs,
       gateResults: authority.gateResults,
       runResults: authority.runResults,

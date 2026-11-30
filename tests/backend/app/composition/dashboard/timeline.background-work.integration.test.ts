@@ -4,8 +4,9 @@ import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { NotificationTriggerEventSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
+import { RunClaimTokenSchema } from "../../../../../src/models/run/worker.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { AuthoritySnapshotChangedError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { composeDashboardTimeline } from "../../../../../src/backend/app/composition/dashboard/timeline.js";
@@ -167,12 +168,18 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
       lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
     await runtime.settled();
     projection.refreshRun(runId);
+    const claim = database.authority.runs.claimNext({ workflow, workerId: f.workerId, now: clock.now().toISOString() });
+    if (claim.state !== "claimed" || claim.run.envelope.runId !== runId) throw new Error("fixture run was not claimed");
+    projection.ingestAuthority();
     const day = searchPartitionDay(clock.now());
     const first = await hub.connect({ day });
     const lastEventId = projection.cursor(), lastProjectionGeneration = projection.generation();
     first.close();
 
     clock.advanceWall(20);
+    const fence = RunClaimTokenSchema.parse({ workerId: f.workerId, claimGeneration: claim.run.claimGeneration });
+    database.authority.runStateFacts.step(runId, fence, { kind: "step-started", attempt, execution: `${traceId}/searching#1`,
+      at: IsoInstantSchema.parse(clock.now().toISOString()), name: "searching" });
     writer.emit({ t: "span.started", kind: "task", ts: clock.now().toISOString(), workflow, runId, traceId, attempt,
       spanPath: `${traceId}/searching#1`, parentSpanPath: traceId, name: "searching" });
     vi.advanceTimersByTime(250);
@@ -183,8 +190,10 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     resumed.close();
 
     const publications: string[] = [];
-    const unsubscribe = projection.onChange(change => publications.push(change.kind));
-    f.cancel(run, 825);
+    const unsubscribe = projection.onChange(change => { if (change.kind !== "runs") publications.push(change.kind); });
+    const canceled = database.authority.runs.transition({ runId, expectedVersion: claim.run.version, claim: fence, now: clock.now().toISOString(),
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString() } });
+    expect(canceled.state).toBe("applied");
     writer.emit({ t: "span.ended", kind: "run", ts: clock.now().toISOString(), workflow, runId, traceId, attempt,
       spanPath: traceId, outcome: "cancelled" });
     vi.advanceTimersByTime(250);
@@ -207,6 +216,7 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     try {
       next = f.create(826);
       writer.emit(runQueuedSpanEvent({ run: next, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Next queued run" }));
+      projection.ingestAuthority();
       projection.ingestFromTimeline();
       expect(publications).toEqual(["snapshot", "snapshot"]);
       vi.advanceTimersByTime(250);
@@ -220,11 +230,11 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     expect(detected).not.toHaveBeenCalled();
 
     const now = clock.now().toISOString(), workerId = f.workerId;
-    const claim = database.authority.runs.claimNext({ workflow, workerId, now });
-    if (claim.state !== "claimed") throw new Error("fixture run was not claimed");
-    const claimIdentity = { workerId, claimGeneration: claim.run.claimGeneration };
+    const nextClaim = database.authority.runs.claimNext({ workflow, workerId, now });
+    if (nextClaim.state !== "claimed") throw new Error("fixture run was not claimed");
+    const claimIdentity = RunClaimTokenSchema.parse({ workerId, claimGeneration: nextClaim.run.claimGeneration });
     const claimTimes = { workerId, claimedAt: now, heartbeatAt: now };
-    const validating = database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: claim.run.version, claim: claimIdentity, now,
+    const validating = database.authority.runs.transition({ runId: next.envelope.runId, expectedVersion: nextClaim.run.version, claim: claimIdentity, now,
       lifecycle: { state: "validating", ...claimTimes } });
     if (validating.state !== "applied") throw new Error("fixture run did not enter validation");
     const capturedValidation = Promise.withResolvers<void>(), releaseValidation = Promise.withResolvers<void>();
@@ -249,6 +259,8 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
     expect(running.payload.queueSurfaces.find(row => row.runId === next.envelope.runId)?.status).toBe("running");
 
     const address = { ts: now, workflow, runId: next.envelope.runId, attempt: next.envelope.attempt, traceId: next.envelope.traceId };
+    database.authority.runStateFacts.step(address.runId, claimIdentity, { kind: "step-started", attempt: address.attempt,
+      execution: `${address.traceId}/searching#1`, at: IsoInstantSchema.parse(now), name: "searching" });
     writer.emit({ ...address, t: "run.claimed", workerId, spanPath: address.traceId });
     writer.emit({ ...address, t: "span.started", kind: "task", spanPath: `${address.traceId}/searching#1`, parentSpanPath: address.traceId, name: "searching" });
     vi.advanceTimersByTime(250);
@@ -345,17 +357,18 @@ it("recovers after a background worker exits and stops cleanly after the replace
       vi.advanceTimersByTime(250);
       await worker.terminate();
       await runtime.settled();
-      const health = projection.health();
+      const health = projection.logHealth();
       expect(health.state).toBe("degraded");
       expect(health.lastError).toContain("dashboard-background-worker-exited");
+      expect(projection.health().state).toBe("live");
       hold = false;
     };
     await crash();
     vi.advanceTimersByTime(250);
     await runtime.settled();
     expect(workers.size).toBe(2);
-    expect(projection.health().state).toBe("live");
-    expect(projection.generation()).toBeGreaterThan(generation);
+    expect(projection.logHealth().state).toBe("live");
+    expect(projection.generation()).toBe(generation);
     await crash();
     await expect(runtime.stopTimeline()).resolves.toBeUndefined();
   } finally {
@@ -721,7 +734,8 @@ it("degrades on a refused peer snapshot and rebuilds after the peer repairs it",
       expect(reads).toHaveBeenCalledTimes(attempt + 1);
       const health = projection.health();
       expect(health.state).toBe("degraded");
-      expect(health.lastError).toBe("timeline background read failed: authority-native-schema-shape-mismatch");
+      expect(health.lastError).toBe("authority rebuild failed: run-search-index-rebuild-required");
+      expect(projection.logHealth().lastError).toBe("timeline background read failed: authority-native-schema-shape-mismatch");
     }
     peer.exec("DROP TABLE unexpected_peer_table");
     const writer = createTimelineEmitter({ repository: loggingRepository, clock });

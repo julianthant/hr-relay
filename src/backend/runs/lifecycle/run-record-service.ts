@@ -1487,11 +1487,6 @@ export class RunRecordService {
     }
     if (["claim-next", "transition", "worker-transition", "terminalize", "requeue", "recover-crash"].includes(operation)) {
       const lifecycle = run.lifecycle;
-      if (operation === "claim-next" && lifecycle.state === "claimed") {
-        repositories.runStateFacts.claim(run.envelope.runId, {
-          kind: "claimed", workerId: lifecycle.workerId, attempt: run.envelope.attempt, at: lifecycle.claimedAt,
-        });
-      }
       if (lifecycle.state === "parked-write") {
         const intent = repositories.writeIntents.get(lifecycle.writeIntentId);
         if (intent === undefined || (intent.status !== "parked" && intent.status !== "attempting")

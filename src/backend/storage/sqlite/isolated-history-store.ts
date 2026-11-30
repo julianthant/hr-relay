@@ -10,7 +10,7 @@ import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunSessionRecordSchema, type RunSessionRecord } from "../../../models/run/session.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { FailureRecordSchema, type FailureRecord } from "../../../models/trust/failure.js";
-import { ActorIdSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteAttemptRecord, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { capturedInstantClock, localDatePart } from "../../../rules/time/clock.js";
 import { createTimelineEmitter } from "../events/timeline-emitter.js";
@@ -227,16 +227,16 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
         return { state: "inserted", record };
       } };
       for (const event of SpanEventWireSchema.array().parse(row.events)) {
-        const at = event.ts;
+        const at = IsoInstantSchema.parse(event.ts);
         let fact: RunStateFact | undefined;
         if (event.t === "run.queued") fact = admission = { kind: "admitted", actorId: ActorIdSchema.parse(event.actorId), title: event.title ?? null, subtitle: event.subtitle ?? null };
-        else if (event.t === "run.claimed") fact = { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: event.attempt, at };
-        else if (event.t === "span.started" && event.kind === "task") fact = { kind: "step-started", attempt: event.attempt, execution: event.spanPath, at, name: event.name };
-        else if (event.t === "span.ended" && event.kind === "task") fact = { kind: "step-finished", attempt: event.attempt, execution: event.spanPath, at,
+        else if (event.t === "run.claimed") fact = { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: PositiveIntSchema.parse(event.attempt), at };
+        else if (event.t === "span.started" && event.kind === "task") fact = { kind: "step-started", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, at, name: event.name };
+        else if (event.t === "span.ended" && event.kind === "task") fact = { kind: "step-finished", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, at,
           outcome: event.outcome, notRunReason: event.notRunReason ?? null };
         createTimelineEmitter({ repository, clock: capturedInstantClock(event.ts), pid: event.pid,
           uuid: () => deriveStableUuid("relay-copy-seed-event", `${runId}/${String(index)}`) }).emit(event);
-        if (fact !== undefined) archive.prepare("INSERT INTO run_state_facts VALUES(?,?,?,?,?)")
+        if (fact !== undefined) archive.prepare("INSERT INTO run_state_facts(cursor,run_id,payload_json,kind,worker_id) VALUES(?,?,?,?,?)")
           .run(cursor, runId, canonicalJsonStringify(fact), fact.kind, fact.kind === "claimed" ? fact.workerId : null);
         index += 1;
       }

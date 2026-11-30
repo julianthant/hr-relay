@@ -28,6 +28,7 @@ import { executeSettingsCommand } from "../../../../src/backend/runs/commands/se
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { AssistantInferenceRequestSchema } from "../../../../src/models/dashboard/assistant.js";
+import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { EditableWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
@@ -60,7 +61,10 @@ async function seededOwners() {
   const { database, clock } = w;
   if (database.authority.runtimeConfig.get() === undefined) seedInitialSettingsRuntimeConfig(database, clock);
   const run = runRecordOf({ seed: 41, descriptor: subjectDescriptor, claimGeneration: 1 });
-  database.authority.runs.enqueue(run);
+  database.withAuthorityTransaction(({ runs, runStateFacts }) => {
+    runs.enqueue(run);
+    runStateFacts.admit(run.envelope.runId, { kind: "admitted", actorId: ActorIdSchema.parse(CANARIES.actor), title: CANARIES.runTitle, subtitle: null });
+  });
   database.registerRunSearchDeclarations([{ workflow: run.envelope.workflow, version: run.envelope.descriptorVersion,
     contractFingerprint: run.envelope.contractFingerprint, subjectProjection: subjectDescriptor.subjectProjection ?? null }]);
   const e = run.envelope;
@@ -97,6 +101,7 @@ async function seededOwners() {
     descriptors: { resolve: () => subjectDescriptor }, authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: database.getMeta().authorityGeneration, searchRuns: input => database.authority.runs.search(input) })) } });
   const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
+  const runDetail = createRunDetailTestWorld().depsOf(w);
   const notifications = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => subjectDescriptor }, assertCurrent() {},
     notificationObserver: { status: () => { throw new Error("observer unused by the snapshot"); } } as never,
     notificationTarget: createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,

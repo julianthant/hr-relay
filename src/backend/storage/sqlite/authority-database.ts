@@ -4386,7 +4386,7 @@ export class AuthorityDatabase implements Disposable {
           if (changes.length !== position - after) return { position, runIds: null };
           const runIds = new Set<string>();
           for (const change of changes) {
-            if (!["runs", "run_state_facts", "gate_results", "run_failures", "run_receipts", "deleted_runs"].includes(change.table)) continue;
+            if (!["runs", "run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"].includes(change.table)) continue;
             for (const key of change.keys) if (key.startsWith("run:")) runIds.add(key.slice(4));
           }
           return { position, runIds: [...runIds] };
@@ -5728,6 +5728,9 @@ export class AuthorityDatabase implements Disposable {
         updatedAt: request.now,
       });
       this.#writeRunRow(claimed, "update");
+      this.authority.runStateFacts.claim(claimed.envelope.runId, {
+        kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now,
+      });
       return RunClaimOutcomeSchema.parse({ state: "claimed", run: claimed });
     });
   }

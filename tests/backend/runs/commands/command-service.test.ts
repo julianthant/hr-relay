@@ -69,7 +69,7 @@ function capacityService(ensure: RunWorkerCapacity["ensure"]) {
   const service = createDashboardCommandService({ kernel: { execute(input) {
     const request = CommandRequestSchema.parse(input); executions.push(request.commandId); return applied(request.commandId);
   }, executeStart: unexpected, assistantAvailability: unexpected, assistantManifest: unexpected, executeWorkerPool: unexpected, executeAssistantModelPreference: unexpected },
-  projection: { ingestFromTimeline() { publications.push("timeline"); }, refreshRun(id) { publications.push(id); } },
+  projection: { ingestAuthority() { publications.push("authority"); }, refreshRun(id) { publications.push(id); } },
   startWorkerCapacity: { workflowOf: () => "person-lookup", ensure, detach: () => { throw new Error("a consumed action detaches no worker startup"); }, startupPending: () => false } });
   return { service, executions, publications };
 }
