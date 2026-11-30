@@ -74,8 +74,10 @@ it("groups the normal registered Person Lookup helper nodes into walkthrough hea
   const detail = buildRunDetail(deps, run.envelope.runId);
   const section = buildRunLogsSection(deps, run.envelope.runId, w.projection.runFold(run.envelope.runId), run); assert.ok(section.section === "logs");
   const projected = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
-  assert.deepEqual(projected.steps.map(step => [step.title, step.system]), [["Reference spreadsheets", undefined],
-    ["Search for person", "UCPath"], ["Cross-check identity", "CRM"], ["Read employment status", undefined]]);
+  const headings = [["Search for person", "UCPath"], ["Cross-check identity", "CRM"], ["Read employment status", undefined]];
+  assert.deepEqual(projected.steps.map(step => [step.title, step.system]), [...headings, ...headings]);
+  assert.deepEqual(projected.timeline.map(stage => [stage.label, stage.substeps?.filter(step => step.label === "Check reference spreadsheets").length]),
+    headings.map(([label]) => [label, 1]));
   assert.equal(projected.timeline.some(stage => stage.label === "Read CRM dates"), false);
   assert.doesNotMatch(logPlainText(projected.steps), /Skipped|Not needed for this run/u);
   assert.doesNotMatch(logPlainText(projected.steps), /Run note|\bdone\b|condition-false|search-identity|crm-identity|crm-only-recovery|workflow:person-lookup/u);

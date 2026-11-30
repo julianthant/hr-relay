@@ -377,6 +377,7 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
   48: () => undefined, // Activity's confirmation index is copied from the native store below.
   49: () => undefined, // Assistant chains live in the person database.
   50: () => undefined, // Chain plans and attempts live in the person database.
+  51: () => undefined, // Assistant attachments live in the person database.
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 

@@ -74,7 +74,6 @@ async function serveFailedRun(refusal: Refusal, screenshotCapture?: Readonly<{ c
 it("serves a run that failed in its first browser step with its planned steps and the failure card", async () => {
   const { logs, failure } = await serveFailedRun({ reason: "page-closed" });
   assert.deepEqual(logs.timeline.map(stage => [stage.label, stage.state]), [
-    ["Reference spreadsheets", "pending"],
     ["Search for person", "failed"],
     ["Cross-check identity", "pending"],
     ["Read employment status", "pending"],
@@ -88,7 +87,7 @@ it("serves a run that failed in its first browser step with its planned steps an
   assert.deepEqual(failure.decision.served?.options.map(option => option.label), ["Retry step"], "the card offers the served retry");
   // No capture service is wired here, so the browser refuses the screenshot with an Error.
   assert.equal(failure.decision.unavailableCapture, "No screenshot: the browser could not take it.");
-  assert.equal(logs.timeline[1]?.stepId !== undefined, true, "the failed stage jumps to its failure card");
+  assert.equal(logs.timeline.find(stage => stage.id === "searching")?.stepId !== undefined, true, "the failed stage jumps to its failure card");
 });
 
 it("names the capture stage and browser call on the failure card when the page could not be checked", async () => {

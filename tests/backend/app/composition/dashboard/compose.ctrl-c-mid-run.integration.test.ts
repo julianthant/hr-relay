@@ -42,7 +42,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "transport-close" | "worker-stop") {
+async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop") {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
@@ -75,6 +75,16 @@ async function startDashboard(processGroup = false, fault?: "stream-close" | "st
   assert.equal(PublicProfileStateSchema.parse(await signIn.json()).state, "active");
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
   return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, lockPort, output: () => output };
+}
+
+function verifiedShutdownBackup(stateRoot: string) {
+  const directory = join(stateRoot, "backups", "authority");
+  const names = readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"));
+  assert.equal(names.length, 1, JSON.stringify(readdirSync(directory)));
+  const manifest = StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, names[0] ?? ""), "utf8")));
+  assert.equal(manifest.sha256, createHash("sha256").update(readFileSync(join(directory, manifest.backupFileName))).digest("hex"));
+  assert.equal(manifest.verification.quickCheck, "ok");
+  return manifest;
 }
 
 /** The dashboard process with one fixture worker whose first UCPath search holds on the barrier; Ctrl+C arrives while that run is inside its step.
@@ -119,12 +129,7 @@ async function interruptMidRun(emplIds: readonly string[]) {
   const raw = new DatabaseSync(f.path, { readOnly: true });
   try { assert.equal(raw.prepare("SELECT count(*) AS count FROM write_intents").get()?.count, 0); } finally { raw.close(); }
 
-  const directory = join(f.stateRoot, "backups", "authority");
-  const names = readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"));
-  assert.equal(names.length, 1, JSON.stringify(readdirSync(directory)));
-  const manifest = StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(directory, names[0] ?? ""), "utf8")));
-  assert.equal(manifest.sha256, createHash("sha256").update(readFileSync(join(directory, manifest.backupFileName))).digest("hex"));
-  assert.equal(manifest.verification.quickCheck, "ok");
+  const manifest = verifiedShutdownBackup(f.stateRoot);
   assert.ok(manifest.createdAt > interruptedAt && runs().every(run => manifest.createdAt >= run.updatedAt), "the clean-shutdown backup follows the run's last write");
   const released = await RuntimeLifetimeLock.acquire(lockPort);
   await released.close();
@@ -254,6 +259,24 @@ it.skipIf(process.platform === "win32")("one terminal SIGINT drains two idle wor
   assert.deepEqual(timeline.prepare(workerEnds).all(), ended, diagnostics());
 }, 180_000);
 
+it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and releases the lifetime port", async () => {
+  const { f, child, exited, output, diagnostics, origin, credential, lockPort } = await startDashboard(false, "stream-handoff");
+  const stream = fetch(`${origin}/events/v1?topics=dashboard-day:2026-11-29`, { headers: { "x-relay-session": credential } })
+    .then(async response => { await response.body?.cancel(); return response.status; }, () => "disconnected");
+  await until(() => output().includes("Stream handoff waiting for projection fold") || undefined, "the pending stream handoff", diagnostics);
+  assert.equal(child.kill("SIGINT"), true);
+  let exit: Awaited<typeof exited> | undefined;
+  void exited.then(result => { exit = result; });
+  assert.deepEqual(await until(() => exit, "dashboard exit after canceling the stream handoff", diagnostics, 30_000),
+    { code: 0, signal: null }, diagnostics());
+  assert.equal(await stream, "disconnected");
+  assert.match(output(), /"phase":"backing up"/u);
+  assert.match(output(), /"phase":"done"/u);
+  verifiedShutdownBackup(f.stateRoot);
+  const released = await RuntimeLifetimeLock.acquire(lockPort);
+  await released.close();
+}, 180_000);
+
 it.each(["stream-close", "transport-close", "worker-stop"] as const)("Ctrl+C completes the verified backup before exiting 1 after %s fails", async fault => {
   const { child, exited, output, diagnostics, f, lockPort, post, credential } = await startDashboard(false, fault);
   if (fault === "worker-stop") await startIdleWorkers(post, credential, 1);
@@ -266,12 +289,7 @@ it.each(["stream-close", "transport-close", "worker-stop"] as const)("Ctrl+C com
   assert.ok(spool.includes(`"reason":"${fault}"`), diagnostics());
   assert.match(spool, /TypeError/u);
   assert.doesNotMatch(spool + output(), /unhandled-rejection|uncaught-exception|private synthetic shutdown detail/iu);
-  const backups = join(f.stateRoot, "backups", "authority");
-  const manifests = readdirSync(backups).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"));
-  assert.equal(manifests.length, 1);
-  const manifest = StoppedAuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backups, manifests[0]), "utf8")));
-  assert.equal(manifest.verification.quickCheck, "ok");
-  assert.equal(manifest.sha256, createHash("sha256").update(readFileSync(join(backups, manifest.backupFileName))).digest("hex"));
+  verifiedShutdownBackup(f.stateRoot);
   const released = await RuntimeLifetimeLock.acquire(lockPort);
   await released.close();
 }, 180_000);

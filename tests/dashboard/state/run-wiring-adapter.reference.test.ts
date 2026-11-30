@@ -4,7 +4,8 @@ import { projectRunLogs, type RunLogSnapshot } from '../../../src/dashboard/stat
 import { workbookReferenceChoiceId } from '../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js';
 import { projectDecision, rowActionOption } from '../../../src/backend/runs/decisions/project-decision.js';
 import { workbookReferenceLogs } from '../../support/fixtures/workbook-reference-choice.js';
-import { RunWorkbookWritesWireSchema, NativeRunEventWireSchema } from '../../../src/models/dashboard/run-detail.js';
+import { RunWorkbookWritesWireSchema, NativeRunEventWireSchema, TimelineEventWireSchema } from '../../../src/models/dashboard/run-detail.js';
+import { NodeIdSchema } from '../../../src/rules/identity/ids.js';
 
 function snapshot(state: Parameters<typeof workbookReferenceLogs>[0]): RunLogSnapshot {
   const f = workbookReferenceLogs(state);
@@ -12,6 +13,43 @@ function snapshot(state: Parameters<typeof workbookReferenceLogs>[0]): RunLogSna
   return { detail: f.detail, logs: f.logs.payload, sections: [f.workbooks], unavailableEvidence: [] };
 }
 const client = { artifactUrl: (id: string) => `/artifacts/${id}` };
+
+it('routes exact comparison node IDs through one substep and refuses an undeclared ID', () => {
+  const original = snapshot('available');
+  const nodeId = NodeIdSchema.parse('reference-fields-crm-source');
+  const [gateEvent] = original.detail.timeline.events;
+  assert.ok(gateEvent?.native);
+  const event = TimelineEventWireSchema.parse({
+    ...gateEvent,
+    native: NativeRunEventWireSchema.parse({ ...gateEvent.native, nodeId, spanPath: `${gateEvent.native.traceId}/${nodeId}#1`,
+      order: 30, eventId: '10000000-0000-4000-8000-000000000030' }),
+    categoryKey: original.detail.timeline.steps?.find(step => step.key === 'prepare')?.key,
+    noteId: '10000000-0000-4000-8000-000000000030',
+    label: 'Compare reference fields',
+    state: 'done',
+  });
+  const steps = original.detail.timeline.steps;
+  assert.ok(steps);
+  const combined = (additionalNodeIds: (typeof nodeId)[]): RunLogSnapshot => ({
+    ...original,
+    detail: { ...original.detail, timeline: {
+      events: [...original.detail.timeline.events, event],
+      steps: steps.map(step => step.key !== 'prepare' ? step : {
+        ...step,
+        members: step.members.map(member => ({ ...member, label: 'Check reference spreadsheets',
+          ...(additionalNodeIds.length === 0 ? {} : { additionalNodeIds }) })),
+      }),
+    } },
+  });
+  const projected = projectRunLogs(combined([nodeId]), client);
+  assert.deepEqual(projected.timeline.find(stage => stage.id === 'prepare')?.substeps?.map(step => step.label), ['Check reference spreadsheets']);
+  assert.equal(projected.steps.find(step => step.entries.some(entry => entry.id === event.noteId))?.title, 'Read reference');
+  assert.throws(() => projectRunLogs(combined([]), client), /RUN_LOG_TIMELINE_IDENTITY_MISMATCH/u);
+  assert.throws(() => projectRunLogs(combined([nodeId, nodeId]), client), /RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH/u);
+  const unobserved = NodeIdSchema.parse('reference-fields-unobserved');
+  assert.throws(() => projectRunLogs(combined([nodeId, unobserved, unobserved]), client), /RUN_LOG_CATEGORY_MEMBER_IDENTITY_MISMATCH/u);
+});
+
 for (const state of ['unavailable', 'available', 'resolved'] as const) it(`places ${state} roster choices by retained native order without duplicating the gate`, () => {
   const f = workbookReferenceLogs(state), projected = projectRunLogs(snapshot(state), client);
   const id = workbookReferenceChoiceId(f.choice);
