@@ -29,6 +29,7 @@ import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identi
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID, NodeIdSchema } from "../../src/rules/identity/ids.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
 import { sha256Hex } from "../../src/rules/validation/sha256.js";
+import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, type CopySampleSession } from "../../src/backend/app/composition/dashboard/copy-samples.js";
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
@@ -238,7 +239,8 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string) 
   const gate = runtimeNodes.find(node => node.kind === "gate" && node.resolvedBy === "operator");
   // Gates and child runs own no task span.
   const spanless = new Set<string>(runtimeNodes.filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
-  const steps = workflow.timeline.flatMap(category => category.nodes).filter(node => !spanless.has(node.id));
+  const timelineNodes = projectRunTimeline(workflow.timeline).flatMap(category => category.nodes);
+  const steps = timelineNodes.filter(node => !spanless.has(node.id));
   // Today's separation under review is parked on its termination write; history and other workflows stay interrupted.
   const writeNode = live === undefined || state !== "needs-review" ? undefined
     : runtimeNodes.find(node => node.kind === "transaction" && node.commit.uses.id === parkedTaskId);
@@ -249,7 +251,6 @@ function seedRun(slot: SeedSlot, profileId: string, now: Date, buildId: string) 
     live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
   const step = steps[current];
   // A waiting run stops at its gate: every step before it is done.
-  const timelineNodes = workflow.timeline.flatMap(category => category.nodes);
   const stepsBeforeGate = timelineNodes.slice(0, Math.max(0, timelineNodes.findIndex(node => node.id === gate?.id))).filter(node => !spanless.has(node.id)).length;
   const claim = { workerId: seedNamespace, claimGeneration: 1 };
   const completionFields = { schemaVersion: 1, expectedVersion: 2, claim, authorizedAt: settledAt } as const;

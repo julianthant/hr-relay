@@ -29,6 +29,7 @@ import { createSessionPreviewPort } from "../../../src/dashboard/surfaces/sessio
 import { sessionWorkerAuthorityKey, sessionsFromDay } from "../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import { parseWorkflows } from "../../../src/dashboard/surfaces/shell/shell-model.js";
 import { buildWorkflowCatalog } from "../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { projectRunTimeline } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workflow-kit/workflow.js";
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
@@ -304,13 +305,13 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     assert.ok(descriptor !== undefined, name);
     const noted = steps.flatMap((step, index) => descriptor.timeline.some(group => group.label === step.title) ? [{ index, title: step.title }] : []);
     expect(steps.map(step => step.title), name).not.toContain("Run note");
-    // Every started step has a row under its descriptor title, in descriptor order.
+    // Every started step has a row under its displayed group, in group order.
     const spanless = new Set<string>(descriptorRuntimeNodes(descriptor).filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
-    const order = descriptor.timeline.filter(group => group.nodes.some(node => !spanless.has(node.id)));
+    const order = projectRunTimeline(descriptor.timeline).filter(group => group.nodes.some(node => !spanless.has(node.id)));
     const positions = noted.map(note => order.findIndex(group => group.label === note.title));
     expect(noted.length, name).toBeGreaterThan(0);
     expect(positions.every(position => position >= 0), name).toBe(true);
-    expect([...positions].sort((left, right) => left - right), `${name}: ${JSON.stringify(logs.detail.timeline.events.map(event => [event.native?.nodeId, event.native?.order, event.at, event.state]))}`).toEqual(positions);
+    expect([...positions].sort((left, right) => left - right), name).toEqual(positions);
     if (state === "succeeded") expect(new Set(noted.map(note => note.title)).size, name).toBe(order.length);
     // Each recorded step is its own row with its title, state and time, even when several share one group.
     const stepRows = steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "note" && / · (Done|Running)$/u.test(entry.message) ? [entry] : []));
