@@ -8,9 +8,13 @@ if not exist "%RELAY_NODE%" (
 )
 pushd "%~dp0"
 if errorlevel 1 goto done
-rem Relay accepts no argument, start or stop; anything else fails before it can build or reach a live launcher.
-if not "%~2"=="" goto invalid
-if not "%~1"=="" if /i not "%~1"=="start" if /i not "%~1"=="stop" goto invalid
+rem Relay accepts no argument, start or stop; anything else, including an explicit "", fails before it can build or reach a live launcher.
+if not [%2]==[] goto invalid
+if [%1]==[] goto valid
+if /i [%1]==[start] goto valid
+if /i [%1]==[stop] goto valid
+goto invalid
+:valid
 rem Stop goes to the running launcher before any rebuild can change the bytes its workers load.
 if /i "%~1"=="stop" goto launch
 if not exist "%~dp0dist\backend\relay.js" goto build

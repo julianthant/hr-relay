@@ -92,6 +92,6 @@ it("runs the production entries from the built bundle", () => {
   assert.ok(stop !== -1 && stop < build, "stop reaches the launcher before any rebuild");
   const reopen = lines.findIndex(line => line === '"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*');
   assert.ok(reopen !== -1 && reopen < build, "a live launcher reopens before any rebuild");
-  const validated = lines.findIndex(line => line === 'if not "%~2"=="" goto invalid');
+  const validated = lines.findIndex(line => line === ":valid");
   assert.ok(validated !== -1 && validated < stop && validated < lines.findIndex(line => line.includes("dist\\backend\\relay.js\" goto build")), "arguments are validated before any branch");
 });

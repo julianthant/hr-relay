@@ -110,7 +110,7 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       assert.doesNotMatch(reopen.output, /could not build/u);
       assert.equal(existsSync(launched), false);
       rmSync(join(root, "dist", "backend", "reopened"));
-      for (const args of [["start", "extra"], ["other"]]) {
+      for (const args of [["start", "extra"], ["other"], [""], ["start", ""], ["", "start"]]) {
         const invalid = await run(args);
         assert.equal(invalid.code, 1, invalid.output);
         assert.match(invalid.output, /Relay accepts no argument, start or stop/u);
@@ -118,10 +118,12 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         assert.equal(existsSync(launched), false);
       }
       rmSync(join(root, "dist", "backend", "relay.js"));
-      const unbuilt = await run(["other"]);
-      assert.equal(unbuilt.code, 1, unbuilt.output);
-      assert.match(unbuilt.output, /Relay accepts no argument, start or stop/u);
-      assert.doesNotMatch(unbuilt.output, /could not build/u);
+      for (const args of [["other"], [""], ["start", ""]]) {
+        const unbuilt = await run(args);
+        assert.equal(unbuilt.code, 1, unbuilt.output);
+        assert.match(unbuilt.output, /Relay accepts no argument, start or stop/u);
+        assert.doesNotMatch(unbuilt.output, /could not build/u);
+      }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

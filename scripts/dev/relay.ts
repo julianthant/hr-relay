@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, linkSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, rmSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,9 @@ function readBroker(directory: string) {
   catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
 }
 
-const LockSchema = z.strictObject({ pid: z.number().int().positive(), identity: ProcessStartIdentitySchema });
+const LockRecordSchema = z.union([z.strictObject({ pid: z.number().int().positive(), identity: ProcessStartIdentitySchema }),
+  z.strictObject({ released: z.literal(true) })]);
+const LOCK_NAME = /^broker\.lock\.([1-9][0-9]{0,14})$/u;
 const LOCK_WAIT_MS = 5000;
 
 function sameOwner(pid: number, identity: z.infer<typeof ProcessStartIdentitySchema>): boolean {
@@ -54,49 +56,73 @@ function sameOwner(pid: number, identity: z.infer<typeof ProcessStartIdentitySch
   return observed.state === "alive" && observed.identity.platform === identity.platform && observed.identity.startToken === identity.startToken;
 }
 
-/** Serializes every change to broker.json, so a check-then-remove never deletes a broker published in between. */
-function withBrokerLock<T>(directory: string, action: () => T): T {
-  const path = join(directory, "broker.lock");
+function lockNumbers(directory: string): number[] {
+  return readdirSync(directory).flatMap(name => { const match = LOCK_NAME.exec(name); return match?.[1] === undefined ? [] : [Number(match[1])]; })
+    .sort((left, right) => left - right);
+}
+
+/**
+ * Serializes every change to broker.json. The lock is the highest broker.lock.<n> record: whoever exclusively
+ * publishes n + 1 after n is released or owned by a dead process holds it, so recovery needs no removal by name.
+ */
+export function withBrokerLock<T>(directory: string, action: () => T): T {
   const self = observeProcessIdentity(process.pid);
   if (self.state !== "alive") throw new Error("relay-launcher-identity-unavailable");
-  const bytes = Buffer.from(JSON.stringify(LockSchema.parse({ pid: process.pid, identity: self.identity })));
+  const owner = Buffer.from(JSON.stringify(LockRecordSchema.parse({ pid: process.pid, identity: self.identity })));
   const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try { writePrivateStage(path, bytes); break; }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
-    const holder = readPrivateFile(path, { label: "launcher", maxBytes: 4096 });
-    const parsed = holder === undefined ? undefined : LockSchema.safeParse(JSON.parse(holder.bytes.toString("utf8") || "null"));
-    // shortcut: two launchers that both find the same dead holder can race on its removal; holders die inside this sync section only on a hard kill.
-    if (holder !== undefined && parsed?.success === true && !sameOwner(parsed.data.pid, parsed.data.identity)) {
-      removeExactPath(path, holder.identity, true, "relay-launcher-control-changed");
+  let held: number | undefined;
+  while (held === undefined) {
+    const top = lockNumbers(directory).at(-1) ?? 0;
+    const file = top === 0 ? undefined : readPrivateFile(join(directory, `broker.lock.${top}`), { label: "launcher", maxBytes: 4096 });
+    let record: z.infer<typeof LockRecordSchema> | undefined;
+    try { record = file === undefined ? undefined : LockRecordSchema.parse(JSON.parse(file.bytes.toString("utf8"))); }
+    catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
+    if (top === 0 || file !== undefined && (record === undefined || "released" in record || !sameOwner(record.pid, record.identity))) {
+      if (publishExclusive(directory, `broker.lock.${top + 1}`, owner)) {
+        // A stale reader can publish below the top after cleanup; only the top record holds the lock.
+        if (lockNumbers(directory).at(-1) === top + 1) held = top + 1;
+        else rmSync(join(directory, `broker.lock.${top + 1}`), { force: true });
+      }
       continue;
     }
     if (Date.now() > deadline) throw new Error("relay-launcher-control-busy");
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
-  const held = readPrivateFile(path, { label: "launcher", maxBytes: 4096 });
-  if (held === undefined || !held.bytes.equals(bytes)) throw new Error("relay-launcher-control-changed");
+  for (const number of lockNumbers(directory)) if (number < held) rmSync(join(directory, `broker.lock.${number}`), { force: true });
   try { return action(); }
-  finally { removeExactPath(path, held.identity, false, "relay-launcher-control-changed"); }
+  finally {
+    if (!publishExclusive(directory, `broker.lock.${held + 1}`, Buffer.from(JSON.stringify({ released: true })))) throw new Error("relay-launcher-control-changed");
+  }
 }
 
 function publishBroker(directory: string, bytes: Buffer): void {
-  withBrokerLock(directory, () => { publishBrokerLocked(directory, bytes); });
+  withBrokerLock(directory, () => {
+    if (!publishExclusive(directory, "broker.json", bytes)) throw new Error("relay-launcher-publication-failed");
+  });
 }
 
-function publishBrokerLocked(directory: string, bytes: Buffer): void {
+/** Publishes a complete private file under name, or returns false when the name already exists. */
+function publishExclusive(directory: string, name: string, bytes: Buffer): boolean {
   const stage = join(directory, `broker.${randomBytes(16).toString("hex")}.stage`);
   writePrivateStage(stage, bytes);
   const staged = readPrivateFile(stage, { label: "launcher", maxBytes: 4096 });
   if (staged === undefined) throw new Error("relay-launcher-control-unpublished");
   let releaseStage = true;
   try {
-    const target = join(directory, "broker.json");
+    const target = join(directory, name);
     if (process.platform === "win32") {
       try {
         publishWindowsPrivateFile(stage, target);
-      } catch (error) { releaseStage = !hasUnprovedSourceClosure(error); throw new Error("relay-launcher-publication-failed", { cause: error }); }
-    } else linkSync(stage, target);
+      } catch (error) {
+        releaseStage = !hasUnprovedSourceClosure(error);
+        if (releaseStage && existsSync(target)) return false;
+        throw new Error("relay-launcher-publication-failed", { cause: error });
+      }
+    } else {
+      try { linkSync(stage, target); }
+      catch (error) { if (error instanceof Error && "code" in error && error.code === "EEXIST") return false; throw error; }
+    }
+    return true;
   } finally { if (releaseStage) removeExactPath(stage, staged.identity, true, "relay-launcher-control-changed"); }
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -31,6 +31,12 @@ function brokerBytes(owner: { pid: number; identity: unknown }): Buffer {
   return Buffer.from(JSON.stringify({ port: 1, token: randomBytes(32).toString("hex"), ...owner }));
 }
 
+function assertLockReleased(directory: string): void {
+  const numbers = readdirSync(directory).flatMap(name => /^broker\.lock\.(\d+)$/u.exec(name)?.[1] ?? []).map(Number).sort((left, right) => left - right);
+  assert.ok(numbers.length > 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(directory, `broker.lock.${numbers.at(-1)}`), "utf8")), { released: true });
+}
+
 async function fixture(mode = "clean") {
   const root = mkdtempSync(join(tmpdir(), "relay-launcher-"));
   const directory = join(root, "launcher");
@@ -51,7 +57,7 @@ async function fixture(mode = "clean") {
   let holder: ReturnType<typeof spawn> | undefined;
   if (mode === "locked-live" || mode === "locked-dead") {
     createPrivateDirectory(directory, { mode: 0o700 });
-    const lock = join(directory, "broker.lock");
+    const lock = join(directory, "broker.lock.1");
     let owner;
     if (mode === "locked-live") {
       holder = spawn(process.execPath, ["-e", `setTimeout(() => { require("node:fs").rmSync(${JSON.stringify(lock)}, { force: true }); }, 300); process.stdin.resume();`], { stdio: ["pipe", "ignore", "ignore"] });
@@ -162,7 +168,7 @@ it.each(["start", "stop", "reopen"] as const)("keeps a broker published after %s
     assert.equal(await runRelayCommand([command], { directory, prepare: async () => { throw new Error("must not start"); },
       write: () => undefined, writeError: () => undefined }), staleExits[command]);
     assert.equal(readFileSync(broker).equals(live), true);
-    assert.equal(existsSync(join(directory, "broker.lock")), false);
+    if (command === "start") assertLockReleased(directory);
   } finally { identityHook.beforeObserve = undefined; rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -171,13 +177,56 @@ it("publishes only after a live lock holder releases, and clears a dead holder's
   const live = await fixture("locked-live");
   try {
     assert.ok(Date.now() - began >= 250, "publication waited for the live holder");
-    assert.equal(existsSync(join(live.directory, "broker.lock")), false);
+    assertLockReleased(live.directory);
   } finally { await live.close(); }
   const dead = await fixture("locked-dead");
   try {
     assert.ok(existsSync(join(dead.directory, "broker.json")));
-    assert.equal(existsSync(join(dead.directory, "broker.lock")), false);
+    assertLockReleased(dead.directory);
+    assert.equal(existsSync(join(dead.directory, "broker.lock.1")), false);
   } finally { await dead.close(); }
+});
+
+it("lets exactly one of several contenders recover a dead holder's lock at a time", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-lock-recovery-")), directory = join(root, "launcher");
+  createPrivateDirectory(directory, { mode: 0o700 });
+  writePrivateStage(join(directory, "broker.lock.1"), Buffer.from(JSON.stringify(await deadOwner())));
+  writeFileSync(join(root, "counter"), "0");
+  const contenders = Array.from({ length: 4 }, () => spawn(process.execPath, ["--import", testProcessImport(),
+    fileURLToPath(new URL("../../support/processes/relay-lock-contender.ts", import.meta.url)), directory, root, "5"], { stdio: ["ignore", "ignore", "pipe"] }));
+  const exits = contenders.map(child => {
+    let errors = "";
+    child.stderr?.on("data", chunk => { errors += String(chunk); });
+    return new Promise<string>(resolve => { child.once("close", code => { resolve(`${String(code)} ${errors}`); }); });
+  });
+  try {
+    await vi.waitFor(() => { assert.ok(contenders.every(child => child.pid !== undefined)); });
+    writeFileSync(join(root, "go"), "go");
+    assert.deepEqual((await Promise.all(exits)).map(exit => exit.trim()), ["0", "0", "0", "0"]);
+    assert.equal(readFileSync(join(root, "counter"), "utf8"), "20");
+    assertLockReleased(directory);
+  } finally { for (const child of contenders) child.kill(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it("starts past an acquisition interrupted before or after its owner record was published", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-lock-interrupted-")), directory = join(root, "launcher");
+  createPrivateDirectory(directory, { mode: 0o700 });
+  writePrivateStage(join(directory, "broker.0123456789abcdef0123456789abcdef.stage"), Buffer.from(""));
+  writePrivateStage(join(directory, "broker.lock.7"), Buffer.from(JSON.stringify(await deadOwner())));
+  const signals = new EventEmitter(), output: string[] = [];
+  const began = Date.now();
+  const running = startRelay({ directory, signals, prepare: async () => undefined, write: () => undefined,
+    backendArguments: ["--import", testProcessImport(), fileURLToPath(new URL("../../support/processes/relay-drain-child.ts", import.meta.url)), root, "clean"],
+    openWindow: async () => { output.push("opened"); } });
+  try {
+    await vi.waitFor(() => { assert.ok(output.includes("opened")); });
+    assert.ok(Date.now() - began < 4000, "acquisition did not wait out the lock timeout");
+    assert.equal(existsSync(join(directory, "broker.lock.7")), false);
+    assertLockReleased(directory);
+  } finally {
+    signals.emit("SIGTERM"); writeFileSync(join(root, "release"), "release");
+    assert.equal(await running, 0); rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it.each(["failed", "silent"])("refuses success when backend stop is %s", async mode => {
