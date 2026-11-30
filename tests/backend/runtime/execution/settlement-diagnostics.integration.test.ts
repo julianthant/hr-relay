@@ -81,22 +81,26 @@ it("rolls back the failed step with the run failure when terminal settlement is 
   const { runId } = claimed.run.envelope;
   const interrupted = new Error("injected failure settlement rollback");
   let rolledBackFailureId: string | undefined;
+  let rolledBackExecution: string | undefined;
 
   await assert.rejects(executeClaimedRun({ ...harness.deps, lifecycle: { ...harness.deps.lifecycle, terminalize(...args) {
     const terminal = requireLifecycleApplied(harness.deps.lifecycle.terminalize(...args));
     assert.ok(terminal.lifecycle.state === "terminal" && terminal.lifecycle.outcome === "failed");
     rolledBackFailureId = terminal.lifecycle.failureId;
     assert.ok(rolledBackFailureId && database.authority.failures.get(rolledBackFailureId));
-    assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) =>
-      fact.kind === "step-finished" && fact.outcome === "failed"));
+    const finished = database.authority.runStateFacts.list(runId).find(({ fact }) =>
+      fact.kind === "step-finished" && fact.outcome === "failed")?.fact;
+    assert.ok(finished?.kind === "step-finished");
+    rolledBackExecution = finished.execution;
     throw interrupted;
   } } }, { ...claimed, signal: runWorld.SIGNAL }), interrupted);
 
   assert.ok(rolledBackFailureId);
+  assert.ok(rolledBackExecution);
   assert.equal(database.authority.failures.get(rolledBackFailureId), undefined);
   assert.equal(database.authority.runs.get(runId)?.lifecycle.state, "running");
-  assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) => fact.kind === "step-started"));
-  assert.ok(!database.authority.runStateFacts.list(runId).some(({ fact }) => fact.kind === "step-finished"));
+  assert.deepEqual(database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+    "execution" in fact && fact.execution === rolledBackExecution ? [fact.kind] : []), ["step-started"]);
   assert.ok(!harness.emitter.events().some(event => event.t === "span.ended" && event.outcome === "failed"));
 });
 

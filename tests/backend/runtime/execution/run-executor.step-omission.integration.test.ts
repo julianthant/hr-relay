@@ -416,13 +416,15 @@ describe("executor step omission", () => {
       asserted ? [{ step: "reading", facts: { value: "typed" } }] : undefined));
     const first = claim(database, honestDescriptor);
     const execution = taskSpanPath(first.run.envelope.traceId, NodeIdSchema.parse("read"), 1, first.claim.claimGeneration);
+    const controller = new AbortController();
     const lost = await executeClaimedRun({ ...harness.deps, emitter: { emit(event) {
       if (event.t === "span.ended" && event.kind === "task" && event.spanPath === execution && event.outcome === outcome) {
-        throw new RunAbandonedError("worker lost after checkpoint completion");
+        controller.abort(new Error("worker lost after checkpoint completion"));
+        throw new Error("injected checkpoint span delivery failure");
       }
       harness.deps.emitter.emit(event);
-    } } }, { ...first, signal: SIGNAL });
-    assert.equal(lost.state, "abandoned");
+    } } }, { ...first, signal: controller.signal });
+    assert.deepEqual(lost, { state: "abandoned", runId: RUN_ID, reason: "worker lost after checkpoint completion" });
     const checkpoints = () => database.authority.runCheckpoints.listByAttempt(honestDescriptor.id, first.run.envelope.itemId, "read", first.run.envelope.attempt);
     const original = checkpoints();
     assert.equal(original.length, 1);
