@@ -69,14 +69,20 @@ it("withholds the bound Work-Study employee ID in executed observations, served 
   const { runId, traceId, attempt, workflow } = run.envelope;
   const at = run.lifecycle.endedAt;
   const attachment = `work-study-${input.emplId}-evidence.pdf`;
+  const splitAttachment = `work-study-${input.emplId.slice(0, 4)}-${input.emplId.slice(4)}-evidence.pdf`;
   database.authority.timelineEvents.append({ schemaVersion: 1, eventId: randomUUID(), workflow,
     scope: { kind: "run", runId }, occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" },
     payload: { kind: "note", note: { pid: 4242, workflow, runId, traceId, spanPath: traceId, attempt, ts: at, level: "step",
-      message: "Work-Study evidence", fields: [{ key: "attachment", kind: "basename", value: attachment }] } } });
+      message: "Work-Study evidence", fields: [
+        { key: "attachment", kind: "basename", value: attachment },
+        { key: "splitAttachment", kind: "basename", value: splitAttachment },
+      ] } } });
   const logs = buildRunSection(deps, runId, "logs");
   assert.ok(logs.section === "logs" && logs.payload.rows?.some(row => row.kind === "observed" && row.producer.nodeId === "paypath-position"));
-  assert.deepEqual(logs.payload.notes.find(note => note.message === "Work-Study evidence")?.fields,
-    [{ key: "attachment", kind: "basename", value: "Protected test subject" }]);
+  assert.deepEqual(logs.payload.notes.find(note => note.message === "Work-Study evidence")?.fields, [
+    { key: "attachment", kind: "basename", value: "Protected test subject" },
+    { key: "splitAttachment", kind: "basename", value: "Protected test subject" },
+  ]);
   assert.equal(JSON.stringify(logs.payload).includes(input.emplId), false);
   const receipt = buildRunSection(deps, run.envelope.runId, "receipt");
   assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");

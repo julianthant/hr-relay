@@ -104,11 +104,16 @@ describe("the run-detail route at Onboarding's hire review", () => {
     });
     const { traceId, attempt, workflow } = child.envelope;
     const at = child.lifecycle.endedAt;
-    const attachment = `scan${firstName.toUpperCase()}01.pdf`;
+    const upperName = firstName.toUpperCase();
+    const attachment = `scan${upperName}01.pdf`;
+    const splitAttachment = `scan${upperName.slice(0, 3)}-${upperName.slice(3)}01.pdf`;
     f.database.authority.timelineEvents.append({ schemaVersion: 1, eventId: randomUUID(), workflow,
       scope: { kind: "run", runId }, occurredAt: at, recordedAt: at, retentionDate: at.slice(0, 10), source: { kind: "native" },
       payload: { kind: "note", note: { pid: 999, workflow, runId, traceId, spanPath: traceId, attempt, ts: at, level: "step",
-        message: "Lookup evidence", fields: [{ key: "attachment", kind: "basename", value: attachment }] } } });
+        message: "Lookup evidence", fields: [
+          { key: "attachment", kind: "basename", value: attachment },
+          { key: "splitAttachment", kind: "basename", value: splitAttachment },
+        ] } } });
     const lookup = childWorkflowModuleOf("onboarding", "i9-lookup").descriptor;
     const descriptors = { resolve: (id: string) => [descriptor, lookup].find(candidate => candidate.id === id) };
     const reader = testRunService(f.database, f.clock);
@@ -132,8 +137,10 @@ describe("the run-detail route at Onboarding's hire review", () => {
     assert.ok(logs.section === "logs");
     const logged = logs.payload.notes.find(entry => entry.message === note);
     assert.deepEqual(logged?.fields, [{ key: "subject", kind: "text", value: protectedRun ? "Protected test subject" : subject }]);
-    assert.deepEqual(logs.payload.notes.find(entry => entry.message === "Lookup evidence")?.fields,
-      [{ key: "attachment", kind: "basename", value: protectedRun ? "Protected test subject" : attachment }]);
+    assert.deepEqual(logs.payload.notes.find(entry => entry.message === "Lookup evidence")?.fields, [
+      { key: "attachment", kind: "basename", value: protectedRun ? "Protected test subject" : attachment },
+      { key: "splitAttachment", kind: "basename", value: protectedRun ? "Protected test subject" : splitAttachment },
+    ]);
     if (protectedRun) assert.doesNotMatch(JSON.stringify({ detail, rerun, logs }), /saffrin|zinnel/iu);
   });
 

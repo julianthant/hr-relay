@@ -19,20 +19,17 @@ import type { z } from "zod";
 
 type CanaryEvidenceField = z.input<typeof RedactedFieldSchema>;
 
-const normalizedNameText = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-const nameWords = (name: string) => normalizedNameText(name).match(/[\p{L}\p{N}]+/gu) ?? [];
+const foldText = (text: string) => text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+const withoutSeparators = (text: string) => foldText(text).replace(/[^\p{L}\p{N}]+/gu, "");
+const nameWords = (name: string) => foldText(name).match(/[\p{L}\p{N}]+/gu) ?? [];
 
-function containsPrivateValue(value: unknown, privateValues: readonly string[], privateEmail: string | undefined, privateNameWords?: ReadonlySet<string>): boolean {
+function containsPrivateValue(value: unknown, privateValues: readonly string[]): boolean {
   if (typeof value === "string") {
-    if (privateValues.some(secret => value.includes(secret))
-      || privateEmail !== undefined && value.toLowerCase().includes(privateEmail)) return true;
-    if (privateNameWords === undefined || privateNameWords.size === 0) return false;
-    const normalized = normalizedNameText(value);
-    for (const word of privateNameWords) if (normalized.includes(word)) return true;
-    return false;
+    const normalized = withoutSeparators(value);
+    return privateValues.some(secret => normalized.includes(secret));
   }
   return value !== null && typeof value === "object" && Object.values(value).some((child: unknown) =>
-    containsPrivateValue(child, privateValues, privateEmail, privateNameWords));
+    containsPrivateValue(child, privateValues));
 }
 
 export function hasProtectedWorkbookReference(bindings: readonly ProtectedInputBinding[] = []): boolean {
@@ -43,7 +40,6 @@ export function hasProtectedWorkbookReference(bindings: readonly ProtectedInputB
 export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field: CanaryEvidenceField) => CanaryEvidenceField {
   const privateValues: string[] = [];
   const privateNameWords = new Set<string>();
-  let privateEmail: string | undefined;
   for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
     if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow" && name !== "onboardingCanaryI9Name") continue;
     const input = runInput?.parsed.value;
@@ -53,11 +49,8 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
       for (const word of nameWords(value)) privateNameWords.add(word);
       continue;
     }
-    if (name === "workStudyCanaryEid") {
-      privateValues.push(value);
-      continue;
-    }
-    privateEmail = value.toLowerCase();
+    privateValues.push(value);
+    if (name === "workStudyCanaryEid") continue;
 
     const { roster } = OnboardingCanonicalValueSchema.parse(input);
     const binding = roster.state === "resolved" ? roster.row.binding : roster.binding;
@@ -76,10 +69,12 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
       if ("selectedRow" in request && request.selectedRow !== undefined) privateValues.push(request.selectedRow.sheetId, request.selectedRow.rowId);
     }
   }
+  const normalizedValues = privateValues.map(withoutSeparators).filter(value => value.length > 0);
+  const withNameParts = [...normalizedValues, ...privateNameWords];
   return field => {
-    const names = field.classification === "safe-diagnostic" ? undefined : privateNameWords;
-    return (privateValues.length > 0 || privateNameWords.size > 0) && (containsPrivateValue(field.rawValue, privateValues, privateEmail, names)
-      || ("value" in field && containsPrivateValue(field.value, privateValues, privateEmail, names)))
+    const values = field.classification === "safe-diagnostic" ? normalizedValues : withNameParts;
+    return values.length > 0 && (containsPrivateValue(field.rawValue, values)
+      || ("value" in field && containsPrivateValue(field.value, values)))
       ? { key: field.key, ...redactValue("direct-identifier", "drop", null) }
       : field;
   };
