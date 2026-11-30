@@ -191,14 +191,13 @@ it("replays a count-neutral background task step across a dashboard reconnect", 
 
     const publications: string[] = [];
     const unsubscribe = projection.onChange(change => { if (change.kind !== "runs") publications.push(change.kind); });
-    const canceled = database.authority.runs.transition({ runId, expectedVersion: claim.run.version, claim: fence, now: clock.now().toISOString(),
-      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: clock.now().toISOString() } });
+    const cancelRequested = f.cancel(claim.run, 825);
+    const canceled = f.service.terminalize({ kind: "cancelled", commandId: randomUUID(), runId, expectedVersion: cancelRequested.version,
+      claim: fence, endedAt: clock.now().toISOString() }, personLookupDescriptor);
     expect(canceled.state).toBe("applied");
-    writer.emit({ t: "span.ended", kind: "run", ts: clock.now().toISOString(), workflow, runId, traceId, attempt,
-      spanPath: traceId, outcome: "cancelled" });
     vi.advanceTimersByTime(250);
     await runtime.settled();
-    expect(publications).toEqual(["snapshot", "snapshot"]);
+    expect(publications).toEqual(["snapshot"]);
     publications.length = 0;
 
     const captured = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
