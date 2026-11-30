@@ -25,6 +25,8 @@ let window: BrowserWindow | undefined;
 let backend: ChildProcess | undefined;
 let origin: string | undefined;
 let quitting = false;
+// The dashboard keeps its session credential in memory; the shell reuses the one it last sent.
+let sessionCredential: string | undefined;
 
 function page(title: string, detail: string): string {
   const escape = (text: string) => text.replace(/[&<>"]/gu, character => `&#${String(character.charCodeAt(0))};`);
@@ -50,7 +52,7 @@ function startBackend(): void {
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
   const child = spawn(node, ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
   backend = child;
   child.stderr?.pipe(log, { end: false });
   let address: string | undefined;
@@ -72,8 +74,15 @@ function startBackend(): void {
     receipt ??= DashboardStoppedSchema.safeParse(message).data;
     failure ??= DashboardFailedSchema.safeParse(message).data?.reason;
   });
-  child.once("error", error => { log.write(`${error.message}\n`); showFailure(`The backend could not start: ${error.message}`); });
+  child.once("error", error => {
+    // A failed spawn emits no exit, so it must release the backend here or Quit waits on it forever.
+    if (child.pid === undefined) { backend = undefined; log.end(`${error.message}\n`); }
+    else log.write(`${error.message}\n`);
+    showFailure(`The backend could not start: ${error.message}`);
+  });
   child.once("exit", (code, signal) => {
+    // The backend leads its own process group; reap whatever it left, after a crash or a stop.
+    try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
     log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     backend = undefined;
     const clean = code === 0 && signal === null && receipt !== undefined;
@@ -83,24 +92,29 @@ function startBackend(): void {
   });
 }
 
-async function activeRuns(): Promise<number> {
-  if (window === undefined || window.isDestroyed() || origin === undefined || !window.webContents.getURL().startsWith(origin)) return 0;
-  // shortcut: a signed-out or refused read counts as no active run, since the stop still drains; ask the backend once it says why.
-  return await window.webContents.executeJavaScript(
-    `fetch("/api/v1/application-lifecycle").then(r => r.ok ? r.json() : { targets: [] }).then(l => l.targets.length, () => 0)`) as number;
+/** The number of active runs, or undefined when the backend cannot say. */
+async function activeRuns(): Promise<number | undefined> {
+  if (window === undefined || window.isDestroyed() || origin === undefined || sessionCredential === undefined) return undefined;
+  try {
+    const response = await window.webContents.session.fetch(`${origin}/api/v1/application-lifecycle`,
+      { headers: { "x-relay-session": sessionCredential } });
+    if (!response.ok) return undefined;
+    const body: unknown = await response.json();
+    return typeof body === "object" && body !== null && "targets" in body && Array.isArray(body.targets) ? body.targets.length : undefined;
+  } catch { return undefined; }
 }
 
 async function quit(): Promise<void> {
   if (quitting) return;
   if (backend === undefined) { app.exit(0); return; }
   quitting = true;
-  try {
-    if (await activeRuns() > 0) {
-      const { response } = await dialog.showMessageBox(window!, { type: "warning", message: "A run is in progress.",
-        detail: "Quitting stops the run. Relay finishes the current step first.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });
-      if (response === 1) { quitting = false; return; }
-    }
-  } catch { /* the window or backend went away mid-question; stop anyway */ }
+  const runs = await activeRuns();
+  if (runs !== 0 && window !== undefined && !window.isDestroyed()) {
+    const { response } = await dialog.showMessageBox(window, { type: "warning",
+      message: runs === undefined ? "Relay could not confirm that no run is active." : "A run is in progress.",
+      detail: "Quitting stops any active run after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });
+    if (response === 1) { quitting = false; return; }
+  }
   const child = backend;
   if (child === undefined) { app.exit(0); return; }
   if (child.connected) child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }));
@@ -114,6 +128,7 @@ else {
     if (window === undefined || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.show();
+    app.focus({ steal: true });
     window.focus();
   });
   app.on("before-quit", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
@@ -126,6 +141,11 @@ else {
     window.webContents.on("will-navigate", guard);
     window.webContents.on("will-redirect", guard);
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.webContents.session.webRequest.onSendHeaders(({ url, requestHeaders }) => {
+      if (origin === undefined || new URL(url).origin !== origin) return;
+      const credential = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "x-relay-session")?.[1];
+      if (credential !== undefined) sessionCredential = credential;
+    });
     void window.loadURL(page("Relay is starting", "This takes a few seconds."));
     try { startBackend(); }
     catch (error) { showFailure(error instanceof Error ? error.message : String(error)); }

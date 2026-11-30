@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname } from "node:path";
@@ -16,4 +17,6 @@ if (process.versions.electron === undefined && process.argv[1]?.endsWith("/scrip
   const isolation = await import(new URL("../../../src/backend/app/config/runtime-isolation.ts", import.meta.url).href);
   isolation.useCopySigninFixtureWorkspace(workspace);
   if (isolation.applicationDataWorkspace() !== workspace) throw new Error("electron-fixture-binding-unproved");
+  // A live descendant that, like a worker, the shell must not leave behind.
+  spawn("/bin/sleep", ["600"], { stdio: "ignore" }).unref();
 }
