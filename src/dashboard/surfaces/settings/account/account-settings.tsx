@@ -76,7 +76,7 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
       {details("Name", values.name, next => { const [firstName = "", ...rest] = next.split(/\s+/u); return { name: { firstName, lastName: rest.join(" ") } }; })}
       <RelayLoginRows login={{ ...login, username: read === undefined ? username : read.username }} />
       {details("Initials", values.initials, initials => ({ initials }))}
-      <ResultRow label="Last signed in" value={<span className="inline-flex items-center justify-end gap-3"><span className="text-ui-primary">{formatDayTime(values.lastSignedInAt)}</span><span aria-hidden className="size-[var(--ds-h-sm)]" /></span>} />
+      <ResultRow label="Last signed in" value={<span className="text-ui-primary">{formatDayTime(values.lastSignedInAt)}</span>} />
     </Group>
     {ucpath}
     <Group label="Workflow configuration" description="Names workflows put on the forms they file." notice={credentialsNotice}>
@@ -330,12 +330,12 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
       </span>} /></div>
     {port !== undefined && snapshot?.keys.map(key => {
       const name = key.name ?? `Key ${key.shortId}`;
-      const dates = `Added ${formatInstantDate(key.addedAt)} · ${key.lastUsedAt === undefined ? "Last used unknown" : `Last used ${formatInstantDate(key.lastUsedAt)}`}`;
+      const used = key.lastUsedAt === undefined ? "" : ` · Last used ${formatInstantDate(key.lastUsedAt)}`;
       return <ResultRow key={key.id} label={<span className="break-words">{name}</span>}
-        description={key.name === undefined ? `Duo name unrecorded · ${dates}` : dates}
+        description={`Added ${formatInstantDate(key.addedAt)}${used}`}
         value={<span className="inline-flex items-center gap-2">
-          <Button variant="secondary" icon={<Pencil aria-hidden className={dsIcon.md} />} aria-label={`Rename ${name}`} onClick={event => select({ owner: port, kind: "rename", key, trigger: event.currentTarget })}>Rename</Button>
-          <Button variant="secondary" icon={<Trash2 aria-hidden className={dsIcon.md} />} aria-label={`Remove ${name}`} onClick={event => select({ owner: port, kind: "remove", key, trigger: event.currentTarget })}>Remove</Button>
+          <IconButton label={`Rename ${name}`} variant="ghost" size="sm" icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={event => select({ owner: port, kind: "rename", key, trigger: event.currentTarget })} />
+          <IconButton label={`Remove ${name}`} variant="ghost" size="sm" icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={event => select({ owner: port, kind: "remove", key, trigger: event.currentTarget })} />
         </span>} />;
     })}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}
