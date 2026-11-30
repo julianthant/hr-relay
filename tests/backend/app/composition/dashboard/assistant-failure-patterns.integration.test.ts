@@ -9,11 +9,13 @@ import { runRecordColumns } from "../../../../../src/backend/storage/sqlite/run-
 import { runSettlementColumns } from "../../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { createRunSearchIndex } from "../../../../../src/backend/storage/sqlite/run-search-index.js";
 import { createRunTerminalEvidenceResult, deriveTerminalFailureDigest } from "../../../../../src/models/run/result.js";
+import { FailureRecordSchema } from "../../../../../src/models/trust/failure.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
-import { IsoInstantSchema, type Fingerprint } from "../../../../../src/rules/identity/ids.js";
+import type { Fingerprint } from "../../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
+import { HASH_A } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
-import { failureRecordOf, instantOffsetOf, makeWorld, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { instantOffsetOf, makeWorld, runRecordOf, traceOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
 const descriptor = personLookupDescriptor;
@@ -23,18 +25,21 @@ const runNumberOf = (seed: number) => runsInMonth - seed + 21;
 const samplesSchema = z.strictObject({ outcome: z.enum(["completed", "failed"]), durations: z.array(z.number().nonnegative()).nonempty() });
 
 function failureRows(seed: number, schemaHash: Fingerprint) {
-  const at = IsoInstantSchema.parse(instantOffsetOf(-Math.ceil((seed - 1) / 104)));
-  const failure = { ...failureRecordOf({ seed, code: "UNEXPECTED_PAGE_STATE", workflow: descriptor.id }), occurredAt: at };
+  const at = instantOffsetOf(-Math.ceil((seed - 1) / 104));
+  const failure = FailureRecordSchema.parse({ failureId: uuidOf(seed + runsInMonth), fingerprint: HASH_A,
+    runId: uuidOf(seed), traceId: traceOf(seed), workflowId: descriptor.id, attempt: 1,
+    code: "UNEXPECTED_PAGE_STATE", summary: "Private fixture failure", transient: false, writeState: "not-attempted",
+    occurredAt: at, causeChain: [{ code: "UNEXPECTED_PAGE_STATE", summary: "Private fixture cause", role: "primary", transient: false }],
+    remediation: [{ kind: "operator-action", message: "Correct the input" }] });
   const seeded = runRecordOf({ seed, runNumber: runNumberOf(seed), descriptor, enqueuedAt: at, version: 4,
-    lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId, errorSummary: failure.summary,
-      diagnosticSafetyVersion: failure.diagnosticSafetyVersion } });
+    lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId, errorSummary: failure.summary } });
   const run = { ...seeded, input: { ...seeded.input, parsed: { ...seeded.input.parsed, schemaHash } } };
   const { completion, envelope } = run;
   assert.ok(completion?.kind === "failed");
   const result = createRunTerminalEvidenceResult(run, { kind: "failed-evidence", failureDigest: deriveTerminalFailureDigest(failure),
     authorization: { kind: "failed", runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt, descriptorVersion: envelope.descriptorVersion,
       contractFingerprint: envelope.contractFingerprint, expectedVersion: completion.expectedVersion, claim: completion.claim,
-      authorizedAt: at, failureId: failure.failureId } });
+      authorizedAt: completion.authorizedAt, failureId: failure.failureId } });
   return { failure, run: runRecordColumns(run), result: runSettlementColumns(run, result) };
 }
 
