@@ -10,7 +10,7 @@ export type ChatGptAccountSnapshot =
   | { readonly state: "signed-out" }
   | { readonly state: "expired" | "sign-in-expired" }
   | { readonly state: "signing-in"; readonly attemptId: string; readonly expiresAt: string; readonly authorizationUrl?: string }
-  | { readonly state: "unavailable"; readonly message: string; readonly account?: ChatGptAccountView }
+  | { readonly state: "unavailable"; readonly message: string; readonly code?: ErrorCatalogCode; readonly account?: ChatGptAccountView }
   | { readonly state: "connected"; readonly name: string; readonly email: string;
       readonly expiresAt?: string; readonly planUsage: "enabled" | "disabled" | "limit-reached" };
 
@@ -98,7 +98,7 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
   const problem = (state: "failed" | "refused" | "uncertain", code: ErrorCatalogCode, account: ChatGptAccountView | undefined = "account" in resource ? resource.account : undefined) => {
     clearTimeout(expiryTimer);
     resource = { state, code, ...(account === undefined ? {} : { account }) };
-    snapshot = { state: "unavailable", message: ERROR_CATALOG[code].text, ...(account === undefined ? {} : { account }) };
+    snapshot = { state: "unavailable", code, message: ERROR_CATALOG[code].text, ...(account === undefined ? {} : { account }) };
     if (account?.state === "signing-in") scheduleSignInExpiry(account.expiresAt, epoch);
     notify();
   };
@@ -153,6 +153,8 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
       }
     } catch { if (current(request)) problem(state, code); }
   };
+  const shownState = () => snapshot.state === "unavailable" ? snapshot.account?.state : snapshot.state;
+  const requestSignOut = () => readWithDeadline(signal => client.signOutChatGpt(signal), "CHATGPT_AUTH_UNAVAILABLE");
   const reread = async (request: number) => {
     try {
       const account = await queryAccount();
@@ -253,10 +255,18 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
       catch { problem("refused", "CHATGPT_AUTH_UNAVAILABLE"); return; }
       if (popup === undefined) { problem("refused", "CHATGPT_AUTH_UNAVAILABLE"); return; }
       ownedPopup = popup;
+      const reconnecting = shownState() === "expired";
       clearTimeout(expiryTimer);
       busy = true; notify();
       const request = ++epoch;
       try {
+        // Reconnect: the expired account is forgotten first; the popup above already holds the click.
+        if (reconnecting) {
+          const ended = await requestSignOut();
+          if (!current(request)) return;
+          if (ended.state !== "signed-out") { await reconcileProblem(request, ended.code, ended.state); return; }
+          accept({ state: "signed-out" });
+        }
         const result = await client.startChatGptSignIn(input);
         if (!current(request)) return;
         if (result.state === "refused") { problem("refused", result.code); return; }
@@ -276,11 +286,11 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
       finally { if (ownedPopup === popup) closePopup(); if (current(request)) { busy = false; notify(); } }
     },
     signOut: async () => {
-      if (disposed || busy || snapshot.state !== "connected") return undefined;
+      if (disposed || busy || shownState() !== "connected" && shownState() !== "expired") return undefined;
       const request = ++epoch;
       busy = true; notify();
       try {
-        const result = await readWithDeadline(signal => client.signOutChatGpt(signal), "CHATGPT_AUTH_UNAVAILABLE");
+        const result = await requestSignOut();
         if (!current(request)) return undefined;
         if (result.state === "signed-out") { accept({ state: "signed-out" }); return undefined; }
         // The account stays as it was shown; only an uncertain outcome is re-read so the row cannot lie.
