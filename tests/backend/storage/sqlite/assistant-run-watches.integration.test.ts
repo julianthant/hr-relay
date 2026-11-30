@@ -4,11 +4,10 @@ import { it } from "vitest";
 import { createAssistantRunWatcher } from "../../../../src/backend/assistant/run-watcher.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AssistantRunWatchEventSchema } from "../../../../src/models/dashboard/assistant.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { runClaim } from "../../../../src/models/run/record.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
 
 it("recovers an undelivered watch after close and commits one chat line and marker together", async () => {
   const profile = await createBoundProfileFixture();
@@ -66,29 +65,35 @@ it("recovers an undelivered watch after close and commits one chat line and mark
 });
 
 it.each(["parked", "deleted", "recovered"] as const)("delivers a watch for a %s run across reconciliation", async scenario => {
-  const profile = await createBoundProfileFixture();
-  const clock = manualClock(new Date(QUEUED_RUN.envelope.enqueuedAt)), start = clock.now().toISOString();
-  const conversationId = randomUUID(), runId = QUEUED_RUN.envelope.runId;
-  const database = AuthorityDatabase.open(profile.admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "assistant-run-watch-fixture" },
-    clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  const world = createRunRecordServiceTestWorld();
   try {
-    const { assistantHistory: history, assistantRunWatches: store, runs } = database.authority;
-    const service = testRunService(database, clock);
+    const { database, clock, service, request, runtimeConfig } = await world.fixture();
+    const { assistantHistory: history, assistantRunWatches: store } = database.authority;
+    const run = scenario === "parked" ? world.runningRun(service, request, runtimeConfig) : world.created(service, request);
+    const conversationId = randomUUID(), runId = run.envelope.runId;
+    const now = () => clock.now().toISOString(), start = now();
     const watcher = createAssistantRunWatcher({ store, clock, assertCurrent() {}, atomic: work => database.withAuthorityTransaction(work),
-      run: id => runs.get(id), batch: () => [], label: () => "Person Lookup",
+      run: id => { const read = service.read(id); return read.state === "present" ? read.run : undefined; },
+      batch: () => [], label: () => "Person Lookup",
       append: (event, part, now) => history.appendRunWatch(event, part, now) });
     assert.equal(history.apply({ operation: "create", conversationId, title: "Run watch" }, start).state, "saved");
-    runs.enqueue(RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle: scenario === "parked"
-      ? { state: "parked-gate", gateId: "approval", resumeAt: "approval", parkedAt: start }
-      : QUEUED_RUN.lifecycle }));
+    if (scenario === "parked") {
+      const claim = runClaim(run); assert.ok(claim);
+      assert.equal(service.workerTransition({ commandId: randomUUID(), runId,
+        claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration },
+        lifecycle: { state: "parked-gate", gateId: "approval", resumeAt: "crm-dates", parkedAt: start } }).state, "applied");
+    }
     clock.advanceWall(1000);
     watcher.change(conversationId, runId, "run", "add");
-    const now = () => clock.now().toISOString();
-    const transition = (outcome: "interrupted" | "cancelled") => service.transition({ commandId: randomUUID(),
-      runId, expectedVersion: runs.get(runId)?.version, lifecycle: { state: "terminal", outcome, endedAt: now() } });
+    const current = () => {
+      const read = service.read(runId); assert.equal(read.state, "present"); return read.run;
+    };
+    const transition = (outcome: "interrupted" | "cancelled") => service.transition({ commandId: randomUUID(), runId,
+      expectedVersion: current().version, lifecycle: { state: "terminal", outcome, endedAt: now() } });
 
     if (scenario === "parked") {
-      assert.equal(runs.resume({ runId, expectedVersion: 1, now: now(), startAt: "approval" }).state, "applied");
+      assert.equal(service.transition({ commandId: randomUUID(), runId, expectedVersion: current().version,
+        lifecycle: { state: "queued" } }).state, "applied");
     } else if (scenario === "deleted") {
       const terminal = transition("cancelled");
       assert.ok(terminal.state === "applied" && "run" in terminal);
@@ -98,22 +103,20 @@ it.each(["parked", "deleted", "recovered"] as const)("delivers a watch for a %s 
       assert.equal(transition("interrupted").state, "applied");
       watcher.reconcile();
       assert.equal(watcher.view().events.length, 1);
-      const interrupted = runs.get(runId); assert.ok(interrupted);
-      assert.equal(service.requeue({ commandId: randomUUID(), runId, expectedVersion: interrupted.version, cause: "recovery" }).state, "applied");
+      assert.equal(service.requeue({ commandId: randomUUID(), runId, expectedVersion: current().version, cause: "recovery" }).state, "applied");
       watcher.change(conversationId, runId, "run", "add");
       assert.equal(transition("cancelled").state, "applied");
     }
     watcher.reconcile();
     watcher.reconcile();
     const events = watcher.view().events;
-    assert.deepEqual(events.map(event => event.title), scenario === "parked" ? ["Person Lookup needs you"]
-      : scenario === "deleted" ? ["Person Lookup ended (cancelled)"]
-        : ["Person Lookup ended (interrupted)", "Person Lookup ended (cancelled)"]);
+    assert.deepEqual(events.map(event => event.title), scenario === "parked" ? ["Person Lookup #1 needs you"]
+      : scenario === "deleted" ? ["Person Lookup #1 ended (cancelled)"]
+        : ["Person Lookup #1 ended (interrupted)", "Person Lookup #1 ended (cancelled)"]);
     if (scenario === "parked") assert.equal(events[0]?.at, start);
     if (scenario === "deleted") assert.equal(events[0]?.at, new Date(Date.parse(start) + 1000).toISOString());
     assert.deepEqual(history.conversation(conversationId, now())?.messages.map(message => message.id), events.map(event => event.id));
   } finally {
-    database.close();
-    await profile.close();
+    await world.cleanup();
   }
 });
