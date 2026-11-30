@@ -31,8 +31,7 @@ it("retains fresh production PL task observations/checkpoints and collapses only
   const names=logs.steps.flatMap(step=>step.entries.flatMap(entry=>entry.kind==="fields"?entry.fields.filter(field=>field.label==="Name"):[]));
   expect(names).toHaveLength(3);
   expect(new Set(names.map(field=>field.id)).size).toBe(3);
-  expect(logPlainText(logs.steps)).toContain("How found");
-  expect(logPlainText(logs.steps)).toContain("UCPath search");
+  expect(logPlainText(logs.steps)).not.toContain("How found");
   expect(logPlainText(logs.steps)).toContain("HDH department");
   expect(logPlainText(logs.steps)).toContain("Yes");
   expect(logs.steps.some(step=>step.title==="Run note")).toBe(false);

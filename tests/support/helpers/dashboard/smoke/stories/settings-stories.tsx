@@ -134,7 +134,7 @@ const CHATGPT = {
   expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Not connected"'),
   "sign-in-expired": chatGpt("ChatGPT sign-in attempt timed out", { state: "sign-in-expired" }, 'text="Your sign-in attempt expired. Sign in to try again."'),
   "signing-in": chatGpt("Waiting for ChatGPT sign-in in the browser", { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish signing in to ChatGPT in your browser."'),
-  unavailable: chatGpt("ChatGPT could not be checked", { state: "unavailable", message: "Couldn't check ChatGPT." }, 'text="Couldn\'t check ChatGPT."'),
+  unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="Sign-in unavailable. Try again later."'),
   connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="Jordan Lee"'),
 } satisfies Record<ChatGptAccountSnapshot["state"], Story>;
 

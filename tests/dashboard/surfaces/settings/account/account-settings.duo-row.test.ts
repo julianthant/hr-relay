@@ -53,11 +53,35 @@ describe("Settings > Account Security group", () => {
     assert.equal(button("Set up again") === undefined, true);
   });
 
+  it("offers icon-only key actions and names only known facts", async () => {
+    await mount({});
+    for (const label of ["Rename Relay Work Key", "Remove Relay Work Key"]) {
+      const action = document.querySelector(`button[aria-label="${label}"]`);
+      assert.ok(action); assert.equal(action.textContent, ""); assert.equal(action.getAttribute("title"), label);
+    }
+    assert.match(document.body.textContent ?? "", /Added /u);
+    assert.doesNotMatch(document.body.textContent ?? "", /Last used|Duo name unrecorded/u);
+  });
+
+  it("adds the last use once it is known, also for a key with no Duo name", async () => {
+    const { name: _name, ...unnamed } = key;
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [{ ...unnamed, lastUsedAt: "2026-11-02T10:00:00.000Z" }] }), change: async () => { throw new Error("unexpected Duo key change"); } } });
+    assert.match(document.body.textContent ?? "", /Key aB12cd34Added [^·]+ · Last used /u);
+    assert.doesNotMatch(document.body.textContent ?? "", /Duo name unrecorded/u);
+  });
+
+  it("puts the last sign-in date alone at the row edge", async () => {
+    await mount({});
+    const label = [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Last signed in");
+    const value = label?.closest(".ds-result-row")?.querySelector(".ds-result-row-value");
+    assert.ok(value); assert.equal(value.querySelectorAll("*").length, 1);
+  });
+
   it("names the key in confirmation and offers setup after the last key is removed", async () => {
     const change = vi.fn(async () => ({ state: "changed" as const, snapshot: { revision: 2, keys: [] } }));
     await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change } });
     assert.match(document.body.textContent ?? "", /Relay Work Key/u);
-    const remove = button("Remove");
+    const remove = document.querySelector<HTMLButtonElement>('button[aria-label="Remove Relay Work Key"]');
     assert.ok(remove);
     await act(async () => { remove.click(); });
     const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
