@@ -100,7 +100,7 @@ it("renders a served reply's bullets and bold parts as a list and strong text, a
   } finally { await shell.close(); }
 });
 
-it("shows the typing row with no button while a reply is prepared", async () => {
+it("keeps the composer editable while showing the typing row", async () => {
   const actions: unknown[] = [];
   const served = { state: { draft: "", messages: [{ id: "m1", role: "operator" as const, text: "Hello" }], sequence: 1, turn: { state: "waiting" as const } }, canCompose: true, accountAvailable: true,
     accountAction: "settings" as const, accountNotice: "", accountRetry() {}, accountHeading: "", models: undefined, chooseModel() {}, onAction: (action: unknown) => { actions.push(action); }, revision: "",
@@ -108,7 +108,9 @@ it("shows the typing row with no button while a reply is prepared", async () => 
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
-      conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never })))));
+      conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never,
+      modelPreference: { slug: "gpt-6.1-sol", effort: "medium" },
+    })))));
     const row = host.querySelector(".hub-typing"); assert.ok(row, "typing row");
     assert.equal(row.getAttribute("role"), "status");
     assert.equal(row.querySelectorAll(".hub-typing-dots i").length, 3);
@@ -116,5 +118,17 @@ it("shows the typing row with no button while a reply is prepared", async () => 
     assert.ok(row.closest(".hub-assistant-line"), "aligned with the assistant messages");
     assert.equal(row.querySelectorAll("button").length, 0);
     assert.deepEqual(actions, []);
+    const field = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]'); assert.ok(field);
+    assert.equal(field.disabled, false);
+    assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Add files"]')?.disabled, false);
+    assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Ask before every action"]')?.disabled, false);
+    const edit = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set; assert.ok(edit);
+    await act(async () => {
+      edit.call(field, "A follow-up");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(field.value, "A follow-up");
+    assert.deepEqual(actions, [{ type: "edit", value: "A follow-up" }]);
+    assert.ok(host.querySelector(".hub-typing"), "typing a new message leaves the active reply visible");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Plus, ShieldAlert, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Plus, ShieldAlert, Square, X } from 'lucide-react';
 import { Button, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
@@ -12,8 +12,9 @@ import { usePersonPreferences } from '../../lib/person-preferences.js';
 import { AssistantApprovalModeSchema, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
-export function ComposerInput({ onSend, onAttachFile, disabled = false, initialText = '', autoFocus = false, draft, preview = true, onEdit, settlementKey, modelLoading = false, modelPreference }: AssistantPorts & {
+export function ComposerInput({ onSend, onStop, onAttachFile, disabled = false, sendDisabled = false, initialText = '', autoFocus = false, draft, preview = true, onEdit, settlementKey, modelLoading = false, modelPreference }: AssistantPorts & {
   modelLoading?: boolean; modelPreference?: AssistantModelPreferenceView['preference']; settlementKey?: string; preview?: boolean; onEdit?: (value: string) => void; onSend: (value: ComposerValue) => Promise<boolean>; disabled?: boolean; initialText?: string; autoFocus?: boolean; draft?: ComposerDraftPort;
+  onStop?: () => void; sendDisabled?: boolean;
 }) {
   const preferences = usePersonPreferences();
   const { sendShortcut, assistantFullAccess } = preferences.value;
@@ -30,6 +31,8 @@ export function ComposerInput({ onSend, onAttachFile, disabled = false, initialT
   const focusMessageOnClose = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [attaching, setAttaching] = useState(false);
+  const empty = !composer.text.trim(), stop = onStop !== undefined && empty;
+  const send = () => { if (!disabled && !sendDisabled && !attaching && picked === undefined && !empty) void composer.send(); };
   const sources = useRef(new Map<string, File>());
   async function attach(load: () => Promise<AssistantFile | null | void>, source?: File, replaces?: string) {
     setAttaching(true); setError(null);
@@ -70,19 +73,19 @@ export function ComposerInput({ onSend, onAttachFile, disabled = false, initialT
     </>, 'sm');
   }
   return <div className="hub-composer-wrap">
-    <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); void composer.send(); }}>
+    <InputGroup aria-label="Message composer" onSubmit={event => { event.preventDefault(); send(); }}>
       {composer.files.map(file => <div key={file.id} className="hub-attachment" data-stage={file.stage?.state}><Paperclip aria-hidden /><span>{file.name}</span>
         {file.stage?.state === 'spreadsheet' && <small className="hub-caption">Added to Spreadsheets only. Not sent to the assistant.</small>}
         {file.stage?.state === 'failed' && <><small className="hub-attachment-failure" role="alert">{file.stage.message}</small>
           {sources.current.has(file.id) && onAttachFile && <Button variant="secondary" type="button" disabled={attaching} onClick={() => { const source = sources.current.get(file.id)!; void attach(() => onAttachFile(source), source, file.id); }}>Retry</Button>}</>}
         <button className="hub-icon" type="button" aria-label={`Remove attachment ${file.name}`} onClick={() => composer.setFiles(files => files.filter(existing => existing.id !== file.id))}><X aria-hidden /></button></div>)}
       <label className="hub-sr-only" htmlFor={id}>Message Relay</label>
-      <InputGroupTextarea id={id} name="message" autoFocus={autoFocus} ref={composer.textarea} autoComplete="off" rows={1} placeholder="Ask Relay" value={composer.text} disabled={disabled}
+      <InputGroupTextarea id={id} name="message" autoFocus={autoFocus} ref={composer.textarea} autoComplete="off" rows={1} maxLength={4000} placeholder="Ask Relay" value={composer.text} disabled={disabled}
         onChange={event => { composer.setText(event.target.value); onEdit?.(event.target.value); }} onKeyDown={event => {
           const action = composerEnterAction(sendShortcut, event.nativeEvent);
           if (action === 'native') return;
           event.preventDefault();
-          if (action === 'send') { void composer.send(); return; }
+          if (action === 'send') { send(); return; }
           const field = event.currentTarget, start = field.selectionStart, next = `${field.value.slice(0, start)}\n${field.value.slice(field.selectionEnd)}`;
           flushSync(() => { composer.setText(next); onEdit?.(next); });
           field.setSelectionRange(start + 1, start + 1);
@@ -95,7 +98,10 @@ export function ComposerInput({ onSend, onAttachFile, disabled = false, initialT
         </DropdownMenuRadioGroup></>, 'sm', full ? 'hub-full-access' : undefined)}
         {modelLoading ? <span className="hub-model-text"><Skeleton className="h-3.5 w-28" /></span> : modelMenu()}
         {preview && menu('voice', 'Voice input', <Mic aria-hidden />, <><DropdownMenuLabel className="hub-menu-title">Voice input</DropdownMenuLabel><p className="hub-caption hub-voice-note">Voice recording is simulated in this UI mock.</p><DropdownMenuItem className="hub-menu-option" onSelect={() => { focusMessageOnClose.current = true; composer.setText('Check the current employment details for Alex Rivera.'); }}><Mic aria-hidden /><span className="hub-option-copy"><span>Use sample transcript</span><small>Add a sample request to the composer</small></span></DropdownMenuItem></>)}
-        <InputGroupButton type="submit" id="hub-send" aria-label="Send message" disabled={disabled || attaching} aria-disabled={!composer.text.trim() || undefined}><ArrowUp aria-hidden /></InputGroupButton>
+        <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" aria-label={stop ? "Stop reply" : "Send message"}
+          disabled={stop ? sendDisabled : disabled || sendDisabled || attaching || picked !== undefined} aria-disabled={!stop && empty || undefined} onClick={stop ? onStop : undefined}>
+          {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
+        </InputGroupButton>
       </InputGroupAddon>
     </InputGroup>
     <input type="file" hidden ref={composer.fileInput} onChange={event => {

@@ -7,6 +7,22 @@ import { registerAssistantRoutes } from "../../../../../src/backend/transports/h
 
 const NO_REPLY = { kind: "result", result: { state: "no-reply", reason: "ASSISTANT_UNAVAILABLE", canRetry: false, turn: null } } as const;
 
+it("guards turn mutations and admits only the exact active message ID to Stop", async () => {
+  const app: DashboardApp = new Hono(), calls: unknown[] = [];
+  registerAssistantRoutes(app, { async respond() { throw new Error("unexpected direct inference"); }, changeTurn(input) { calls.push(input); return { state: "updated" }; } });
+  const path = "http://127.0.0.1:3938/api/v1/assistant/turns";
+  const headers = { host: "127.0.0.1:3938", origin: "http://127.0.0.1:3938", "content-type": "application/json" };
+  const stop = { operation: "stop", conversationId: "11111111-1111-4111-8111-111111111111", messageId: "22222222-2222-4222-8222-222222222222" };
+  const send = (input: unknown, origin = headers.origin) => app.request(path, { method: "POST", headers: { ...headers, origin }, body: JSON.stringify(input) });
+  assert.equal((await send(stop, "https://foreign.example")).status, 403);
+  assert.equal((await send({ ...stop, messageId: undefined })).status, 400);
+  const response = await send(stop);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { state: "updated" });
+  assert.deepEqual(calls, [stop]);
+});
+
 it("serves no assistant permission or Confirm action route", async () => {
   const app: DashboardApp = new Hono();
   registerAssistantRoutes(app, { async respond() { throw new Error("unexpected inference"); } });

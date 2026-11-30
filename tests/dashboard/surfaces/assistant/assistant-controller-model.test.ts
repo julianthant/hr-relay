@@ -10,6 +10,7 @@ import { resultClient, scriptedEnvelope, type ScriptedReply } from '../../../sup
 import type { AssistantState, AssistantMessage } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
+import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 
 
 function pending() {
@@ -18,13 +19,13 @@ function pending() {
   return { promise, settle };
 }
 
-it('keeps monotonic identity across New Chat and ignores late replies after cancellation, edits and authority changes', async () => {
-  for (const action of ['new-chat', 'cancel', 'edit', 'binding'] as const) {
+it('keeps monotonic identity across New Chat and ignores late replies after cancellation and authority changes', async () => {
+  for (const action of ['new-chat', 'cancel', 'binding'] as const) {
     const reply = pending(); let signal: AbortSignal | undefined;
     const c = createAssistantController(resultClient({ assistantRespond: async (_request, abort) => { signal = abort; return reply.promise; } }), { authority: 'a', subjectRef: 'one' });
     c.action({ type: 'edit', value: 'Explain' }); c.action({ type: 'send' });
     if (action === 'binding') c.bind({ authority: 'b', subjectRef: 'two' });
-    else c.action(action === 'edit' ? { type: 'edit', value: 'Changed' } : { type: action });
+    else c.action({ type: action });
     assert.equal(signal?.aborted, true);
     if (action !== 'new-chat') {
       assert.equal(c.snapshot().turn.state, 'unknown');
@@ -37,6 +38,51 @@ it('keeps monotonic identity across New Chat and ignores late replies after canc
     c.action({ type: 'new-chat' }); c.action({ type: 'edit', value: 'Next' }); c.action({ type: 'send' }); assert.equal(c.snapshot().sequence, 2);
     c.abort();
   }
+});
+it('keeps an active request alive while the operator edits the next draft', async () => {
+  const reply = pending(); let signal: AbortSignal | undefined;
+  const c = createAssistantController(resultClient({ assistantRespond: async (_request, abort) => { signal = abort; return reply.promise; } }), { authority: 'a' });
+  c.action({ type: 'edit', value: 'Explain' }); c.action({ type: 'send' });
+  c.action({ type: 'edit', value: 'Follow-up' });
+  assert.equal(signal?.aborted, false);
+  assert.equal(c.snapshot().turn.state, 'waiting');
+  reply.settle({ state: 'answered', text: 'Explanation' });
+  await vi.waitFor(() => assert.equal(c.snapshot().messages.at(-1)?.text, 'Explanation'));
+  assert.equal(c.snapshot().draft, 'Follow-up');
+});
+it('reconciles a lost queue receipt by message ID and reopens the queued draft without another send', async () => {
+  const server = assistantHistoryServer();
+  const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT };
+  let sends = 0;
+  const client = { ...server.client,
+    async assistantConversation(id: string) {
+      return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
+    },
+    async assistantRespond() { throw new Error('unexpected immediate send'); },
+    assistantChangeTurn: async operation => {
+      if (operation.operation !== 'enqueue') assert.fail('unexpected queue operation');
+      sends++;
+      server.repository.changeQueue(operation, server.now(), preference);
+      throw new TypeError('lost mutation response');
+    },
+  } satisfies AssistantQueries;
+  const load = async () => {
+    const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+    const id = history.chats.selectedId(); assert.ok(id);
+    return createAssistantController(client, { authority: 'selected' }, { conversationId: id, read: () => history.read(id), retain: state => history.retain(id, state),
+      revision: () => history.revision(id), receipt: history.receipt, local: text => history.local(id, text), refresh: () => history.refresh(id),
+      outcome: messageId => history.outcome(id, messageId), observe: history.observe, unsaved: history.unsaved });
+  };
+  try {
+    const first = await load();
+    await first.enqueue('Follow-up', 'ask', []);
+    const [queued] = first.snapshot().turnQueue?.items ?? []; assert.ok(queued);
+    first.retire();
+    const reload = await load();
+    assert.deepEqual(reload.snapshot().turnQueue?.items, [queued]);
+    assert.equal(sends, 1);
+    reload.retire();
+  } finally { server.close(); }
 });
 it('settles a served reply as its parts and a refusal as its catalog line', async () => {
   const replies: ScriptedReply[] = [{ state: 'answered', text: 'Explanation' }, { state: 'no-reply', reason: 'ASSISTANT_RESPONSE_REFUSED' }];

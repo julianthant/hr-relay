@@ -1,13 +1,52 @@
-import { Fragment, useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
-import { EmptyState, FailureNotice, Skeleton } from "../../ds/ui.js";
-import type { AssistantActivityWire, AssistantDataTarget } from "../../../models/dashboard/assistant.js";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronRight, Paperclip } from "lucide-react";
+import { Button, EmptyState, FailureNotice, Skeleton, Textarea } from "../../ds/ui.js";
+import type { AssistantActivityWire, AssistantDataTarget, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 import { cn } from "../../lib/utils.js";
 import { formatTime } from "../../lib/date-format.js";
 type Row = AssistantActivityWire["rows"][number];
 
 export function AssistantReply({ children }: { children: React.ReactNode }) {
   return <div className="hub-assistant-line"><div className="hub-message">{children}</div></div>;
+}
+
+export function AssistantAttachments({ files }: { files?: readonly { id: string; name: string }[] }) {
+  return <>{files?.map(file => <span className="hub-sent-file" key={file.id}><Paperclip aria-hidden />{file.name}</span>)}</>;
+}
+
+export function QueuedAssistantMessage({ item, disabled, onEdit, onRemove }: {
+  item: AssistantTurnQueue['items'][number]; disabled: boolean; onEdit(message: string): Promise<boolean>; onRemove(): void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const id = useId();
+  const editor = useRef<HTMLTextAreaElement>(null), edit = useRef<HTMLButtonElement>(null);
+  const editing = draft !== undefined, restoreFocus = useRef(false);
+  useLayoutEffect(() => { if (editing) editor.current?.focus(); }, [editing]);
+  useLayoutEffect(() => {
+    if (!editing && !disabled && restoreFocus.current) { restoreFocus.current = false; edit.current?.focus(); }
+  }, [editing, disabled]);
+  const finish = () => { restoreFocus.current = true; setDraft(undefined); };
+  return <div className="hub-message operator" data-assistant-queued="">
+    {draft === undefined ? <div>{item.message}</div> : <form onSubmit={event => {
+      event.preventDefault();
+      if (!disabled && draft.trim()) void onEdit(draft).then(saved => { if (saved) finish(); });
+    }} onKeyDown={event => { if (event.key === 'Escape' && !disabled) { event.preventDefault(); finish(); } }}>
+      <label className="hub-sr-only" htmlFor={id}>Edit queued message</label>
+      <Textarea id={id} name="queuedMessage" ref={editor} rows={3} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
+      <div className="hub-queued-controls">
+        <Button type="button" size="sm" variant="ghost" onClick={finish}>Cancel</Button>
+        <Button type="submit" size="sm" variant="secondary" disabled={disabled || !draft.trim()}>Save</Button>
+      </div>
+    </form>}
+    <AssistantAttachments files={item.attachments} />
+    <div className="hub-queued-controls">
+      <span className="hub-caption">Queued</span>
+      {!editing && <>
+        <Button ref={edit} type="button" size="sm" variant="ghost" aria-label="Edit queued message" disabled={disabled} onClick={() => setDraft(item.message)}>Edit</Button>
+        <Button type="button" size="sm" variant="ghost" aria-label="Remove queued message" disabled={disabled} onClick={onRemove}>Remove</Button>
+      </>}
+    </div>
+  </div>;
 }
 
 /** Bold runs only; any other markup in a reply stays literal. */

@@ -1,7 +1,6 @@
 /** Assistant surface stories: the ChatGPT account the panel needs, every turn it can be in, each reply it shows (an answer, a proposal waiting on a typed yes,
  * the answered yes with its session chip), the refusals it shows, files attached to a message, the history it opens on, and the list of chats.
- * The real panel runs on the real controller; a scripted client answers it.
- * The turn's `cancelled` state comes only from typing while a reply is pending, and the composer is disabled then, so no person reaches it. */
+ * The real panel runs on the real controller; a scripted client answers it. */
 import type { Page } from "@playwright/test";
 import type { ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { AssistantHistoryState, AssistantTurn } from "../../../../../../src/dashboard/surfaces/assistant/assistant-model.js";
@@ -57,6 +56,10 @@ const TURN = {
   failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable."'),
   // `unknown` follows only an uncertain model save; the controller tests cover it.
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
+const QUEUE = {
+  waiting: scene("An editable composer while a reply is prepared", { queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
+  queued: scene("A follow-up queued while a reply is prepared", { queue: "queued" }, { ready: '[data-assistant-queued]' }),
+} satisfies Record<NonNullable<AssistantHostProps["queue"]>, Story>;
 
 const reply = (script: AssistantReplyScript): AssistantHostProps => ({ client: { reply: script } });
 const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "undo-edit", message: string): Story =>
@@ -169,5 +172,5 @@ const KNOWN_BREAKS = {
 } as const;
 
 export const ASSISTANT_STORIES = withKnownBreaks(
-  defineSurface("assistant", { account: ACCOUNT, plan: PLAN, turn: TURN, reply: REPLY, refusal: REFUSAL, attachment: ATTACHMENT, history: HISTORY, chats: CHATS, menu: MENU, approval: APPROVAL }),
+  defineSurface("assistant", { account: ACCOUNT, plan: PLAN, turn: TURN, queue: QUEUE, reply: REPLY, refusal: REFUSAL, attachment: ATTACHMENT, history: HISTORY, chats: CHATS, menu: MENU, approval: APPROVAL }),
   "assistant", AUDIT_FIXES, KNOWN_BREAKS);
