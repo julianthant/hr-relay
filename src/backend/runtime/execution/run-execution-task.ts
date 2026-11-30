@@ -619,9 +619,14 @@ export function createTaskExecution(
         name,
         ...(need === undefined ? {} : { system: need.system }),
       });
-      const finish = (outcome: "done" | "cancelled" | "failed") => {
+      const completion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) =>
+        ({ kind: "step-finished" as const, attempt: envelope.attempt, execution: spanPath, at, outcome, notRunReason: null });
+      const recordCompletion = (outcome: "done" | "cancelled" | "failed") => {
         const at = instant();
-        recordSteps({ kind: "step-finished", attempt: envelope.attempt, execution: spanPath, at, outcome, notRunReason: null });
+        recordSteps(completion(outcome, at));
+        return at;
+      };
+      const emitCompletion = (outcome: "done" | "cancelled" | "failed", at: ReturnType<typeof instant>) => {
         emit({
           t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
           outcome,
@@ -630,28 +635,29 @@ export function createTaskExecution(
         });
       };
       const failureCauses: FailureEvidenceCause[] = [];
+      let completedAt: ReturnType<typeof instant> | undefined;
       try {
         const record = await invokeTask(node, task, scope, need, capabilityWiring, spanPath, failureCauses);
+        const value = JsonValueSchema.parse(record.output.value);
         if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
-        if (refreshedRetained || refreshedMember || accounting?.plan.recompute.includes(String(node.id))) {
-          pauseAtBoundary();
-          if (deps.authority.withAuthorityTransaction === undefined) throw new Error("delegation-accounting-transaction-unavailable");
-          deps.authority.withAuthorityTransaction(repositories => {
-            assertAccounting();
-            if (refreshedRetained) accounting?.assertRetained(record);
-            if (refreshedMember) memberRetry?.assertRetained(record.output);
+        const refreshAccounting = refreshedRetained || refreshedMember || accounting?.plan.recompute.includes(String(node.id));
+        if (refreshAccounting || declaredProjections.length === 0) {
+          if (refreshAccounting) pauseAtBoundary();
+          if (deps.authority.withAuthorityTransaction === undefined) {
+            throw new Error(refreshAccounting ? "delegation-accounting-transaction-unavailable" : "checkpoint-completion-transaction-unavailable");
+          }
+          completedAt = deps.authority.withAuthorityTransaction(repositories => {
+            if (refreshAccounting) {
+              assertAccounting();
+              if (refreshedRetained) accounting?.assertRetained(record);
+              if (refreshedMember) memberRetry?.assertRetained(record.output);
+            }
             repositories.runCheckpoints.insert(record);
             deps.publishCheckpoint?.(repositories, record);
+            const at = instant();
+            repositories.runStateFacts.step(runId, claim, completion("done", at));
+            return at;
           });
-        } else if (declaredProjections.length === 0) {
-          if (deps.publishCheckpoint === undefined) deps.authority.authority.runCheckpoints.insert(record);
-          else {
-            if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-publication-transaction-unavailable");
-            deps.authority.withAuthorityTransaction(repositories => {
-              repositories.runCheckpoints.insert(record);
-              deps.publishCheckpoint?.(repositories, record);
-            });
-          }
         } else {
 
           const withTransaction = deps.authority.withAuthorityTransaction?.bind(deps.authority);
@@ -685,11 +691,11 @@ export function createTaskExecution(
           await projector.projectOutbox(outboxRows.map((row) => String(row.outboxId)));
         }
         checkpointRecords.set(String(node.id), record);
-        outputs[String(node.id)] = JsonValueSchema.parse(record.output.value);
+        outputs[String(node.id)] = value;
       } catch (error) {
         if (error instanceof WorkerLogChannelError) throw error;
         if (input.signal.aborted) {
-          finish("cancelled");
+          emitCompletion("cancelled", recordCompletion("cancelled"));
           throw abortReason(`run ${runId} was aborted during ${contract.id}`);
         }
         if (error instanceof RunAbandonedError || (refreshedRetained || refreshedMember) && error instanceof RunContinuationRefusedError) throw error;
@@ -700,13 +706,13 @@ export function createTaskExecution(
           : loginFailure !== undefined
           ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
           : wrapUnhandledTaskError(contract.id, error);
-        finish("failed");
+        emitCompletion("failed", recordCompletion("failed"));
         const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
         if (!retryable) return await failNode(node, contract.id, taskError, failureCauses);
         await waitForBackoff(backoffMs);
         continue;
       }
-      finish("done");
+      emitCompletion("done", completedAt ?? recordCompletion("done"));
       return undefined;
     }
     throw new Error(`task ${contract.id} exhausted its retry loop without a terminal decision`);

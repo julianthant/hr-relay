@@ -170,11 +170,21 @@ export async function walkRunPlan(
   const CONDITION_SKIP = { outcome: "skipped", notRunReason: "condition-false" } as const;
   const settleStep = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }>
     | { outcome: "skipped"; notRunReason: "condition-false" | "required-evidence-unavailable" | "step-omitted" | "operator-asserted" },
-    spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration), name = runtimeNodeLabel(node)): void => {
+    spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration), name = runtimeNodeLabel(node),
+    checkpoint?: RunCheckpointRecord): void => {
     const at = instant();
     const identity = { attempt: envelope.attempt, execution: spanPath, at };
-    recordSteps({ kind: "step-started", ...identity, name },
-      { kind: "step-finished", ...identity, outcome: end.outcome, notRunReason: "notRunReason" in end ? end.notRunReason : null });
+    const started = { kind: "step-started" as const, ...identity, name };
+    const finished = { kind: "step-finished" as const, ...identity, outcome: end.outcome, notRunReason: "notRunReason" in end ? end.notRunReason : null };
+    if (checkpoint === undefined) recordSteps(started, finished);
+    else {
+      if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-completion-transaction-unavailable");
+      deps.authority.withAuthorityTransaction(repositories => {
+        repositories.runCheckpoints.insert(checkpoint);
+        repositories.runStateFacts.step(runId, claim, started);
+        repositories.runStateFacts.step(runId, claim, finished);
+      });
+    }
     emit({ t: "span.started", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name });
     emit({ t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end });
   };
@@ -381,7 +391,7 @@ export async function walkRunPlan(
         assertion: { step: assertion.step, assertedAt },
       });
       if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
-      deps.authority.authority.runCheckpoints.insert(assertedRecord);
+      settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node), assertedRecord);
       checkpointRecords.set(String(node.id), assertedRecord);
       outputs[String(node.id)] = value;
       assertedRecords.set(String(node.id), Object.freeze({
@@ -390,7 +400,6 @@ export async function walkRunPlan(
         output: Object.freeze({ schemaHash: outputSchemaHash, value,
           ...(retainedRunProtectedBindings(initial).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(initial) }) }),
       }));
-      settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node));
       continue;
     }
 

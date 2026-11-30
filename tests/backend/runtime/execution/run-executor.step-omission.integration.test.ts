@@ -6,6 +6,7 @@ import { timelineCheckpointReference } from "../../../../src/models/events/timel
 import { testRunLifecycle, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
 import { deriveGateResultCheckpointFingerprint } from "../../../../src/backend/runs/commands/gate-command.js";
@@ -368,6 +369,37 @@ function markedRowsFor(database: AuthorityDatabase, run: RunRecord) {
 }
 
 describe("executor step omission", () => {
+  it.each(["done", "skipped"] as const)("rolls back the checkpoint when its %s step fact cannot persist", async (outcome) => {
+    const asserted = outcome === "skipped";
+    const harness = await harnessFor(honestDescriptor);
+    const { database, path } = harness.authority;
+    database.authority.runs.enqueue(queuedRunFor(honestDescriptor,
+      asserted ? [{ step: "reading", facts: { value: "typed" } }] : undefined));
+    const claimed = claim(database, honestDescriptor);
+    const execution = taskSpanPath(claimed.run.envelope.traceId, NodeIdSchema.parse("read"), 1, claimed.claim.claimGeneration);
+    const raw = new DatabaseSync(path);
+    try {
+      raw.exec(`CREATE TRIGGER reject_completion BEFORE INSERT ON run_state_facts
+        WHEN NEW.kind = 'step-finished' AND json_extract(NEW.payload_json, '$.outcome') = '${outcome}'
+        BEGIN SELECT RAISE(ABORT, 'injected step completion fault'); END`);
+      const [result] = await Promise.allSettled([executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL })]);
+
+      assert.equal(database.authority.runCheckpoints.latest(honestDescriptor.id, claimed.run.envelope.itemId, "read"), undefined);
+      assert.deepEqual(database.authority.runStateFacts.list(RUN_ID).flatMap(({ fact }) =>
+        "execution" in fact && fact.execution === execution
+          ? [fact.kind === "step-started" ? "started" : fact.outcome] : []),
+      asserted ? [] : ["started", "failed"]);
+      assert.equal(harness.emitter.events().some(event =>
+        event.t === "span.ended" && event.spanPath === execution && event.outcome === outcome), false);
+      if (asserted) {
+        assert.ok(result.status === "rejected");
+        assert.match(String(result.reason), /injected step completion fault/u);
+      } else {
+        assert.ok(result.status === "fulfilled" && result.value.state === "failed");
+      }
+    } finally { raw.close(); }
+  });
+
   it("publishes the producer's output without running the task, and the terminal record cites it as asserted", async () => {
     invocations.length = 0;
     const harness = await harnessFor(honestDescriptor);
