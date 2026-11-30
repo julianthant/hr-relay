@@ -30,7 +30,7 @@ it.each([
 ] as const)("uses the second-sheet row from a $rosterSheets roster with Emergency Contact parent $coordinator", async ({ coordinator, rosterSheets }) => {
   const f = await world.fixture({ coordinator, record: coordinator, rosterSheets });
   const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
-  assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.sheetId, row.eid, row.name]),
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => ["sheetId" in row ? row.sheetId : undefined, row.eid, row.name]),
     [["archive", "10000001", "Example, Alexander"], ["archive", "10000002", "Example, Jamie"]]);
 });
 
