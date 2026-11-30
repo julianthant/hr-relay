@@ -22,11 +22,12 @@ import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
 import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js";
 import type { AssistantProposalRepository } from "../storage/sqlite/assistant-proposals.js";
+import type { AssistantChainRepository } from "../storage/sqlite/assistant-chains.js";
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
-import { activeProposalConflict, duplicateReason, duplicateStatus, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
+import { activeProposalConflict, duplicateReason, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard, type ProposalDuplicate } from "./proposal-guard.js";
 import type { RunRecord } from "../../models/run/record.js";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
@@ -85,12 +86,12 @@ function rowRuns(row: Pick<AssistantProposalRow, "title" | "subtitle" | "display
   return [value(row.title), ...(row.subtitle === undefined ? [] : [{ kind: "plain" as const, text: ` · ${row.subtitle}` }])];
 }
 
-function skippedRuns(row: Parameters<typeof rowRuns>[0], run: RunRecord, lead = "Skipped"): AssistantInline[] {
-  return [...rowRuns(row), { kind: "plain", text: ` · ${lead}: ` }, assistantSkippedRunLink(run, duplicateReason(run))];
+function skippedRuns(row: Parameters<typeof rowRuns>[0], match: ProposalDuplicate, lead = "Skipped"): AssistantInline[] {
+  return [...rowRuns(row), { kind: "plain", text: ` · ${lead}: ` }, assistantSkippedRunLink(match.run, duplicateReason(match))];
 }
 
 /** How a proposal reads in its reply: what will happen, one bullet per row, the reviewed run options, its effect, and the yes it waits for. */
-export function assistantProposalParts(draft: AssistantProposalDraft): AssistantReplyPart[] {
+export function assistantProposalParts(draft: AssistantProposalDraft, ask = true): AssistantReplyPart[] {
   const plain = (text: string) => ({ kind: "text" as const, runs: [{ kind: "plain" as const, text }] });
   const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
   const count = draft.rows.length;
@@ -101,7 +102,7 @@ export function assistantProposalParts(draft: AssistantProposalDraft): Assistant
     ...(draft.failure !== undefined ? [draft.failure] : count === 0 ? [plain("Every row was skipped.")] : [
       ...options,
       plain(draft.effect),
-      plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`),
+      ...(ask ? [plain(count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`)] : []),
     ]),
   ];
 }
@@ -111,6 +112,8 @@ export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => dra
 
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
+  readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
+  readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
   readonly plans: Pick<StartPlanService, "prepare" | "plan">;
@@ -163,11 +166,11 @@ const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>,
 const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 type StartOptions = Omit<AssistantProposalOptions, "priority"> & Partial<Pick<AssistantProposalOptions, "priority">>;
 type Rerun = Readonly<{ source: JsonValue; steps: readonly string[] }>;
-type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
-const duplicateReview = (run: RunRecord) => ({ runId: run.envelope.runId, status: duplicateStatus(run) });
+type StartEntry = Readonly<{ submission: JsonValue; fileName?: string; attachmentId?: string; rerun?: Rerun; sourceRun?: RunRecord }>;
+const duplicateReview = ({ run, status }: ProposalDuplicate) => ({ runId: run.envelope.runId, status });
 type DuplicateReview = ReturnType<typeof duplicateReview>;
-const unreviewedDuplicate = (matches: readonly RunRecord[], admitted: readonly DuplicateReview[]) => matches.find(run =>
-  !admitted.some(review => review.runId === run.envelope.runId && review.status === duplicateStatus(run)));
+const unreviewedDuplicate = (matches: readonly ProposalDuplicate[], admitted: readonly DuplicateReview[]) => matches.find(({ run, status }) =>
+  !admitted.some(review => review.runId === run.envelope.runId && review.status === status));
 const startBinding = (reviewed: Fingerprint, duplicates: readonly DuplicateReview[]) => duplicates.length === 0 ? reviewed : FingerprintSchema.parse(createHash("sha256")
   .update(canonicalJsonStringify(["include-duplicates", reviewed, duplicates.toSorted((a, b) => a.runId.localeCompare(b.runId))])).digest("hex"));
 class ActiveStartRefusal extends AssistantToolRefusal {
@@ -177,6 +180,7 @@ class ActiveStartRefusal extends AssistantToolRefusal {
 /** Typed-yes proposals: tools that record what the operator will review, and the one owner that runs a reviewed proposal's rows after its typed yes. */
 export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts) {
   const active = new Map<string, Readonly<{ command: CommandRequest; check: () => void }>>();
+  const activeSubjects = new Set<string>();
   const now = () => ports.clock.now().toISOString();
 
   function startable(workflowId: string, dryRun: boolean) {
@@ -205,19 +209,22 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       || descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint) refuse();
     return run;
   }
-  async function pdfEntry(entry: string, context: AssistantToolContext) {
-    const record = ports.attachment(context.conversationId, context.references.resolve(entry, ["A"]).target);
+  async function pdfEntry(attachmentId: string, context: AssistantToolContext) {
+    const record = ports.attachment(context.conversationId, attachmentId);
     if (record === undefined) throw new AssistantToolRefusal("ASSISTANT_ATTACHMENT_UNAVAILABLE");
     if (record.mediaType !== "application/pdf") throw new AssistantToolRefusal("ASSISTANT_ATTACHMENT_UNSUPPORTED");
     context.assertCurrent();
     const source = await ports.ocrSources().upload({ actorId: ports.actorId, fileName: record.name, mediaType: record.mediaType, bytes: record.bytes });
     context.assertCurrent();
-    return { submission: JsonValueSchema.parse({ document: source.artifact, fileName: record.name, readingId: randomUUID(), roster: null, reading: { kind: "subscription" } }), fileName: record.name };
+    return { submission: JsonValueSchema.parse({ document: source.artifact, fileName: record.name, readingId: randomUUID(), roster: null, reading: { kind: "subscription" } }),
+      fileName: record.name, attachmentId };
   }
-  async function entrySubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[], context: AssistantToolContext): Promise<readonly Readonly<{ submission: JsonValue; fileName?: string }>[]> {
+  async function entrySubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[], context: AssistantToolContext): Promise<readonly StartEntry[]> {
     if (PDF_START_WORKFLOWS.has(descriptor.id)) {
+      const attachmentIds = entries.map(entry => context.references.resolve(entry, ["A"]).target);
+      if (new Set(attachmentIds).size !== attachmentIds.length) refuse();
       const files: Awaited<ReturnType<typeof pdfEntry>>[] = [];
-      for (const entry of entries) files.push(await pdfEntry(entry, context));
+      for (const id of attachmentIds) files.push(await pdfEntry(id, context));
       return files;
     }
     const parser = descriptor.surfaces.inputRun?.parser;
@@ -257,18 +264,18 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   }
 
   async function prepareStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, title: string, sources: readonly StartEntry[], signal: AbortSignal,
-    check: () => void, admitted = new Map<string, readonly RunRecord[]>()): Promise<AssistantProposalDraft> {
+    check: () => void, admitted = new Map<string, readonly ProposalDuplicate[]>()): Promise<AssistantProposalDraft> {
     check();
     const guarded = guardsStart(descriptor, dryRun);
     const entries = sources.map(entry => ({ entry, subject: guarded ? proposalSubject(descriptor, entry.sourceRun?.input.parsed.value ?? entry.submission) : undefined }));
     const subjects = new Set(entries.flatMap(({ subject }) => subject === undefined ? [] : [subject]));
-    const readDuplicates = () => guarded ? proposalDuplicates(ports.guard, descriptor, subjects) : new Map<string, RunRecord[]>();
+    const readDuplicates = () => guarded ? proposalDuplicates(ports.guard, descriptor, subjects) : new Map<string, ProposalDuplicate[]>();
     const duplicates = readDuplicates();
-    const skipped: AssistantInline[][] = [], skippedMatches = new Map<string, readonly RunRecord[]>();
+    const skipped: AssistantInline[][] = [], skippedMatches = new Map<string, readonly ProposalDuplicate[]>();
     const pending: typeof entries = [], preview: AssistantInline[][] = [];
-    const unadmittedMatch = (subject: string, matches: readonly RunRecord[]) =>
+    const unadmittedMatch = (subject: string, matches: readonly ProposalDuplicate[]) =>
       unreviewedDuplicate(matches, admitted.get(subject)?.map(duplicateReview) ?? []);
-    const skip = (entry: StartEntry, subject: string, earlier: RunRecord, matches: readonly RunRecord[]) => {
+    const skip = (entry: StartEntry, subject: string, earlier: ProposalDuplicate, matches: readonly ProposalDuplicate[]) => {
       skipped.push(skippedRuns(entryDisplay(descriptor, entry, subject), earlier));
       skippedMatches.set(subject, matches);
     };
@@ -326,7 +333,8 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       priorities.add(planned.priority);
       rows.push({ title: entry.sourceRun?.displayName ?? row.title, ...(row.subtitle === undefined ? {} : { subtitle: row.subtitle }),
         display: plannedRowDisplay(descriptor.id, input, () => entry.fileName),
-        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding, ...reviewFields }
+        operation: entry.sourceRun === undefined || entry.rerun === undefined ? { kind: "workflow-start", workflowId: descriptor.id, submission: entry.submission, reviewed: binding,
+          ...(entry.attachmentId === undefined ? {} : { attachmentId: entry.attachmentId }), ...reviewFields }
           : { kind: "rerun", runId: entry.sourceRun.envelope.runId, expectedVersion: entry.sourceRun.version, selectedStepKeys: [...entry.rerun.steps], reviewed: binding, ...reviewFields } });
     }
     if (rows.length === 0) return { ...draft(), options: null, rows };
@@ -373,13 +381,13 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       }),
   ] };
 
-  type SkippedStart = Readonly<{ run: RunRecord; entry: StartEntry; subject: string; matches: readonly RunRecord[] }>;
+  type SkippedStart = Readonly<{ match: ProposalDuplicate; entry: StartEntry; subject: string; matches: readonly ProposalDuplicate[] }>;
   class DuplicateRow extends Error {
     constructor(readonly skipped: SkippedStart) { super("assistant-proposal-duplicate"); }
   }
 
   /** The command a reviewed row issues now: the fresh plan and any explicit duplicate override must still match. */
-  async function rowCommand(snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, signal: AbortSignal) {
+  async function rowCommand(snapshot: Pick<AssistantProposalSnapshot, "dryRun" | "options">, row: AssistantProposalRow, signal: AbortSignal) {
     const identity = { commandId: randomUUID(), requestedAt: now(), requestedBy: ports.actorId, source: "assistant" as const };
     const { operation } = row;
     if (operation.kind === "run-action") {
@@ -417,15 +425,16 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
         const admitted = operation.admittedDuplicates ?? (fresh.reviewed === operation.reviewed ? [] : undefined);
         const duplicate = admitted === undefined ? undefined : unreviewedDuplicate(current, admitted);
         if (subject !== undefined && duplicate !== undefined)
-          throw new DuplicateRow({ run: duplicate, entry, subject, matches: current });
+          throw new DuplicateRow({ match: duplicate, entry, subject, matches: current });
         refuse("ASSISTANT_PROPOSAL_CHANGED");
       };
-      return { check: validate, command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
+      return { check: validate, subjectKey: subject === undefined ? undefined : canonicalJsonStringify([descriptor.id, subject]),
+        command: StartCommandRequestSchema.parse({ ...identity, family: "start", type: "start-run",
         target: { workflowId: planned.workflowId, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints }) };
     } catch (error) {
       if (error instanceof ActiveStartRefusal && subject !== undefined) {
         const duplicate = activeProposalConflict(ports.guard, descriptor, subject, error.conflict);
-        if (duplicate !== undefined) throw new DuplicateRow({ run: duplicate, entry, subject, matches: [duplicate] });
+        if (duplicate !== undefined) throw new DuplicateRow({ match: duplicate, entry, subject, matches: [duplicate] });
       }
       throw error;
     }
@@ -437,21 +446,25 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     ?? "ASSISTANT_PROPOSAL_REFUSED";
 
   /** After a row is claimed, only a typed command result can prove its outcome. */
-  async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal) {
+  async function runRow(turn: AssistantAcceptedTurn, snapshot: AssistantProposalSnapshot, row: AssistantProposalRow, check: () => void, signal: AbortSignal,
+    options: Pick<AssistantProposalSnapshot, "dryRun" | "options"> = snapshot) {
     let command: CommandRequest;
+    let subjectKey: string | undefined;
     let checkDuplicates: ((applying?: true) => void) | undefined;
     try {
       check();
-      const current = await rowCommand(snapshot, row, signal);
-      ({ command, check: checkDuplicates } = current);
+      const current = await rowCommand(options, row, signal);
+      ({ command, check: checkDuplicates, subjectKey } = current);
       check();
       checkDuplicates?.();
+      if (subjectKey !== undefined && activeSubjects.has(subjectKey)) refuse();
     } catch (error) {
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: refusalCode(error), commandId: null });
       return error instanceof DuplicateRow ? error.skipped : undefined;
     }
     const { commandId } = command;
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
+    if (subjectKey !== undefined) activeSubjects.add(subjectKey);
     let duplicate: SkippedStart | undefined;
     active.set(commandId, { command, check() {
       check();
@@ -468,7 +481,10 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
       return;
     }
-    finally { active.delete(commandId); }
+    finally {
+      active.delete(commandId);
+      if (subjectKey !== undefined) activeSubjects.delete(subjectKey);
+    }
     if (duplicate !== undefined && result.state === "rejected" && result.code === "policy-refused" && result.commandId === commandId) {
       ports.store.settleRow(snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId });
       return duplicate;
@@ -496,7 +512,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const duplicate = skipped.get(row.id);
       if (duplicate !== undefined) {
         lines.push(`${n}: skipped as a duplicate.`);
-        parts.push({ kind: "text", runs: skippedRuns(row, duplicate.run) });
+        parts.push({ kind: "text", runs: skippedRuns(row, duplicate.match) });
       } else if (result?.state === "applied" && row.operation.kind !== "run-action") {
         lines.push(`${n}: done.`);
         const workflowId = row.operation.kind === "workflow-start" ? row.operation.workflowId : requireTrustRun(ports.runs, row.operation.runId).envelope.workflow;
@@ -511,25 +527,139 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     return { parts, modelText: `The operator replied yes to: ${snapshot.label}${snapshot.dryRun ? " (dry run)" : ""}. ${lines.join(" ")}` };
   }
 
+  type Rendering = Readonly<{ conversationId: string; renderedMessageId: string; sourceMessageId: string; revision: number }>;
+  type ChainDraft = Readonly<{ stepId: string; draft: AssistantProposalDraft }>;
+  const proposalIdentity = (at: Rendering) => ({ id: randomUUID(), profileId: ports.current().profileId, ...at, createdAt: now() });
+  const recordReviewed = (base: Parameters<typeof assistantProposalDigest>[0]) =>
+    ports.store.issue(AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) }));
+  const stepRows = (snapshot: AssistantProposalSnapshot, stepId: string) => {
+    const step = snapshot.chainSteps?.find(step => step.stepId === stepId);
+    if (step === undefined) refuse();
+    return { step, rows: snapshot.rows.filter(row => step.rowIds.includes(row.id)) };
+  };
+  const guardedWorkflow = (operation: AssistantProposalRow["operation"] | undefined, dryRun: boolean) => {
+    const source = operation?.kind === "rerun" ? ports.runs.read(operation.runId) : undefined;
+    const workflowId = operation?.kind === "workflow-start" ? operation.workflowId : source?.state === "present" ? source.run.envelope.workflow : undefined;
+    const descriptor = workflowId === undefined ? undefined : ports.descriptors.resolve(workflowId);
+    return descriptor !== undefined && guardsStart(descriptor, dryRun) ? descriptor : undefined;
+  };
+  const preflight = async (operation: AssistantProposalRow["operation"] | undefined, dryRun: boolean, signal: AbortSignal) => {
+    const descriptor = guardedWorkflow(operation, dryRun);
+    return descriptor === undefined ? undefined : ports.guard.preflight(descriptor, signal);
+  };
+  const answerIsCurrent = (turn: AssistantAcceptedTurn) => {
+    const owner = ports.current();
+    return owner.profileId === turn.profileId && owner.epoch === turn.epoch;
+  };
+  const currentChainAnswer = (proposalId: string, stepId: string) => {
+    const turn = ports.chainAnswerTurn?.(proposalId);
+    if (turn === undefined || !answerIsCurrent(turn)) return undefined;
+    const chain = ports.chainStore?.byStep(stepId);
+    const step = chain?.steps.find(step => step.id === stepId);
+    const approval = step?.events.findLast(event => event.phase === "approved" || event.phase === "proposal");
+    return chain?.conversationId === turn.conversationId && approval?.phase === "approved" && approval.proposalId === proposalId ? turn : undefined;
+  };
+
   return Object.freeze({
     plugin,
     open: (conversationId: string) => ports.store.open(conversationId),
     supersede: (conversationId: string) => { ports.store.supersede(conversationId); },
     /** Records the draft rendered in `renderedMessageId`, the reply to `sourceMessageId`. */
-    issue(draft: AssistantProposalDraft, at: Readonly<{ conversationId: string; renderedMessageId: string; sourceMessageId: string; revision: number }>) {
+    issue(draft: AssistantProposalDraft, at: Rendering) {
       if (!canAnswerProposal(draft)) refuse();
-      const base = { id: randomUUID(), profileId: ports.current().profileId, ...at, label: draft.label, dryRun: draft.dryRun, options: draft.options, createdAt: now(),
-        rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) };
-      return ports.store.issue(AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) }));
+      return recordReviewed({ ...proposalIdentity(at), label: draft.label, dryRun: draft.dryRun, options: draft.options,
+        rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) });
+    },
+    issueChain(drafts: readonly ChainDraft[], at: Rendering) {
+      const rows: z.input<typeof AssistantProposalSnapshotSchema>["rows"] = [];
+      const chainSteps = drafts.map(({ stepId, draft }) => {
+        if (!canAnswerProposal(draft)) refuse();
+        const members = draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: rows.length + index + 1 }));
+        rows.push(...members);
+        return { stepId, label: draft.label, dryRun: draft.dryRun, options: draft.options, rowIds: members.map(row => row.id) };
+      });
+      return recordReviewed({ ...proposalIdentity(at), label: "Chain", dryRun: false, options: null, rows, chainSteps });
+    },
+    readChainProposal(id: string) {
+      const record = ports.store.read(id);
+      return record?.snapshot.chainSteps === undefined ? undefined : record;
+    },
+    hasCurrentChainAnswer: (proposalId: string, stepId: string) => currentChainAnswer(proposalId, stepId) !== undefined,
+    async answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void, approveStep: (stepId: string) => void) {
+      const bound = attempt.acceptedTurn.proposalAnswer, record = bound === null ? undefined : ports.store.read(bound.proposalId);
+      const groups = record?.snapshot.chainSteps;
+      if (bound === null || record === undefined || groups === undefined) refuse();
+      check();
+      if (!answerIsCurrent(attempt.acceptedTurn)) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
+      if (!ports.store.claimAnswer({ ...bound, attempt, now: now() })) refuse();
+      for (const group of groups) {
+        check();
+        const { rows } = stepRows(record.snapshot, group.stepId);
+        const failure = await preflight(rows[0]?.operation, group.dryRun, signal);
+        check();
+        if (failure !== undefined) {
+          for (const row of rows) ports.store.settleRow(record.snapshot.id, row.id, { state: "refused", code: failure.code, commandId: null });
+          return { stepId: group.stepId, failure };
+        }
+        for (const row of rows) {
+          const { operation } = row;
+          if (operation.kind === "run-action") continue;
+          const descriptor = guardedWorkflow(operation, group.dryRun);
+          if (descriptor === undefined) continue;
+          const value = operation.kind === "workflow-start" ? operation.submission : requireTrustRun(ports.runs, operation.runId).input.parsed.value;
+          const subject = proposalSubject(descriptor, value);
+          const matches = proposalDuplicates(ports.guard, descriptor, new Set([subject])).get(subject) ?? [];
+          const duplicate = unreviewedDuplicate(matches, operation.admittedDuplicates ?? []);
+          if (duplicate === undefined) continue;
+          ports.store.settleRow(record.snapshot.id, row.id, { state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null });
+          return { stepId: group.stepId, failure: { code: "ASSISTANT_PROPOSAL_REFUSED" as const, text: "The step has a newly skipped duplicate." },
+            duplicateParts: [{ kind: "text" as const, runs: skippedRuns(row, duplicate) }] };
+        }
+        check();
+        approveStep(group.stepId);
+      }
+      return undefined;
+    },
+    async runChainStep(proposalId: string, stepId: string, signal: AbortSignal, assertCurrent: () => void,
+      waitForRun: (runId: string) => Promise<void>) {
+      const record = ports.store.read(proposalId), turn = currentChainAnswer(proposalId, stepId);
+      if (record === undefined || turn === undefined || record.lifecycle.state !== "answered") refuse();
+      const { step, rows } = stepRows(record.snapshot, stepId);
+      const check = () => {
+        assertCurrent();
+        if (!answerIsCurrent(turn)) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
+      };
+      check();
+      const failure = await preflight(rows[0]?.operation, step.dryRun, signal);
+      check();
+      if (failure !== undefined) return { failure, runIds: [] };
+      const runIds: string[] = [];
+      const duplicateParts: AssistantReplyPart[] = [];
+      for (const row of rows) {
+        const state = ports.store.read(proposalId)?.rows.find(entry => entry.rowId === row.id)?.result;
+        if (state === undefined) refuse();
+        if (state.state === "not-started") {
+          const duplicate = await runRow(turn, record.snapshot, row, check, signal, step);
+          if (duplicate !== undefined) duplicateParts.push({ kind: "text", runs: skippedRuns(row, duplicate.match) });
+        }
+        const result = ports.store.read(proposalId)?.rows.find(entry => entry.rowId === row.id)?.result;
+        if (result?.state === "applied") {
+          runIds.push(...result.runIds);
+          if (row.operation.kind !== "run-action") for (const runId of result.runIds) await waitForRun(runId);
+        }
+        else if (result?.state === "refused" && duplicateParts.length === 0) return { failure: { code: result.code, text: ERROR_CATALOG[result.code].text }, runIds };
+        else if (result?.state !== "refused") return { unknown: true as const, runIds };
+        else return { failure: { code: result.code, text: ERROR_CATALOG[result.code].text }, runIds, duplicateParts };
+      }
+      return { runIds, duplicateParts };
     },
     /** Runs the proposal this accepted typed yes answers, row by row, each under its own claim; the model takes no part. */
     async answer(attempt: AssistantM1Attempt, signal: AbortSignal, assertCurrent: () => void) {
       const turn = AssistantAcceptedTurnSchema.parse(attempt.acceptedTurn), bound = turn.proposalAnswer, shown = bound === null ? undefined : ports.store.read(bound.proposalId);
-      if (bound === null || shown === undefined) refuse();
+      if (bound === null || shown === undefined || shown.snapshot.chainSteps !== undefined) refuse();
       const check = () => {
         assertCurrent();
-        const owner = ports.current();
-        if (owner.profileId !== turn.profileId || owner.epoch !== turn.epoch) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
+        if (!answerIsCurrent(turn)) throw new AssistantAuthorizationError("assistant-proposal-owner-stale");
       };
       check();
       if (!ports.store.claimAnswer({ ...bound, attempt, now: now() })) refuse();
