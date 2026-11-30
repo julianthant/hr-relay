@@ -1,11 +1,14 @@
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
-import { afterAll, afterEach, describe, it } from "vitest";
+import { afterAll, afterEach, describe, it, vi } from "vitest";
+import { composeDataQueries } from "../../../../src/backend/app/composition/dashboard/data.js";
 import { SectionUnavailableError } from "../../../../src/backend/runs/commands/refusals.js";
+import * as servedRunProjection from "../../../../src/backend/runs/projections/served-run-projection.js";
 import { buildRunSection, readRunSection, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
+import { RunDetailSectionResponseSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { queuedEventOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const profileFixtures = createProfileFixtureSet();
@@ -44,6 +47,26 @@ describe("run-detail section registration", () => {
     assert.equal(receipt.payload.state, "missing");
     assert.equal(failure.section, "failure");
     assert.equal(failure.payload.state, "missing");
+  });
+
+  it("serves Logs, trust sections and both Context queries at the common boundary once", async () => {
+    const current = await world();
+    queuedEventOf(current, { seed: 1 });
+    const deps = depsOf(current), runId = uuidOf(1);
+    const data = composeDataQueries(deps);
+    const serve = vi.spyOn(servedRunProjection, "serveRunProjection");
+    try {
+      for (const read of [() => buildRunSection(deps, runId, "logs"), () => buildRunSection(deps, runId, "receipt"),
+        () => buildRunSection(deps, runId, "failure"), () => data.contextData(runId), () => data.contextAttempts(runId)]) {
+        serve.mockClear();
+        const response = read();
+        assert.equal(serve.mock.calls.length, 1, response.section);
+        assert.equal(serve.mock.calls[0]?.[0], RunDetailSectionResponseSchema, response.section);
+        assert.equal(serve.mock.results[0]?.value, response, response.section);
+      }
+    } finally {
+      serve.mockRestore();
+    }
   });
 
   it("refuses a reader that returns authority for a different run", async () => {

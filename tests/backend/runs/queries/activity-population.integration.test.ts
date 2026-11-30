@@ -143,6 +143,7 @@ describe("selected Analytics population", () => {
     const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
       lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
     try {
+      await lanes.ready;
       const signingKey = FingerprintSchema.parse("1".repeat(64));
       const pending = lanes.read(heldActivityRead, { signingKey, request: { kind: "population", range } }, barrier.options);
       try {
@@ -173,6 +174,7 @@ describe("selected Analytics population", () => {
     const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
       lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
     try {
+      await lanes.ready;
       const signingKey = FingerprintSchema.parse("1".repeat(64));
       const pending = lanes.read(heldActivityRead, { signingKey, readLogTiming: true, request: { kind: "population", range } }, barrier.options);
       try {

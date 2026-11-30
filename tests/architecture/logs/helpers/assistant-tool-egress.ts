@@ -4,7 +4,7 @@ import { assistantChainPlugin } from "../../../../src/backend/assistant/chains.j
 
 /** Each plugin's module, so its tool output surfaces sit inside the audited module set. */
 const chainModule = "src/backend/assistant/chains.ts";
-export const ASSISTANT_PLUGIN_MODULES: readonly string[] = Object.freeze([chainModule, ...["activity", "failure-patterns", "navigation", "notifications", "people", "runs", "sessions", "settings", "spreadsheets", "undo", "workflows"]
+export const ASSISTANT_PLUGIN_MODULES: readonly string[] = Object.freeze([chainModule, ...["activity", "failure-patterns", "navigation", "notifications", "people", "runs", "sessions", "settings", "spreadsheets", "undo", "watcher", "workflows"]
   .map(domain => `src/backend/assistant/plugins/${domain}/index.ts`)]);
 
 const unused = () => { throw new Error("assistant tool egress audit reads schemas only"); };
@@ -12,7 +12,7 @@ const unused = () => { throw new Error("assistant tool egress audit reads schema
 /** Every assistant tool output as a process-egress surface, with the tool's own privacy declaration as its leaf origins. */
 export function assistantToolEgress() {
   const plugins = [...createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused, workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused,
-    edits: { apply: unused, notification: unused, workbooks: unused }, appliedEdits: { clock: { now: unused }, list: unused }, facts: unused }, unused, unused), sessionsPlugin()];
+    edits: { apply: unused, notification: unused, workbooks: unused }, appliedEdits: { clock: { now: unused }, list: unused }, facts: unused }, unused, unused, { change: unused }), sessionsPlugin()];
   const tools = [
     ...plugins.flatMap(plugin => plugin.tools.flatMap(tool => tool.kind !== "proposal" ? [{ tool, module: `src/backend/assistant/plugins/${plugin.domain}/index.ts` }] : [])),
     ...assistantChainPlugin().tools.map(tool => ({ tool, module: chainModule })),

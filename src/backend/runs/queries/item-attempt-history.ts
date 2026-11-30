@@ -19,6 +19,7 @@ import { RunRecordService } from "../lifecycle/run-record-service.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { systemIdFactory } from "../../../rules/identity/identifiers.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { defineLaneRead, type DashboardReadLanes, type DashboardReadOptions } from "../../storage/sqlite/dashboard-read-host.js";
 
 const laneReaders = new WeakMap<AuthorityDatabase, RunRecordService>();
@@ -36,7 +37,7 @@ export function createRunReadLaneReader(database: AuthorityDatabase): RunRecordS
 const attemptHistoryLaneRead = defineLaneRead(import.meta.url, "item-attempt-history", {
   lane: "navigation", priority: "interactive",
   args: z.strictObject({ runId: RunIdSchema, request: ItemAttemptHistoryRequestSchema }),
-  run({ history }, { runId, request }) {
+  run({ history }, { runId, request }): ServedRunProjection<ItemAttemptHistoryResponse> {
     return createItemAttemptHistoryQuery({ database: history, reader: createRunReadLaneReader(history) }).read(runId, request);
   },
 });
@@ -136,24 +137,27 @@ export function createItemAttemptHistoryQuery(input: {
 }) {
   const { database, reader } = input;
 
-  function read(unparsedRunId: string, unparsedRequest: ItemAttemptHistoryRequest): ItemAttemptHistoryResponse {
+  const serve = (value: z.input<typeof ItemAttemptHistoryResponseSchema>, run?: RunRecord) =>
+    serveRunProjection(ItemAttemptHistoryResponseSchema, value, run, id => database.authority.runs.get(id));
+
+  function read(unparsedRunId: string, unparsedRequest: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse> {
     const runId = RunIdSchema.parse(unparsedRunId);
     const request = ItemAttemptHistoryRequestSchema.parse(unparsedRequest);
     const cursor = request.cursor === undefined ? undefined : cursorDecode(request.cursor);
     if (request.cursor !== undefined && cursor === undefined) {
-      return ItemAttemptHistoryResponseSchema.parse({
+      return serve({
         schemaVersion: 1, state: "refused", selectedRunId: runId,
         reason: "malformed-cursor",
       });
     }
     if (cursor !== undefined && cursor.selectedRunId !== runId) {
-      return ItemAttemptHistoryResponseSchema.parse({
+      return serve({
         schemaVersion: 1, state: "refused", selectedRunId: runId,
         reason: "cursor-run-mismatch",
       });
     }
     if (cursor !== undefined && cursor.limit !== request.limit) {
-      return ItemAttemptHistoryResponseSchema.parse({
+      return serve({
         schemaVersion: 1, state: "refused", selectedRunId: runId,
         reason: "page-size-changed",
       });
@@ -162,7 +166,7 @@ export function createItemAttemptHistoryQuery(input: {
     return database.withAuthorityReadSnapshot(() => {
       const authorityGeneration = database.getMeta().authorityGeneration;
       if (cursor !== undefined && cursor.authorityGeneration !== authorityGeneration) {
-        return ItemAttemptHistoryResponseSchema.parse({
+        return serve({
           schemaVersion: 1, state: "stale", selectedRunId: runId,
           reason: "authority-changed",
         });
@@ -170,12 +174,12 @@ export function createItemAttemptHistoryQuery(input: {
 
       const existence = reader.read(runId);
       if (existence.state === "absent") {
-        return ItemAttemptHistoryResponseSchema.parse({
+        return serve({
           schemaVersion: 1, state: "unavailable", selected: selectedAbsentOf(runId), reason: "run-not-found",
         });
       }
       if (existence.state === "deleted" && existence.tombstone.itemId === null) {
-        return ItemAttemptHistoryResponseSchema.parse({
+        return serve({
           schemaVersion: 1, state: "unavailable", selected: selectedDeletedOf(existence.tombstone),
           reason: "item-identity-unknown",
         });
@@ -187,7 +191,7 @@ export function createItemAttemptHistoryQuery(input: {
         throw new Error(`attempt-history-item-identity-missing:${runId}`);
       }
       if (cursor !== undefined && (cursor.workflowId !== workflowId || cursor.itemId !== itemId)) {
-        return ItemAttemptHistoryResponseSchema.parse({
+        return serve({
           schemaVersion: 1, state: "refused", selectedRunId: runId,
           reason: "cursor-item-mismatch",
         });
@@ -199,7 +203,7 @@ export function createItemAttemptHistoryQuery(input: {
         sourceLimit: ITEM_ATTEMPT_HISTORY_MAX_ENTRIES + 1,
       });
       if (sources.counts.live + sources.counts.deleted > ITEM_ATTEMPT_HISTORY_MAX_ENTRIES) {
-        return ItemAttemptHistoryResponseSchema.parse({
+        return serve({
           schemaVersion: 1, state: "refused", selectedRunId: runId,
           reason: "item-history-bound-exceeded",
         });
@@ -248,7 +252,7 @@ export function createItemAttemptHistoryQuery(input: {
       const entries = [...candidates.values()].sort(byAttemptThenRunId);
       const offset = cursor?.offset ?? 0;
       if (offset >= entries.length || offset % request.limit !== 0) {
-        return ItemAttemptHistoryResponseSchema.parse({
+        return serve({
           schemaVersion: 1, state: "refused", selectedRunId: runId, reason: "invalid-offset",
         });
       }
@@ -266,13 +270,13 @@ export function createItemAttemptHistoryQuery(input: {
         })
         : null;
 
-      return ItemAttemptHistoryResponseSchema.parse({
+      return serve({
         schemaVersion: 1,
         state: "available",
         selected,
         item: { workflowId, itemId },
         page: { limit: request.limit, offset, totalEntries: entries.length, entries: pageEntries, nextCursor },
-      });
+      }, existence.state === "present" ? existence.run : undefined);
     });
   }
 

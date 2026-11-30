@@ -103,7 +103,8 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
         assert.equal(value.bytes === undefined, prior.bytes === undefined, `profile file type changed: ${path}`);
         if (value.bytes !== undefined) {
           assert.ok(prior.bytes);
-          if (!["state.db", "state.db-wal", "state.db-shm", "dashboard.db-wal", "dashboard.db-shm"].includes(path)) {
+          // Timeline readers can update WAL-index read marks. assertHttpFaultOnly checks the timeline rows.
+          if (!["state.db", "state.db-wal", "state.db-shm", "dashboard.db-wal", "dashboard.db-shm", "timeline.db-shm"].includes(path)) {
             assert.equal(value.bytes.equals(prior.bytes), true, `profile bytes changed: ${path}`);
           }
         }

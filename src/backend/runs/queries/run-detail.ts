@@ -14,6 +14,7 @@ import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js"
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
 import { availableSections } from "./run-detail/availability.js";
+import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -30,6 +31,7 @@ import {
   TimelineStepWireSchema,
   NativeRunEventWireSchema,
   type RunDetailWire,
+  type RunDetailSectionResponse,
   type RunCaptureAvailabilityWire,
   type TimelineDuration,
   type TimelineStepWire,
@@ -51,7 +53,7 @@ import {
   DiagnosticBundleBytesMissingError,
   TargetNotFoundError,
 } from "../commands/refusals.js";
-import type { RunDetailQueryDeps, RunDetailDescriptorView } from "./run-detail-types.js";
+import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireCanonicalRun, SectionNameSchema } from "./run-read.js";
 import { assertRunTimelineCompatible, hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
@@ -63,6 +65,9 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { buildRunSection, readRunSection } from "./run-sections.js";
 import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
 import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
+import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
@@ -163,7 +168,7 @@ function replaySourceOf(
 
 
 function buildTimelineSteps(
-  timeline: NonNullable<RunDetailDescriptorView["timeline"]>,
+  timeline: ReturnType<typeof projectRunTimeline>,
   row: RunFoldRecord,
   runTerminal: boolean,
   runCancelled: boolean,
@@ -171,6 +176,7 @@ function buildTimelineSteps(
   wait: DelegationWaitState | null | undefined,
   typed: ReadonlyMap<string, TypedStepView>,
   untaken: ReadonlySet<string>,
+  referenceReviews: ReadonlySet<string>,
 ): TimelineStepWire[] {
   type SpanFold = RunFoldRecord["taskSpans"][number];
   const spansByNode = new Map<string, SpanFold[]>();
@@ -233,8 +239,16 @@ function buildTimelineSteps(
   };
 
   const steps = timeline.flatMap((category) => {
-    const members = category.nodes.filter(node => !untaken.has(node.id)).map(memberOf);
+    const members = category.nodes.filter(node =>
+      referenceComparisonForGate(node.id) === undefined ? !untaken.has(node.id) : referenceReviews.has(node.id)).map(memberOf);
     if (members.length === 0) return [];
+    const referenceCheck = category.referenceCheck;
+    const checks = members.filter(member => referenceCheck?.nodeIds.includes(member.nodeId));
+    const [firstCheck, ...laterChecks] = checks;
+    const checkIds = new Set(laterChecks.map(check => check.nodeId));
+    const checkDurations = checks.flatMap(check => check.durationMs === undefined ? [] : [check.durationMs]);
+    const checkStates = checks.map(check => check.state);
+    const checkState = foldCategoryState(checkStates.map(state => state === "replayed" ? "done" : state), true);
     const measured = members.filter((member) => member.durationMs !== undefined);
     const totalMs = measured.reduce((sum, member) => sum + (member.durationMs ?? 0), 0);
     const maxExecutions = Math.max(...members.map((member) => member.executions));
@@ -246,15 +260,25 @@ function buildTimelineSteps(
         ? wait.state === "blocked" ? "blocked" : "active" : foldCategoryState(members.map((member) => member.state), runTerminal),
       ...(measured.length > 0 ? { durationSec: Math.round(totalMs / 1000) } : {}),
       ...(maxExecutions >= 2 ? { executions: maxExecutions } : {}),
-      members: members.map((member) => ({
-        nodeId: member.nodeId,
-        categoryKey: category.key,
-        label: member.label,
-        state: member.state,
-        ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
-        ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
-        ...(member.notRunReason === undefined ? {} : { notRunReason: member.notRunReason }),
-      })),
+      members: members.filter(member => !checkIds.has(member.nodeId)).map(member => {
+        if (referenceCheck !== undefined && member === firstCheck && laterChecks.length > 0) return {
+          nodeId: member.nodeId,
+          additionalNodeIds: [...checkIds],
+          categoryKey: category.key,
+          label: referenceCheck.label,
+          state: checkState === "done" && checkStates.includes("skipped") ? "skipped" : checkState,
+          ...(checkDurations.length === 0 ? {} : { durationSec: Math.round(checkDurations.reduce((sum, ms) => sum + ms, 0) / 1000) }),
+        };
+        return {
+          nodeId: member.nodeId,
+          categoryKey: category.key,
+          label: member === firstCheck && referenceCheck !== undefined ? referenceCheck.label : member.label,
+          state: member.state,
+          ...(member.durationMs === undefined ? {} : { durationSec: Math.round(member.durationMs / 1000) }),
+          ...(member.replayedFrom === undefined ? {} : { replayedFrom: member.replayedFrom }),
+          ...(member.notRunReason === undefined ? {} : { notRunReason: member.notRunReason }),
+        };
+      }),
       ...(category.key === undefined || members.every(member => member.notRunReason === "required-evidence-unavailable") ? {} : typed.get(category.key)),
     })];
   });
@@ -269,7 +293,7 @@ export function buildRunDetail(
   deps: RunDetailQueryDeps,
   runId: string,
   captures?: RunCaptureAvailabilityWire,
-): RunDetailWire {
+): ServedRunProjection<RunDetailWire> {
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
@@ -292,10 +316,12 @@ export function buildRunDetail(
       return latestByNode.get(nodeId);
     },
   };
-  let timeline = descriptorView?.timeline;
+  const declaredTimeline = descriptorView?.timeline;
+  let timeline = declaredTimeline === undefined ? undefined : projectRunTimeline(declaredTimeline);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }
+  const descriptorDrift = hasRunDescriptorDrift(authority, descriptorView);
   const olderDescriptor = descriptorView?.version !== authority.envelope.descriptorVersion
     || descriptorView?.contractFingerprint !== authority.envelope.contractFingerprint;
   const skipTimeline = row !== undefined && row.taskSpans.length === 0 && row.openGates.length === 0 && row.resolvedGates.length === 0;
@@ -305,14 +331,21 @@ export function buildRunDetail(
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
       timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: id => deps.authority.listGateResults(id) },
-    }, row, skipTimeline ? undefined : nativeRecords, hasRunDescriptorDrift(authority, descriptorView));
-    if (timeline !== undefined && historicalNodes.size > 0) {
-      const keys = new Set(timeline.map(category => category.key));
-      let key = "historical-steps";
-      for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
+    }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
+    if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
+      const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
-      timeline = [...timeline, { key, label: "Historical steps",
-        nodes: [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id })) }];
+      const recorded = [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id }));
+      timeline = projectRunTimeline(declaredTimeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
+        .map(node => referenceComparisonForGate(node.id) === undefined ? node : { ...node, label: "Review reference spreadsheet differences" }));
+
+      const historical = recorded.filter(node => resolveDeclaredOwner(node.id).kind === "undeclared");
+      if (historical.length > 0) {
+        const keys = new Set(timeline.map(category => category.key));
+        let key = "historical-steps";
+        for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
+        timeline = [...timeline, { key, label: "Historical steps", nodes: historical }];
+      }
     }
   }
   const nativeOf = (record: (typeof nativeRecords)[number], nodeId?: string): NativeRunEventWire => {
@@ -324,14 +357,16 @@ export function buildRunDetail(
     return NativeRunEventWireSchema.parse({ eventId: record.eventId, order: record.cursor, runId: event.runId, traceId: event.traceId,
       attempt: event.attempt, spanPath: event.spanPath, ...(nodeId === undefined ? {} : { nodeId }) });
   };
+  const resolveOwner = runTimelineOwnerResolver(timeline);
   const categoryOf = (nodeId: string | undefined) => {
     if (timeline === undefined) return undefined;
-    const matches = timeline.filter(category => category.nodes.some(node => node.id === nodeId));
-    if (matches.length !== 1) throw new LogIdentityRefusedError("timeline node has no unique declared category");
-    const match = matches[0];
-    if (match === undefined) throw new LogIdentityRefusedError("timeline category identity is missing");
-    return match.key;
+    const owner = resolveOwner(nodeId);
+    if (owner.kind !== "owned") throw new LogIdentityRefusedError("timeline node has no unique declared category");
+    return owner.step.key;
   };
+  const omitUnownedReference = (nodeId: string | undefined) =>
+    (timeline === undefined || descriptorDrift)
+    && resolveOwner(nodeId).kind === "unowned-reference";
   const omittedSteps = [...new Set(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
@@ -351,10 +386,12 @@ export function buildRunDetail(
     state: "absent",
     reason: "a gate is not a task span; the executor measures no duration for it",
   } as const;
+  const referenceReviews = new Set([...(row?.openGates ?? []), ...(row?.resolvedGates ?? [])].map(gate => gate.gate));
   const untaken = untakenBranchNodes(row);
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
-    if (nodeId !== undefined && untaken.has(nodeId)) continue;
+    if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
+      || referenceComparisonForGate(nodeId) !== undefined && !referenceReviews.has(nodeId))) continue;
     const state = taskStateOf(span.outcome);
     // A skip without its recorded reason cannot imply a guarded condition or cancellation.
     const spanReason = spanNotRunReason(span, nodeId);
@@ -384,6 +421,7 @@ export function buildRunDetail(
     if (record.payload.kind !== "span") continue;
     const event = record.payload.event;
     if (event.t !== "gate.opened" && event.t !== "gate.resolved") continue;
+    if (omitUnownedReference(event.gate)) continue;
     timelineEvents.push({ at: event.ts, label: `gate:${event.gate}`, state: event.t === "gate.opened" ? "blocked" : "done",
       notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
       native: nativeOf(record, event.gate), categoryKey: categoryOf(event.gate) });
@@ -448,7 +486,7 @@ export function buildRunDetail(
   const surface = deps.projection.queueSurface(runId);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
-  return RunDetailWireSchema.parse({
+  return serveRunProjection(RunDetailWireSchema, {
     runId,
     rowRevision: authority.version,
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
@@ -494,6 +532,7 @@ export function buildRunDetail(
             // Canonical-backed like the review read: the typed values are read against the exact descriptor and its graph.
             canonical === undefined ? new Map() : projectTypedSteps(authority, canonical.descriptors.resolve(authority.envelope.workflow)),
             untaken,
+            referenceReviews,
           ),
         }),
     },
@@ -512,7 +551,7 @@ export function buildRunDetail(
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
     availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
-  });
+  }, authority, id => deps.authority.getRun(id));
 }
 
 /** The run-level decision: a failed member's own retry (D9), a cancel that has not settled (D16), a paused run (D13) or an interrupted one (D14); run controls send the queue row's own descriptors. */
@@ -576,7 +615,11 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-function laneReply(build: () => object): LaneReply {
+type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema>>
+  | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
+      logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
+
+function laneReply(build: () => ServedLaneProjection): LaneReply {
   try {
     return { state: "served", body: JSON.stringify(build()) };
   } catch (error: unknown) {
@@ -619,7 +662,8 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         }
         const { deps, noteScanCache } = resources;
         if (request.kind === "log-search") {
-          return RunLogSearchResponseSchema.parse(searchRunStepNotes(requireTrustRun(deps.runReader, request.runId), request.query, timeline));
+          const run = requireTrustRun(deps.runReader, request.runId);
+          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, request.query, timeline), run);
         }
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
@@ -724,7 +768,10 @@ const LanePanelSchema = z.strictObject({
 });
 
 export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
-  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes);
+  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes, id => {
+    const parent = deps.runReader?.read(id);
+    return parent?.state === "present" ? parent.run : undefined;
+  });
 }
 
 /** Everything the run panel holds, read by the same queries its routes serve. A refusal throws as the route's would. */

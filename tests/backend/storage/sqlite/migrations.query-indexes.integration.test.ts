@@ -38,9 +38,9 @@ function migrateTo36(database: DatabaseSync): void {
 }
 
 describe("query index migration 37", () => {
-  it("is schema version 37, under the current schema 51, and changes no table", () => {
+  it("is schema version 37, under the current schema 53, and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 51);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 53);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -54,15 +54,18 @@ describe("query index migration 37", () => {
       migrateTo36(database);
       const after = schemaObjects(database);
       const laterObjectChanges = new Set(["delegation_dependencies", "run_search", "assistant_messages_settle_only", "write_intents_activity_confirmed_idx",
-        "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update"]);
+        "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update", "assistant_run_watches_observe"]);
       const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits",
-        ...ASSISTANT_CHAIN_TABLES, ...RUN_SEARCH_FTS_TABLES]);
+        ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", ...RUN_SEARCH_FTS_TABLES]);
       const conversationUpdate = ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_conversations_change_update "));
       assert.ok(conversationUpdate);
       assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)
         && !laterObjectChanges.has(object.name) && !laterTables.has(object.tbl_name)),
-        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object =>
-          object.name === "assistant_conversations_change_update" ? { ...object, sql: conversationUpdate } : object));
+        prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object => {
+          if (object.name === "assistant_conversations_change_update") return { ...object, sql: conversationUpdate };
+          if (object.name === "assistant_attachments") return { ...object, sql: object.sql?.replace("BETWEEN 1 AND 4", "BETWEEN 1 AND 10") };
+          return object;
+        }));
       assert.deepEqual(after.filter(object => object.name in QUERY_INDEXES).map(object => [object.name, object.sql]).sort(),
         Object.entries(QUERY_INDEXES).map(([name, index]) => [name, `CREATE INDEX ${name} ON ${index.on}`]).sort());
       assert.deepEqual(rows(database), stored);

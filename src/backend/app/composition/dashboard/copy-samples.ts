@@ -126,7 +126,7 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
       plan: (input, onActiveConflict) => { refuseSource(planSource(input)); return service.plan(input, onActiveConflict); },
       previewWarnings: (input: unknown) => { refuseSource(WarningSourceSchema.safeParse(input).data?.source.runId); return service.previewWarnings(input); },
     }),
-    rerunValues: (request: unknown): RerunValuesResponse | undefined => {
+    rerunValues: (request: unknown): Extract<RerunValuesResponse, { state: "refused" }> | undefined => {
       const parsed = z.object({ runId: RunIdSchema }).safeParse(request);
       return parsed.success && runIds.has(parsed.data.runId) ? { state: "refused", code: "sample-run" } : undefined;
     },

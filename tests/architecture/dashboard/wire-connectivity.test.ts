@@ -11,13 +11,18 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll,describe,it } from "vitest";
+import { afterAll,describe,it,vi } from "vitest";
+import ts from "typescript";
 import { z } from "zod";
 import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../src/backend/runs/commands/command-arms.js";
 import { queueRowActions } from "../../../src/backend/runs/projections/queue-row-actions.js";
+import * as servedRunProjection from "../../../src/backend/runs/projections/served-run-projection.js";
 import { availableSections,readRunDetail,readRunSection } from "../../../src/backend/runs/queries/run-detail.js";
+import { createCrossDateSearchService } from "../../../src/backend/runs/queries/search.js";
 import { ActionCommandKeySchema } from "../../../src/models/dashboard/actions.js";
-import { QueuePrioritySchema,QueueStatusSchema } from "../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema,QueuePrioritySchema,QueueStatusSchema,QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
+import { CrossDateSearchResultSchema } from "../../../src/models/dashboard/search.js";
+import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
 import { bindRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import {
 ParkedWriteDetailWireSchema,
@@ -81,6 +86,121 @@ function servedDashboardRoutes() {
 function bindingsFor(prefix: string): readonly PendingWireBinding[] {
   return MANIFEST.filter(({ binding }) => binding.startsWith(prefix));
 }
+
+function runRouteResponders(handler: ts.Expression | undefined): string[] {
+  assert.ok(handler !== undefined && ts.isArrowFunction(handler) && ts.isBlock(handler.body));
+  const locals = new Map<string, ts.Expression>();
+  for (const statement of handler.body.statements.filter(ts.isVariableStatement)) {
+    for (const { name, initializer } of statement.declarationList.declarations) {
+      if (ts.isIdentifier(name) && initializer !== undefined) locals.set(name.text, initializer);
+    }
+  }
+  const responders = (expression: ts.Expression): string[] => {
+    if (ts.isAwaitExpression(expression)) return responders(expression.expression);
+    if (ts.isConditionalExpression(expression)) return [...responders(expression.whenTrue), ...responders(expression.whenFalse)];
+    if (ts.isNewExpression(expression) && expression.expression.getText() === "Response") {
+      const value = expression.arguments?.[0];
+      assert.ok(value);
+      return responders(value);
+    }
+    if (ts.isIdentifier(expression)) {
+      const initializer = locals.get(expression.text);
+      return initializer === undefined ? [expression.getText()] : responders(initializer);
+    }
+    if (ts.isCallExpression(expression)) {
+      const target = expression.expression;
+      if (target.getText() === "JSON.stringify" || target.getText() === "laneJson") {
+        const value = expression.arguments[0];
+        assert.ok(value);
+        return responders(value);
+      }
+      if (ts.isPropertyAccessExpression(target) && target.expression.getText() === "c"
+        && (target.name.text === "body" || target.name.text === "json")) {
+        const [value, status] = expression.arguments;
+        assert.ok(value);
+        if (ts.isObjectLiteralExpression(value) && status?.getText() === "400"
+          && value.getText() === '{ error: "RERUN_VALUES_REQUEST_INVALID" }') return ["rerun request refusal"];
+        return responders(value);
+      }
+      if (ts.isIdentifier(target)) return [target.text];
+      if (ts.isPropertyAccessExpression(target)) return [target.getText()];
+    }
+    return [expression.getText()];
+  };
+  const names: string[] = [];
+  function visit(node: ts.Node): void {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) {
+      assert.ok(node.expression);
+      names.push(...responders(node.expression));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(handler.body);
+  return [...new Set(names)].sort();
+}
+
+it("admits every registered run read through its declared response producer", () => {
+  const registered: [string, string[]][] = [];
+  const root = "/api/v1/runs/:runId";
+  const { violations } = dashboardRouteRegistrations(undefined, undefined, undefined, (route, handler) => {
+    if (route.method === "get" && (route.path === root || route.path.startsWith(`${root}/`)
+      || route.path === "/api/v1/dashboard" || route.path === "/api/v1/search")) {
+      registered.push([route.path.startsWith(root) ? route.path.slice(root.length) : route.path, runRouteResponders(handler)]);
+    }
+  });
+  assert.deepEqual(violations, []);
+  assert.deepEqual(registered, [
+    ["/rerun-values", ["queries().rerunValues", "rerun request refusal"]],
+    ["/:section", ["next", "queries().contextAttempts", "queries().contextData"]],
+    ["", ["readRunDetailBody"]],
+    ["/attempt-history", ["readRunAttemptHistoryBody"]],
+    ["/log-search", ["readRunLogSearchBody"]],
+    ["/:section", ["readRunSectionBody"]],
+    ["/api/v1/search", ["deps.search.search", "deps.searchPage"]],
+    ["/api/v1/dashboard", ["deps.queue.day"]],
+    ["/ocr/commands/:commandId", ["deps.ocr.commandResult"]],
+    ["/ocr/pages/:sourcePage", ["verifiedByteResponse"]],
+  ]);
+});
+
+it("requires complete queue and search rows to cross the serving boundary", async () => {
+  const world = await makeWorld();
+  worlds.push(world);
+  queuedEventOf(world, { seed: 1 });
+  const runId = uuidOf(1);
+  const record = world.authority.getRun(runId);
+  assert.ok(record);
+  const search = createCrossDateSearchService({ clock: world.clock, sourceIdentity: "a".repeat(64), cursorSigningKey: new Uint8Array(32).fill(1),
+    descriptors: { resolve: () => undefined }, authority: { readSnapshot: read => read({ authorityGeneration: 1,
+      searchRuns: () => ({ totalMatches: 1, coverage: { matched: 1, subjectUnavailable: 1, actorUnavailable: 1, candidateLimit: 10000 },
+        rows: [{ record, matchRank: 0, metadata: { subject: { state: "unavailable", reason: "not-recorded" }, actor: { state: "unavailable", reason: "not-recorded" },
+          version: record.version, failureCode: null, evidence: { receipt: false, failure: false, diagnostic: false } } }] }),
+    }) } });
+  const serve = vi.spyOn(servedRunProjection, "serveRunProjection");
+  const throughBoundary = async <T>(schema: z.ZodType<T>, read: () => readonly T[] | Promise<readonly T[]>) => {
+    serve.mockClear();
+    const rows = await read();
+    assert.equal(rows.length, 1);
+    const projected = serve.mock.calls.flatMap(([calledWith], index) => {
+      if (calledWith !== schema) return [];
+      const value: unknown = serve.mock.results[index]?.value;
+      return [schema.parse(JSON.parse(JSON.stringify(value)))];
+    });
+    assert.deepEqual(rows, projected, "row bypassed serveRunProjection");
+    return rows;
+  };
+  try {
+    const day = searchPartitionDay(new Date(record.envelope.enqueuedAt));
+    const queueRows = await throughBoundary(QueueSurfaceWireSchema, async () =>
+      DashboardDayWireSchema.parse(JSON.parse(await world.projection.servedDashboardDay(day))).queueSurfaces);
+    const searchRows = await throughBoundary(CrossDateSearchResultSchema, () => search.search({ q: runId, scope: "run" }).results);
+    await assert.rejects(throughBoundary(QueueSurfaceWireSchema, () => queueRows.map(row => QueueSurfaceWireSchema.parse(row))), /row bypassed serveRunProjection/u);
+    await assert.rejects(throughBoundary(CrossDateSearchResultSchema, () => searchRows.map(row => CrossDateSearchResultSchema.parse(row))), /row bypassed serveRunProjection/u);
+  } finally {
+    serve.mockRestore();
+  }
+});
 
 /* ── the reachable-section sweep ─────────────────────────────────────────── */
 
@@ -215,7 +335,16 @@ async function reachableSections(): Promise<{ readonly reachable: ReadonlySet<st
       bundleId: uuidOf(932), createdAt: capturedAt, contentDigest: deriveDiagnosticContentDigest(content),
       retention: { kind: "ordinary", purgeAfter: "2026-09-02T17:00:00.000Z" },
     }));
-    assert.equal((await readRunSection(deps, uuidOf(1), "captures")).section, "captures");
+    const serve = vi.spyOn(servedRunProjection, "serveRunProjection");
+    try {
+      const captures = await readRunSection(deps, uuidOf(1), "captures");
+      assert.equal(captures.section, "captures");
+      assert.equal(serve.mock.calls.length, 1);
+      assert.equal(serve.mock.calls[0]?.[0], RunDetailSectionResponseSchema);
+      assert.equal(serve.mock.results[0]?.value, captures);
+    } finally {
+      serve.mockRestore();
+    }
     const detail = await readRunDetail(deps, uuidOf(1));
     assert.deepEqual(detail.captures, { state: "available", artifactCount: 1 }, "the async census did not verify its canonical capture");
     for (const section of detail.availableSections) reachable.add(section);

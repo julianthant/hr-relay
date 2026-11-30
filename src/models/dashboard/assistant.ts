@@ -15,7 +15,7 @@ import { StartPlanRequestSchema, StartPlanWireSchema } from "./start-plan.js";
 import { AssistantModelPreferenceSchema, AssistantModelSlugSchema } from "../config/assistant-model-preference.js";
 
 export const ASSISTANT_DEFAULT_MODEL = "gpt-6.1-sol";
-export const ASSISTANT_ATTACHMENTS_PER_SEND = 4;
+export const ASSISTANT_ATTACHMENTS_PER_SEND = 10;
 export const ASSISTANT_DEFAULT_EFFORT = "medium";
 export const ASSISTANT_MODEL_COMMAND = '/assistant-model';
 export const AssistantModelPreferenceViewSchema = z.strictObject({
@@ -105,7 +105,7 @@ export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.litera
     return value.type === "object" && strict(value);
   }),
 });
-export const ASSISTANT_MAX_TOOLS = 22;
+export const ASSISTANT_MAX_TOOLS = 23;
 export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal("namespace"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
@@ -195,6 +195,7 @@ export const ASSISTANT_FAILURES = Object.freeze({
   ASSISTANT_UNDO_STALE: ERROR_CATALOG.ASSISTANT_UNDO_STALE.text,
   ASSISTANT_UNDO_PRIOR_UNPROVED: ERROR_CATALOG.ASSISTANT_UNDO_PRIOR_UNPROVED.text,
   ASSISTANT_EDIT_REFUSED: ERROR_CATALOG.ASSISTANT_EDIT_REFUSED.text,
+  ASSISTANT_WATCH_TARGET_REQUIRED: ERROR_CATALOG.ASSISTANT_WATCH_TARGET_REQUIRED.text,
   ASSISTANT_SPREADSHEET_REFUSED: ERROR_CATALOG.ASSISTANT_SPREADSHEET_REFUSED.text,
   ASSISTANT_AUTHORITY_INVALID: ERROR_CATALOG.ASSISTANT_AUTHORITY_INVALID.text,
   ASSISTANT_MODEL_PROPOSAL_REFUSED: ERROR_CATALOG.ASSISTANT_MODEL_PROPOSAL_REFUSED.text,
@@ -292,8 +293,6 @@ export const AssistantChatSummarySchema = z.strictObject({ id: z.uuid(), title: 
 export const AssistantHistoryViewSchema = z.strictObject({ chats: z.array(AssistantChatSummarySchema).max(ASSISTANT_CHATS_MAX), selectedId: z.uuid().nullable() });
 export type AssistantHistoryView = z.infer<typeof AssistantHistoryViewSchema>;
 /** The served chat list and the open proposals waiting on the operator. */
-export const AssistantHistoryWireSchema = AssistantHistoryViewSchema.safeExtend({ needsYou: z.number().int().nonnegative() });
-export type AssistantHistoryWire = z.infer<typeof AssistantHistoryWireSchema>;
 export const AssistantStoredMessageSchema = z.strictObject({
   id: z.uuid(), ordinal: z.number().int().min(1), role: z.enum(["operator", "assistant"]), kind: AssistantMessageKindSchema,
   text: DisplayText, delivery: AssistantDeliverySchema, code: FailureCode.nullable(), actionId: z.uuid().nullable(),
@@ -341,8 +340,9 @@ const WorkbookCellLocationSchema = WorkbookCellChangeSchema.pick({ sheetId: true
 const PersonRunIdentitySchema = z.strictObject({ runId: RunIdSchema, inputSchemaHash: FingerprintSchema, inputFingerprint: FingerprintSchema });
 export const AssistantDataPageSchema = z.enum(["spreadsheets", "explorer", "analytics"]);
 export const AssistantQueueFilterSchema = z.union([QueueStatusSchema, z.enum(["all", "needsYou"])]);
+const AssistantRunDataTargetSchema = z.strictObject({ kind: z.literal("run"), runId: RunIdSchema, day: LocalDateSchema, section: RunDetailSectionSchema });
 export const AssistantDataTargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("run"), runId: RunIdSchema, day: LocalDateSchema, section: RunDetailSectionSchema }),
+  AssistantRunDataTargetSchema,
   z.strictObject({ kind: z.literal("person"), identityRef: PersonRunIdentitySchema }),
   z.strictObject({ kind: z.literal("queue"), query: CrossDateSearchQuerySchema.pick({ q: true, scope: true, facets: true }), filter: AssistantQueueFilterSchema.optional() }),
   z.strictObject({ kind: z.literal("workbook"), libraryId: WorkbookIdSchema.max(200) }),
@@ -350,6 +350,20 @@ export const AssistantDataTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("page"), page: AssistantDataPageSchema }),
 ]).refine(target => !/\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/u.test(JSON.stringify(target)), "reply-target-must-be-stable");
 export type AssistantDataTarget = z.infer<typeof AssistantDataTargetSchema>;
+export const AssistantRunWatchStateSchema = z.enum(["needs-you", "finished", "failed"]);
+export const AssistantRunWatchEventSchema = z.strictObject({
+  id: z.uuid(), conversationId: z.uuid(), at: IsoInstantSchema, state: AssistantRunWatchStateSchema,
+  title: z.string().min(1).max(160), target: AssistantRunDataTargetSchema,
+});
+export type AssistantRunWatchEvent = z.infer<typeof AssistantRunWatchEventSchema>;
+export function assistantRunWatchPart(event: AssistantRunWatchEvent): AssistantReplyPart {
+  return { kind: "text", runs: [{ kind: "plain", text: `${event.title}. ` }, { kind: "link", label: "View run", target: event.target }] };
+}
+export const AssistantHistoryWireSchema = AssistantHistoryViewSchema.safeExtend({
+  needsYou: z.number().int().nonnegative(),
+  watchEvents: z.array(AssistantRunWatchEventSchema).max(ASSISTANT_CHATS_MAX * ASSISTANT_MESSAGES_MAX).optional(),
+});
+export type AssistantHistoryWire = z.infer<typeof AssistantHistoryWireSchema>;
 export const AssistantActivityWireSchema = z.strictObject({
   day: z.iso.date(),
   rows: z.array(z.strictObject({ id: z.uuid(), label: z.string().min(1).max(160), at: z.iso.datetime(), target: AssistantDataTargetSchema.optional() })),
@@ -516,6 +530,10 @@ const AssistantUnrecordedPartsSchema = z.union([
 ]);
 export const AssistantM1MessagePayloadSchema = z.union([
   z.strictObject({ parts: AssistantUnrecordedPartsSchema, recording: z.strictObject({ kind: z.literal("unrecorded"), usage: z.strictObject({ state: z.literal("unrecorded") }) }) }),
+  z.strictObject({ parts: z.tuple([z.strictObject({ kind: z.literal("text"), runs: z.tuple([
+    z.strictObject({ kind: z.literal("plain"), text: ReplyTextSchema }),
+    z.strictObject({ kind: z.literal("link"), label: ReplyLabelSchema, target: AssistantRunDataTargetSchema }),
+  ]) })]), recording: z.strictObject({ kind: z.literal("run-watch") }) }),
   z.strictObject({ parts: AssistantReplyPartsSchema, recording: z.strictObject({ kind: z.literal("accepted-turn"), acceptedTurn: AssistantAcceptedTurnSchema,
     usage: z.union([z.strictObject({ state: z.literal("pending") }), AssistantTurnUsageSchema]),
   }) }),
@@ -538,6 +556,8 @@ export const AssistantM1MessageRecordSchema = z.strictObject({ ...M1MessageField
       || (row.delivery === "answered" || row.delivery === "refused") && recording.usage.state === "pending") context.addIssue({ code: "custom", message: "assistant-accepted-turn-mismatch" });
   } else if (recording.kind === "reply" && (row.role !== "assistant" || row.kind === "turn" || row.kind === "inert")) {
     context.addIssue({ code: "custom", message: "assistant-reply-kind-mismatch" });
+  } else if (recording.kind === "run-watch" && (row.role !== "assistant" || row.kind !== "inert")) {
+    context.addIssue({ code: "custom", message: "assistant-run-watch-message-kind-mismatch" });
   }
 });
 export type AssistantM1MessageRecord = z.infer<typeof AssistantM1MessageRecordSchema>;

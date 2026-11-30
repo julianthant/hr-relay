@@ -1,0 +1,164 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createWriteStream, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { app, BrowserWindow, dialog } from "electron";
+import { z } from "zod";
+import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
+
+// Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
+const STOP_TIMEOUT_MS = 5 * 60_000;
+const LIFECYCLE_TIMEOUT_MS = 5_000;
+const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
+
+const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-ready") });
+
+app.setName("Relay");
+if (!app.commandLine.hasSwitch("user-data-dir")) {
+  // Default userData would be the production data workspace itself; keep Chromium's files in one subfolder of it.
+  const userData = join(app.getPath("appData"), "Relay", "electron");
+  mkdirSync(userData, { recursive: true, mode: 0o700 });
+  app.setPath("userData", userData);
+}
+
+const bootLog = join(app.getPath("userData"), "backend.log");
+let window: BrowserWindow | undefined;
+let backend: ChildProcess | undefined;
+let origin: string | undefined;
+// Asking leaves the backend's own exits to report as failures; only a confirmed stop ends the shell with them.
+let asking = false;
+let stopping = false;
+// The dashboard keeps its session credential in memory; the shell reuses the one it last sent.
+let sessionCredential: string | undefined;
+
+function page(title: string, detail: string): string {
+  const escape = (text: string) => text.replace(/[&<>"]/gu, character => `&#${String(character.charCodeAt(0))};`);
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>Relay</title>
+<body style="font:14px system-ui;margin:40px;max-width:640px"><h1 style="font-size:18px">${escape(title)}</h1>
+<p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
+}
+
+function showFailure(reason: string): void {
+  if (window === undefined || window.isDestroyed()) return;
+  void window.loadURL(page("Relay stopped", `${reason}\n\nBoot log: ${bootLog}`));
+  window.show();
+}
+
+function sidecar(): { node: string; root: string } {
+  if (app.isPackaged) return { node: join(process.resourcesPath, "node", "bin", "node"), root: join(process.resourcesPath, "relay") };
+  // The backend's runtime preflight refuses a node on PATH older than 26.
+  return { node: "node", root: join(import.meta.dirname, "..") };
+}
+
+function startBackend(): void {
+  const { node, root } = sidecar();
+  mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
+  const log = createWriteStream(bootLog, { mode: 0o600 });
+  const child = spawn(node, ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")],
+    { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
+  backend = child;
+  child.stderr?.pipe(log, { end: false });
+  let address: string | undefined;
+  let ready = false;
+  let receipt: z.infer<typeof DashboardStoppedSchema> | undefined;
+  let failure: string | undefined;
+  const open = () => {
+    if (address === undefined || !ready || origin !== undefined || window === undefined) return;
+    origin = `http://${address}`;
+    void window.loadURL(origin);
+  };
+  createInterface({ input: child.stdout! }).on("line", line => {
+    log.write(`${line}\n`);
+    address ??= LISTENING.exec(line)?.[1];
+    open();
+  });
+  child.on("message", (message: unknown) => {
+    if (DashboardReadySchema.safeParse(message).success) { ready = true; open(); }
+    receipt ??= DashboardStoppedSchema.safeParse(message).data;
+    failure ??= DashboardFailedSchema.safeParse(message).data?.reason;
+  });
+  child.once("error", error => {
+    // A failed spawn emits no exit, so it must release the backend here or Quit waits on it forever.
+    if (child.pid === undefined) { backend = undefined; log.end(`${error.message}\n`); }
+    else log.write(`${error.message}\n`);
+    showFailure(`The backend could not start: ${error.message}`);
+  });
+  child.once("exit", (code, signal) => {
+    // The backend leads its own process group; reap whatever it left, after a crash or a stop.
+    try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+    log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
+    backend = undefined;
+    const clean = code === 0 && signal === null && receipt !== undefined;
+    // A clean exit nobody asked for is the dashboard's own Quit.
+    if (clean) { app.exit(0); return; }
+    const stopFailed = stopping;
+    stopping = false;
+    showFailure(failure ?? (stopFailed ? "The backend did not stop cleanly." : ready ? "The backend stopped unexpectedly." : "The backend could not start."));
+  });
+}
+
+/** The number of active runs, or undefined when the backend cannot say. */
+async function activeRuns(): Promise<number | undefined> {
+  if (window === undefined || window.isDestroyed() || origin === undefined || sessionCredential === undefined) return undefined;
+  const { session } = window.webContents;
+  const credential = sessionCredential;
+  const read = async () => {
+    const response = await session.fetch(`${origin}/api/v1/application-lifecycle`, { headers: { "x-relay-session": credential } });
+    if (!response.ok) return undefined;
+    const body: unknown = await response.json();
+    return typeof body === "object" && body !== null && "targets" in body && Array.isArray(body.targets) ? body.targets.length : undefined;
+  };
+  const stalled = new Promise<undefined>(resolve => { setTimeout(() => { resolve(undefined); }, LIFECYCLE_TIMEOUT_MS).unref(); });
+  return await Promise.race([read().catch(() => undefined), stalled]);
+}
+
+async function quit(): Promise<void> {
+  if (asking || stopping) return;
+  if (backend === undefined) { app.exit(0); return; }
+  asking = true;
+  try {
+    const runs = await activeRuns();
+    if (runs !== 0 && window !== undefined && !window.isDestroyed()) {
+      const { response } = await dialog.showMessageBox(window, { type: "warning",
+        message: runs === undefined ? "Relay could not confirm that no run is active." : "A run is in progress.",
+        detail: "Quitting stops any active run after its current step.", buttons: ["Quit", "Cancel"], defaultId: 1, cancelId: 1 });
+      if (response === 1) return;
+    }
+  } finally { asking = false; }
+  stopping = true;
+  const child = backend;
+  if (child === undefined) { app.exit(0); return; }
+  if (child.connected) child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }));
+  else child.kill("SIGTERM");
+  setTimeout(() => { child.kill("SIGKILL"); }, STOP_TIMEOUT_MS).unref();
+}
+
+if (!app.requestSingleInstanceLock()) app.exit(0);
+else {
+  app.on("second-instance", () => {
+    if (window === undefined || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    app.focus({ steal: true });
+    window.focus();
+  });
+  app.on("before-quit", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
+  app.on("window-all-closed", () => { void quit(); });
+  void app.whenReady().then(() => {
+    window = new BrowserWindow({ width: 1280, height: 800, title: "Relay",
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    window.on("close", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
+    const guard = (event: Electron.Event, url: string) => { if (origin === undefined || new URL(url).origin !== origin) event.preventDefault(); };
+    window.webContents.on("will-navigate", guard);
+    window.webContents.on("will-redirect", guard);
+    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.webContents.session.webRequest.onSendHeaders(({ url, requestHeaders }) => {
+      if (origin === undefined || new URL(url).origin !== origin) return;
+      const credential = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "x-relay-session")?.[1];
+      if (credential !== undefined) sessionCredential = credential;
+    });
+    void window.loadURL(page("Relay is starting", "This takes a few seconds."));
+    try { startBackend(); }
+    catch (error) { showFailure(error instanceof Error ? error.message : String(error)); }
+  });
+}
