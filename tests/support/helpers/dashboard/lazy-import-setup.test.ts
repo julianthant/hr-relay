@@ -8,10 +8,10 @@ import { preloadable } from "../../../../src/dashboard/lib/preloadable.js";
 const started = Promise.withResolvers<void>();
 const release = Promise.withResolvers<void>();
 
-vi.mock(import("../../../../src/dashboard/surfaces/run-detail/identity/run-identity.js"), async () => {
+vi.mock(import("../../../../src/dashboard/surfaces/run-detail/identity/run-identity.js"), async importOriginal => {
   started.resolve();
   await release.promise;
-  return { RenameRunDialog: () => null };
+  return importOriginal();
 });
 
 let settled = false;
