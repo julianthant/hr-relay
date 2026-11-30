@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
-import { ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
+import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../../src/backend/storage/sqlite/assistant-chains.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 
 it("persists ordered chain steps and the exact confirmation binding across progress writes", () => {
@@ -15,6 +15,7 @@ it("persists ordered chain steps and the exact confirmation binding across progr
       conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE) STRICT;
   `);
   for (const statement of ASSISTANT_CHAIN_STATEMENTS) database.exec(statement);
+  for (const statement of ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements) database.exec(statement);
   const profileId = randomUUID(), conversationId = randomUUID(), otherConversationId = randomUUID();
   const proposalId = randomUUID(), replacementProposalId = randomUUID(), otherProposalId = randomUUID();
   const sessionClaimId = randomUUID(), replacementClaimId = randomUUID();
@@ -86,6 +87,23 @@ it("persists ordered chain steps and the exact confirmation binding across progr
     { ...created.steps[0], state: "done", sessionClaimId },
     { ...created.steps[1], state: "failed", proposalId, failureReason: "synthetic refusal" },
   ] });
+  const executionId = randomUUID(), lookupId = randomUUID(), startId = randomUUID(), now = "2026-11-29T00:00:00.000Z";
+  const lookup = { kind: "lookup" as const, query: ["Synthetic person"] };
+  const start = { kind: "start", workflow: "synthetic-workflow", entries: { peopleFrom: 1 }, dryRun: true } as const;
+  const plan = repository.create({ ...create, id: executionId, at: now, steps: [
+    { id: lookupId, kind: "read-only", operation: lookup }, { id: startId, kind: "saving", operation: start },
+  ] });
+  const running = repository.recordProgress({ id: executionId, expectedRevision: plan.revision, at: now, state: "running",
+    step: { id: lookupId, state: "running", event: { phase: "started" } } });
+  repository.recordProgress({ id: executionId, expectedRevision: running.revision, at: now, state: "stopped",
+    step: { id: lookupId, state: "stopped", event: { phase: "stopped" } } });
+  const recovered = createAssistantChainRepository(ports);
+  assert.deepEqual(recovered.byStep(startId)?.steps[1]?.operation, start);
+  assert.deepEqual(recovered.latest(conversationId)?.steps[0]?.events, [
+    { phase: "started", at: now }, { phase: "stopped", at: now },
+  ]);
+  assert.throws(() => database.prepare("UPDATE assistant_chain_steps SET events_json='[]' WHERE id=?").run(lookupId),
+    /assistant-chain-events-immutable/u);
   database.prepare("DELETE FROM assistant_conversations WHERE id=?").run(conversationId);
   assert.equal(repository.read(id), undefined);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_chain_steps").get()?.count, 0);

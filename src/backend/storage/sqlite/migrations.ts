@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { EXCLUSIVE_SESSION_LEASE_MIGRATION } from "./exclusive-session-leases.js";
 import { ASSISTANT_HISTORY_MIGRATION, ASSISTANT_HISTORY_PAYLOAD_CONVERSION_STATEMENTS, ASSISTANT_M1_HISTORY_STATEMENTS } from "./assistant-history.js";
-import { ASSISTANT_PROPOSAL_STATEMENTS } from "./assistant-proposals.js";
+import { ASSISTANT_CHAIN_PROPOSAL_STATEMENTS, ASSISTANT_PROPOSAL_STATEMENTS } from "./assistant-proposals.js";
 import { ASSISTANT_EFFORT_SCALE_MIGRATION } from "./assistant-effort-migration.js";
 import { FAILURE_NOTE_REMOVAL_MIGRATION } from "./failure-note-removal-migration.js";
 import { ASSISTANT_ATTACHMENTS_MIGRATION } from "./assistant-attachments.js";
@@ -17,7 +17,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { CapturedWorkbookWriteSourceSchema, RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../models/dashboard/workbooks.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
-import { ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
+import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
@@ -1226,6 +1226,11 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     ...ASSISTANT_CHAIN_STATEMENTS,
     ...ASSISTANT_CHAIN_TABLES.flatMap(changeLogTriggers),
     ...ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS,
+  ] },
+  { version: ASSISTANT_CHAIN_EXECUTION_MIGRATION.version, statements: [
+    ...ASSISTANT_CHAIN_EXECUTION_MIGRATION.statements,
+    ...ASSISTANT_CHAIN_PROPOSAL_STATEMENTS,
+    ...changeLogTriggers("assistant_proposal_rows"),
   ] },
 ]);
 

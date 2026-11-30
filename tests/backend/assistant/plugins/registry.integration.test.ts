@@ -264,7 +264,7 @@ it("withholds protected Lookup identities before extracting them and keeps the s
   const references = createAssistantReferenceTable(1);
   const output = await tool.invoke({ query: references.issue("E", "10000001", "10000001") }, { references, signal: new AbortController().signal,
     actorId: "local-operator", conversationId: randomUUID(), operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} });
-  assert.deepEqual(output, { people: [], more: false });
+  assert.deepEqual(output, { people: [], more: false, morePeople: false });
 
 });
 
