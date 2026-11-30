@@ -82,5 +82,12 @@ it("opens shared-lookup records through real routes and keyboard selection witho
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })));
     await vi.waitFor(() => assert.deepEqual(readSelection(), { kind: "record", record: { runId: owner.runId, recordId: records[1].recordId } }));
     assert.ok(requestedRuns.length > 0); assert.ok(requestedRuns.every(runId => runId === owner.runId));
-  } finally { await act(async () => root.unmount()); host.remove(); localStorage.clear(); window.history.replaceState(null, "", "/"); vi.unstubAllGlobals(); }
+  } finally {
+    await act(async () => root.unmount());
+    await vi.dynamicImportSettled();
+    host.remove();
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    vi.unstubAllGlobals();
+  }
 });
