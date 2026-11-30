@@ -6,7 +6,7 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { it, vi } from "vitest";
 import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
 import { z } from "zod";
@@ -377,8 +377,7 @@ async function coldStarts(entry: (options: RelayStartOptions) => Promise<number>
     ""].join("\n"));
   publishEarlier(outdir, events);
   const output: string[] = [];
-  const load = async () => { await import(pathToFileURL(join(outdir, "relay.js")).href); return await import(pathToFileURL(join(outdir, "app", "relay.js")).href) as BundledLauncher; };
-  const start = () => entry({ lockPort, directory, outdir, load, backendArguments: [backend], write: message => { output.push(message); } });
+  const start = () => entry({ lockPort, directory, outdir, backendArguments: [backend], write: message => { output.push(message); } });
   const starts = [start(), start()];
   try {
     assert.equal(await Promise.race(starts), 0, "the start that lost the bind reopens the owner and exits");
@@ -406,37 +405,54 @@ it("rebuilds an incompatible published launcher under the bind before any start 
   await coldStarts(options => startRelayFromCheckout(["start"], { ...options, openWindow: async () => undefined }), 1, (outdir, events) => {
     // A launcher from an earlier source: importing it is recorded beside the launches, and it would answer for the start itself.
     const earlier = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(events)}, "earlier launcher imported\\n");\nexport const runRelayCommand = async () => 7;\n`;
-    mkdirSync(join(outdir, "app"));
-    writeFileSync(join(outdir, "relay.js"), earlier);
-    writeFileSync(join(outdir, "app", "relay.js"), earlier);
+    const generation = join(outdir, "e".repeat(64));
+    mkdirSync(join(generation, "app"), { recursive: true });
+    writeFileSync(join(generation, "relay.js"), earlier);
+    writeFileSync(join(generation, "app", "relay.js"), earlier);
+    writeFileSync(join(outdir, "current"), "e".repeat(64));
   });
 });
 
-it("imports nothing in a start that lost the bind until the owner answers that its bundle is published", async () => {
+it("imports only the generation the owner names, reopens without launching, and returns to the bind when the owner is lost", async () => {
   const outdir = mkdtempSync(join(tmpdir(), "relay-mid-publication-")), sockets: Socket[] = [], calls: string[] = [], errors: string[] = [];
+  const named = "d".repeat(64);
+  let answers = [0, RELAY_NOT_RUNNING, 0];
   const holder = createServer(socket => { sockets.push(socket); socket.on("error", () => undefined); });
   await new Promise<void>(resolve => { holder.listen({ host: "127.0.0.1", port: lockPort, exclusive: true }, resolve); });
-  const options: RelayStartOptions = { lockPort, outdir, write: () => undefined, writeError: message => { errors.push(message); }, load: async () => {
-    calls.push("load");
-    return { runRelayCommand: async (args, launcher) => { calls.push(`${args.join()} ${launcher.bind === undefined ? "without" : "with"} the bind`); return 0; } } satisfies BundledLauncher;
+  const options: RelayStartOptions = { lockPort, outdir, write: () => undefined, writeError: message => { errors.push(message); }, load: async generation => {
+    calls.push(`load ${generation}`);
+    return { runRelayCommand: async (args, launcher) => { calls.push(`${args.join()} ${launcher.bind === undefined ? "without" : "with"} the bind`); return answers.shift() ?? 0; } } satisfies BundledLauncher;
   } };
-  // The owner is between its writes: the entry stub is there and the launcher behind it is not whole.
-  mkdirSync(join(outdir, "app"));
-  writeFileSync(join(outdir, "relay.js"), "");
-  writeFileSync(join(outdir, "app", "relay.js"), "");
-  const loser = startRelayFromCheckout(["start"], options);
+  // The owner is mid-publication: another generation is whole and current, and the one it will name is not there yet.
+  mkdirSync(join(outdir, "f".repeat(64)));
+  writeFileSync(join(outdir, "f".repeat(64), "relay.js"), "");
+  writeFileSync(join(outdir, "current"), "f".repeat(64));
+  const loser = startRelayFromCheckout(["serve"], options);
   try {
     await vi.waitFor(() => { assert.equal(sockets.length, 1); });
     await new Promise(resolve => { setTimeout(resolve, 300); });
     assert.deepEqual(calls, [], "the files alone do not release it");
-    sockets[0]?.end(RELAY_PUBLISHED);
+    sockets[0]?.end(`${RELAY_PUBLISHED}${named}\n`);
     assert.equal(await loser, 0);
-    assert.deepEqual(calls, ["load", "start without the bind"]);
+    assert.deepEqual(calls, [`load ${join(outdir, named)}`, "reopen without the bind"], "pinned to the named generation, and reopen only");
+
+    // The owner answers and is then lost before the reopen: the start asks the bind again instead of launching.
+    calls.length = 0;
+    const retried = startRelayFromCheckout(["start"], options);
+    await vi.waitFor(() => { assert.equal(sockets.length, 2); });
+    sockets[1]?.end(`${RELAY_PUBLISHED}${named}\n`);
+    await vi.waitFor(() => { assert.equal(sockets.length, 3); });
+    assert.deepEqual(calls, [`load ${join(outdir, named)}`, "reopen without the bind"]);
+    sockets[2]?.end(`${RELAY_PUBLISHED}${"9".repeat(64)}\n`);
+    assert.equal(await retried, 0);
+    assert.deepEqual(calls.slice(2), [`load ${join(outdir, "9".repeat(64))}`, "reopen without the bind"]);
+
     for (const socket of sockets) socket.destroy();
     await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });
+    calls.length = 0; answers = [];
     assert.equal(await startRelayFromCheckout(["stop"], options), 1);
     assert.deepEqual(errors, ["Relay is not running."]);
-    assert.deepEqual(calls, ["load", "start without the bind"], "a stop with no owner imports nothing");
+    assert.deepEqual(calls, [], "a stop with no owner imports nothing");
   } finally {
     for (const socket of sockets) socket.destroy();
     if (holder.listening) await new Promise<void>(resolve => { holder.close(() => { resolve(); }); });

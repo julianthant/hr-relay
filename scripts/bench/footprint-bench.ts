@@ -299,14 +299,16 @@ async function admitCopy(workspace: string, retainClone: () => void) {
   }
 }
 
-const builtServe = fileURLToPath(new URL("../../dist/footprint-bench/footprint-serve.js", import.meta.url));
+const serveBuild = fileURLToPath(new URL("../../dist/footprint-bench", import.meta.url));
+let builtServe = "";
 
 /** The bundled serve child, with its launch seams applied at build time; workers start from the regular backend build. */
 async function buildServe() {
   const { buildBackend, buildRelay } = await import("../build/backend.js");
-  await buildRelay();
-  await buildBackend(join(builtServe, ".."), { "footprint-serve": "scripts/bench/footprint-serve.ts" },
-    (url, source) => applyLaunchSeams("process.argv[2]", url, source));
+  const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay());
+  builtServe = join(serveBuild, await buildBackend(serveBuild, { "footprint-serve": "scripts/bench/footprint-serve.ts" },
+    (url, source) => applyLaunchSeams("process.argv[2]", url, source), workers), "footprint-serve.js");
 }
 
 async function serveSource(workspace: string) {

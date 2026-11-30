@@ -28,12 +28,13 @@ This map names the current source, test, and documentation owners. Relay runs lo
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
 owns the contract fingerprint and build id.
 `npm run web:build` produces the dashboard bundle in `dist/`. `npm run build:backend` bundles every entry that
-`src/backend/app/host/backend-entry.ts` registers into `dist/backend/app/`, each behind a `dist/backend/<entry>.js` file that
-turns on Node's compile cache; packages stay in `node_modules`. Only `buildRelay` writes `dist/backend`, and only while it holds
+`src/backend/app/host/backend-entry.ts` registers into a generation folder, `dist/backend/<hash of its bytes>/app/`, each behind an `<entry>.js` file beside `app/` that
+turns on Node's compile cache; packages stay in `node_modules`. `dist/backend/current` names the published generation. Only `buildRelay` writes `dist/backend`, and only while it holds
 the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
 `scripts/dev/relay-start.ts` under plain Node: it takes the bind first, builds in a short-lived tsx child that receives the bind, and
-only then imports and runs the bundled launcher on it. The build goes into a fresh sibling folder and is published with one directory
-rename, so `dist/backend` is never written in place; a start that loses the bind waits on the bind for the owner's publication. So the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
+only then imports and runs that generation's launcher on it. A generation is written in a staging folder, renamed to its name and never
+changed again; replacing the `current` pointer file is the one switch. A running Relay starts every process from its own generation. A start
+that loses the bind waits on the bind for the generation the owner names, reopens the owner from it, and never launches. So the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
 its entry through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#conventions) own worktree naming and lifecycle.
 

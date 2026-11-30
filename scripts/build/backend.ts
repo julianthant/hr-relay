@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -8,6 +8,7 @@ import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 import { Server } from "node:net";
 import { z } from "zod";
 import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
+import { GENERATION, publishedGeneration } from "../dev/relay-start.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
@@ -59,59 +60,75 @@ function physical(path: string): string {
   }
 }
 
-function publishedFiles(target: string): Map<string, Buffer> | undefined {
-  try {
-    return new Map(readdirSync(target, { recursive: true, encoding: "utf8" }).filter(name => name !== "app")
-      .map(name => [name.split(sep).join("/"), readFileSync(join(target, name))] as const));
-  } catch { return undefined; }
+function folderFiles(folder: string): Map<string, Buffer> {
+  return new Map(readdirSync(folder, { recursive: true, encoding: "utf8" }).filter(name => name !== "app")
+    .map(name => [name.split(sep).join("/"), readFileSync(join(folder, name))] as const));
 }
+
+const STAGING = /^[a-f0-9]{64}\.[a-f0-9-]{36}\.next$/u;
+const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 
 /**
  * One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before.
- * The whole folder is built in a fresh sibling and published with one directory rename; nothing is written inside a published folder, and one that already holds these bytes is left alone.
+ * A build is an immutable generation folder named by the hash of its bytes: it is written in a fresh staging folder, renamed to its name, and published
+ * by replacing the one-line `current` pointer, which is the single atomic switch. A published generation is never written or renamed again.
+ * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
  */
 async function publishBundles(outdir: string, entries: Readonly<Record<string, string>> = BACKEND_ENTRIES,
-  patch: SourcePatch = (_url, source) => source): Promise<void> {
+  patch: SourcePatch = (_url, source) => source, starts?: string): Promise<string> {
   mkdirSync(dirname(outdir), { recursive: true });
-  const parent = realpathSync.native(dirname(outdir));
-  const target = join(parent, basename(outdir));
-  for (const path of [target, join(target, "app")]) if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true) throw new Error("relay-build-output-aliased");
-  const bundles = join(target, "app");
+  const target = join(realpathSync.native(dirname(outdir)), basename(outdir));
+  if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true) throw new Error("relay-build-output-aliased");
+  mkdirSync(target, { recursive: true });
+  // Every generation sits at the same depth, so the name it gets from its bytes does not change them.
+  const placeholder = join(target, "generation"), bundles = join(placeholder, "app");
   const result = await build({
     absWorkingDir: ROOT,
     entryPoints: Object.entries(entries).map(([out, source]) => ({ in: source, out })),
     outdir: bundles, bundle: true, platform: "node", target: "node26", format: "esm", packages: "external",
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
     define: { RELAY_BACKEND_BUNDLE: "true" },
-    banner: { js: 'import { fileURLToPath as __relayFileURLToPath } from "node:url";' },
+    banner: { js: `import { fileURLToPath as __relayFileURLToPath } from "node:url";\nconst RELAY_BUNDLE_ROOT = ${starts === undefined ? '__relayFileURLToPath(new URL("..", import.meta.url))' : JSON.stringify(starts)};` },
     plugins: [sourceLocation(bundles, patch)],
   });
   const outputs = new Map<string, Uint8Array>([
-    ...result.outputFiles.map(file => [relative(target, file.path).split(sep).join("/"), file.contents] as const),
-    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(target, name))] as const),
-  ]);
-  // What an interrupted build left beside the folder.
-  for (const name of readdirSync(parent)) if (name.startsWith(`${basename(target)}.`) && /\.(?:next|old)$/u.test(name)) rmSync(join(parent, name), { recursive: true, force: true, maxRetries: 5 });
-  const published = publishedFiles(target);
-  if (published?.size === outputs.size && [...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) return;
-  const staging = `${target}.${randomUUID()}.next`;
-  mkdirSync(staging);
-  mkdirSync(join(staging, "app"));
-  if (realpathSync.native(staging) !== staging) throw new Error("relay-build-output-aliased");
-  for (const [name, contents] of outputs) writeFileSync(join(staging, name), contents, { flag: "wx" });
-  // Node has no directory exchange: the previous folder is renamed aside whole, then the one rename publishes the new one. Its readers wait on the profile bind, so none sees the step between.
-  const retired = `${target}.${randomUUID()}.old`;
-  if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) renameSync(target, retired);
-  renameSync(staging, target);
-  rmSync(retired, { recursive: true, force: true, maxRetries: 5 });
+    ...result.outputFiles.map(file => [relative(placeholder, file.path).split(sep).join("/"), file.contents] as const),
+    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name))] as const),
+  ].sort(([left], [right]) => left < right ? -1 : 1));
+  const hash = createHash("sha256");
+  for (const [name, contents] of outputs) hash.update(`${name}\0${createHash("sha256").update(contents).digest("hex")}\n`);
+  const id = hash.digest("hex"), generation = join(target, id);
+  if (lstatSync(generation, { throwIfNoEntry: false }) === undefined) {
+    const staging = join(target, `${id}.${randomUUID()}.next`);
+    mkdirSync(staging);
+    mkdirSync(join(staging, "app"));
+    if (realpathSync.native(staging) !== staging) throw new Error("relay-build-output-aliased");
+    for (const [name, contents] of outputs) writeFileSync(join(staging, name), contents, { flag: "wx" });
+    renameSync(staging, generation);
+  } else {
+    const published = lstatSync(generation).isDirectory() ? folderFiles(generation) : new Map<string, Buffer>();
+    if (published.size !== outputs.size || ![...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) throw new Error("relay-build-generation-changed: a published generation no longer holds its bytes");
+  }
+  const previous = publishedGeneration(target);
+  if (previous !== generation) {
+    const pointer = join(target, `current.${randomUUID()}.tmp`);
+    writeFileSync(pointer, id, { flag: "wx" });
+    renameSync(pointer, join(target, "current"));
+  }
+  // Only what a build of this folder made: interrupted stages, and generations older than the one just replaced, which a reader may still be loading.
+  for (const name of readdirSync(target)) {
+    const path = join(target, name);
+    if (STAGING.test(name) || POINTER_STAGE.test(name) || GENERATION.test(name) && path !== generation && path !== previous) rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+  }
+  return id;
 }
 
 /** Bundles into a private folder of the caller's own, whose physical path must neither be nor hold nor sit inside the shared dist/backend; only buildRelay builds that, under the profile bind. */
-export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch): Promise<void> {
+export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch, starts?: string): Promise<string> {
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
   const [shared, own] = [physical(BACKEND_BUILD_DIR), physical(outdir)];
   if (inside(shared, own) || inside(own, shared)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
-  await publishBundles(outdir, entries, patch);
+  return await publishBundles(outdir, entries, patch, starts);
 }
 
 export interface RelayBuildOptions {
@@ -122,16 +139,17 @@ export interface RelayBuildOptions {
   readonly write?: (message: string) => void;
 }
 
-/** The only build of the shared bundles and the Windows observer policy: it runs only while this process holds the profile lifetime bind, so no start can rebuild under a running Relay. */
+/** The only build of the shared bundles and the Windows observer policy: it runs only while this process holds the profile lifetime bind, so no start can rebuild under a running Relay. Returns the published generation's name. */
 export async function buildRelay({ bind, lockPort = profileLauncherPort(), outdir = BACKEND_BUILD_DIR,
-  write = message => { process.stdout.write(`${message}\n`); } }: RelayBuildOptions = {}): Promise<void> {
+  write = message => { process.stdout.write(`${message}\n`); } }: RelayBuildOptions = {}): Promise<string> {
   if (bind !== undefined && !holdsLauncherBind(bind, lockPort)) throw new Error("relay-build-bind-unproved");
   const own = bind === undefined ? await bindLauncherLock(lockPort) : undefined;
   if (bind === undefined && own === undefined) throw new Error("relay-build-bind-held: Relay is running for this profile; stop it before building");
   try {
     prepareWindowsObserverPolicy(ROOT);
-    await publishBundles(outdir);
+    const generation = await publishBundles(outdir);
     write(`Relay built its backend into ${relative(ROOT, outdir)}.`);
+    return generation;
   } finally { if (own !== undefined) await closeServer(own); }
 }
 
@@ -143,8 +161,8 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(import
     process.once("message", (message: unknown, handle: unknown) => {
       const request = BoundBuildSchema.parse(message);
       if (!(handle instanceof Server)) throw new Error("relay-build-bind-unproved");
-      void buildRelay({ bind: handle, lockPort: request.lockPort, outdir: request.outdir, write: () => undefined }).then(() => {
-        process.send?.({ type: "relay-built" }, () => { handle.close(); process.disconnect?.(); });
+      void buildRelay({ bind: handle, lockPort: request.lockPort, outdir: request.outdir, write: () => undefined }).then(generation => {
+        process.send?.({ type: "relay-built", generation }, () => { handle.close(); process.disconnect?.(); });
       }, (error: unknown) => { handle.close(); throw error; });
     });
   } else await buildRelay();

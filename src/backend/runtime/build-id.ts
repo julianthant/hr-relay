@@ -5,7 +5,7 @@ import { builtinModules } from "node:module";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { PARENT_BUILD_ID_ENV, parentBuildId } from "../../models/config/secrets.js";
-import { BACKEND_BUNDLE } from "../app/host/backend-entry.js";
+import { BACKEND_BUNDLE, BACKEND_BUNDLE_ROOT } from "../app/host/backend-entry.js";
 import { FingerprintSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import { digestFiles, filesUnder } from "./source-digest.js";
 
@@ -94,7 +94,7 @@ export function computeBuildId(repoRoot: string, nodeVersion: string = process.v
   const root = resolve(repoRoot);
   const files: string[] = [];
   try {
-    if (bundled) filesUnder(join(root, BUILT_ROOT), files);
+    if (bundled) filesUnder(BACKEND_BUNDLE_ROOT ?? join(root, BUILT_ROOT), files);
     else {
       for (const directory of WORKER_SOURCE_ROOTS) filesUnder(join(root, directory), files);
       for (const file of WORKER_SOURCE_FILES) {

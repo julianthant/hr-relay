@@ -5,6 +5,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // scripts/build/backend.ts defines this as true; a source run leaves it undeclared.
 declare const RELAY_BACKEND_BUNDLE: true | undefined;
 export const BACKEND_BUNDLE = typeof RELAY_BACKEND_BUNDLE !== "undefined";
+// Each bundle declares the published generation folder whose entries it starts, so a running Relay stays on the generation it was started from.
+declare const RELAY_BUNDLE_ROOT: string | undefined;
+export const BACKEND_BUNDLE_ROOT = typeof RELAY_BUNDLE_ROOT === "undefined" ? undefined : RELAY_BUNDLE_ROOT;
 
 /** Every module a process or thread starts on, by its built file name. */
 export const BACKEND_ENTRIES = Object.freeze({
@@ -31,7 +34,7 @@ export function backendEntry(module: string | URL): URL {
   if (!isEntryName(name) || resolve(REPO_ROOT, BACKEND_ENTRIES[name]).replace(/\.ts$/u, "") !== source) {
     throw new Error(`relay-backend-entry-unregistered: ${source}`);
   }
-  return pathToFileURL(BACKEND_BUNDLE ? join(BACKEND_BUILD_DIR, `${name}.js`) : resolve(REPO_ROOT, BACKEND_ENTRIES[name]));
+  return pathToFileURL(BACKEND_BUNDLE_ROOT !== undefined ? join(BACKEND_BUNDLE_ROOT, `${name}.js`) : resolve(REPO_ROOT, BACKEND_ENTRIES[name]));
 }
 
 /** Whether this process was started on the given entry module. */

@@ -127,7 +127,6 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       'const { appendFileSync } = require("node:fs");',
       `void import(${JSON.stringify(new URL("../../../scripts/dev/relay-start.ts", import.meta.url).href)}).then(async ({ startRelayFromCheckout }) => {`,
       `  process.exitCode = await startRelayFromCheckout(process.argv.slice(2), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, outdir: ${JSON.stringify(outdir)},`,
-      `    load: async () => { const { pathToFileURL } = require("node:url"); await import(pathToFileURL(${JSON.stringify(join(outdir, "relay.js"))}).href); return import(pathToFileURL(${JSON.stringify(join(outdir, "app", "relay.js"))}).href); },`,
       `    backendArguments: [${JSON.stringify(backend)}], openWindow: async () => { appendFileSync(${JSON.stringify(events)}, "opened\\n"); } });`,
       "});", ""].join("\n"));
     const start = () => {
