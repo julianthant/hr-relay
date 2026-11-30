@@ -3,7 +3,7 @@ import { AssistantRunWatchEventSchema, assistantRunWatchPart, type AssistantRepl
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { RunRecord } from "../../models/run/record.js";
 import type { Clock } from "../../rules/time/clock.js";
-import type { RunWatchIdentity, RunWatchScope, RunWatchStore } from "../storage/sqlite/assistant-run-watches.js";
+import type { RunWatchCandidate, RunWatchIdentity, RunWatchScope, RunWatchStore } from "../storage/sqlite/assistant-run-watches.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 
 interface WatcherOptions {
@@ -29,40 +29,48 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
       title: `${workflow}${number} ${status}`,
       target: { kind: "run", runId: run.runId, day: searchPartitionDay(new Date(run.enqueuedAt)), section: "logs" } });
   }
+  function record(candidate: RunWatchCandidate, run: RunRecord | undefined) {
+    const deleted = run === undefined ? store.deletedTerminal(candidate) : undefined;
+    const target = run === undefined ? deleted : identity(run);
+    if (target === undefined) return;
+    const terminal = deleted ?? store.firstTerminal(candidate) ?? (run?.lifecycle.state === "terminal" ? run.lifecycle : undefined);
+    if (!candidate.needsRecorded) {
+      const parked = (run !== undefined && terminal === undefined ? parkedAt(run) : undefined) ?? store.firstPark(candidate, terminal?.endedAt);
+      if (parked !== undefined) store.observe(event(candidate.conversationId, target, "needs-you", parked, "needs you"), candidate.cycle);
+    }
+    if (terminal !== undefined) {
+      const { outcome, endedAt } = terminal;
+      store.observe(event(candidate.conversationId, target, outcome === "failed" ? "failed" : "finished", endedAt,
+        outcome === "done" ? "finished" : outcome === "failed" ? "failed" : `ended (${outcome})`), candidate.cycle);
+    }
+  }
   return Object.freeze({
     change(conversationId: string, runId: string, kind: RunWatchScope["kind"], action: "add" | "remove"): AssistantReplyPart {
       options.assertCurrent();
-      const run = options.run(runId), scopeId = kind === "batch" ? run?.sessionId : runId;
-      if (scopeId === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
-      const runs = action === "remove" ? [] : kind === "batch" ? options.batch(scopeId) : run === undefined ? [] : [run];
-      const members = runs.filter(row => row.lifecycle.state !== "terminal").map(row => {
-        const target = identity(row), parked = parkedAt(row);
-        return { runId: target.runId, enqueuedAt: target.enqueuedAt,
-          park: parked === undefined ? null : event(conversationId, target, "needs-you", parked, "needs you") };
+      options.atomic(() => {
+        const run = options.run(runId), scopeId = kind === "batch" ? run?.sessionId : runId;
+        if (scopeId === undefined) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+        const at = now();
+        const runs = action === "remove" ? [] : kind === "batch" ? options.batch(scopeId) : run === undefined ? [] : [run];
+        const active = new Map<string, RunRecord>(runs.filter(row => row.lifecycle.state !== "terminal").map(row => [row.envelope.runId, row]));
+        if (action === "add" && active.size === 0) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
+        if (action === "add") for (const candidate of store.candidates(at, conversationId)) {
+          const member = active.get(candidate.runId);
+          if (member !== undefined) record(candidate, member);
+        }
+        const members = [...active.values()].map(row => {
+          const target = identity(row), parked = parkedAt(row);
+          return { runId: target.runId, enqueuedAt: target.enqueuedAt, version: row.version,
+            park: parked === undefined ? null : event(conversationId, target, "needs-you", parked, "needs you") };
+        });
+        store.change({ conversationId, scope: { kind, id: scopeId }, action, at, members });
       });
-      if (action === "add" && members.length === 0) throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
-      store.change({ conversationId, scope: { kind, id: scopeId }, action, at: now(), members });
       return { kind: "text", runs: [{ kind: "plain", text: action === "add" ? `Watching this ${kind}.` : `Removed the requested watch for this ${kind}.` }] };
     },
     reconcile(): void {
       options.assertCurrent();
       const at = now();
-      for (const candidate of store.candidates(at)) {
-        const run = options.run(candidate.runId);
-        const deleted = run === undefined ? store.deletedTerminal(candidate) : undefined;
-        const target = run === undefined ? deleted : identity(run);
-        if (target === undefined) continue;
-        if (!candidate.needsRecorded) {
-          const parked = (run === undefined ? undefined : parkedAt(run)) ?? store.firstPark(candidate);
-          if (parked !== undefined) store.observe(event(candidate.conversationId, target, "needs-you", parked, "needs you"), candidate.cycle);
-        }
-        const terminal = run?.lifecycle.state === "terminal" ? run.lifecycle : deleted;
-        if (terminal !== undefined) {
-          const { outcome, endedAt } = terminal;
-          store.observe(event(candidate.conversationId, target, outcome === "failed" ? "failed" : "finished", endedAt,
-            outcome === "done" ? "finished" : outcome === "failed" ? "failed" : `ended (${outcome})`), candidate.cycle);
-        }
-      }
+      for (const candidate of store.candidates(at)) record(candidate, options.run(candidate.runId));
       for (const event of store.pending(at)) options.atomic(() => {
         if (options.append(event, assistantRunWatchPart(event), at).state === "appended") store.delivered(event.id);
       });

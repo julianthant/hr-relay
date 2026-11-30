@@ -3,9 +3,18 @@ import type { createAssistantRunWatcher } from "../../run-watcher.js";
 import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantPlugin } from "../plugin.js";
 
 const parameters = z.strictObject({ action: z.enum(["add", "remove"]), target: z.enum(["run", "batch"]), run: referenceSchema("R") });
+const scope = String.raw`(?:this\s+|the\s+|selected\s+)?(run|batch)(?:\s+#?\d+)?`;
+const future = String.raw`(?:finishes|ends|fails|completes|needs (?:me|my attention|attention)|is (?:done|finished|complete|blocked)|has (?:finished|failed|ended|completed))`;
+const request = (words: string) => new RegExp(`^(?:please\\s+)?${words}(?:\\s+please)?[.!?]*$`, "iu");
 const intents = {
-  add: /^(?:please\s+)?(?:(?:watch|track|follow|keep watching)\s+|(?:tell|notify|alert|ping) me when\s+|let me know when\s+)/iu,
-  remove: /^(?:please\s+)?(?:(?:unwatch|stop watching|stop tracking|stop following|stop notifying me about)\s+|(?:remove|cancel) (?:the|this|my) watch\b)/iu,
+  add: [
+    request(`(?:watch|track|follow|keep watching)\\s+${scope}`),
+    request(`(?:(?:tell|notify|alert|ping) me|let me know) when\\s+${scope}\\s+${future}`),
+  ],
+  remove: [
+    request(`(?:unwatch|stop watching|stop tracking|stop following|stop notifying me about)\\s+${scope}`),
+    request(`(?:remove|cancel) (?:the|this|my) watch for\\s+${scope}`),
+  ],
 };
 
 export function watcherPlugin(watcher: Pick<ReturnType<typeof createAssistantRunWatcher>, "change">): AssistantPlugin {
@@ -14,7 +23,8 @@ export function watcherPlugin(watcher: Pick<ReturnType<typeof createAssistantRun
     parameters, output: AssistantChangeOutput, privacy: [],
     async change(value, context) {
       const { action, target, run } = parameters.parse(value);
-      if (!intents[action].test(context.operatorText.trim())) throw new AssistantToolRefusal("ASSISTANT_EDIT_REFUSED");
+      const text = context.operatorText.trim();
+      if (!intents[action].some(intent => intent.exec(text)?.[1]?.toLowerCase() === target)) throw new AssistantToolRefusal("ASSISTANT_EDIT_REFUSED");
       const entry = context.references.resolve(run, ["R"]);
       return () => {
         context.assertRetainedCurrent();
