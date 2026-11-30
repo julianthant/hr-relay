@@ -163,6 +163,23 @@ describe("authority check closure", () => {
     } finally { raw.exec("ROLLBACK TO chain_owner_key; RELEASE chain_owner_key"); }
   });
 
+  it.each([
+    ["assistant_messages", "UPDATE assistant_messages SET id=$newId WHERE id=$id"],
+    ["assistant_run_watches", "UPDATE assistant_run_watches SET id=$newId, message_id=$newId WHERE id=$id"],
+  ] as const)("refuses an orphaned watch link after renaming and deleting its %s row", (table, rename) => {
+    raw.exec("SAVEPOINT watch_link");
+    try {
+      const { id } = z.object({ id: z.uuid() }).parse(raw.prepare("SELECT id FROM assistant_run_watches WHERE message_id IS NOT NULL").get());
+      const newId = randomUUID(), cursor = logCursor(raw);
+      expect(raw.prepare(rename).run({ $newId: newId, $id: id }).changes).toBe(1);
+      expect(raw.prepare(`DELETE FROM ${table} WHERE id=?`).run(newId).changes).toBe(1);
+
+      const whole = verdict(() => validateAuthorityStore(raw));
+      expect(whole).toBeDefined();
+      expect(verdict(() => validateAuthorityChanges(raw, readAuthorityChanges(raw, cursor), []))).toBe(whole);
+    } finally { raw.exec("ROLLBACK TO watch_link; RELEASE watch_link"); }
+  });
+
   it.each(AuthorityTableNameSchema.exclude(["debug_events"]).options)("refuses through the scoped check exactly when the whole check refuses an edit of %s", table => {
     const disagreements: string[] = [];
     let refused = 0;

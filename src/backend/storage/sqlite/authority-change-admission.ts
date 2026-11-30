@@ -12,6 +12,7 @@ import { type StoredRow, validatedRowByRow, storedRowContext, validateStoredRow,
 
 type ClosureKey = DependencyKey | `watch:${string}`;
 type Dependents = (database: DatabaseSync, key: ClosureKey) => readonly StoredRow[];
+type WatchLinkTable = "assistant_messages" | "assistant_run_watches";
 
 const RowsSchema = z.array(z.record(z.string(), z.unknown()));
 function selectRows(database: DatabaseSync, sql: string, ...values: SQLInputValue[]): readonly StoredRow[] {
@@ -95,7 +96,7 @@ export function changeLogHighWater(database: DatabaseSync): number {
 
 function authorityChangeClosure() {
   return { keys: new Set<ClosureKey>(), rows: new Map<string, { table: AuthorityTableName; rowKey: ChangeEntry["rowKey"] }>(), searchRuns: new Set<string>(),
-    payloads: new Set<string>() };
+    payloads: new Set<string>(), watchLinkUpdates: new Set<WatchLinkTable>() };
 }
 
 function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosure>, entry: ChangeEntry): void {
@@ -107,6 +108,7 @@ function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosur
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
   if (table === "assistant_messages" || table === "assistant_run_watches") {
     closure.keys.add(`watch:${z.string().min(1).parse(rowKey[0])}`);
+    if (entry.op === "update") closure.watchLinkUpdates.add(table);
   }
   if (entry.op !== "delete" && table !== RUN_REFERENCES_TABLE && validatedRowByRow(table)) {
     closure.rows.set(`${table}:${JSON.stringify(rowKey)}`, { table, rowKey });
@@ -268,6 +270,20 @@ function validateStoredChanges(database: DatabaseSync, closure: ReturnType<typeo
   }
   for (const key of keys) for (const table of AuthorityTableNameSchema.options) {
     if (validatedRowByRow(table)) for (const row of tableDependents(database, table, key)) addUnit(table, row);
+  }
+  // An update carries the new row key only. Recheck the other side of the link for an old key that disappeared.
+  if (closure.watchLinkUpdates.has("assistant_messages")) {
+    for (const row of selectRows(database, `SELECT watch.* FROM assistant_run_watches watch
+      WHERE watch.message_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM assistant_messages message WHERE message.id=watch.message_id)`)) {
+      addUnit("assistant_run_watches", row);
+    }
+  }
+  if (closure.watchLinkUpdates.has("assistant_run_watches")) {
+    for (const row of selectRows(database, `SELECT message.* FROM assistant_messages message
+      WHERE json_extract(message.payload_json,'$.recording.kind')='run-watch'
+        AND NOT EXISTS (SELECT 1 FROM assistant_run_watches watch WHERE watch.id=message.id)`)) {
+      addUnit("assistant_messages", row);
+    }
   }
   for (const [table, rows] of units) {
     if (table === "run_search" && (search !== "all" || !searchReady)) continue;
