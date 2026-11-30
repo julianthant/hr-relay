@@ -8,11 +8,14 @@ if not exist "%RELAY_NODE%" (
 )
 pushd "%~dp0"
 if errorlevel 1 goto done
+rem Stop goes to the running launcher before any rebuild can change the bytes its workers load.
+if /i "%~1"=="stop" goto launch
 "%RELAY_NODE%" --import tsx "%~dp0scripts\build\backend.ts"
 if errorlevel 1 (
   echo Relay could not build its backend. Run npm run build:backend and retain the error.
   goto restore
 )
+:launch
 "%RELAY_NODE%" "%~dp0dist\backend\relay.js" %*
 set "relay_result=%ERRORLEVEL%"
 :restore
