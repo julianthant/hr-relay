@@ -52,6 +52,7 @@ import { ReadActiveStatus } from "../../../../../src/models/workflows/person-loo
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../../../../support/helpers/run-integration-world.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
@@ -693,7 +694,8 @@ it.each([
 ])('updates the open Assistant card to $label $timing', async ({ timing, label }) => {
   await withServedAssistant(async ({ context, transport, origin, clock }) => {
     const client = createDashboardClient({ baseUrl: origin }), abort = new AbortController();
-    const { assistantHistory, assistantConversation, assistantHistoryWrite } = client;
+    const assistantHistory = client.assistantHistory?.bind(client), assistantConversation = client.assistantConversation?.bind(client);
+    const assistantHistoryWrite = client.assistantHistoryWrite?.bind(client);
     assert.ok(assistantHistory && assistantConversation && assistantHistoryWrite);
     const history = await createAssistantHistory({ assistantHistory, assistantConversation, assistantHistoryWrite }, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, abort.signal);
     const chatId = history.chats.selectedId?.(); assert.ok(chatId);
@@ -745,7 +747,7 @@ it.each([
 
     const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: origin, pretendToBeVisual: true });
     const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
-    const actEnvironment = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    const actEnvironment: unknown = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
     const host = dom.window.document.getElementById('root')!;
     const root = createRoot(host);
@@ -780,7 +782,7 @@ it.each([
         }
       }
       await waitForStatus(label);
-      assert.equal(card()?.querySelector('.reply-spinner, button'), null);
+      assert.ok(card()?.querySelector('.reply-spinner, button') === null);
       const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
       const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
       assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
@@ -793,7 +795,10 @@ it.each([
       Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
       for (const key of globals.keys) { const original = globals.originals.get(key); if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original); }
     }
-  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) },
+  healthyRuntimePreflightRunners, (context, clock) => {
+    context.database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, personLookupDescriptor.id, 1, clock.now().toISOString()));
+  });
 });
 
 it.each([

@@ -79,7 +79,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         await history.refresh();
         sessions = history.read()?.sessions ?? [];
       } else {
-        const read = client.assistantConversation;
+        const read = client.assistantConversation?.bind(client);
         if (read === undefined) return;
         const view = await readWithDeadline(current => read(id, current), 'DASHBOARD_READ_FAILED', undefined, signal);
         if (view.id !== id) return;
