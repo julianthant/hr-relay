@@ -17,8 +17,6 @@ Element.prototype.scrollIntoView = () => {};
 let root: Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
-  // Dashboard takeovers start page imports without awaiting them.
-  await vi.dynamicImportSettled();
   root = undefined;
   document.body.replaceChildren();
   localStorage.clear();
