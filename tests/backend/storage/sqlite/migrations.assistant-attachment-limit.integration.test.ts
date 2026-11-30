@@ -10,7 +10,7 @@ import { storageRecoveryFixture } from "../../../support/helpers/integration/sto
 it("upgrades an existing chat to ten attachments and retains its earlier files and their custody", async () => {
   const f = await storageRecoveryFixture(7), now = f.clock.now().toISOString();
   const profileId = f.admission.profileBinding.profileId;
-  const previousVersion = CURRENT_AUTHORITY_SCHEMA_VERSION - 1;
+  const previousVersion = 51;
   const stage = (storage: ReturnType<typeof assistantM1HistoryFixture>, conversationId: string, count: number) =>
     Array.from({ length: count }, (_, index) => storage.history.stage({ id: randomUUID(), conversationId, now,
       mediaType: "text/plain", name: `fixture-${String(index + 1)}.txt`, bytes: new Uint8Array([65 + index]) }).id);
@@ -35,6 +35,9 @@ it("upgrades an existing chat to ten attachments and retains its earlier files a
     assert.equal((await f.run()).state, "upgraded");
     const after = open();
     try {
+      assert.equal(after.prepare("PRAGMA user_version").get()?.user_version, 52);
+      assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 52);
+      assert.ok(after.prepare("SELECT 1 FROM pragma_table_info('assistant_chain_steps') WHERE name='operation_json'").get());
       const storage = assistantM1HistoryFixture({ now, acceptedAt: now, profileId }, after);
       assert.deepEqual(storage.history.turnAttachments(saved.message, now), saved.attachments);
       assert.throws(() => after.prepare("UPDATE assistant_attachments SET ordinal=10 WHERE id=?").run(saved.attachments[0]?.id ?? ""),

@@ -4,22 +4,26 @@ import { z } from "zod";
 import { createChatGptAccountService } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { createAssistantActivityQuery } from "../../../src/backend/assistant/activity.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
+import { peoplePlugin } from "../../../src/backend/assistant/plugins/people/index.js";
 import { ASSISTANT_TOOL_NAMESPACE, createAssistantPlugins } from "../../../src/backend/assistant/plugins/registry.js";
 import type { failurePatternsPlugin } from "../../../src/backend/assistant/plugins/failure-patterns/index.js";
+import type { ProposalCheckFailure } from "../../../src/backend/assistant/proposal-guard.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { composeAssistant } from "../../../src/backend/app/composition/dashboard/assistant.js";
-import { CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
+import { AssistantCommandAttributionSchema, CommandResultSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { createChatGptCredentialRepository } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
-import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
+import { AssistantInferenceRequestSchema, AssistantM1RespondEnvelopeSchema, assistantProposalDigest, type AssistantM1Request, type AssistantM1RespondEnvelope, type AssistantSessionClaim, type AssistantSessionOutcome } from "../../../src/models/dashboard/assistant.js";
 import { projectWorkbookCompatibility, WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
-import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
 import { OCR_ROSTER_FIELDS, OCR_ROSTER_TYPE_ID } from "../../../src/models/workflows/ocr/roster.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
-import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
+import { OcrSourceUploadSchema } from "../../../src/models/ocr/review.js";
+import { FingerprintSchema, IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import type { JsonValue } from "../../../src/rules/validation/canonical-json.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { emergencyContactWorkflow } from "../../../src/workflows/emergency-contact/workflow.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "./admission-fixture.js";
 import { createSettingsAuthorityTestWorld } from "./backend/settings-authority-world.js";
 import { assistantM1HistoryFixture } from "./assistant-m1-history-fixture.js";
@@ -45,6 +49,9 @@ interface TurnObservation {
   readonly measurement: Measurement;
   readonly activity: ReturnType<typeof createAssistantActivityQuery>["read"] | undefined;
   readonly proposalStarts: number;
+  readonly chainLookups: readonly string[];
+  readonly chainStepStates: readonly string[] | undefined;
+  readonly pdfUploads: readonly string[];
   readonly sessionStarts: number;
   readonly sessionClaim: Readonly<{ claim: AssistantSessionClaim; outcome: AssistantSessionOutcome }> | undefined;
 }
@@ -53,6 +60,9 @@ export interface AssistantScenario {
   readonly name: string;
   readonly budget: Budget;
   readonly activity?: { readonly earlierRefusals: number };
+  readonly chain?: boolean;
+  readonly exactLookupRuns?: number;
+  readonly legacyPdfRows?: boolean;
   readonly failurePatterns?: Parameters<typeof failurePatternsPlugin>[0];
   readonly plugins?: readonly AssistantPlugin[];
   readonly guard?: Readonly<{
@@ -70,6 +80,15 @@ export interface AssistantScenario {
     approvalMode?: AssistantM1Request["approvalMode"];
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
+    failLookup?: string;
+    unknownStart?: boolean;
+    advanceEpoch?: boolean;
+    stopDryRun?: boolean;
+    pdfs?: readonly string[];
+    refusePdf?: string;
+    refusePdfOccurrence?: number;
+    previewTitle?: string;
+    preflightFailure?: ProposalCheckFailure;
     check(observation: TurnObservation): void;
   }>[];
 }
@@ -162,18 +181,27 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
       }
     } });
     try {
-      const activityDb = scenario.activity === undefined ? undefined
+      const activityDb = scenario.activity === undefined && scenario.chain !== true ? undefined
         : (await openBoundDatabaseFixture("assistant-activity-scenario", clock, undefined, undefined, undefined, undefined, async () => profile)).database;
-      activityDb?.bindAssistantEpoch(() => 7);
+      let epoch = 7;
+      activityDb?.bindAssistantEpoch(() => epoch);
       const memoryStore = activityDb === undefined ? assistantM1HistoryFixture({ now: at, acceptedAt: at, profileId: admission.profileBinding.profileId }) : undefined;
       const store = activityDb === undefined ? memoryStore : { history: activityDb.authority.assistantHistory, proposals: () => activityDb.authority.assistantProposals,
-        profileId: () => activityDb.getMeta().profileId, epoch: () => 7 };
+        profileId: () => activityDb.getMeta().profileId, epoch: () => epoch };
       try {
         assert.ok(store);
         const owner = () => ({ profileId: store.profileId(), epoch: store.epoch() });
-        const proposals = typedProposalFixture(store, at), proposalStore = store.proposals();
+        const proposals = typedProposalFixture(store, at), nativeProposals = store.proposals();
+        const proposalStore = scenario.legacyPdfRows === true ? { ...nativeProposals, issue(snapshot: Parameters<typeof nativeProposals.issue>[0]) {
+          const rows = snapshot.rows.map(row => {
+            if (row.operation.kind !== "workflow-start" || row.operation.attachmentId === undefined) return row;
+            const { attachmentId: _attachmentId, ...operation } = row.operation;
+            return { ...row, operation };
+          });
+          const legacy = { ...snapshot, rows };
+          return nativeProposals.issue({ ...legacy, renderedDigest: FingerprintSchema.parse(assistantProposalDigest(legacy)) });
+        } } : nativeProposals;
         for (const earlier of scenario.guard?.previous ?? []) proposals.separation(...earlier);
-        if (scenario.guard?.failure !== undefined) proposals.knobs.failure = scenario.guard.failure;
         const settings = scenario.turns.some(turn => turn.approvalMode === "full-access") ? await world.fixture() : undefined;
         const saveFullAccess = (enabled: boolean) => {
           assert.ok(settings);
@@ -182,7 +210,15 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             source: "settings-surface", target: { expectedRevision: settings.database.authority.settingsCurrent.get()?.revision ?? 1 },
             payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
         };
-        let revokeAtEffect = false;
+        let revokeAtEffect = false, unknownStart = false, stopDryRun = false;
+        let failLookup: string | undefined, refusedPdfDigest: string | undefined;
+        let pdfMatches = 0, refusePdfOccurrence = 1;
+        const chainLookups: string[] = [];
+        const pdfUploads: string[] = [];
+        const hasPdfs = scenario.turns.some(turn => turn.pdfs !== undefined);
+        const pdfDescriptor = hasPdfs ? compileWorkflow({ ...emergencyContactWorkflow,
+          requiredWorkbookFields: [], workbookReference: undefined, workbookCheck: undefined }).descriptor : undefined;
+        const pdfPlan = z.object({ submissions: z.array(z.object({ document: z.object({ sha256: z.string() }) })) });
         const personRun = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
         const personQuery = z.strictObject({ query: z.string().min(1) });
         const readPerson: AssistantReadTool = {
@@ -196,6 +232,16 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
             return { person };
           },
         };
+        const findPeople: AssistantReadTool = { ...readPerson, name: "find_people", privacy: [],
+          output: z.strictObject({ people: z.array(z.strictObject({ person: referenceSchema("P") })), more: z.boolean(), morePeople: z.boolean() }),
+          async invoke(input, context) {
+            const { query } = personQuery.parse(input);
+            chainLookups.push(query);
+            if (query === failLookup) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+            const person = context.references.issue("P", personRun.envelope.runId, SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.version);
+            return { people: [{ person }], more: false, morePeople: false };
+          },
+        };
         // The Full access scenarios join the assistant fixture to a real Settings command store.
         const authority = { assistantProposals: proposalStore, assistantHistory: store.history,
           startPlans: { get: (id: string) => { const planned = proposals.ports.plannedInputs(id); return planned === undefined ? undefined : { plannedAt: planned.capturedAt, planned: planned.runs }; } },
@@ -203,38 +249,74 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           runtimeConfig: settings?.database.authority.runtimeConfig ?? { get: () => ({ configSnapshotId: "scenario", configFingerprint: "scenario" }) },
           configSnapshots: settings?.database.authority.configSnapshots ?? { get: () => ({ fingerprint: "scenario", config: { browser: { headless: true } } }) } };
         const retainedRuns = new Map<string, z.infer<typeof RunRecordSchema>>();
-        const starts = { ...proposals.ports,
+        const starts = { ...proposals.ports, ...(pdfDescriptor === undefined ? {} : {
+          descriptors: { resolve: (id: string) => id === pdfDescriptor.id ? pdfDescriptor : proposals.ports.descriptors.resolve(id) },
+        }), ...(pdfDescriptor === undefined && scenario.pdfRoster === undefined ? {} : {
           attachment: (conversationId: string, id: string) => store.history.attachment(conversationId, id, at),
-          ocrSources: () => ({ async upload({ fileName, mediaType, bytes }: { fileName: string; mediaType: string; bytes: Uint8Array }) {
-            assert.equal(mediaType, "application/pdf");
-            return OcrSourceUploadSchema.parse({ fileName, uploadedBy: "local-operator", uploadedAt: at,
-              artifact: { id: randomUUID(), bytes: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), mediaType } });
+          ocrSources: () => ({ async upload({ bytes, fileName, mediaType }: Parameters<ReturnType<typeof proposals.ports.ocrSources>["upload"]>[0]) {
+            pdfUploads.push(new TextDecoder().decode(bytes));
+            return OcrSourceUploadSchema.parse({ artifact: { id: randomUUID(), sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.byteLength, mediaType },
+              fileName, uploadedAt: at, uploadedBy: "local-operator" });
           } }),
-          submit(command: CommandRequest, attribution: unknown) {
+          plans: { plan: (...args: Parameters<typeof proposals.ports.plans.plan>) => {
+            if (refusedPdfDigest !== undefined && pdfPlan.safeParse(args[0]).data?.submissions.some(entry => entry.document.sha256 === refusedPdfDigest)
+              && ++pdfMatches === refusePdfOccurrence)
+              throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
+            return proposals.ports.plans.plan(...args);
+          } },
+        }), runs: { read(id: string) {
+          const completed = scenario.chain === true ? retainedRuns.get(id) : undefined;
+          return completed === undefined ? proposals.ports.runs.read(id) : { state: "present" as const, run: completed, disposition: "live" as const };
+        } }, submit(command: CommandRequest, attribution: unknown) {
           if (revokeAtEffect) saveFullAccess(false);
           composed.assertEffect(command.commandId, command);
           proposals.submitted.push({ command, attribution });
-          const dryRun = proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
+          if (unknownStart && command.family === "start")
+            return Promise.resolve(CommandResultSchema.parse({ state: "pending", commandId: command.commandId }));
+          const ownerAttribution = AssistantCommandAttributionSchema.parse(attribution);
+          assert.equal(ownerAttribution.kind, "assistant");
+          const { binding } = ownerAttribution;
+          const proposal = binding.kind === "proposal" ? proposalStore.read(binding.proposalId)?.snapshot : undefined;
+          const dryRun = binding.kind === "proposal" ? proposal?.chainSteps?.find(step => step.rowIds.includes(binding.rowId))?.dryRun ?? proposal?.dryRun
+            : proposalStore.sessions.byCommand(command.commandId)?.claim.dryRun;
           const run = command.family === "start" ? proposals.run(dryRun) : undefined;
           if (activityDb !== undefined && run !== undefined) retainedRuns.set(run.envelope.runId,
-            RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, enqueuedAt: at }, createdAt: at, updatedAt: at }));
+            RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, enqueuedAt: at }, createdAt: at, updatedAt: at,
+              ...(scenario.chain !== true || stopDryRun ? {} : { lifecycle: { state: "terminal", outcome: "done", endedAt: at },
+                version: 2, claimGeneration: 1, completion: { schemaVersion: 1, kind: "done", expectedVersion: 1,
+                  authorizedAt: at, claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) } }) }));
           const runId = run?.envelope.runId ?? (command.family === "run" ? command.target.runId : undefined);
           return Promise.resolve(CommandResultSchema.parse({ state: "applied", commandId: command.commandId, affectedTargets: [
             ...(command.family === "start" ? [{ family: "start", ...command.target }] : []), ...(runId === undefined ? [] : [{ family: "run", runId }]),
           ] }));
         } };
         const unused = () => { throw new Error("unexpected Activity scenario tool read"); };
-        const includesSeparations = settings !== undefined || scenario.guard !== undefined || scenario.failurePatterns !== undefined;
-        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup" || includesSeparations && descriptor.id === "separations"
-          || scenario.pdfRoster !== undefined && descriptor.id === "emergency-contact"));
+        const chainPeople = scenario.exactLookupRuns === undefined ? { domain: "people", tools: [findPeople] } : peoplePlugin({ search: unused,
+          findLookupRuns(eid) {
+            assert.equal(eid, SCENARIO_PERSON.eid);
+            return Array.from({ length: scenario.exactLookupRuns ?? 0 }, () => ({ runId: randomUUID(), version: 1, day: DAY, status: "queued", label: "Synthetic lookup" }));
+          } }, id => id);
+        const includesSeparations = settings !== undefined || scenario.guard !== undefined || scenario.failurePatterns !== undefined || scenario.chain === true;
+        const facts = () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup"
+          || includesSeparations && descriptor.id === "separations" || (hasPdfs || scenario.pdfRoster !== undefined) && descriptor.id === "emergency-contact"));
         const activity = activityDb === undefined ? undefined : createAssistantActivityQuery({ clock, assertCurrent() {}, workflowLabel: () => "Person Lookup",
           database: { getMeta: () => activityDb.getMeta(), withAuthorityReadSnapshot: work => activityDb.withAuthorityReadSnapshot(work),
             authority: { ...activityDb.authority, runs: { ...activityDb.authority.runs, get: id => retainedRuns.get(id) } } } });
         const roster = scenario.pdfRoster === undefined ? undefined : scenarioRoster(at, scenario.pdfRoster === "saved");
-        const composed = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
+        const composed: ReturnType<typeof composeAssistant> = composeAssistant({ database: { authority, withAuthorityReadSnapshot: (work: () => unknown) => work(),
           withAuthorityTransaction: (work: (repositories: unknown) => unknown) => activityDb === undefined ? work(authority) : activityDb.withAuthorityTransaction(() => work(authority)) } as unknown as Parameters<typeof composeAssistant>[0]["database"], starts,
+          ...(scenario.chain && activityDb !== undefined ? { chainStore: activityDb.authority.assistantChains } : {}),
           ...(roster === undefined ? {} : { workbooks: () => roster }),
-          readPlugins: () => activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
+          onRunChange(runId) {
+            assert.ok(stopDryRun);
+            const stopped = retainedRuns.get(runId);
+            assert.ok(stopped?.envelope.dryRun && stopped.lifecycle.state === "queued");
+            retainedRuns.set(runId, RunRecordSchema.parse({ ...stopped, version: 2, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: at } }));
+            composed.chains?.stopRun(runId);
+            return () => undefined;
+          },
+          readPlugins: () => scenario.chain === true ? [chainPeople]
+            : activity === undefined ? [{ domain: "people", tools: [readPerson] }, ...(scenario.plugins ?? [])]
             : createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused,
               workbooks: unused, attachment: unused, settings: unused, settingsRecord: unused, edits: { apply: unused, notification: unused, workbooks: unused },
               appliedEdits: { clock, list: unused }, facts }, activity.readForModel, scenario.failurePatterns),
@@ -267,23 +349,39 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
         }
 
         for (const turn of scenario.turns) {
+          if (turn.advanceEpoch === true) epoch++;
           const view = service.conversation(conversationId);
           assert.ok(view);
           if (turn.changePlan) proposals.knobs.configFingerprint = "f".repeat(64);
+          proposals.knobs.failure = turn.preflightFailure ?? scenario.guard?.failure;
+          proposals.knobs.previewTitle = turn.previewTitle;
           if (turn.separationBeforeTurn !== undefined) proposals.separation(...turn.separationBeforeTurn);
           if (turn.fullAccess !== undefined) saveFullAccess(turn.fullAccess);
           revokeAtEffect = turn.revokeAtEffect ?? false;
+          failLookup = turn.failLookup;
+          unknownStart = turn.unknownStart === true;
+          stopDryRun = turn.stopDryRun === true;
+          refusedPdfDigest = turn.refusePdf === undefined ? undefined : createHash("sha256").update(turn.refusePdf).digest("hex");
+          pdfMatches = 0;
+          refusePdfOccurrence = turn.refusePdfOccurrence ?? 1;
+          const attachmentIds: string[] = [];
+          for (const pdf of turn.pdfs ?? []) {
+            const staged = await service.stage({ conversationId, contentType: "application/pdf", name: "form.pdf",
+              read: () => Promise.resolve(new TextEncoder().encode(pdf)) }, signal);
+            assert.ok(staged.state === "staged");
+            attachmentIds.push(staged.attachment.id);
+            privateValues.add(staged.attachment.id);
+          }
           pending = [...turn.provider];
           const firstRequest = requests.length;
-          const attachments = [];
           for (const { mediaType, name, bytes } of turn.uploads ?? []) {
             const staged = await service.stage({ conversationId, contentType: mediaType, name, read: bytes }, signal);
             assert.equal(staged.state, "staged", JSON.stringify(staged));
-            if (staged.state === "staged") attachments.push(staged.attachment.id);
+            attachmentIds.push(staged.attachment.id);
           }
           const request = {
             expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,
-            ...(attachments.length === 0 ? {} : { attachments }),
+            ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }),
           };
           const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond(request));
           if (turn.repeatSend) {
@@ -300,6 +398,7 @@ export async function runAssistantScenario(scenario: AssistantScenario): Promise
           const lastSession = sessionCommands.at(-1);
           const turnRequests = requests.slice(firstRequest);
           turn.check({ envelope, requests: turnRequests.map(({ body }) => body), measurement: measure(turnRequests), activity: service.activity,
+            chainLookups: [...chainLookups], chainStepStates: composed.chains?.latest(conversationId)?.steps.map(step => step.state), pdfUploads: [...pdfUploads],
             proposalStarts: proposals.submitted.length - sessionCommands.length,
             sessionStarts: sessionCommands.length, sessionClaim: lastSession === undefined ? undefined : proposalStore.sessions.byCommand(lastSession.command.commandId) });
         }

@@ -32,7 +32,7 @@ export const ASSISTANT_ATTACHMENTS_MIGRATION = Object.freeze({ version: 28, stat
   assistantAttachmentTable(4), ...ASSISTANT_ATTACHMENT_OBJECTS,
 ]) });
 
-export const ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION = 51;
+export const ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION = 52;
 export const ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS = Object.freeze([
   "ALTER TABLE assistant_attachments RENAME TO assistant_attachments_previous",
   assistantAttachmentTable(ASSISTANT_ATTACHMENTS_PER_SEND),

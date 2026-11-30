@@ -4,7 +4,7 @@
  * UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS. The other lists are derived here.
  */
 export const AUTHORITY_APPLICATION_ID = 1_217_249_861;
-export const CURRENT_AUTHORITY_SCHEMA_VERSION = 51;
+export const CURRENT_AUTHORITY_SCHEMA_VERSION = 52;
 
 /** Stopped versions a database may be upgraded from. */
 export const UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50] as const;

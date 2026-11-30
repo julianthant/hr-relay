@@ -2,30 +2,23 @@ import { z } from "zod";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { RunRecord } from "../../models/run/record.js";
+import type { RunEvidenceReceipt } from "../../models/trust/evidence.js";
 import { KualiDocumentNumberSchema } from "../../models/ui/kuali-document-identity.js";
 import { EidSchema, FingerprintSchema } from "../../rules/identity/ids.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import type { ActiveStartConflict } from "../runs/start/plan.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
+import { assertTrustEvidenceIdentity } from "../runs/trust/run-reader.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 
 export type ProposalCheckFailure = Readonly<{ code: ErrorCatalogCode; text: string }>;
 export type ApplyingStart = Readonly<{ commandId: string; startPlanId: string }>;
 export interface AssistantProposalGuard {
   runs(workflowId: string, applying?: ApplyingStart): readonly RunRecord[];
+  receipt(runId: string): RunEvidenceReceipt | undefined;
   preflight(descriptor: AnyWorkflowDescriptor, signal: AbortSignal): Promise<ProposalCheckFailure | undefined>;
 }
-
-/** Holds a subject across command admission and apply, including asynchronous preflight. */
-export function createProposalStartClaims() {
-  const inFlight = new Set<string>();
-  return (workflowId: string, subject: string) => {
-    const key = `${workflowId}:${subject}`;
-    if (inFlight.has(key)) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_CHANGED");
-    inFlight.add(key);
-    return () => { inFlight.delete(key); };
-  };
-}
+export type ProposalDuplicate = Readonly<{ run: RunRecord; status: "filed" | "completed" | "waiting" | "queued" | "running" }>;
 
 export function guardsStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean): boolean {
   if (dryRun) return false;
@@ -58,34 +51,39 @@ function runSubject(descriptor: AnyWorkflowDescriptor, run: RunRecord): string |
 const isRealDuplicate = (run: RunRecord) => !run.envelope.dryRun && (run.lifecycle.state !== "terminal" || run.lifecycle.outcome === "done");
 
 export function proposalDuplicates(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subjects: ReadonlySet<string>, applying?: ApplyingStart) {
-  const bySubject = new Map<string, RunRecord[]>();
+  const bySubject = new Map<string, ProposalDuplicate[]>();
   for (const run of guard.runs(descriptor.id, applying)) {
     if (!isRealDuplicate(run)) continue;
     const subject = runSubject(descriptor, run);
     if (subject === undefined || !subjects.has(subject)) continue;
     const rows = bySubject.get(subject) ?? [];
-    rows.push(run);
+    rows.push({ run, status: duplicateStatus(run, guard) });
     bySubject.set(subject, rows);
   }
   return bySubject;
 }
 
 /** A start planner refusal can also come from an active dry run. */
-export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): RunRecord | undefined {
-  return guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
+export function activeProposalConflict(guard: AssistantProposalGuard, descriptor: AnyWorkflowDescriptor, subject: string, conflict: ActiveStartConflict): ProposalDuplicate | undefined {
+  const run = guard.runs(descriptor.id).find(run => run.envelope.itemId === conflict.itemId && run.envelope.runId === conflict.runId
     && (run.lifecycle.state !== "terminal" || isRealDuplicate(run)) && runSubject(descriptor, run) === subject);
+  return run === undefined ? undefined : { run, status: duplicateStatus(run, guard) };
 }
 
-export function duplicateStatus(run: RunRecord): "filed" | "waiting" | "queued" | "running" {
-  if (run.lifecycle.state === "terminal") return "filed";
+function duplicateStatus(run: RunRecord, guard: AssistantProposalGuard): ProposalDuplicate["status"] {
+  if (run.lifecycle.state === "terminal") {
+    const receipt = guard.receipt(run.envelope.runId);
+    if (receipt !== undefined) assertTrustEvidenceIdentity(run, receipt, "receipt");
+    return receipt?.result === "verified-done" && receipt.confidence === "verified" ? "filed" : "completed";
+  }
   if (run.lifecycle.state === "parked-gate" || run.lifecycle.state === "parked-write" || run.pause?.state === "paused") return "waiting";
   return run.lifecycle.state === "queued" ? "queued" : "running";
 }
 
-export function duplicateReason(run: RunRecord): string {
+export function duplicateReason({ run, status }: ProposalDuplicate): string {
   if (run.lifecycle.state === "terminal") {
     const [, month, day] = searchPartitionDay(new Date(run.lifecycle.endedAt)).split("-");
-    return `already completed ${String(Number(month))}/${String(Number(day))}`;
+    return `already ${status} ${String(Number(month))}/${String(Number(day))}`;
   }
-  return `already ${duplicateStatus(run)}${run.envelope.dryRun ? " (dry run)" : ""}`;
+  return `already ${status}${run.envelope.dryRun ? " (dry run)" : ""}`;
 }

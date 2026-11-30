@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
 import { AssistantModelPreferenceSchema } from "../../../../models/config/assistant-model-preference.js";
+import { CommandRequestSchema } from "../../../../rules/commands/commands.js";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
 import { admitOcrExtraction } from "../../../../models/ocr/extraction.js";
@@ -338,6 +339,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     return descriptor.label;
   } });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: () => workbookLibrary, executeEditCommand: command => commands.execute(command),
+    chainStore: database.authority.assistantChains,
+    onRunChange: (runId, listener) => projection.onChange(change => {
+      if (change.kind !== "runs" || change.runIds.some(id => id === runId)) listener();
+    }),
     readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel, (input, signal) => readAssistantFailurePatterns(readLanes, input, signal)),
     starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
       guard: {
@@ -361,6 +366,10 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
           } while (cursor !== undefined);
           return rows;
         }),
+        receipt: runId => {
+          assertCurrent();
+          return history.withAuthorityReadSnapshot(() => history.authority.evidenceReceipts.findByRun(runId));
+        },
         async preflight(descriptor, signal) {
           try {
             assertCurrent();
@@ -504,7 +513,17 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     runDetail: runDetailDeps,
     data: dataQueries,
     diagnosticBundles: trustReads.diagnosticBundles,
-    commands,
+    commands: { ...commands, async submit(command) {
+      const result = await commands.submit(command);
+      if (result.state === "applied") {
+        const accepted = CommandRequestSchema.parse(command);
+        if (accepted.family === "run" && accepted.type === "cancel") {
+          const { runId } = accepted.target;
+          if (result.affectedTargets.some(target => target.family === "run" && target.runId === runId)) composedAssistant.chains?.stopRun(runId);
+        }
+      }
+      return result;
+    } },
     resolveWriteCommand: request => resolveWriteCommandTarget(request, database.authority),
     commandJournal: database.authority.commands,
     ...(samples === undefined ? {} : { refuseSampleCommand: samples.refuseRun }),
@@ -539,6 +558,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   // Unfinished sends become delivery-unknown before any history route serves; expired chats are reclaimed now and hourly.
   database.authority.assistantHistory.settleInterrupted(clock.now().toISOString());
+  composedAssistant.chains?.settleInterrupted();
   database.authority.assistantHistory.reclaimExpired(clock.now().toISOString());
   const startHttpServer = input.httpServerStarter ?? startDashboardHttpServer;
   const observation = { clock, debugEvents };

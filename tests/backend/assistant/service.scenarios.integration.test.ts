@@ -8,8 +8,9 @@ import { navigation } from "./scenarios/navigation.js";
 import { guardScenarios } from "./scenarios/guard.js";
 import { failurePatterns } from "./scenarios/failure-patterns.js";
 import { pdfBatchScenarios } from "./scenarios/pdf-batch.js";
+import { chainScenarios } from "./scenarios/chains.js";
 
-it.each([...scenarios, fullAccess, activity, busyActivity, navigation, ...guardScenarios, failurePatterns, ...pdfBatchScenarios])("$name", async scenario => {
+it.each([...scenarios, fullAccess, activity, busyActivity, navigation, ...guardScenarios, failurePatterns, ...chainScenarios, ...pdfBatchScenarios])("$name", async scenario => {
   const measured = await runAssistantScenario(scenario);
   console.info(`assistant-scenario | ${scenario.name} | ${measured.largestRequest} | ${measured.total}`);
   assertScenarioBudget(scenario.name, scenario.budget, measured);

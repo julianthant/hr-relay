@@ -84,14 +84,17 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
   const owner: AssistantTypedProposals = createAssistantTypedProposals({ store: storage.proposals(), descriptors: { resolve }, served: () => true,
     workflowChoices: () => served,
     guard: {
-      runs: (workflowId, applying) => h.database.withAuthorityReadSnapshot(() => h.database.authority.runs.listByWorkflow(workflowId)
-        .filter(run => {
-          if (applying === undefined || run.sessionId === undefined) return true;
-          const plan = h.database.authority.startPlans.get(applying.startPlanId);
-          const session = h.database.authority.runSessions.get(run.sessionId);
-          return plan?.consumedBy?.commandId !== applying.commandId || session?.origin.kind !== "start-plan"
-            || session.origin.startPlanId !== applying.startPlanId;
-        }).map(run => completed.get(run.envelope.runId) ?? run)),
+      runs: (workflowId, applying) => h.database.withAuthorityReadSnapshot(() => {
+        const { runs, startPlans, runSessions } = h.database.authority;
+        const plan = applying === undefined ? undefined : startPlans.get(applying.startPlanId);
+        const consumed = plan !== undefined && plan.consumedBy?.commandId === applying?.commandId ? plan : undefined;
+        return runs.listByWorkflow(workflowId).filter(run => {
+          if (consumed === undefined || run.sessionId === undefined) return true;
+          const origin = runSessions.get(run.sessionId)?.origin;
+          return origin?.kind !== "start-plan" || origin.startPlanId !== consumed.startPlanId;
+        }).map(run => completed.get(run.envelope.runId) ?? run);
+      }),
+      receipt: runId => h.database.authority.evidenceReceipts.findByRun(runId),
       async preflight() { await knobs.beforePreflight?.(); },
     },
     plans: { plan(request, onActiveConflict) { const wire = planner.plan(request, onActiveConflict); planIds.push(wire.startPlanId); return wire; } },
@@ -177,7 +180,7 @@ async function fixture({ useKernel = false, withRoster = false } = {}) {
         claim: { workerId: "scenario-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) } });
     completed.set(runId, finished);
   };
-  return { h, propose, proposePdf, prepareAttachedPdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markCompleted, answer, results, createChat: storage.create,
+  return { h, propose, proposePdf, prepareAttachedPdf, prepareSeparations, queueSeparation, prepareWorkStudy, queue, markCompleted, answer, results, createConversation: storage.create,
     review: (include: NonNullable<Awaited<ReturnType<typeof prepareWorkStudy>>["include"]>) => propose(() => include(context.signal, () => context.assertCurrent())),
     submitted, planIds, knobs, uploads: () => uploaded.size, loseRoster: () => { rosterAvailable = false; } };
 }
@@ -292,6 +295,29 @@ it("blocks Work Study completed between proposal and yes while its receipt is ab
   }
 });
 
+it("refuses a second plan for a subject while the first start is admitted but has no run yet", async () => {
+  const f = await fixture({ useKernel: true });
+  const first = await f.propose(() => f.prepareSeparations("4502"));
+  const second = await f.propose(() => f.prepareSeparations("4502"), f.createConversation());
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  f.knobs.duringKernelPreflight = async () => {
+    delete f.knobs.duringKernelPreflight;
+    entered.resolve();
+    await release.promise;
+  };
+  const firstAnswer = f.answer(first);
+  try {
+    await Promise.race([entered.promise, firstAnswer.then(() => assert.fail("First start settled before reaching kernel preflight"))]);
+    await f.answer(second);
+    assert.equal(new Set(f.planIds).size, 4);
+    assert.equal(f.submitted.length, 1);
+    assert.deepEqual(f.h.database.authority.runs.listByWorkflow("separations"), []);
+    assert.deepEqual(f.results(second.snapshot.id), [{ state: "refused", code: "ASSISTANT_PROPOSAL_REFUSED", commandId: null }]);
+  } finally { release.resolve(); await firstAnswer; }
+  assert.equal(f.results(first.snapshot.id)?.[0]?.state, "applied", JSON.stringify(f.results(first.snapshot.id)));
+  assert.equal(f.h.database.authority.runs.listByWorkflow("separations").length, 1);
+});
+
 it("audits a duplicate found after start admission as refused and links the competing run", async () => {
   const f = await fixture({ useKernel: true });
   const record = await f.propose(() => f.prepareSeparations("4502"));
@@ -322,7 +348,7 @@ it("audits a duplicate found after start admission as refused and links the comp
 it("blocks a second plan for the same PDF while the first start has no visible run", async () => {
   const f = await fixture({ useKernel: true, withRoster: true });
   const first = await f.propose(() => f.proposePdf());
-  const second = await f.propose(f.prepareAttachedPdf, f.createChat());
+  const second = await f.propose(f.prepareAttachedPdf, f.createConversation());
   const firstOperation = first.snapshot.rows[0]?.operation, secondOperation = second.snapshot.rows[0]?.operation;
   assert.ok(firstOperation?.kind === "workflow-start" && secondOperation?.kind === "workflow-start");
   const firstInput = EmergencyContactInputSchema.parse(firstOperation.submission), secondInput = EmergencyContactInputSchema.parse(secondOperation.submission);

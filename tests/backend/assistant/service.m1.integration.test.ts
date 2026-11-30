@@ -418,7 +418,7 @@ it("links the newly filed run when yes finds a duplicate beyond the included run
     const reply = answered(await w.send(yesIn(w, chat)));
     const links = reply.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(inline => inline.kind === "link" && inline.target.kind === "run"
       ? [{ runId: inline.target.runId, label: inline.label }] : []) : []);
-    assert.deepEqual(links, [{ runId: newlyFiled.envelope.runId, label: "already completed 10/13" }]);
+    assert.deepEqual(links, [{ runId: newlyFiled.envelope.runId, label: "already filed 10/13" }]);
     assert.equal(w.typed().submitted.length, 0);
 
     assert.match(JSON.stringify(answered(await include()).parts), /Reply yes to file it/u);

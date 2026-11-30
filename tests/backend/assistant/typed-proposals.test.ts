@@ -56,7 +56,7 @@ it("lists a completed document beside the rows covered by yes", async () => {
   const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
   const reply = JSON.stringify(assistantProposalParts(draft));
   assert.match(reply, /Skipped: /u);
-  assert.match(reply, /already completed 10\/12/u);
+  assert.match(reply, /already filed 10\/12/u);
   assert.ok(reply.includes(earlier.envelope.runId));
   assert.equal(record.snapshot.rows.length, 1);
   await w.answer(w.yes(record));
@@ -65,33 +65,33 @@ it("lists a completed document beside the rows covered by yes", async () => {
 
 it("links a completed run that appears during preflight and excludes its document from yes", async () => {
   const w = world();
-  let earlierId: string | undefined;
-  w.f.knobs.beforePreflight = () => {
-    earlierId = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }).envelope.runId;
-    return Promise.resolve();
-  };
+  let earlier: ReturnType<typeof w.f.separation> | undefined;
+  w.f.knobs.beforePreflight = () => Promise.resolve().then(() => { earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }); });
   const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503", "4504"], dryRun: false });
   assert.deepEqual(record.snapshot.rows.map(row => row.title), ["4503", "4504"]);
   const parts = assistantProposalParts(draft);
   assert.ok(parts.some(part => part.kind === "bullets" && part.items.some(row => row[0]?.kind === "value" && row[0].value === "4502"
-    && row.some(inline => inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === earlierId
-      && inline.label === "already completed 10/12"))));
+    && row.some(inline => inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === earlier?.envelope.runId
+      && inline.label === "already filed 10/12"))));
   assert.match(JSON.stringify(parts), /Reply yes to save all 2/u);
 });
 
-it("blocks completed live runs and leaves completed dry runs eligible", async () => {
+it("skips completed documents at yes before their receipts verify filing", async () => {
   const w = world();
-  const terminal = { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" } as const;
-  const blocked = [w.f.separation("4502", terminal), w.f.separation("4503", terminal)];
-  const dry = w.f.separation("4504", terminal, true);
   const entries = ["4502", "4503", "4504"];
-  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries, dryRun: false });
-  assert.equal(draft.skipped?.length, 2);
-  assert.deepEqual(record.snapshot.rows.map(row => row.title), ["4504"]);
-  for (const run of blocked) assert.ok(JSON.stringify(assistantProposalParts(draft)).includes(run.envelope.runId));
-  assert.ok(!JSON.stringify(assistantProposalParts(draft)).includes(dry.envelope.runId));
-  await w.answer(w.yes(record));
-  assert.equal(w.f.submitted.length, 1);
+  const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries, dryRun: false });
+  const terminal = { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" } as const;
+  const unverified = [
+    w.f.separation("4502", terminal, false, "partial"),
+    w.f.separation("4503", terminal, false, "done-with-warnings"),
+    w.f.separation("4504", terminal, false, null),
+  ];
+  assert.deepEqual(record.snapshot.rows.map(row => row.title), entries);
+  const reply = JSON.stringify((await w.answer(w.yes(record))).parts);
+  for (const run of unverified) assert.ok(reply.includes(run.envelope.runId));
+  assert.equal(reply.match(/already completed 10\/12/gu)?.length, 3);
+  assert.deepEqual(w.states(record.snapshot.id), ["refused", "refused", "refused"]);
+  assert.equal(w.f.submitted.length, 0);
 });
 
 it("skips a matching run found at yes and sends no command for that row", async () => {

@@ -57,6 +57,9 @@ export function assistantToolRegistry(plugins: readonly AssistantPlugin[]): Read
     || tools.some(tool => !KIND_TIERS[tool.kind].includes(tool.tier))) throw new Error("assistant-tool-registry-invalid");
   const namespace = AssistantFunctionNamespaceSchema.parse({ type: "namespace", name: ASSISTANT_TOOL_NAMESPACE,
     description: "Relay reads local data, applies reversible edits, and proposes run actions. Reads use opaque [[…]] references; proposals need the operator's typed yes.",
-    tools: tools.map(tool => ({ type: "function", name: tool.name, description: tool.description, strict: true, parameters: z.toJSONSchema(tool.parameters) })) });
+    tools: tools.map(tool => {
+      const { $schema: _dialect, ...parameters } = z.toJSONSchema(tool.parameters);
+      return { type: "function", name: tool.name, description: tool.description, strict: true, parameters };
+    }) });
   return Object.freeze({ tools, namespace });
 }

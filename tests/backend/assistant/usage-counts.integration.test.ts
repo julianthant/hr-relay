@@ -8,7 +8,7 @@ import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
+import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 import { sqliteRunReader } from "../../support/helpers/canonical-run-reader.js";
 
@@ -91,6 +91,22 @@ it("wires the retained report to the same populated native usage source as the s
   assert.ok(actual.volume);
   assert.equal(expected.assistantMessages.days[0]?.count, 1);
   assert.deepEqual(actual, expected);
+});
+
+it("counts the retained send once when its chain stores multiple steps", async () => {
+  const w = await world(), at = "2026-11-01T12:00:00.000Z";
+  const { conversationId } = w.send(at, at, { id: randomUUID(), kind: "answer", modelText: "Prepared a chain.",
+    parts: [{ kind: "plan", steps: [
+      { runs: [{ kind: "plain", text: "Look up the first person" }], state: "pending" },
+      { runs: [{ kind: "plain", text: "Look up the second person" }], state: "pending" },
+    ] }] });
+  const chains = w.database.authority.assistantChains;
+  const chain = chains.create({ id: randomUUID(), conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at, steps: [
+    { id: randomUUID(), kind: "read-only", operation: { kind: "lookup", query: ["First person"] } },
+    { id: randomUUID(), kind: "read-only", operation: { kind: "lookup", query: ["Second person"] } },
+  ] });
+  assert.equal(chains.read(chain.id)?.steps.length, 2);
+  assert.deepEqual(w.read("2026-11-01", "2026-11-01").assistantMessages.days, [{ day: "2026-11-01", count: 1 }]);
 });
 
 it("counts distinct real proposals at their first creation and excludes notification outcome captions", async () => {
