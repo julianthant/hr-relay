@@ -516,7 +516,6 @@ export class DashboardStreamHub {
     }
     this.#sourcesDisposed = true;
     for (const subscriber of this.#subscribers) this.#closeSubscriber(subscriber);
-    this.#subscribers.clear();
     for (const cancel of this.#retries.values()) cancel();
     this.#retries.clear();
   }
@@ -541,9 +540,15 @@ export class DashboardStreamHub {
     const phase = subscriber.phase;
     subscriber.phase = { state: "closed" };
     subscriber.handedSyncRows.clear();
-    if (phase.state !== "open") return;
-    this.#release(subscriber, phase.outbox);
-    phase.waiter?.(undefined);
+    if (phase.state === "open") {
+      this.#release(subscriber, phase.outbox);
+      phase.waiter?.(undefined);
+    }
+    this.#subscribers.delete(subscriber);
+    for (const source of this.#syncRows) {
+      source.dispatched.delete(subscriber);
+      if (source.owed.delete(subscriber)) this.#armSyncRetry(source);
+    }
   }
 
   #pending(subscriber: Subscriber): number {
@@ -1156,7 +1161,8 @@ export class DashboardStreamHub {
     run?: RunId;
     lastEventId?: string;
     lastProjectionGeneration?: number;
-  }>): Promise<DashboardStreamConnection> {
+  }>, signal?: AbortSignal): Promise<DashboardStreamConnection> {
+    signal?.throwIfAborted();
     const day = z.iso.date().parse(input.day);
     if (input.run !== undefined && this.#runPanels === undefined) throw new Error("dashboard stream does not serve run topics");
     const decision = this.#resumeDecision(input);
@@ -1172,14 +1178,16 @@ export class DashboardStreamHub {
         projectionGeneration: this.#projection.generation(),
       });
     }
-    return this.#admit(day, input.run, decision.state === "resumable" ? decision : undefined);
+    return this.#admit(day, input.run, decision.state === "resumable" ? decision : undefined, signal);
   }
 
   /**
    * The handoff boundary. A resume or a degraded handoff is admitted in one turn. A fresh one is registered and asks for its
    * snapshot in one turn; what is published while the lane answers queues behind the snapshot's place.
    */
-  async #admit(day: string, run: RunId | undefined, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined): Promise<DashboardStreamConnection> {
+  async #admit(day: string, run: RunId | undefined, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
+    signal?: AbortSignal): Promise<DashboardStreamConnection> {
+    signal?.throwIfAborted();
     const subscriber: Subscriber = { day, run, phase: { state: "open", outbox: [] }, handedCursor: this.#projection.cursor(),
       handedBasis: undefined, handedRunPanel: false, handedSyncRows: new Map() };
     const hello = this.#hello();
@@ -1190,18 +1198,20 @@ export class DashboardStreamHub {
       this.#projection.takeCursor();
       const framed = Promise.withResolvers<void>();
       subscriber.framed = framed;
-      // Registered once the read is asked, in the same turn: a day built here holds what was published while it was built,
-      // and everything published after a lane read was asked queues behind its place.
-      this.#requestSnapshot(day, "handoff", [subscriber]);
-      this.#subscribers.add(subscriber);
-      this.#push(subscriber, this.#health("live"));
+      // Shutdown can stop the projection fold before the HTTP transport drains.
+      const abort = () => framed.reject(signal?.reason);
+      signal?.addEventListener("abort", abort, { once: true });
       try {
+        // Registered once the read is asked, in the same turn: a day built here holds what was published while it was built,
+        // and everything published after a lane read was asked queues behind its place.
+        this.#requestSnapshot(day, "handoff", [subscriber]);
+        this.#subscribers.add(subscriber);
+        this.#push(subscriber, this.#health("live"));
         await framed.promise;
       } catch (error) {
         this.#closeSubscriber(subscriber);
-        this.#subscribers.delete(subscriber);
         throw error;
-      }
+      } finally { signal?.removeEventListener("abort", abort); }
     } else {
       const reads = (): readonly RowRead[] => run === undefined ? [] : [this.#startRead(run, [subscriber])];
       // The client presented a cursor, so it holds a baseline: it is live before the replay, which may carry publications.
@@ -1238,14 +1248,7 @@ export class DashboardStreamHub {
       get pending(): number {
         return pendingCount();
       },
-      close: (): void => {
-        this.#closeSubscriber(subscriber);
-        this.#subscribers.delete(subscriber);
-        for (const source of this.#syncRows) {
-          source.dispatched.delete(subscriber);
-          if (source.owed.delete(subscriber)) this.#armSyncRetry(source);
-        }
-      },
+      close: (): void => { this.#closeSubscriber(subscriber); },
     });
   }
 }
