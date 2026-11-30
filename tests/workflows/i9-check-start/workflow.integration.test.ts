@@ -27,8 +27,12 @@ describe("I-9 Start worksheet choices", () => {
   const world = createI9CheckStartWorld();
   afterAll(world.cleanup);
 
-  it.each([false, true])("takes the selected second-sheet values and preserves the choice on interrupted Rerun %s", async rerun => {
-    const f = await world.fixture({ multiSheet: "conflicting" });
+  it.each([
+    { multiSheet: "conflicting", rerun: false },
+    { multiSheet: "conflicting", rerun: true },
+    { multiSheet: "blank-pps-id", rerun: false },
+  ] as const)("takes the selected second-sheet values ($multiSheet, interrupted Rerun $rerun)", async ({ multiSheet, rerun }) => {
+    const f = await world.fixture({ multiSheet });
     const signal = new AbortController().signal;
     for (let index = 0; index < 2; index++) {
       await f.canonical.execute(f.run, signal);
@@ -46,11 +50,24 @@ describe("I-9 Start worksheet choices", () => {
     expect(Object.fromEntries(decision.table.columns.map(({ id, label }) => [id, label]))).toEqual({
       row: "Row", eid: "Employee ID", ppsEid: "PPS ID", separationDate: "Separation Date", "roster.action": "Action",
     });
-    const row = choice.resolution.candidates.find(row => row.sheetId === "archive");
-    assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
-    const result = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
-      family: "run", type: "resolve-workbook-reference-row", source: "run-detail", target: choice.resolution.target,
-      payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } });
+    const { candidates, target } = choice.resolution;
+    const choose = (sheetId: string) => {
+      const row = candidates.find(row => row.sheetId === sheetId);
+      assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
+      return f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+        family: "run", type: "resolve-workbook-reference-row", source: "run-detail", target,
+        payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } });
+    };
+    if (multiSheet === "blank-pps-id") {
+      const refused = choose("history");
+      assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+      assert.match(refused.message, /retention roster row is invalid/u);
+      const stillParked = authority.runs.get(parked.envelope.runId);
+      assert.deepEqual(stillParked?.lifecycle, parked.lifecycle);
+      assert.equal(stillParked?.version, parked.version);
+      assert.equal(authority.gateResults.get(`${parked.envelope.runId}:worksheet-row-choice`), undefined);
+    }
+    const result = choose("archive");
     assert.equal(result.state, "applied", JSON.stringify(result));
     const continued = rerun ? rerunAfterWorksheetChoice(f, f.root.descriptor, parked) : undefined;
     const active = continued?.rerun ?? f.run;

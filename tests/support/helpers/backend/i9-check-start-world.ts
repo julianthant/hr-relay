@@ -52,7 +52,7 @@ import type { z } from "zod";
 export function createI9CheckStartWorld() {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, /** `checks` are extra library spreadsheets picked as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
-  async fixture(options: Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting"; nameSearch?: "none" | "multiple";
+  async fixture(options: Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "blank-pps-id"; nameSearch?: "none" | "multiple";
     selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
     checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }> = {}) {
     const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
@@ -97,9 +97,11 @@ export function createI9CheckStartWorld() {
     const columns = [...I9_CHECK_REFERENCE.fields];
     const rosterSheet = (id: string, name: string, indices: readonly number[]) => ({ id, name, width: 4, hidden: [], headerRow: 1,
       columnBindings: columns.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
-      rows: [{ id: "header", cells: columns.map(value => ({ value })) }, ...indices.map(index => ({ id: `person-${index}`,
-        cells: [candidates[index].emplId, id === "archive" && options.multiSheet === "conflicting" && index === 0 ? "000067890" : "000012345",
-          "2024-01-01", "TER"].map(value => ({ value })) }))] });
+      rows: [{ id: "header", cells: columns.map(value => ({ value })) }, ...indices.map(index => {
+        const ppsId = id === "history" && options.multiSheet === "blank-pps-id" ? null
+          : id === "archive" && index === 0 && typeof options.multiSheet === "string" ? "000067890" : "000012345";
+        return { id: `person-${index}`, cells: [candidates[index].emplId, ppsId, "2024-01-01", "TER"].map(value => ({ value })) };
+      })] });
     const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
       ? [rosterSheet("history", "Action History", [0]), rosterSheet("archive", "Archive", [0, 1])]
       : [rosterSheet("history", "Action History", [0, 1])] });

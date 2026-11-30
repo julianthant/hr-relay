@@ -41,8 +41,8 @@ import { OcrCanonicalInput, OcrCanonicalInputSchema, OcrInputSchema } from "../.
 import { EmergencyContactCanonicalInput, EmergencyContactInputSchema, emergencyContactOcrInput } from "../../models/workflows/emergency-contact/input.js";
 import { EmergencyContactMemberInputSchema } from "../../models/workflows/emergency-contact-member/input.js";
 import { OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
-import { I9_CHECK_REFERENCE } from "../../models/workflows/i9-check/start.js";
-import { resolveI9WorksheetRows } from "../../rules/i9-check/batch.js";
+import { I9_CHECK_REFERENCE, I9CheckStartCanonicalInput } from "../../models/workflows/i9-check/start.js";
+import { parseI9RetentionRosterRow, resolveI9WorksheetRows } from "../../rules/i9-check/batch.js";
 import { bindOcrRoster, ocrRosterNameUsable } from "../../rules/spreadsheets/ocr-roster.js";
 import { resolveWorksheetRows } from "../../rules/spreadsheets/reference-rows.js";
 import { CrmDocDownloadCanonicalInput } from "../../models/workflows/crm-doc-download/input.js";
@@ -538,9 +538,11 @@ type BatchRows = Readonly<{
   sourceAttempt: number; checkpointDigest: string;
   pending: readonly { key: string; reason: "row-missing" | "row-ambiguous"; title: string; candidates: readonly BatchCandidate[] }[];
   complete(selections: ReadonlyMap<string, BatchSelection>): SchemaBoundCanonicalValue;
-  /** Refuses a pending row whose captured values cannot be used once chosen. */
-  usable?(key: string, candidate: BatchCandidate): boolean;
+  choiceRefusal?(key: string, candidate: BatchCandidate): string | undefined;
 }>;
+
+const invalidNameChoice = "This row's name cells are invalid. Correct the worksheet or choose another row.";
+const invalidRetentionChoice = "This retention roster row is invalid. Correct the worksheet or choose another row.";
 
 function crmReferenceRows(repositories: AuthorityRepositories, run: RunRecord, retained: boolean): BatchRows | undefined {
   const checkpoint = referenceCheckpoint(repositories, run, "document-rows", ReadCrmDocumentRows, retained);
@@ -569,9 +571,9 @@ function crmReferenceRows(repositories: AuthorityRepositories, run: RunRecord, r
         if (candidate === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
         return { ...person, resolution: { state: "resolved", selected: candidate } };
       }) }) }),
-    usable: (key, selected) => rows.people.some(person => person.subject.value === key && person.resolution.state === "resolve-required"
+    choiceRefusal: (key, selected) => rows.people.some(person => person.subject.value === key && person.resolution.state === "resolve-required"
       && person.resolution.candidates.some(item => item.referenceDigest === selected.referenceDigest && item.row.worksheetId === selected.sheetId
-        && item.row.rowId === selected.rowId && CrmDocumentRowCandidateSchema.safeParse(item).success)),
+        && item.row.rowId === selected.rowId && CrmDocumentRowCandidateSchema.safeParse(item).success)) ? undefined : invalidNameChoice,
   };
 }
 
@@ -617,7 +619,17 @@ function batchReferenceRows(repositories: AuthorityRepositories, run: RunRecord,
     });
     if (canonicalJsonStringify(current) !== canonicalJsonStringify(read.sources)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
     return worksheetBatchRows({ typeId: I9_CHECK_REFERENCE.typeId, sources, pending, sourceAttempt: checkpoint.attempt,
-      checkpointDigest: sha256Hex(canonicalJsonStringify(checkpoint)) });
+      checkpointDigest: sha256Hex(canonicalJsonStringify(checkpoint)),
+      choiceRefusal: (key, candidate) => {
+        const { asOf } = parseCanonicalInputSnapshot(I9CheckStartCanonicalInput, run.input.parsed);
+        const cells = Object.fromEntries(candidate.values.map(({ fieldId, value }) => [fieldId, value]));
+        try {
+          return parseI9RetentionRosterRow(cells, asOf).eid === key ? undefined : invalidRetentionChoice;
+        } catch (cause) {
+          if (!(cause instanceof z.ZodError)) throw cause;
+          return invalidRetentionChoice;
+        }
+      } });
   }
   const canonical = run.input.parsed.value;
   if (!ocrReferenceWorkflows.has(workflow) || canonical === null || typeof canonical !== "object" || !Object.hasOwn(canonical, "rosterChoice")) return undefined;
@@ -631,7 +643,8 @@ function batchReferenceRows(repositories: AuthorityRepositories, run: RunRecord,
     candidates: rows.map(row => worksheetCandidate(sources, row)) }));
   return worksheetBatchRows({ typeId: OCR_ROSTER_TYPE_ID, sources, pending, sourceAttempt: run.envelope.attempt,
     checkpointDigest: sha256Hex(canonicalJsonStringify(run.input.parsed)),
-    usable: (_key, candidate) => ocrRosterNameUsable(candidate.values.find(cell => cell.fieldId === "fullName")?.value ?? null) });
+    choiceRefusal: (_key, candidate) =>
+      ocrRosterNameUsable(candidate.values.find(cell => cell.fieldId === "fullName")?.value ?? null) ? undefined : invalidNameChoice });
 }
 
 function batchReferenceSelections(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows) {
@@ -781,9 +794,8 @@ function resolveBatchReference(repositories: AuthorityRepositories, run: RunReco
   const candidate = pending?.candidates.find(candidate => candidate.referenceDigest === source.digest
     && candidate.sheetId === command.payload.sheetId && candidate.rowId === command.payload.rowId);
   if (candidate === undefined || selections.has(command.target.key)) rejectCommandRequest(command, "invalid-state", "This row is not an unresolved member of the retained worksheet version.");
-  if (data.usable?.(command.target.key, candidate) === false) {
-    rejectCommandRequest(command, "invalid-state", "This row's name cells are invalid. Correct the worksheet or choose another row.");
-  }
+  const refusal = data.choiceRefusal?.(command.target.key, candidate);
+  if (refusal !== undefined) rejectCommandRequest(command, "invalid-state", refusal);
   const appended = repositories.timelineEvents.append({ schemaVersion: 1, eventId: deriveStableUuid("workbook-reference-row-selected", command.commandId),
     workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId }, occurredAt: capturedAt, recordedAt: capturedAt,
     retentionDate: localDatePart(new Date(capturedAt)), source: { kind: "native" }, payload: {

@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { I9CheckInput, I9RosterRowSchema, i9CheckMatchKey } from "../../models/workflows/i9-check/input.js";
 import { I9CheckPeopleSchema, I9CheckBatchRowsSchema } from "../../models/workflows/i9-check/batch.js";
 import { ReadI9CheckPeople } from "../../models/workflows/i9-check-start/read-people.js";
@@ -78,7 +78,7 @@ export function resolveI9WorksheetRows(read: z.output<typeof WorkbookReferenceRe
     snapshot.rows[index].matches.map(match => ({ ...match, referenceDigest }))), row => row.values) }));
 }
 
-function retentionRosterRow(values: z.output<typeof WorkbookCellValuesSchema>, asOf: string) {
+export function parseI9RetentionRosterRow(values: z.output<typeof WorkbookCellValuesSchema>, asOf: string) {
   const cell = (field: string) => {
     const value = values[field];
     if (value === undefined) throw new Error("i9-check-reference-field-unavailable");
@@ -86,7 +86,9 @@ function retentionRosterRow(values: z.output<typeof WorkbookCellValuesSchema>, a
   };
   const date = cell("separationDate");
   const separationDate = date === null || date === "" ? null : typeof date === "string" ? parseUsOrIsoDate(date, `${asOf}T00:00:00.000Z`) : null;
-  if (date !== null && date !== "" && separationDate === null) throw new Error("i9-check-roster-date-invalid");
+  if (date !== null && date !== "" && separationDate === null) {
+    throw new z.ZodError([{ code: "custom", path: ["separationDate"], message: "i9-check-roster-date-invalid" }]);
+  }
   const identifier = (field: string) => {
     const value = cell(field);
     return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
@@ -107,7 +109,7 @@ export function i9CheckPersonRequests({ request, people, reference, choice }: z.
     const match = resolution.state === "resolved" ? resolution.row : resolution.state === "missing" ? undefined
       : resolution.rows.find(row => selected?.referenceDigest === row.referenceDigest && selected.sheetId === row.sheetId && selected.rowId === row.rowId);
     if (resolution.state === "ambiguous" && match === undefined) throw new Error("i9-check-reference-choice-invalid");
-    const rows = match === undefined ? [] : [retentionRosterRow(match.values, request.asOf)];
+    const rows = match === undefined ? [] : [parseI9RetentionRosterRow(match.values, request.asOf)];
     if (rows.some(row => row.eid !== person.eid)) throw new Error("i9-check-reference-person-mismatch");
     return I9CheckInput.parse({ ocrRunId: person.ocrRunId, recordId: person.recordId, person: person.person,
       asOf: request.asOf, reviewerName: request.reviewerName, roster: { rows } });
