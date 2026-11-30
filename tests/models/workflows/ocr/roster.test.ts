@@ -51,13 +51,34 @@ describe("OCR captured workbook roster", () => {
     assert.equal(OcrWorkbookRosterEvidenceSchema.safeParse({ ...roster, rows: roster.rows.slice(1) }).success, false);
     assert.equal(OcrWorkbookRosterEvidenceSchema.safeParse({ ...roster, rows: [roster.rows[0], roster.rows[0]] }).success, false);
   });
+  it("retains a raw name conflict across worksheets when one name is unusable", () => {
+    const people = reference();
+    const archive = reference();
+    people.snapshot.rows.splice(1);
+    people.snapshot.rows[0].matches[0].values.fullName = true;
+    archive.snapshot.rows.splice(1);
+    archive.snapshot.worksheets[0] = { sheetId: "archive", name: "Archive" };
+    archive.snapshot.rows[0].matches[0].sheetId = "archive";
+
+    const { conflicts, roster } = bindOcrRoster([bound(people), bound(archive)], readAt);
+
+    assert.deepEqual([...conflicts.keys()], ["10000001"]);
+    assert.deepEqual(conflicts.get("10000001")?.map(row => [row.sheetId, row.values.fullName]),
+      [["people", true], ["archive", "Example, Avery"]]);
+    assert.deepEqual(roster.rows.map(row => [row.sheetId, row.name]),
+      [["people", null], ["archive", "Example, Avery"]]);
+  });
   it("refuses mismatched type, version, fields, duplicate source membership and invalid names", () => {
     for (const change of [
       (value: ReturnType<typeof reference>) => { value.snapshot.version++; },
       (value: ReturnType<typeof reference>) => { Reflect.deleteProperty(value.request, "mode"); },
       (value: ReturnType<typeof reference>) => { value.snapshot.type.keyFieldId = "fullName"; },
       (value: ReturnType<typeof reference>) => { value.snapshot.rows[1] = value.snapshot.rows[0]; },
-      (value: ReturnType<typeof reference>) => { value.snapshot.rows[0].matches[0].values.fullName = true; },
+      (value: ReturnType<typeof reference>) => {
+        const { values } = value.snapshot.rows[0].matches[0];
+        values.eid = "10000002";
+        values.fullName = true;
+      },
     ]) {
       const value = reference(); change(value);
       assert.throws(() => readRoster(value));

@@ -85,7 +85,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       onSpan?: (event: Parameters<SpanEmitter["emit"]>[0]) => void;
       onTransactionSettled?: (run: RunRecord) => void;
       adoptExisting?: boolean; ids?: { readonly uuid: () => string }; documentBytes?: Uint8Array;
-      rosterSheets?: "agreeing" | "conflicting";
+      rosterSheets?: "agreeing" | "conflicting" | "unusable-name";
       rerunAfterRosterChoice?: boolean;
       onHarness?: (harness: Awaited<ReturnType<typeof world.executorHarness>>) => void;
       /** Extra library spreadsheets the Emergency Contact parent picks as the second check; `rows` follow the header row, so the first data row is sheet row 2. */
@@ -160,7 +160,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       const { database, path, clock } = harness.authority;
       const workbooks = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
       const runWorkbooks = createRunWorkbookService({ database, clock });
-      const rosterSheet = (id: string, data: readonly (readonly [string, string])[]) => ({
+      const rosterSheet = (id: string, data: readonly (readonly [string, string | boolean])[]) => ({
         id, name: id === "people" ? "People" : "Archive", width: 2, hidden: [], headerRow: 1,
         columnBindings: ["eid", "fullName"].map((fieldId, index) => ({ id: fieldId, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" as const })),
         rows: [{ id: "header", cells: [{ value: "EID" }, { value: "Name" }] }, ...data.map(([eid, name], index) => ({
@@ -169,7 +169,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       });
       const roster = options.adoptExisting === true ? undefined : workbooks.create({ name: "OCR roster", themes: [], hasFormulas: false,
         sheets: options.rosterSheets === undefined ? [rosterSheet("people", [])] : [
-          rosterSheet("people", [["10000001", "Example, Alex"]]),
+          rosterSheet("people", [["10000001", options.rosterSheets === "unusable-name" ? true : "Example, Alex"]]),
           rosterSheet("archive", [["10000001", options.rosterSheets === "agreeing" ? "Example, Alex" : "Example, Alexander"], ["10000002", "Example, Jamie"]]),
         ] });
       if (roster !== undefined) {
@@ -344,7 +344,7 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
       };
       let result = options.holdPages === true ? await executeToPages() : options.pauseAtLookup === true ? await executeToLookup() : await canonical.execute(parentRun, signal);
       let worksheetContinuation: ReturnType<typeof rerunAfterWorksheetChoice> | undefined;
-      if (options.rosterSheets === "conflicting") {
+      if (options.rosterSheets === "conflicting" || options.rosterSheets === "unusable-name") {
         const parked = result.run;
         assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
         assert.deepEqual(database.authority.runs.listChildren(parked.envelope.runId), []);
@@ -357,6 +357,15 @@ export function createOcrReviewWorld(profileFixture?: () => Promise<BoundProfile
           family: "run", type: "resolve-workbook-reference-row", target: choice.resolution.target,
           payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } } as const;
         assert.equal(canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: { ...command.payload, rowId: "person-1" } }).state, "rejected");
+        if (options.rosterSheets === "unusable-name") {
+          const unusable = choice.resolution.candidates.find(candidate => candidate.sheetId === "people");
+          assert.ok(unusable?.referenceDigest !== undefined && unusable.workbookVersion !== undefined);
+          const refused = canonical.kernel.execute({ ...command, commandId: randomUUID(), payload: {
+            referenceDigest: unusable.referenceDigest, workbookVersion: unusable.workbookVersion, sheetId: unusable.sheetId, rowId: unusable.rowId,
+          } });
+          assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+          assert.match(refused.message, /name cells are invalid/u);
+        }
         const applied = canonical.kernel.execute(command);
         assert.equal(applied.state, "applied", JSON.stringify(applied));
         if (options.rerunAfterRosterChoice === true) {

@@ -22,10 +22,16 @@ it.each([false, true])("reads two selected worksheets through the full roster wi
   assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.eid, row.name]), [["10000001", "Example, Alex"], ["10000002", "Example, Jamie"]]);
 });
 
-it.each([false, true])("applies one authenticated worksheet choice before reading OCR with Emergency Contact parent %s", async coordinator => {
-  const f = await world.fixture({ coordinator, record: coordinator, rosterSheets: "conflicting" });
+it.each([
+  { coordinator: false, rosterSheets: "conflicting" },
+  { coordinator: true, rosterSheets: "conflicting" },
+  { coordinator: false, rosterSheets: "unusable-name" },
+  { coordinator: true, rosterSheets: "unusable-name" },
+] as const)("uses the second-sheet row from a $rosterSheets roster with Emergency Contact parent $coordinator", async ({ coordinator, rosterSheets }) => {
+  const f = await world.fixture({ coordinator, record: coordinator, rosterSheets });
   const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
-  assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.eid, row.name]), [["10000001", "Example, Alexander"], ["10000002", "Example, Jamie"]]);
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.sheetId, row.eid, row.name]),
+    [["archive", "10000001", "Example, Alexander"], ["archive", "10000002", "Example, Jamie"]]);
 });
 
 it("receipts an interrupted OCR rerun using the original worksheet choice", async () => {
