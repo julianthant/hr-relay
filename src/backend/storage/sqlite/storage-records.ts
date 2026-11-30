@@ -64,7 +64,7 @@ const AssistantProposalStorageRowSchema = z.strictObject({
 }, "assistant-proposal-storage-row-mismatch");
 
 const AssistantProposalResultStorageRowSchema = z.strictObject({
-  id: z.uuid(), proposal_id: z.uuid(), ordinal: PositiveIntSchema.max(ASSISTANT_START_ROWS_MAX), command_id: CommandIdSchema.nullable(),
+  id: z.uuid(), proposal_id: z.uuid(), ordinal: PositiveIntSchema.max(5 * ASSISTANT_START_ROWS_MAX), command_id: CommandIdSchema.nullable(),
   state: z.string(), result_json: storedJson(AssistantRowResultSchema),
 }).refine(row => row.state === row.result_json.state && row.command_id === ("commandId" in row.result_json ? row.result_json.commandId : null),
   "assistant-proposal-result-storage-row-mismatch");

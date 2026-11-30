@@ -5,6 +5,19 @@ import { ASSISTANT_START_ROWS_MAX, AssistantProposalRecordSchema, AssistantPropo
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { assistantM1MessageFromRow, type AssistantM1Attempt, type AssistantM1HistoryRepository } from "./assistant-history.js";
 
+const proposalRowsTable = (maximum: number) => `CREATE TABLE assistant_proposal_rows (
+    id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES assistant_proposals(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND ${String(maximum)}), command_id TEXT UNIQUE,
+    state TEXT NOT NULL CHECK(state IN ('not-started','claimed','applied','refused','unknown')),
+    result_json TEXT NOT NULL CHECK(json_valid(result_json)), UNIQUE(proposal_id,ordinal),
+    CHECK(state IN ('not-started','refused') OR command_id IS NOT NULL), CHECK(state<>'not-started' OR command_id IS NULL)
+  ) STRICT`;
+const proposalRowsTrigger = `CREATE TRIGGER assistant_proposal_rows_settle_once BEFORE UPDATE ON assistant_proposal_rows
+    WHEN NOT (NEW.id=OLD.id AND NEW.proposal_id=OLD.proposal_id AND NEW.ordinal=OLD.ordinal
+      AND ((OLD.state='not-started' AND NEW.state IN ('claimed','refused') AND (NEW.state='refused' OR NEW.command_id IS NOT NULL))
+        OR (OLD.state='claimed' AND NEW.state IN ('applied','refused','unknown') AND NEW.command_id IS OLD.command_id)))
+    BEGIN SELECT RAISE(ABORT,'assistant-proposal-row-immutable'); END`;
+
 /** Durable proposal and session-claim schema. */
 export const ASSISTANT_PROPOSAL_STATEMENTS = Object.freeze([
   `CREATE TABLE assistant_proposals (
@@ -20,18 +33,8 @@ export const ASSISTANT_PROPOSAL_STATEMENTS = Object.freeze([
       AND NEW.revision=OLD.revision AND NEW.rendered_message_id=OLD.rendered_message_id AND NEW.rendered_digest=OLD.rendered_digest
       AND NEW.snapshot_json=OLD.snapshot_json AND NEW.created_at=OLD.created_at)
     BEGIN SELECT RAISE(ABORT,'assistant-proposal-immutable'); END`,
-  `CREATE TABLE assistant_proposal_rows (
-    id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES assistant_proposals(id) ON DELETE CASCADE,
-    ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND ${String(ASSISTANT_START_ROWS_MAX)}), command_id TEXT UNIQUE,
-    state TEXT NOT NULL CHECK(state IN ('not-started','claimed','applied','refused','unknown')),
-    result_json TEXT NOT NULL CHECK(json_valid(result_json)), UNIQUE(proposal_id,ordinal),
-    CHECK(state IN ('not-started','refused') OR command_id IS NOT NULL), CHECK(state<>'not-started' OR command_id IS NULL)
-  ) STRICT`,
-  `CREATE TRIGGER assistant_proposal_rows_settle_once BEFORE UPDATE ON assistant_proposal_rows
-    WHEN NOT (NEW.id=OLD.id AND NEW.proposal_id=OLD.proposal_id AND NEW.ordinal=OLD.ordinal
-      AND ((OLD.state='not-started' AND NEW.state IN ('claimed','refused') AND (NEW.state='refused' OR NEW.command_id IS NOT NULL))
-        OR (OLD.state='claimed' AND NEW.state IN ('applied','refused','unknown') AND NEW.command_id IS OLD.command_id)))
-    BEGIN SELECT RAISE(ABORT,'assistant-proposal-row-immutable'); END`,
+  proposalRowsTable(ASSISTANT_START_ROWS_MAX),
+  proposalRowsTrigger,
   `CREATE TABLE assistant_session_claims (
     action_id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
     accepted_message_id TEXT NOT NULL, request_digest TEXT NOT NULL, command_id TEXT NOT NULL UNIQUE,
@@ -43,6 +46,15 @@ export const ASSISTANT_PROPOSAL_STATEMENTS = Object.freeze([
     WHEN NOT (OLD.state='claimed' AND NEW.state IN ('started','refused','unknown') AND NEW.action_id=OLD.action_id AND NEW.conversation_id=OLD.conversation_id
       AND NEW.accepted_message_id=OLD.accepted_message_id AND NEW.request_digest=OLD.request_digest AND NEW.command_id=OLD.command_id AND NEW.claim_json=OLD.claim_json)
     BEGIN SELECT RAISE(ABORT,'assistant-session-claim-immutable'); END`,
+]);
+
+export const ASSISTANT_CHAIN_PROPOSAL_STATEMENTS = Object.freeze([
+  "ALTER TABLE assistant_proposal_rows RENAME TO assistant_proposal_rows_prior",
+  "DROP TRIGGER assistant_proposal_rows_change_delete",
+  proposalRowsTable(5 * ASSISTANT_START_ROWS_MAX),
+  "INSERT INTO assistant_proposal_rows SELECT * FROM assistant_proposal_rows_prior",
+  "DROP TABLE assistant_proposal_rows_prior",
+  proposalRowsTrigger,
 ]);
 
 type Table = "assistant_proposals" | "assistant_proposal_rows" | "assistant_session_claims";
@@ -131,6 +143,12 @@ export function createAssistantProposalRepository(ports: Ports) {
         return raw === undefined ? undefined : claimRecord(raw);
       });
     },
+    byAction(id: string) {
+      return ports.read(() => {
+        const raw = database.prepare("SELECT state,claim_json,outcome_json FROM assistant_session_claims WHERE action_id=?").get(z.uuid().parse(id));
+        return raw === undefined ? undefined : claimRecord(raw);
+      });
+    },
     startedForActivity(day: string, now: string) {
       const since = `${z.iso.date().parse(day)}T00:00:00.000Z`;
       return ports.read(() => database.prepare(`SELECT s.state,s.claim_json,s.outcome_json FROM assistant_session_claims s
@@ -165,6 +183,14 @@ export function createAssistantProposalRepository(ports: Ports) {
       });
     },
     read: (id: string) => ports.read(() => find(id)),
+    answerTurn(id: string) {
+      return ports.read(() => {
+        const record = find(id);
+        if (record?.lifecycle.state !== "answered") return undefined;
+        const recording = answeredBy(record.snapshot, record.lifecycle.answerMessageId)?.payload.recording;
+        return recording?.kind === "accepted-turn" ? recording.acceptedTurn : undefined;
+      });
+    },
     forActivity(since: string, now: string) {
       const row = ProposalRowSchema.extend({ answered_at: z.iso.datetime().nullable() });
       const lowerBound = z.iso.datetime().parse(since);

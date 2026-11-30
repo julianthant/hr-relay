@@ -32,7 +32,7 @@ import { ASSISTANT_EFFORT_SCALE_VERSION, convertAssistantEffortRow } from "./ass
 import { FAILURE_NOTE_REMOVAL_SCHEMA_VERSION, convertFailureNoteRow } from "./failure-note-removal-migration.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE, assertAssistantHistoryRetirable } from "./assistant-grant-retirement.js";
 import { assistantAttachmentFromRow } from "./assistant-attachments.js";
-import { assertAssistantChainConfirmationOwner } from "./assistant-chains.js";
+import { assertAssistantChainStepOwners } from "./assistant-chains.js";
 import { ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION, ASSISTANT_PHASE_ONE_SCHEMA_VERSION, BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, type WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, migrationTableNames } from "./migrations.js";
 import { AUTHORITY_RECORD_SCHEMA_REGISTRY } from "./storage-records.js";
 import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
@@ -420,7 +420,7 @@ export function validateStoredRow(context: StoredRowContext, table: AuthorityTab
           const row = AUTHORITY_RECORD_SCHEMA_REGISTRY[table].parse(raw);
           const owner = z.strictObject({ conversation_id: z.uuid() }).parse(
             database.prepare("SELECT conversation_id FROM assistant_chains WHERE id=?").get(row.chain_id));
-          assertAssistantChainConfirmationOwner(database, owner.conversation_id, row.proposal_id, row.session_claim_id);
+          assertAssistantChainStepOwners(database, owner.conversation_id, row);
         }
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);

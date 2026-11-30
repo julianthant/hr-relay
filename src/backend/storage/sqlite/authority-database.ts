@@ -129,6 +129,7 @@ import { DelegationRetryRequestSchema,DelegationSettlementRequestSchema } from "
 import { createExclusiveSessionLeaseRepository, exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
 import { createAssistantM1HistoryRepository, type AssistantM1HistoryRepository } from "./assistant-history.js";
 import { createAssistantProposalRepository, type AssistantProposalRepository } from "./assistant-proposals.js";
+import { createAssistantChainRepository } from "./assistant-chains.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, deriveAuthorityUpgradePlanDigest, isCurrentAuthoritySchemaVersion, migrationTableNames, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
@@ -4358,6 +4359,7 @@ export class AuthorityDatabase implements Disposable {
       get assistantHistory() { return assistantHistory(); },
       assistantAppliedEdits,
       get assistantProposals() { return proposals ??= createAssistantProposalRepository({ ...assistantPorts, accepted: assistantHistory() }); },
+      assistantChains: createAssistantChainRepository(assistantPorts),
       workbooks: createWorkbookLibraryRepository({ database: this.#database,
         changeKey: () => this.#transactionDepth > 0 && this.#transactionMode !== "read" ? undefined : this.changeKey(),
         mutate: work => this.#authorityWrite("workbook_library", work),

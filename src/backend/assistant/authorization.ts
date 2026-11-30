@@ -53,7 +53,8 @@ export function createAssistantSessionAuthorization(ports: AssistantSessionPorts
   const active = new Map<string, () => void>();
   return Object.freeze({
     async start(acceptedTurn: AssistantAcceptedTurn, request: Readonly<{ workflowId: string; entries: readonly string[] }>, approvalMode: AssistantApprovalMode,
-      signal: AbortSignal, assertCurrent: () => void): Promise<readonly RunRecord[]> {
+      signal: AbortSignal, assertCurrent: () => void,
+      chainStep?: Readonly<{ id: string; claim(claim: AssistantSessionClaim, admit: () => boolean): boolean }>): Promise<readonly RunRecord[]> {
       const turn = AssistantAcceptedTurnSchema.parse(acceptedTurn), current = ports.current();
       if (turn.profileId !== current.profileId || turn.epoch !== current.epoch) throw new AssistantAuthorizationError("assistant-session-owner-stale", "ASSISTANT_BINDING_STALE");
       if (approvalMode === "full-access" && !ports.fullAccessAllowed()) throw sessionRefusal();
@@ -78,16 +79,22 @@ export function createAssistantSessionAuthorization(ports: AssistantSessionPorts
       if (planned.workflowId !== descriptor.id || planned.dryRun !== dryRun || planned.planned.length !== submissions.length || planned.refused.length > 0
         || planned.rerun !== undefined || planned.omittedSteps !== undefined || planned.planned.some(row => row.supersedeTargets !== undefined)) throw sessionRefusal();
       const claim = AssistantSessionClaimSchema.parse({ actionId: randomUUID(), acceptedTurn: turn, approvalMode, dryRun, contractFingerprint: descriptor.contractFingerprint,
-        requestDigest: sha256Hex(canonicalJsonStringify({ workflowId: descriptor.id, submissions, dryRun })), claimedAt: ports.clock.now().toISOString(),
+        requestDigest: sha256Hex(canonicalJsonStringify({ workflowId: descriptor.id, submissions, dryRun,
+          ...(chainStep === undefined ? {} : { chainStepId: chainStep.id }) })), claimedAt: ports.clock.now().toISOString(),
         command: { commandId: randomUUID(), requestedAt: ports.clock.now().toISOString(), requestedBy: ports.actorId, source: "assistant", family: "start", type: "start-run",
           target: { workflowId: descriptor.id, startPlanId: planned.startPlanId, expectedVersion: planned.expectedVersion }, payload: planned.fingerprints } });
       stillAllowed();
-      if (!ports.claims.claim(claim)) throw sessionRefusal();
+      const admit = () => ports.claims.claim(claim);
+      if (!(chainStep === undefined ? admit() : chainStep.claim(claim, admit))) throw sessionRefusal();
       const { commandId } = claim.command;
       active.set(commandId, stillAllowed);
       let result: CommandResult;
       try { result = await ports.submit(claim.command, assistantSessionAttribution(claim)); }
-      catch (error) { ports.claims.settle(claim.actionId, { state: "unknown" }); throw error; }
+      catch (error) {
+        ports.claims.settle(claim.actionId, { state: "unknown" });
+        if (chainStep !== undefined) throw new AssistantAuthorizationError("assistant-session-settlement-unproved", "ASSISTANT_UNKNOWN_NOT_REPLAYABLE");
+        throw error;
+      }
       finally { active.delete(commandId); }
       if (result.state === "pending") {
         ports.claims.settle(claim.actionId, { state: "unknown" });

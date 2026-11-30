@@ -65,32 +65,33 @@ it("lists a filed document beside the rows covered by yes", async () => {
 
 it("links the earlier run and excludes its document from yes when its receipt arrives during preflight", async () => {
   const w = world();
-  const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }, false, null);
-  w.f.knobs.beforePreflight = () => Promise.resolve().then(() => w.f.publishSeparationReceipt(earlier));
+  let earlier: ReturnType<typeof w.f.separation> | undefined;
+  w.f.knobs.beforePreflight = () => Promise.resolve().then(() => { earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" }); });
   const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503", "4504"], dryRun: false });
   assert.deepEqual(record.snapshot.rows.map(row => row.title), ["4503", "4504"]);
   const parts = assistantProposalParts(draft);
   assert.ok(parts.some(part => part.kind === "bullets" && part.items.some(row => row[0]?.kind === "value" && row[0].value === "4502"
-    && row.some(inline => inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === earlier.envelope.runId
+    && row.some(inline => inline.kind === "link" && inline.target.kind === "run" && inline.target.runId === earlier?.envelope.runId
       && inline.label === "already filed 10/12"))));
   assert.match(JSON.stringify(parts), /Reply yes to save all 2/u);
 });
 
-it("keeps terminal documents eligible without a verified-done receipt", async () => {
+it("skips completed documents at yes before their receipts verify filing", async () => {
   const w = world();
+  const entries = ["4502", "4503", "4504"];
+  const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries, dryRun: false });
   const terminal = { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" } as const;
   const unverified = [
     w.f.separation("4502", terminal, false, "partial"),
     w.f.separation("4503", terminal, false, "done-with-warnings"),
     w.f.separation("4504", terminal, false, null),
   ];
-  const entries = ["4502", "4503", "4504"];
-  const { record, draft } = await w.propose("propose_workflow_start", { workflow: "separations", entries, dryRun: false });
-  assert.equal(draft.skipped, undefined);
   assert.deepEqual(record.snapshot.rows.map(row => row.title), entries);
-  for (const run of unverified) assert.ok(!JSON.stringify(assistantProposalParts(draft)).includes(run.envelope.runId));
-  await w.answer(w.yes(record));
-  assert.equal(w.f.submitted.length, 3);
+  const reply = JSON.stringify((await w.answer(w.yes(record))).parts);
+  for (const run of unverified) assert.ok(reply.includes(run.envelope.runId));
+  assert.equal(reply.match(/already completed 10\/12/gu)?.length, 3);
+  assert.deepEqual(w.states(record.snapshot.id), ["refused", "refused", "refused"]);
+  assert.equal(w.f.submitted.length, 0);
 });
 
 it("skips a matching run found at yes and sends no command for that row", async () => {

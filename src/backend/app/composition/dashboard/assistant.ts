@@ -3,6 +3,7 @@ import type { AssistantPlugin } from '../../../assistant/plugins/plugin.js';
 import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
 import { createAssistantTypedProposals, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
+import { assistantChainPlugin, createAssistantChains } from '../../../assistant/chains.js';
 import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
@@ -140,6 +141,8 @@ export function attributionOwnsCommand(store: AuthorityDatabase['authority']['as
 /** The served assistant: the turn-accounting service over the typed-yes proposal owner and read-only sessions. */
 export function composeAssistant(options: Readonly<{
   service: Omit<AssistantM1ServiceOptions, 'history' | 'proposals' | 'tools'>;
+  chainStore?: AuthorityDatabase['authority']['assistantChains'];
+  onRunChange?: Parameters<typeof createAssistantChains>[0]["onRunChange"];
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
   readPlugins: () => readonly AssistantPlugin[];
@@ -153,12 +156,17 @@ export function composeAssistant(options: Readonly<{
     return options.starts.submit(command, attribution);
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
-  const proposals = createAssistantTypedProposals({ ...common, store, plannedInputs: startPlanId => {
+  const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore, plannedInputs: startPlanId => {
     const record = database.authority.startPlans.get(startPlanId);
     return record === undefined ? undefined : { capturedAt: record.plannedAt, runs: record.planned };
   } });
   const sessions = createAssistantSessionAuthorization({ ...common, claims: store.sessions,
     fullAccessAllowed: () => database.withAuthorityReadSnapshot(() => readSettings(database.authority).settings.preferences?.assistantFullAccess === true) });
+  const atomic = <T>(work: () => T) => database.withAuthorityTransaction(() => work());
+  const plugins = () => [...options.readPlugins(), proposals.plugin, sessionsPlugin(), ...(options.chainStore === undefined ? [] : [assistantChainPlugin()])];
+  const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
+    runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
+    label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
   let activeEdit: LocalEditCommand | undefined;
   const applyEdit = createAssistantEditApply({ clock: service.clock, transaction: work => database.withAuthorityTransaction(work),
     record: input => database.authority.assistantAppliedEdits.insert(input),
@@ -175,11 +183,11 @@ export function composeAssistant(options: Readonly<{
       } finally { activeEdit = undefined; }
     },
   });
-  const assistant = createAssistantM1Service({ ...service, proposals, atomic: work => database.withAuthorityTransaction(() => work()),
+  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic,
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
-    tools: () => ({ plugins: [...options.readPlugins(), proposals.plugin, sessionsPlugin()], sessions,
+    tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });
-  return Object.freeze({ assistant, applyEdit,
+  return Object.freeze({ assistant, applyEdit, chains,
     /** The command and worker effect hook: an assistant command runs only from its claimed proposal row or session claim. */
     assertEffect(commandId: string, command?: CommandRequest): void {
       proposals.assertEffect(commandId, command);
