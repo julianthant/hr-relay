@@ -45,7 +45,7 @@ describe("frontend workflow catalog", () => {
   });
 
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
-    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "ucpath-check", "work-study", "emergency-contact", "i9-check-start"]);
+    expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual(["separations", "onboarding", "person-lookup", "work-study", "emergency-contact", "i9-check-start"]);
     expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "onboarding", "person-lookup", "separations", "work-study"]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);
     expect(servedLaunchWorkflows(catalog).map(flow => flow.workflowId).sort()).toEqual(catalog.map(entry => entry.id).sort());
@@ -98,6 +98,8 @@ describe("frontend workflow catalog", () => {
   it("supplies matching registration membership and labels to navigation, Run and Explorer", () => {
     const rail = renderToStaticMarkup(createElement(WorkflowRail, { workflows: catalog, active: "", onSelect: noop }));
     const picker = renderToStaticMarkup(createElement(RunWorkflowPicker, { catalog, value: "", query: "", onQuery: noop, onChange: noop }));
+    expect(rail).not.toContain('aria-label="Check in UCPath"');
+    expect(picker).not.toContain('aria-label="Check in UCPath"');
     for (const entry of catalog) {
       expect(rail).toContain(`aria-label="${entry.label}"`);
       expect(picker).toContain(`aria-label="${entry.label}"`);

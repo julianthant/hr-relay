@@ -1,5 +1,4 @@
 import type { ComponentType } from "react";
-import { z } from "zod";
 import type { BulkBatchOutcome } from "./commands/bulk-dispatch.js";
 import type { CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
 import type { DashboardClient } from "../client/index.js";
@@ -16,12 +15,11 @@ import type { SessionsHarness } from "../surfaces/sessions/use-sessions.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import type { DashboardActionHandler } from "../surfaces/shared/actions/actions.js";
 import type { ActivityReportHook } from "../surfaces/activity/activity.js";
+import { WorkflowSourcePolicySchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../models/dashboard/workflow-source.js";
 
-/** "hidden" workflows run and serve data for their host but have no catalog, queue or assistant entry. */
-export type WorkflowSource = "served" | "hidden";
-export type WorkflowSourcePolicy = Readonly<Record<string, WorkflowSource>>;
+export type { WorkflowSource, WorkflowSourcePolicy } from "../../models/dashboard/workflow-source.js";
 
-export const WORKFLOW_SOURCES = Object.freeze(z.record(z.string(), z.enum(["served", "hidden"])).parse(configuredSources));
+export const WORKFLOW_SOURCES = Object.freeze(WorkflowSourcePolicySchema.parse(configuredSources));
 
 export function workflowSource(id: string, policy: WorkflowSourcePolicy = WORKFLOW_SOURCES): WorkflowSource {
   const source = policy[id];

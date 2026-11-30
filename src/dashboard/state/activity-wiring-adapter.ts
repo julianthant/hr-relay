@@ -11,7 +11,7 @@ import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivitySummary, ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
+import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../models/dashboard/workflow-source.js";
 import { readRunLogs, projectRunLogs } from "./run-wiring-adapter.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
@@ -84,7 +84,7 @@ export async function projectActivityBrowse(client: ActivityClient, selection: A
   const selected = result.run;
   let run: ActivityRunRecord | undefined;
   if (selected !== null) {
-    if (sources[selected.workflowId] !== "served") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
+    if (!servesWorkflowRuns(sources[selected.workflowId])) return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
     const day = await client.dashboardDay(selected.day);
     signal.throwIfAborted();
     const row = day.queueSurfaces.find(row => row.runId === selected.runId);

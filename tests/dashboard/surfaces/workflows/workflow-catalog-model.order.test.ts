@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PUBLIC_WORKFLOWS } from "../../../../src/workflows/registry.js";
 import { WORKFLOW_SOURCES } from "../../../../src/dashboard/app/workflow-sources.js";
 import { launchWorkflows } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { runPickerGroups } from "../../../../src/dashboard/surfaces/run-start/run-start-picker-model.js";
@@ -38,13 +39,16 @@ describe("workflow order across every list", () => {
     expect(catalog.map(entry => entry.id)).not.toContain("ocr");
   });
 
-  it("keeps the served UCPath check out of the rail and Start run picker", () => {
+  it("keeps the Assistant-only UCPath check out of the public registry, rail and Start run picker", () => {
     expect(served.find(flow => flow.workflowId === "ucpath-check")?.inputRun).toMatchObject({
       state: "present", surface: { assistantOnly: true },
     });
-    expect(WORKFLOW_SOURCES["ucpath-check"]).toBe("served");
+    expect(PUBLIC_WORKFLOWS.map(({ definition }) => definition.id)).not.toContain("ucpath-check");
+    expect(WORKFLOW_SOURCES["ucpath-check"]).toBe("assistant-only");
     expect(flat(workflowNavigationGroups(catalog))).not.toContain("ucpath-check");
     expect(flat(runPickerGroups(catalog, ""))).not.toContain("ucpath-check");
+    expect(buildWorkflowCatalog(served, WORKFLOW_SOURCES, undefined, "served").find(entry => entry.id === "ucpath-check"))
+      .toMatchObject({ label: "Check in UCPath", launch: { state: "unavailable" } });
   });
 
   it("orders the rail and collapsed tiles", () => {

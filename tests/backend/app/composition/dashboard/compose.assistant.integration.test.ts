@@ -9,6 +9,7 @@ import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assis
 import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantHistoryOperation } from '../../../../../src/models/dashboard/assistant.js';
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/dashboard/workflow-source.js";
 import { z } from "zod";
 import { DESCRIPTORS, workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
@@ -189,10 +190,10 @@ async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Pr
     const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
     owner.runtime = runtime;
     for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-    const sources = z.record(z.string(), z.enum(["mock", "served", "hidden"])).parse(configuredSources);
+    const sources = WorkflowSourcePolicySchema.parse(configuredSources);
     const target = join(f.workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => sources[descriptor.id] === "served")).bytes}\n`);
+    writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]))).bytes}\n`);
     const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
     const context = runtime.selectedContext(active.token);
@@ -703,7 +704,8 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
         return history.outcome(chatId, messageId);
       },
       refresh: () => history.refresh(chatId), unsaved: () => { history.unsaved(); } });
-    controller.action({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.action({ type: 'send' });
+    controller.action({ type: 'edit', value: workflowId === 'ucpath-check' ? `Run ucpath-check for ${EXECUTOR_EID}` : `Look up ${EXECUTOR_EID}` });
+    controller.action({ type: 'send' });
     await vi.waitFor(() => assert.equal(controller.snapshot().turn.state, 'failed'), { timeout: 30_000, interval: 50 });
     assert.equal(controller.snapshot().sessions?.length ?? 0, 0);
     controller.action({ type: 'retry' });

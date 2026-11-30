@@ -2,7 +2,7 @@
   "separations": "served",
   "onboarding": "served",
   "person-lookup": "served",
-  "ucpath-check": "served",
+  "ucpath-check": "assistant-only",
   "i9-lookup": "hidden",
   "work-study": "served",
   "ocr": "hidden",

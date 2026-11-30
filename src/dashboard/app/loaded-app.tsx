@@ -23,6 +23,7 @@ import { buildWorkflowCatalog, servedLaunchWorkflows } from "../surfaces/workflo
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
+import { servesWorkflowRuns } from "../../models/dashboard/workflow-source.js";
 import { routeWithoutTakeovers } from "./navigation/url-state.js";
 import type { AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { resolveDateSelection, routeForStartedRun } from "./navigation/date-state-model.js";
@@ -226,7 +227,7 @@ export function LoadedApp({
   const workflowCatalog = useMemo(() => buildWorkflowCatalog(launchableWorkflows, workflowComposition.sources, boot.featureAvailability), [launchableWorkflows, workflowComposition, boot.featureAvailability]);
   const servedWorkflowCatalog = useMemo(() => buildWorkflowCatalog(launchableWorkflows, workflowComposition.sources, boot.featureAvailability, "served"), [launchableWorkflows, workflowComposition, boot.featureAvailability]);
   const dataSources = workflowComposition.dataSources ?? workflowComposition.sources;
-  const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).includes("served");
+  const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).some(servesWorkflowRuns);
   const dayRequested = (hasServedWorkflows || workflowComposition.sessionsHarness === undefined) && dateSelection.state === "valid" ? day : undefined;
   // A run whose Logs the harness preview draws reads no panel; every other selected run rides the day's first connection, so a
   // cold link opens one stream. The preview covers every row with `logsChildRows`, else top-level rows only: there the row is
@@ -257,7 +258,7 @@ export function LoadedApp({
 
   const { selectedWorkflowId: chosenWorkflowId, setSelectedWorkflowId: requestActiveWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(workflows.some(flow => workflowSource(flow.id, workflowComposition.sources) === "served")
     ? workflows.filter(flow => workflowSource(flow.id, workflowComposition.sources) === "served") : workflowCatalog);
-  const workflowSurfaces = useMemo(() => shownDay?.queueSurfaces.filter(row => row.parent !== null || workflowSource(row.workflowId, dataSources) === "served"), [shownDay, dataSources]);
+  const workflowSurfaces = useMemo(() => shownDay?.queueSurfaces.filter(row => row.parent !== null || servesWorkflowRuns(workflowSource(row.workflowId, dataSources))), [shownDay, dataSources]);
   const shownQueueRows = workflowSurfaces ?? NO_QUEUE_ROWS;
   const queueRows = dayWire === undefined ? NO_QUEUE_ROWS : shownQueueRows;
   const selectedRow = dayWire?.queueSurfaces.find(row => row.runId === route.run);
@@ -815,7 +816,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   useEffect(() => { document.title = `${pageName} — Relay`; }, [pageName]);
   const servedWorkflowCounts = useMemo(() => {
     const childWorkflows = new Set(shownDay?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
-    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || workflowSource(count.workflowId, dataSources) === "served");
+    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(workflowSource(count.workflowId, dataSources)));
   }, [shownDay, dataSources]);
   const setLaunchOpen = launch.setOpen;
   const onRailSelect = useCallback((id: string) => { selectWorkflow(id); }, [selectWorkflow]);
@@ -1111,7 +1112,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       </div>
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && workflowSource(selectedRow.workflowId, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
+      <HubShell subjectRef={selectedRow === undefined || selectedRow.parent === null && !servesWorkflowRuns(workflowSource(selectedRow.workflowId, workflowComposition.sources)) ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
         if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
         else void onProfileLogout();
       })} />

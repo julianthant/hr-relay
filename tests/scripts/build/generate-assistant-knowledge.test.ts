@@ -1,5 +1,4 @@
 import configuredSources from "../../../config/dashboard-workflow-sources.json";
-import { z } from "zod";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import { it } from "vitest";
 import { generateAssistantKnowledge } from "../../../scripts/build/generate-assistant-knowledge.js";
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts, loadAssistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/dashboard/workflow-source.js";
 
 const served = () => {
-  const sources = z.record(z.string(), z.enum(["mock", "served", "hidden"])).parse(configuredSources);
-  return DESCRIPTORS.filter(descriptor => sources[descriptor.id] === "served");
+  const sources = WorkflowSourcePolicySchema.parse(configuredSources);
+  return DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]));
 };
 
 it("generates the pinned served workflow facts and refuses missing, stale or substituted output", () => {

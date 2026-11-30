@@ -34,6 +34,7 @@ import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.j
 import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, type CopySampleSession } from "../../src/backend/app/composition/dashboard/copy-samples.js";
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/dashboard/workflow-source.js";
 
 const CopyProfileSchema = z.enum(["development", "staging"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -45,7 +46,7 @@ type LiveState = typeof liveStates[number];
 type SeedSlot = Readonly<{ workflow: AnyWorkflowDescriptor; state: SeedState; day: string }>
   | Readonly<{ workflow: AnyWorkflowDescriptor; state: LiveState; day: string; live: Readonly<{ order: number; workerId?: string; sessionId?: string }> }>;
 const dayMs = 86_400_000;
-const workflowSources = z.record(z.string(), z.enum(["served", "hidden"])).parse(configuredWorkflowSources);
+const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
 /** The instant today began in Pacific time; on a DST day wall-clock hours and elapsed hours differ by one. */
 export function pacificDayStart(now: Date): number {
@@ -410,7 +411,7 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
   capabilities: QueueCapabilities; profileId: string; buildId: string }>) {
   const { now, profileId } = input;
   const descriptors = input.modules.map(({ descriptor }) => descriptor);
-  const live = planLiveRuns(now, descriptors.filter(descriptor => workflowSources[descriptor.id] === "served"), input.capabilities, profileId);
+  const live = planLiveRuns(now, descriptors.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id])), input.capabilities, profileId);
   const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => seedRun(slot, profileId, now, input.buildId));
   const notifications = seedNotifications(runs, profileId, now);
   const batches = live.batches.map(({ sessionId, workflow }) => {

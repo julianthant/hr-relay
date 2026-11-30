@@ -35,6 +35,7 @@ import workflowSources from "../../../config/dashboard-workflow-sources.json" wi
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/dashboard/workflow-source.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
@@ -52,7 +53,8 @@ import { createBackupFixtures } from "../../support/helpers/storage/backup-fixtu
 
 const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
 const cleanups: (() => void | Promise<void>)[] = [];
-const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => (workflowSources as Record<string, string>)[descriptor.id] === "served");
+const sources = WorkflowSourcePolicySchema.parse(workflowSources);
+const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => servesWorkflowRuns(sources[descriptor.id]));
 const hasBrowsers = (workflowId: string) => WORKFLOW_MODULES.some(({ descriptor }) => descriptor.id === workflowId && workflowProjections(descriptor).systems.length > 0);
 const fixtureInstant = "2026-11-24T20:00:00.000Z";
 afterEach(async () => { try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); } finally { vi.unstubAllGlobals(); } });

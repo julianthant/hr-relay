@@ -7,6 +7,7 @@ import configuredWorkflowSources from "../../../../../config/dashboard-workflow-
 import { AssistantModelPreferenceSchema } from "../../../../models/config/assistant-model-preference.js";
 import { CommandRequestSchema } from "../../../../rules/commands/commands.js";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
+import { servesWorkflowRuns, WorkflowSourceSchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../../../models/dashboard/workflow-source.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
 import { admitOcrExtraction } from "../../../../models/ocr/extraction.js";
 import { buildExtractionInstruction } from "../../../../models/ocr/instruction.js";
@@ -82,23 +83,24 @@ import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 
 
-const DASHBOARD_WORKFLOW_SOURCES = ["served", "hidden"] as const;
-type DashboardWorkflowSource = (typeof DASHBOARD_WORKFLOW_SOURCES)[number];
-
 export class DashboardWorkflowSourceRefusedError extends Error {
   readonly name = "DashboardWorkflowSourceRefusedError";
 
-  constructor(readonly workflowId: string, readonly value: unknown) {
-    super(`config/dashboard-workflow-sources.json: workflow ${workflowId} has source ${JSON.stringify(value)}; expected "served" or "hidden"`);
+  constructor(readonly workflowId: string, readonly value: unknown, expected = WorkflowSourceSchema.options.join(", ")) {
+    super(`config/dashboard-workflow-sources.json: workflow ${workflowId} has source ${JSON.stringify(value)}; expected ${expected}`);
   }
 }
 
-function parseDashboardWorkflowSources(configured: unknown): Readonly<Record<string, DashboardWorkflowSource>> {
-  const sources: Record<string, DashboardWorkflowSource> = {};
+function parseDashboardWorkflowSources(configured: unknown): WorkflowSourcePolicy {
+  const sources: Record<string, WorkflowSource> = {};
   for (const [workflowId, value] of Object.entries(z.record(z.string(), z.unknown()).parse(configured))) {
-    const source = DASHBOARD_WORKFLOW_SOURCES.find(candidate => candidate === value);
-    if (source === undefined) throw new DashboardWorkflowSourceRefusedError(workflowId, value);
-    sources[workflowId] = source;
+    const source = WorkflowSourceSchema.safeParse(value);
+    if (!source.success) throw new DashboardWorkflowSourceRefusedError(workflowId, value);
+    const assistantOnly = DESCRIPTORS.some(descriptor => descriptor.id === workflowId && descriptor.surfaces.inputRun?.assistantOnly === true);
+    if (source.data !== "hidden" && (source.data === "assistant-only") !== assistantOnly) {
+      throw new DashboardWorkflowSourceRefusedError(workflowId, value, assistantOnly ? '"assistant-only" or "hidden"' : '"served" or "hidden"');
+    }
+    sources[workflowId] = source.data;
   }
   return Object.freeze(sources);
 }
@@ -210,11 +212,11 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
 
-  const servedDescriptors = DESCRIPTORS.filter(descriptor => workflowSources[descriptor.id] === "served");
+  const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
   // The manifest identity hashes the facts from the running definitions; the on-disk pin is checked only when the assistant runs.
-  const factsSha256 = assistantWorkflowFacts(servedDescriptors).sha256;
+  const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
   let pinnedFacts: AssistantWorkflowFacts | undefined;
-  const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, servedDescriptors);
+  const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, assistantDescriptors);
 
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
@@ -346,7 +348,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     }),
     readPlugins: () => createAssistantPlugins(assistantPluginDeps, assistantActivity.readForModel,
       (input, signal) => readAssistantFailurePatterns(readLanes, input, signal), composedAssistant.watcher),
-    starts: { descriptors, served: workflowId => workflowSources[workflowId] === "served", plans: startPlans, runs: lifecycle,
+    starts: { descriptors, served: workflowId => assistantDescriptors.some(descriptor => descriptor.id === workflowId), plans: startPlans, runs: lifecycle,
       guard: {
         runs: (workflow, applying) => history.withAuthorityReadSnapshot(() => {
           assertCurrent();

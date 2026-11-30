@@ -30,3 +30,10 @@ for (const value of ["mock", "visible"]) it(`dashboard start refuses a "${value}
     return true;
   });
 });
+
+it.each([["separations", "assistant-only"], ["ucpath-check", "served"]])(
+  "refuses source %s=%s when it disagrees with Assistant-only admission", async (workflowId, value) => {
+    configured.sources[workflowId] = value;
+    await assert.rejects(startAdmissionFixture(), { name: "DashboardWorkflowSourceRefusedError", workflowId, value });
+  },
+);

@@ -1,3 +1,4 @@
+import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../../models/dashboard/workflow-source.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import { AssistantActionManifestSchema } from "../../../models/profiles/assistant-permissions.js";
@@ -75,7 +76,7 @@ export interface CommandKernelDependencies {
   readonly authorityInstallationId?: string;
   readonly prepareAssistantModelPreference?: (request: z.infer<typeof AssistantModelPreferenceCommandRequestSchema>) => Promise<() => true>;
   readonly assistantSurface?: () => readonly Readonly<{ method: string; path: string }>[];
-  readonly workflowSources?: Readonly<Record<string, "served" | "hidden">>;
+  readonly workflowSources?: WorkflowSourcePolicy;
   /** The pinned assistant workflow facts; a change stales every outstanding assistant proposal. */
   readonly assistantFactsSha256?: () => string;
   readonly assistantRevalidate?: (command: CommandRequest) => void;
@@ -242,7 +243,7 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
     if (family === "settings") return dependencies.settings !== undefined;
     if (family === "failure-resolution") return dependencies.failureResolution !== undefined;
     if (family === "start" || family === "intake") return dependencies.workflowSources !== undefined
-      && Object.entries(dependencies.workflowSources).some(([id, source]) => source === "served" && dependencies.descriptors.resolve(id) !== undefined
+      && Object.entries(dependencies.workflowSources).some(([id, source]) => (family === "start" ? servesWorkflowRuns(source) : source === "served") && dependencies.descriptors.resolve(id) !== undefined
         && (family !== "intake" || dependencies.intakeProjections.resolve(id) !== undefined));
     return true;
   });
