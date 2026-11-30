@@ -40,15 +40,23 @@ export function bindOcrRoster(bounds: readonly SchemaBoundCanonicalValue[], read
     if (resolved.state === "ambiguous") conflicts.set(key, rows);
     if (resolved.state === "resolved") for (const duplicate of rows.slice(1)) duplicates.add(duplicate);
   }
+  const conflicting = new Set([...conflicts.values()].flat());
   const roster = OcrWorkbookRosterEvidenceSchema.parse({ workbookType: OCR_ROSTER_TYPE_ID,
     workbookId: first.snapshot.libraryId, workbookVersion: first.snapshot.version, referenceDigest: first.referenceDigest, readAt,
-    rows: candidates.filter(row => !duplicates.has(row)).map(({ eid, sheetId, rowId, values, referenceDigest }, index) => ({
-      sourceRow: index + 1, sheetId, rowId, eid,
-      ...(sources.length > 1 ? { referenceDigest } : {}),
-      name: values.fullName === null || typeof values.fullName === "string" && values.fullName.trim() === ""
-        ? null : CANONICAL_FIELDS.fullName.schema.parse(values.fullName),
+    rows: candidates.filter(row => !duplicates.has(row)).map((row, index) => ({
+      sourceRow: index + 1, sheetId: row.sheetId, rowId: row.rowId, eid: row.eid,
+      ...(sources.length > 1 ? { referenceDigest: row.referenceDigest } : {}),
+      // A conflicting row waits for the operator's choice, which refuses an unusable name; only an unconflicted name must parse now.
+      name: conflicting.has(row) && !ocrRosterNameUsable(row.values.fullName) ? null : rosterName(row.values.fullName),
     })) });
   return { roster, conflicts };
+}
+
+const blankName = (value: unknown) => value === null || typeof value === "string" && value.trim() === "";
+const rosterName = (value: unknown) => blankName(value) ? null : CANONICAL_FIELDS.fullName.schema.parse(value);
+
+export function ocrRosterNameUsable(value: unknown): boolean {
+  return blankName(value) || CANONICAL_FIELDS.fullName.schema.safeParse(value).success;
 }
 
 export function chooseOcrRoster(input: { roster: OcrWorkbookRosterEvidence | null; rosterChoice: "not-required" | "required" }, choice?: WorksheetRowChoice) {

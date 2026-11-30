@@ -43,7 +43,8 @@ import { EmergencyContactMemberInputSchema } from "../../models/workflows/emerge
 import { OCR_ROSTER_TYPE_ID } from "../../models/workflows/ocr/roster.js";
 import { I9_CHECK_REFERENCE } from "../../models/workflows/i9-check/start.js";
 import { resolveI9WorksheetRows } from "../../rules/i9-check/batch.js";
-import { bindOcrRoster } from "../../rules/spreadsheets/ocr-roster.js";
+import { bindOcrRoster, ocrRosterNameUsable } from "../../rules/spreadsheets/ocr-roster.js";
+import { resolveWorksheetRows } from "../../rules/spreadsheets/reference-rows.js";
 import { CrmDocDownloadCanonicalInput } from "../../models/workflows/crm-doc-download/input.js";
 import { ReadCrmDocumentRows, CrmDocumentRowCandidateSchema, CrmDocumentRowCapturedCandidateSchema, CrmDocumentRowChoiceSchema, CRM_DOCUMENT_ROW_CHOICE_GATE_ID } from "../../models/workflows/crm-doc-download/read-document-rows.js";
 import { taskImplFingerprint } from "../../workflow-kit/fingerprints.js";
@@ -620,7 +621,8 @@ function batchReferenceRows(repositories: AuthorityRepositories, run: RunRecord,
   const pending = [...conflicts].map(([key, rows]) => ({ key, reason: "row-ambiguous" as const, title: "Employee roster rows",
     candidates: rows.map(row => worksheetCandidate(sources, row)) }));
   return worksheetBatchRows({ typeId: OCR_ROSTER_TYPE_ID, sources, pending, sourceAttempt: run.envelope.attempt,
-    checkpointDigest: sha256Hex(canonicalJsonStringify(run.input.parsed)) });
+    checkpointDigest: sha256Hex(canonicalJsonStringify(run.input.parsed)),
+    usable: (_key, candidate) => ocrRosterNameUsable(candidate.values.find(cell => cell.fieldId === "fullName")?.value ?? null) });
 }
 
 function batchReferenceSelections(repositories: AuthorityRepositories, run: RunRecord, data: BatchRows) {
@@ -1065,9 +1067,29 @@ export function createRunWorkbookService(deps: Readonly<{ database: AuthorityDat
         if (copies.length === 0) return undefined;
         if (run.envelope.dryRun || command.typeId !== primary.workbookType || command.key !== primary.rowKey.email
           || command.referenceDigest !== primary.referenceDigest) throw new WorkbookLibraryError("WORKBOOK_INVALID");
+        // Copies agreed at Start; the workbook may have changed while the run was parked, so compare the live rows before any write.
+        const liveValues = (binding: typeof primary) => {
+          const reference = group.find(member => member.digest === binding.referenceDigest);
+          if (reference === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+          try {
+            return liveCandidates(repositories, reference.value, binding.rowKey.email).candidates
+              .find(candidate => candidate.sheetId === binding.sheetId && candidate.rowId === binding.rowId)?.values;
+          } catch (cause) {
+            if (!expectedSourceChange(cause)) throw cause;
+            return undefined;
+          }
+        };
+        const chosen = liveValues(primary);
+        const stale = new Set(copies.filter(copy => {
+          const values = liveValues(copy);
+          return chosen === undefined || values === undefined || resolveWorksheetRows([chosen, values], row => row).state !== "resolved";
+        }));
         const appliedVersions = new Map<string, number>();
         return WorkbookBatchResultSchema.parse({ state: "batch-recorded", rows: [primary, ...copies].map(binding => {
           const address = { libraryId: binding.workbookId, sheetId: binding.sheetId, rowId: binding.rowId };
+          if (stale.has(binding)) {
+            return { ...address, state: "refused", code: "WORKBOOK_VERSION_CONFLICT", message: "This row no longer matches the chosen row; update it by hand." };
+          }
           const expectedVersion = appliedVersions.get(binding.workbookId) ?? binding.workbookVersion;
           try {
             const receipt = writeRow(repositories, run, { ...command, referenceDigest: binding.referenceDigest }, { binding, expectedVersion });
