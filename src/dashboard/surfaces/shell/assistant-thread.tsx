@@ -15,7 +15,7 @@ export function AssistantAttachments({ files }: { files?: readonly { id: string;
 }
 
 export function QueuedAssistantMessage({ item, disabled, onEdit, onRemove }: {
-  item: AssistantTurnQueue['items'][number]; disabled: boolean; onEdit(message: string): Promise<boolean>; onRemove(): void;
+  item: AssistantTurnQueue['items'][number]; disabled: boolean; onEdit: (message: string) => Promise<boolean>; onRemove: () => void;
 }) {
   const [draft, setDraft] = useState<string>();
   const id = useId();

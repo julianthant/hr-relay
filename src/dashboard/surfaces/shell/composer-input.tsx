@@ -98,7 +98,7 @@ export function ComposerInput({ onSend, onStop, onAttachFile, disabled = false, 
         </DropdownMenuRadioGroup></>, 'sm', full ? 'hub-full-access' : undefined)}
         {modelLoading ? <span className="hub-model-text"><Skeleton className="h-3.5 w-28" /></span> : modelMenu()}
         {preview && menu('voice', 'Voice input', <Mic aria-hidden />, <><DropdownMenuLabel className="hub-menu-title">Voice input</DropdownMenuLabel><p className="hub-caption hub-voice-note">Voice recording is simulated in this UI mock.</p><DropdownMenuItem className="hub-menu-option" onSelect={() => { focusMessageOnClose.current = true; composer.setText('Check the current employment details for Alex Rivera.'); }}><Mic aria-hidden /><span className="hub-option-copy"><span>Use sample transcript</span><small>Add a sample request to the composer</small></span></DropdownMenuItem></>)}
-        <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" aria-label={stop ? "Stop reply" : "Send message"}
+        <InputGroupButton type={stop ? "button" : "submit"} id="hub-send" data-stop-reply={stop || undefined} aria-label={stop ? "Stop reply" : "Send message"}
           disabled={stop ? sendDisabled : disabled || sendDisabled || attaching || picked !== undefined} aria-disabled={!stop && empty || undefined} onClick={stop ? onStop : undefined}>
           {stop ? <Square aria-hidden fill="currentColor" /> : <ArrowUp aria-hidden />}
         </InputGroupButton>

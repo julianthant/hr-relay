@@ -52,7 +52,7 @@ it('keeps an active request alive while the operator edits the next draft', asyn
 });
 it('reconciles a lost queue receipt by message ID and reopens the queued draft without another send', async () => {
   const server = assistantHistoryServer();
-  const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT };
+  const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT } as const;
   let sends = 0;
   const client = { ...server.client,
     async assistantConversation(id: string) {
@@ -68,10 +68,10 @@ it('reconciles a lost queue receipt by message ID and reopens the queued draft w
   } satisfies AssistantQueries;
   const load = async () => {
     const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
-    const id = history.chats.selectedId(); assert.ok(id);
+    const id = history.chats.selectedId?.(); assert.ok(id);
     return createAssistantController(client, { authority: 'selected' }, { conversationId: id, read: () => history.read(id), retain: state => history.retain(id, state),
-      revision: () => history.revision(id), receipt: history.receipt, local: text => history.local(id, text), refresh: () => history.refresh(id),
-      outcome: messageId => history.outcome(id, messageId), observe: history.observe, unsaved: history.unsaved });
+      revision: () => history.revision(id), receipt: receipt => history.receipt(receipt), local: text => history.local(id, text), refresh: () => history.refresh(id),
+      outcome: messageId => history.outcome(id, messageId), observe: history.observe, unsaved: () => history.unsaved() });
   };
   try {
     const first = await load();

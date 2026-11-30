@@ -312,7 +312,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
       case "import": return ports.mutate("assistant_messages", () => {
         const expected = { title: operation.title, draft: operation.draft, composer: operation.composer, importTotal: operation.total, importNotice: operation.notice };
-        let record = conversationRow(operation.conversationId);
+        let record: AssistantConversationRecord | undefined = conversationRow(operation.conversationId);
         if (record === undefined) {
           if (operation.start !== 1) refuse("ASSISTANT_CONVERSATION_STALE");
           record = newConversation(operation.conversationId, operation.title, now, expected);
@@ -338,8 +338,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
 
   return Object.freeze({
     apply,
-    changeQueue(operation: QueueOperation, now: string, preference?: AssistantModelPreference, requiresAnswerable = false): void {
-      ports.mutate("assistant_conversations", () => {
+    changeQueue(operation: QueueOperation, now: string, preference?: AssistantModelPreference, requiresAnswerable = false): boolean {
+      return ports.mutate("assistant_conversations", () => {
         const id = operation.operation === "enqueue" ? operation.request.conversationId : operation.conversationId;
         const record = requireOwned(id, now), queue = record.turnQueue ?? { revision: 0, items: [] };
         const messageId = operation.operation === "enqueue" ? operation.request.messageId : operation.messageId;
@@ -351,11 +351,11 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           const prior = messageRow(messageId);
           if (prior !== undefined) {
             duplicate(prior, record, { messageId, conversationId: id, text: request.message, attachments: request.attachments ?? [], subjectRef: request.subjectRef ?? null, now });
-            return { result: undefined, changes: 0 };
+            return { result: false, changes: 0 };
           }
           if (index !== -1) {
             if (canonicalJsonStringify(items[index].request) !== canonicalJsonStringify(request)) refuse("ASSISTANT_CONVERSATION_STALE");
-            return { result: undefined, changes: 0 };
+            return { result: false, changes: 0 };
           }
           if (queue.revision !== operation.expectedQueueRevision) refuse("ASSISTANT_CONVERSATION_STALE");
           if (items.length >= ASSISTANT_TURN_QUEUE_MAX) refuse("ASSISTANT_CONVERSATION_BUSY");
@@ -377,7 +377,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           }
         }
         writeConversationPayload(id, record.title, { revision: queue.revision + 1, items });
-        return withinBudget(now, { result: undefined, changes: 1 });
+        return withinBudget(now, { result: true, changes: 1 });
       });
     },
     queueHead: (id: string, now: string) => ports.read(() => {

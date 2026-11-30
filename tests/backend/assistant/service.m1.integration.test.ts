@@ -99,14 +99,20 @@ it.each([false, true])("serves the edited FIFO across reload and drains it once 
   const conversationId = w.create(), service = w.service();
   const app: DashboardApp = new Hono(), baseUrl = "http://127.0.0.1:3938";
   registerAssistantRoutes(app, service);
-  const loadClient = () => createDashboardClient({ baseUrl, fetchImpl: (url, init) => {
+  const loadClient = () => createDashboardClient({ baseUrl, fetchImpl: async (url, init) => {
     const headers = new Headers(init?.headers);
     headers.set("host", "127.0.0.1:3938"); headers.set("origin", baseUrl);
     return app.request(url, { ...init, headers });
   } });
   const client = loadClient();
-  assert.ok(client.assistantChangeTurn && client.assistantConversation);
-  const change = client.assistantChangeTurn, read = client.assistantConversation;
+  const change: NonNullable<typeof client.assistantChangeTurn> = (operation, signal) => {
+    if (client.assistantChangeTurn === undefined) assert.fail("missing served queue mutation");
+    return client.assistantChangeTurn(operation, signal);
+  };
+  const read = (id: string) => {
+    if (client.assistantConversation === undefined) assert.fail("missing served conversation read");
+    return client.assistantConversation(id);
+  };
   w.onBindings(() => { entered.resolve(); return held.promise; });
   const active = w.request(conversationId, "Active"), followup = w.request(conversationId, "First draft"), removed = w.request(conversationId, "Removed"), tail = w.request(conversationId, "Tail");
   const submit = (request: typeof active, expectedQueueRevision: number) => change({ operation: "enqueue", request, expectedQueueRevision });
@@ -129,7 +135,7 @@ it.each([false, true])("serves the edited FIFO across reload and drains it once 
     assert.equal(w.counts().posts, 1);
     assert.deepEqual(await change({ operation: "stop", conversationId, messageId: followup.messageId }), { state: "refused", code: "ASSISTANT_CONVERSATION_STALE" });
     if (stop) assert.deepEqual(await change({ operation: "stop", conversationId, messageId: active.messageId }), { state: "updated" });
-    w.pickEffort("low");
+    w.pickEffort("light");
     held.resolve();
     await vi.waitFor(async () => {
       const chat = await read(conversationId);
@@ -511,6 +517,31 @@ it("answers a typed yes with Relay's own run parts, two commands and no provider
     assert.equal(w.typed().submitted.length, 2); assert.equal(w.counts().posts, posts);
     assert.equal(w.typed().owner.open(chat), undefined);
   } finally { await w.close(); }
+});
+
+it.each([false, true])("requires live authority before draining a queued typed yes (restarted: %s)", async restarted => {
+  const w = await world();
+  try {
+    const { chat, sent } = propose(w);
+    await sent;
+    const yes = yesIn(w, chat), posts = w.counts().posts;
+    const enqueue = { operation: "enqueue" as const, request: yes, expectedQueueRevision: 0 };
+    if (restarted) {
+      // Persist the admission at the point immediately before the service takes it from the queue.
+      w.storage.history.changeQueue(enqueue, w.account.clock.now().toISOString(), { slug: "gpt-6.1-sol", effort: "medium" }, true);
+      w.restartOwner();
+    }
+    assert.deepEqual(w.service().changeTurn(enqueue), { state: "updated" });
+    await vi.waitFor(() => {
+      const view = w.service().conversation(chat);
+      assert.deepEqual(view?.turnQueue?.items, []);
+      const turn = view?.messages.find(row => row.id === yes.messageId);
+      assert.equal(turn?.delivery, restarted ? "refused" : "answered");
+      assert.equal(turn?.code, restarted ? "ASSISTANT_PROPOSAL_EXPIRED" : null);
+    });
+    assert.equal(w.typed().submitted.length, restarted ? 0 : 2);
+    assert.equal(w.counts().posts, posts);
+  } finally { await w.service().closeQueuedTurns(); await w.close(); }
 });
 
 it("sends a changed answer to the model and supersedes the proposal so a later yes dispatches nothing", async () => {

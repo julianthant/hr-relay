@@ -113,8 +113,8 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       const record = message.payload.recording;
       if (record.kind !== 'reply' || !pendingNavigation.delete(record.acceptedMessageId)) continue;
       if (record.navigation !== undefined) owner.onNavigation?.(record.navigation, conversationId);
-      const edit = message.payload.parts.find(part => part.kind === 'text' && part.editId !== undefined);
-      if (edit?.kind === 'text' && edit.editId !== undefined) owner.toast?.({ tone: 'success', title: 'Edit applied', key: edit.editId });
+      const edit = message.payload.parts.find(part => 'editId' in part && part.editId !== undefined);
+      if (edit && 'editId' in edit && edit.editId !== undefined) owner.toast?.({ tone: 'success', title: 'Edit applied', key: edit.editId });
     }
     for (const message of view.messages) if (message.delivery === 'refused' || message.delivery === 'delivery-unknown') {
       if (pendingNavigation.delete(message.id) && message.code === 'ASSISTANT_VALUE_NEEDS_SOURCE') owner.toast?.({ tone: 'danger', title: 'Value needs a source' });
@@ -127,7 +127,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     let result;
     try { result = await client.assistantChangeTurn(operation, signal); }
     catch {
-      const readback = await refreshQueue(signal, owner).catch(() => undefined);
+      const readback = await refreshQueue(signal, owner).catch(() => { throw new AssistantTurnDeliveryUnknown(); });
       if (readback !== undefined) {
         const id = operation.operation === 'enqueue' ? operation.request.messageId : operation.messageId;
         const saved = readback.messages.find(row => row.id === id), queued = readback.turnQueue?.items.find(row => row.messageId === id);
@@ -138,7 +138,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       }
       throw new AssistantTurnDeliveryUnknown();
     }
-    await refreshQueue(signal, owner).catch(() => undefined);
+    try { await refreshQueue(signal, owner); } catch { /* The mutation already settled. The next poll refreshes the transcript. */ }
     if (result.state === 'refused') throw new Error(ASSISTANT_FAILURES[result.code]);
   }
   async function enqueue(prompt: string, approvalMode: NonNullable<Enqueue['request']['approvalMode']>, attachments: string[]) {
@@ -156,9 +156,13 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     if (operation === undefined) pendingNavigation.add(id);
     try { await changeQueued(submitted); unresolvedEnqueue = undefined; }
     catch (error) {
-      if (!(error instanceof AssistantTurnDeliveryUnknown)) { unresolvedEnqueue = undefined; pendingNavigation.delete(id); }
+      if (!(error instanceof AssistantTurnDeliveryUnknown)) { clearEnqueue(id); }
       throw error;
     }
+  }
+  function clearEnqueue(id: string): void {
+    unresolvedEnqueue = undefined;
+    pendingNavigation.delete(id);
   }
   const preferenceText = (view: AssistantModelPreferenceView) => `Assistant model: ${assistantModelLabel(view.preference.slug)} (${ASSISTANT_EFFORT_LABELS[view.preference.effort]}).`;
   /** Saves a model and effort through the shared executor; the same path for the chat command and the pickers. */
@@ -394,16 +398,17 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     return () => { stop(); clearInterval(timer); };
   }, [history, toast]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  const servedQueue = client.assistantChangeTurn !== undefined && state.turnQueue !== undefined;
+  const servedQueue = state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
   const queueBusy = state.turnQueue?.activeId != null || (state.turnQueue?.items.length ?? 0) > 0;
   useEffect(() => {
     if (!readModels || !servedQueue) return;
     const request = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
-      void controller.refreshQueue(request.signal).catch(() => undefined).then(() => {
+      const scheduleNext = () => {
         if (!request.signal.aborted) timer = setTimeout(tick, queueBusy ? 500 : 2000);
-      });
+      };
+      void controller.refreshQueue(request.signal).then(scheduleNext, scheduleNext);
     };
     tick();
     return () => { request.abort(); clearTimeout(timer); };

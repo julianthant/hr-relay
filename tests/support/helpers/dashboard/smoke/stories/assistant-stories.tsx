@@ -57,8 +57,8 @@ const TURN = {
   // `unknown` follows only an uncertain model save; the controller tests cover it.
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
 const QUEUE = {
-  waiting: scene("An editable composer while a reply is prepared", { queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
-  queued: scene("A follow-up queued while a reply is prepared", { queue: "queued" }, { ready: '[data-assistant-queued]' }),
+  waiting: scene("An editable composer while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
+  queued: scene("A follow-up queued while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "queued" }, { ready: '[data-assistant-queued]' }),
 } satisfies Record<NonNullable<AssistantHostProps["queue"]>, Story>;
 
 const reply = (script: AssistantReplyScript): AssistantHostProps => ({ client: { reply: script } });

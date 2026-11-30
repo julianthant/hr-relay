@@ -38,7 +38,7 @@ it("keeps queued turns and their attachment stages across repository restart, pr
   assert.equal(head.mayAnswer, false);
   const reread = restarted.conversation(conversationId, recovered); assert.ok(reread);
   const nowSending = { ...w.input(conversationId), expectedRevision: reread.revision, messageId: head.request.messageId, text: head.request.message,
-    attachments: [attachmentId], now: recovered, queued: true };
+    attachments: [attachmentId], now: recovered, queued: true as const };
   assert.throws(() => w.outer(() => { restarted.accept(nowSending); throw new Error("rollback"); }), /rollback/u);
   assert.equal(restarted.queueHead(conversationId, recovered)?.request.messageId, first.request.messageId);
   assert.equal(restarted.accept(nowSending).state, "accepted");

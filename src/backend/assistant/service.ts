@@ -15,7 +15,7 @@ import { z } from "zod";
 import { AssistantChainProgressSchema, AssistantHistoryOperationSchema, type AssistantActivityWire, type AssistantHistoryResult, type AssistantReceipt, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, ASSISTANT_FAILURES, type AssistantReplyPart,
   AssistantInferenceResultSchema, ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENT_UPLOAD_MS, ASSISTANT_CHATS_MAX, type AssistantStageResult, ASSISTANT_CONTEXT_MEDIA_MAX_BYTES, ASSISTANT_CONTEXT_TEXT_MAX_BYTES,
   type AssistantAttachmentRecord, type AssistantUserContentPart, assistantInputMedia, type AssistantFailureCode, type AssistantInputItem,
-  AssistantTurnOperationSchema, type AssistantTurnOperationResult } from "../../models/dashboard/assistant.js";
+  AssistantTurnOperationSchema, type AssistantM1ConversationWire, type AssistantTurnOperationResult } from "../../models/dashboard/assistant.js";
 import { ChatGptDeliveryUncertainError, ChatGptResourceClosureUnprovedError, ChatGptAccountError, type ChatGptAccountService } from "../accounts/chatgpt-account-service.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { SectionUnavailableError, TargetNotFoundError } from "../runs/commands/refusals.js";
@@ -138,6 +138,7 @@ class AssistantInferenceFenceError extends ChatGptAccountError {
 export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
   const draining = new Set<Promise<void>>();
+  const liveAnswers = new Map<string, string>();
   let queueClosed = false;
   const operatorStop = Symbol('assistant-stop-turn');
   const atomic = options.atomic ?? (work => work());
@@ -179,6 +180,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const repeated = (value: Extract<AssistantM1Acceptance, { state: "repeat" }>): AssistantM1RespondEnvelope => ({ kind: "delivery",
     receipt: { conversationId: value.acceptedTurn.conversationId, messageId: value.acceptedTurn.messageId, ordinal: value.ordinal,
       revision: value.revision, delivery: value.delivery }, acceptedTurn: value.acceptedTurn, usage: value.usage, history: { state: "observed" } });
+  const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
+    || options.chains !== undefined && isChainRetry(text);
 
   function kickQueue(conversationId: string): void {
     queueMicrotask(() => {
@@ -213,10 +216,13 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         active.controller.abort(operatorStop);
       } else {
         const text = operation.operation === "enqueue" ? operation.request.message : operation.operation === "edit" ? operation.message : undefined;
-        const approval = text !== undefined && (options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text)) || options.chains !== undefined && isChainRetry(text));
+        const approval = text !== undefined && answerCommand(text);
         const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
         selection?.assertCurrent();
-        history.changeQueue(operation, now(), selection?.preference, approval);
+        if (history.changeQueue(operation, now(), selection?.preference, approval)) {
+          if (operation.operation === "enqueue" && approval) liveAnswers.set(id, operation.request.messageId);
+          if (operation.operation !== "enqueue" && liveAnswers.get(id) === operation.messageId) liveAnswers.delete(id);
+        }
         kickQueue(id);
       }
       return { state: "updated" };
@@ -266,7 +272,8 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const masked = table.assemble(() => maskOperatorText(request.message, table));
       // Only the next operator turn can answer the rendered proposal or include the skipped rows.
       const open = options.proposals?.open(conversationId), shown = open?.snapshot;
-      const mayAnswer = queued?.mayAnswer !== false;
+      const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
+      const mayAnswer = queued?.mayAnswer !== false && !lostAnswer;
       const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
       const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message);
       const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
@@ -288,9 +295,11 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       });
       if (acceptance.state === "repeat") return AssistantM1RespondEnvelopeSchema.parse(repeated(acceptance));
       accepted = acceptance;
+      if (liveAnswers.get(conversationId) === messageId) liveAnswers.delete(conversationId);
       live.set(conversationId, { messageId, controller });
       skipped.delete(conversationId);
-      let turn = proposalAnswer !== null && shown?.chainSteps !== undefined ? await chainTurn("answer")
+      let turn: Turn = lostAnswer ? { reason: "ASSISTANT_PROPOSAL_EXPIRED" }
+        : proposalAnswer !== null && shown?.chainSteps !== undefined ? await chainTurn("answer")
         : retryChain && priorChain !== undefined ? await chainTurn("retry")
         : proposalAnswer !== null ? await answerTurn(acceptance)
         : includeAnyway || typedYes && (failedReply || include !== undefined) ? await followProposal() : await runTurn();
@@ -573,6 +582,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
     resumeQueuedTurns() { for (const id of options.history().queuedConversations(now())) kickQueue(id); },
     async closeQueuedTurns() {
       queueClosed = true;
+      liveAnswers.clear();
       for (const { controller } of live.values()) controller.abort();
       await Promise.all(draining);
     },
@@ -612,7 +622,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       return { ...history, needsYou: (options.proposals?.needsYou() ?? 0) + (watches?.needsYou ?? 0),
         ...(watches === undefined ? {} : { watchEvents: [...watches.events] }) };
     },
-    conversation(id: string) {
+    conversation(id: string): AssistantM1ConversationWire | undefined {
       const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), read = options.readSession;
       if (view === undefined) return undefined;
       const parts = new Map(view.messages.flatMap(message => message.payload.parts.flatMap(part => part.kind === "session" ? [[part.runId, part] as const] : [])));
@@ -639,7 +649,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       if (!operation.success) return { state: "refused", code: "ASSISTANT_INVALID" };
       try {
         const result = options.history().apply(operation.data, now());
-        if (result.state === "cleared") { live.get(result.conversationId)?.controller.abort(); references.clear(result.conversationId); skipped.delete(result.conversationId); }
+        if (result.state === "cleared") { live.get(result.conversationId)?.controller.abort(); liveAnswers.delete(result.conversationId); references.clear(result.conversationId); skipped.delete(result.conversationId); }
         return result;
       } catch (error) { if (error instanceof AssistantHistoryRefusal) return { state: "refused", code: error.code }; throw error; }
     },

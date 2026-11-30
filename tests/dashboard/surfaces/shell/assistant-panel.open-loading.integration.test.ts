@@ -122,9 +122,8 @@ it("keeps the composer editable while showing the typing row", async () => {
     assert.equal(field.disabled, false);
     assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Add files"]')?.disabled, false);
     assert.equal(host.querySelector<HTMLButtonElement>('[aria-label="Ask before every action"]')?.disabled, false);
-    const edit = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set; assert.ok(edit);
     await act(async () => {
-      edit.call(field, "A follow-up");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, "A follow-up");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     assert.equal(field.value, "A follow-up");
