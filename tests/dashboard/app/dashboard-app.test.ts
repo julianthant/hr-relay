@@ -348,6 +348,7 @@ describe_m1("served sign-up Finish", () => {
       resumeProfile: () => live.resumeProfile(), subscribeProfileSessionStale: listener => live.subscribeProfileSessionStale(listener) };
     await mountSurface(client, createElement_m1(DashboardApp_m1, { workflowComposition: MOCK_WORKFLOW_COMPOSITION_m1 }));
     await vi_m1.waitFor(() => assert_m1.ok(document.querySelector(".dashboard-shell")));
+    await loadLazyPages();
     defer = true; const pending = assert_m1.rejects(client.bootstrap()); await dispatched.promise;
     try {
       restarted = true;
