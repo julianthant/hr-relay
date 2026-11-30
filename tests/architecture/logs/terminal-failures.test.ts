@@ -66,7 +66,7 @@ describe("terminal failures remain observable", () => {
       ["src/backend/app/composition/worker-compose.ts", /catch \(error\) \{\s*const refusal = bootRefusal !== undefined && error === bootRefusal \? workerPreflightRefusal\(error\) : undefined;\s*const refusedBeforeEffects = refusal !== undefined;[\s\S]*?else runtimeError = error;\s*try \{\s*if \(refusal !== undefined\) debugEvents\.emit\([\s\S]*?else emitFaultWithCauses\(debugEvents, undefined, error, \{[^}]*code: "WORKER_RUNTIME_FAILED"/u],
       ["src/backend/app/composition/worker-compose.ts", /debugEvents,\s*taskNotes/u],
       ["src/backend/runtime/workers/worker-loop.ts", /debugEvents: deps.debugEvents/u],
-      ["src/backend/runtime/workers/worker-loop.ts", /onFailure: failure => deps.debugEvents\?\.emit/u],
+      ["src/backend/runtime/workers/worker-loop.ts", /onFailure: failure => deliverSettlementDiagnostic\(\(\) => deps.debugEvents\?\.emit/u],
       ["src/backend/runtime/execution/run-execution-task.ts", /observe: event => \{[\s\S]*?deps.debugEvents\?\.emit/u],
       ["src/backend/processing/providers/provider-client.ts", /return publish\(await Promise.race/u],
       ["src/backend/transports/http/routes/chatgpt-account.ts", /\.catch\(error => \{[\s\S]*?deps.debugEvents\?\.emit/u],
