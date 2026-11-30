@@ -146,8 +146,8 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
     writeFileSync(join(root, "scripts", "build", "backend.ts"), [
       'const { appendFileSync } = require("node:fs");',
       `void import(${JSON.stringify(new URL("../../../scripts/build/backend.ts", import.meta.url).href)}).then(async ({ launchRelay }) => {`,
-      `  process.exitCode = await launchRelay(process.argv.slice(3), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, write: () => undefined,`,
-      `    backendArguments: [${JSON.stringify(backend)}], openWindow: async () => { appendFileSync(${JSON.stringify(events)}, "opened\\n"); } }, ${JSON.stringify(outdir)});`,
+      `  process.exitCode = await launchRelay(process.argv.slice(3), { lockPort: ${String(lockPort)}, directory: ${JSON.stringify(directory)}, outdir: ${JSON.stringify(outdir)},`,
+      `    backendArguments: [${JSON.stringify(backend)}], openWindow: async () => { appendFileSync(${JSON.stringify(events)}, "opened\\n"); } });`,
       "});", ""].join("\n"));
     const start = () => {
       const child = spawn(systemPath("cmd.exe"), ["/d", "/c", join(root, "relay.cmd")],
@@ -163,10 +163,10 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
       const loser = await Promise.race(starts);
       assert.equal(loser.code, 0, loser.output);
       assert.equal(readFileSync(events, "utf8"), "launched\nopened\nopened\n", "one backend, and the loser reopened its window");
-      assert.ok(existsSync(join(outdir, "relay.js")), "the bind owner built the bundle");
       assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
       const results = await Promise.all(starts);
       assert.deepEqual(results.map(result => result.code), [0, 0], results.map(result => result.output).join("\n"));
+      assert.equal(results.map(result => result.output).join("\n").match(/Relay built its backend/gu)?.length, 1, "one build");
       assert.equal(readFileSync(events, "utf8"), "launched\nopened\nopened\n");
     } finally { rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true }); }
   });

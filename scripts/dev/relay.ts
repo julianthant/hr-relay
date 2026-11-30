@@ -7,8 +7,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
-import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../../src/backend/app/config/runtime-isolation.js";
-import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
+import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, sameDirectory, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createPrivateDirectory, writePrivateStage } from "../../src/backend/storage/private-path.js";
 import { observeProcessIdentity, ProcessStartIdentitySchema } from "../../src/backend/storage/admission/process-identity.js";
@@ -17,6 +16,7 @@ import { windowsProgramFilesRoots } from "../../src/models/config/secrets.js";
 import { publishWindowsPrivateFile } from "../../src/backend/storage/windows-private-path.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { RelayPublicFailure, relayFailureReason } from "./relay-backend.js";
+import { bindLauncherLock, closeServer, profileLauncherPort } from "./launcher-bind.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const TokenSchema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -54,24 +54,8 @@ function sameOwner(pid: number, identity: z.infer<typeof ProcessStartIdentitySch
   return observed.state === "alive" && observed.identity.platform === identity.platform && observed.identity.startToken === identity.startToken;
 }
 
-/**
- * The launcher owns broker.json for as long as it holds this exclusive loopback bind; the OS releases it when the
- * process dies, so a launcher that gets the bind may discard any broker left behind.
- */
-async function bindLauncherLock(port: number): Promise<Server | undefined> {
-  const server = createServer(socket => { socket.destroy(); });
-  return new Promise((resolve, reject) => {
-    server.once("error", error => { if ("code" in error && error.code === "EADDRINUSE") resolve(undefined); else reject(error); });
-    server.listen({ host: "127.0.0.1", port, exclusive: true }, () => { resolve(server); });
-  });
-}
-
-function closeServer(server: Server): Promise<void> {
-  return new Promise((resolve, reject) => { server.close(error => { if (error) reject(error); else resolve(); }); });
-}
-
 function launcherLockPort(options: RelayLauncherOptions): number {
-  return options.lockPort ?? runtimeProfiles[runtimeProfile].launcherLockPort;
+  return options.lockPort ?? profileLauncherPort();
 }
 
 /** Opens the window of the launcher that holds the bind, waiting for it to publish its broker. */
@@ -154,8 +138,11 @@ export async function openRelayWindow(directory: string, port: number = rebuildR
 export interface RelayLauncherOptions {
   readonly directory?: string;
   readonly lockPort?: number;
+  /** The bundle folder this start builds and runs; the shared dist/backend by default. */
+  readonly outdir?: string;
   readonly backendArguments?: readonly string[];
-  readonly prepare?: () => Promise<void>;
+  /** Runs while this start holds the profile bind, which it receives, before the backend starts. */
+  readonly prepare?: (bind: Server) => Promise<void>;
   readonly openWindow?: (directory: string) => Promise<void>;
   readonly signals?: EventEmitter;
   readonly write?: (message: string) => void;
@@ -171,8 +158,8 @@ async function reopenRelay(directory: string): Promise<boolean> {
   return true;
 }
 
-/** The bind owner's build; a caller already inside the build module passes its own build, since importing that module again from its top level never resolves. */
-export async function buildUnderBind(build = async () => { await (await import("../build/backend.js")).buildRelay(); }): Promise<void> {
+/** The bind owner's build, with a public reason when it fails. */
+export async function buildUnderBind(build: () => Promise<void>): Promise<void> {
   try { await build(); }
   catch (error) { throw new RelayPublicFailure("Relay could not build its backend. Run npm run build:backend and retain the error.", { cause: error }); }
 }
@@ -184,11 +171,11 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
   const directory = options.directory ?? controlDirectory();
   const lock = await bindLauncherLock(launcherLockPort(options));
   if (lock === undefined) { await openLiveRelay(directory); return 0; }
-  try { return await runLauncher(directory, options); }
+  try { return await runLauncher(directory, options, lock); }
   finally { await closeServer(lock); }
 }
 
-async function runLauncher(directory: string, options: RelayLauncherOptions): Promise<number> {
+async function runLauncher(directory: string, options: RelayLauncherOptions, bind: Server): Promise<number> {
   if (!noSymlinkAncestry(dirname(directory), new Map())) createPrivateDirectory(dirname(directory), { recursive: true, mode: 0o700 });
   createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
   statDirectory(directory, "launcher", 0o700);
@@ -265,8 +252,11 @@ async function runLauncher(directory: string, options: RelayLauncherOptions): Pr
     signals.on("SIGTERM", stop);
     try {
       // Only the bind owner builds, so no losing entry rebuilds bundles a live launcher's workers load; this launcher keeps the code it started with.
-      await (options.prepare ?? (() => buildUnderBind()))();
-      child = spawn(process.execPath, options.backendArguments ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
+      await (options.prepare ?? (held => buildUnderBind(async () => {
+        await (await import("../build/backend.js")).buildRelay({ bind: held, lockPort: launcherLockPort(options), outdir: options.outdir, write });
+      })))(bind);
+      child = spawn(process.execPath, options.backendArguments
+        ?? (options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(options.outdir, "relay-backend.js")]),
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = child;
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
@@ -364,8 +354,10 @@ export async function runRelayCommand(args: readonly string[] = process.argv.sli
     // relay.cmd passes its own arguments after reopen, so the probe accepts exactly what start accepts.
     const reopen = args[0] === "reopen";
     const command = reopen ? args.slice(1) : args;
-    if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
+    if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "serve", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
     if (reopen) return await reopenRelay(options.directory ?? controlDirectory()) ? 0 : RELAY_NOT_RUNNING;
+    // npm run dashboard:prod serves without the Edge window: each start, including a second one, prints the address.
+    if (args[0] === "serve") return await startRelay({ openWindow: async () => { write(`Relay is serving http://127.0.0.1:${String(rebuildRuntimeIsolation.backendPort)}.`); }, ...options });
     if (args[0] !== "stop") return await startRelay(options);
     write("Relay is stopping; waiting for active work to drain.");
     const result = await stopRelay(options.directory);

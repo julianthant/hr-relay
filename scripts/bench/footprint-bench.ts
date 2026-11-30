@@ -303,8 +303,8 @@ const builtServe = fileURLToPath(new URL("../../dist/footprint-bench/footprint-s
 
 /** The bundled serve child, with its launch seams applied at build time; workers start from the regular backend build. */
 async function buildServe() {
-  const { buildBackend } = await import("../build/backend.js");
-  await buildBackend();
+  const { buildBackend, buildRelay } = await import("../build/backend.js");
+  await buildRelay();
   await buildBackend(join(builtServe, ".."), { "footprint-serve": "scripts/bench/footprint-serve.ts" },
     (url, source) => applyLaunchSeams("process.argv[2]", url, source));
 }

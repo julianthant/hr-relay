@@ -29,8 +29,8 @@ This map names the current source, test, and documentation owners. Relay runs lo
 owns the contract fingerprint and build id.
 `npm run web:build` produces the dashboard bundle in `dist/`. `npm run build:backend` bundles every entry that
 `src/backend/app/host/backend-entry.ts` registers into `dist/backend/app/`, each behind a `dist/backend/<entry>.js` file that
-turns on Node's compile cache; packages stay in `node_modules`. The production entry (`npm run dashboard:prod`, `relay.cmd`)
-runs that output with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
+turns on Node's compile cache; packages stay in `node_modules`. Only `buildRelay` writes `dist/backend`, and only while it holds
+the profile launcher bind. The production backend, started by the launcher (`npm run dashboard:prod`, `relay.cmd`), runs that output with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
 its entry through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#conventions) own worktree naming and lifecycle.
 

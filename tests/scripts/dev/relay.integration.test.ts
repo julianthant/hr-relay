@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it, vi } from "vitest";
-import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
+import { RELAY_NOT_RUNNING, runRelayCommand, startRelay, stopRelay, type RelayLauncherOptions } from "../../../scripts/dev/relay.js";
+import { z } from "zod";
+import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { launchRelay } from "../../../scripts/build/backend.js";
 import { testProcessImport } from "../../support/compiled-process.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../src/backend/storage/private-path.js";
@@ -360,29 +362,46 @@ it("lets exactly one of two simultaneous starts build and launch while the other
   }
 });
 
-it("builds and launches once through relay.cmd's no-bundle entry while a simultaneous start reopens it", { timeout: 120_000 }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "relay-cold-launch-")), directory = join(root, "launcher"), events = join(root, "events");
-  // Inside the checkout, as dist/backend is, so the build resolves packages from its node_modules.
-  const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-launch-"));
+// Two simultaneous starts through one entry, each with no bundle in its folder: the real build runs, so its output line counts builds.
+async function coldStarts(entry: (options: RelayLauncherOptions) => Promise<number>) {
+  const root = mkdtempSync(join(tmpdir(), "relay-cold-")), directory = join(root, "launcher"), events = join(root, "events");
+  // Inside the checkout, as dist/backend is, so the bundles resolve packages from its node_modules.
+  const outdir = mkdtempSync(join(fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url)), "relay-cold-"));
   const backend = join(root, "backend.cjs");
   writeFileSync(backend, [
     `require("node:fs").appendFileSync(${JSON.stringify(events)}, "launched\\n");`,
     'process.send({ type: "hrauto-dashboard-ready" });',
     'process.on("message", message => { if (message.type === "relay-dashboard-stop") process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => { process.disconnect(); }); });',
     ""].join("\n"));
-  const opened: string[] = [];
-  const launch = () => launchRelay(["start"], { lockPort, directory, write: () => undefined, backendArguments: [backend],
-    openWindow: async () => { opened.push("opened"); } }, outdir);
-  const starts = [launch(), launch()];
+  const output: string[] = [];
+  const start = () => entry({ lockPort, directory, outdir, backendArguments: [backend], write: message => { output.push(message); } });
+  const starts = [start(), start()];
   try {
     assert.equal(await Promise.race(starts), 0, "the start that lost the bind reopens the owner and exits");
-    assert.equal(readFileSync(events, "utf8"), "launched\n", "one backend");
-    assert.deepEqual(opened, ["opened", "opened"]);
-    assert.ok(existsSync(join(outdir, "relay.js")) && existsSync(join(outdir, "app", "relay-backend.js")), "the bind owner built the bundle");
+    assert.equal(readFileSync(events, "utf8"), "launched\n", "one backend launch");
+    assert.equal(output.filter(line => line.startsWith("Relay built its backend")).length, 1, "one build");
     assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
     assert.deepEqual(await Promise.all(starts), [0, 0]);
+    assert.equal(output.filter(line => line.startsWith("Relay built its backend")).length, 1);
+    return output;
   } finally {
     if (existsSync(join(directory, "broker.json"))) await stopRelay(directory).catch(() => undefined);
     rmSync(root, { recursive: true, force: true }); rmSync(outdir, { recursive: true, force: true });
   }
+}
+
+it("builds and launches once from two simultaneous cold starts of the direct launcher", { timeout: 120_000 }, async () => {
+  await coldStarts(options => runRelayCommand(["start"], { ...options, openWindow: async () => undefined }));
+});
+
+it("builds and launches once from two simultaneous cold starts of relay.cmd's no-bundle entry", { timeout: 120_000 }, async () => {
+  await coldStarts(options => launchRelay(["start"], { ...options, openWindow: async () => undefined }));
+});
+
+it("builds and launches once from two simultaneous cold npm run dashboard:prod starts, each printing the address", { timeout: 120_000 }, async () => {
+  const { scripts } = z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")));
+  assert.equal(scripts["dashboard:prod"], "tsx scripts/build/backend.ts launch serve");
+  assert.equal(Object.keys(scripts).some(name => name === "predashboard:prod" || name === "postdashboard:prod"), false);
+  const output = await coldStarts(options => launchRelay(["serve"], options));
+  assert.equal(output.filter(line => line === `Relay is serving http://127.0.0.1:${String(rebuildRuntimeIsolation.backendPort)}.`).length, 2);
 });

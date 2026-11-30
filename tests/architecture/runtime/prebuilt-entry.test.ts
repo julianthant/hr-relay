@@ -82,7 +82,8 @@ it("starts every production process and thread from the resolver, never through 
 
 it("runs the production entries from the built bundle", () => {
   const { scripts } = z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")));
-  assert.equal(scripts["dashboard:prod"], "node dist/backend/secure-env-bootstrap.js cli dashboard --prod");
+  assert.equal(scripts["dashboard:prod"], "tsx scripts/build/backend.ts launch serve", "dashboard:prod starts through the bind-owning launcher, which runs the bundled backend");
+  assert.deepEqual(Object.entries(scripts).filter(([name, command]) => /^(pre|post)/u.test(name) && /npm run (?:build|build:backend|web:build)(?![\w:-])/u.test(command)), [], "no hook builds a bundle");
   const launcher = readFileSync(join(REPO_ROOT, "relay.cmd"), "utf8");
   assert.match(launcher, /"%RELAY_NODE%" "%~dp0dist\\backend\\relay\.js" %\*/u);
   assert.doesNotMatch(launcher.replace(/^.*scripts\\build\\backend\.ts.*$/mu, ""), /tsx/u);

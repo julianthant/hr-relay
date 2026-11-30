@@ -5,7 +5,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
 import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
+import type { Server } from "node:net";
 import type { RelayLauncherOptions } from "../dev/relay.js";
+import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
@@ -46,8 +48,8 @@ const entryStub = (outdir: string, name: string) => [
 /** Rewrites one source module, by file URL, before it is bundled. */
 export type SourcePatch = (url: string, source: string) => string;
 
-/** One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before. Unchanged files are left untouched, so a rebuild beside a running app changes nothing it loads. */
-export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: Readonly<Record<string, string>> = BACKEND_ENTRIES,
+/** One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before. Unchanged files are left untouched. */
+async function writeBundles(outdir: string, entries: Readonly<Record<string, string>> = BACKEND_ENTRIES,
   patch: SourcePatch = (_url, source) => source): Promise<void> {
   const bundles = join(outdir, "app");
   const result = await build({
@@ -78,22 +80,43 @@ export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: 
   }
 }
 
-/** Everything a start needs built: the Windows observer policy and the backend bundles. */
-export async function buildRelay(outdir: string = BACKEND_BUILD_DIR): Promise<void> {
-  prepareWindowsObserverPolicy(ROOT);
-  await buildBackend(outdir);
+/** Bundles into a folder of the caller's own; the shared dist/backend is built only by buildRelay. */
+export async function buildBackend(outdir: string, entries?: Readonly<Record<string, string>>, patch?: SourcePatch): Promise<void> {
+  if (resolve(outdir) === BACKEND_BUILD_DIR) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
+  await writeBundles(outdir, entries, patch);
 }
 
-/** relay.cmd's start with no bundle yet: the launcher, run from source, takes the profile bind first, builds under it, then starts the bundled backend. */
-export async function launchRelay(args: readonly string[], options: Omit<RelayLauncherOptions, "prepare"> = {}, outdir: string = BACKEND_BUILD_DIR): Promise<number> {
+export interface RelayBuildOptions {
+  /** The profile bind this process already holds; without it the build takes the bind for itself. */
+  readonly bind?: Server;
+  readonly lockPort?: number;
+  readonly outdir?: string;
+  readonly write?: (message: string) => void;
+}
+
+/** The only build of the shared bundles and the Windows observer policy: it runs only while this process holds the profile lifetime bind, so no start can rebuild under a running Relay. */
+export async function buildRelay({ bind, lockPort = profileLauncherPort(), outdir = BACKEND_BUILD_DIR,
+  write = message => { process.stdout.write(`${message}\n`); } }: RelayBuildOptions = {}): Promise<void> {
+  if (bind !== undefined && !holdsLauncherBind(bind, lockPort)) throw new Error("relay-build-bind-unproved");
+  const own = bind === undefined ? await bindLauncherLock(lockPort) : undefined;
+  if (bind === undefined && own === undefined) throw new Error("relay-build-bind-held: Relay is running for this profile; stop it before building");
+  try {
+    prepareWindowsObserverPolicy(ROOT);
+    await writeBundles(outdir);
+    write(`Relay built its backend into ${relative(ROOT, outdir)}.`);
+  } finally { if (own !== undefined) await closeServer(own); }
+}
+
+/** relay.cmd's start with no bundle yet, and npm run dashboard:prod: the launcher, run from source, takes the profile bind first, builds under it, then starts the bundled backend. */
+export async function launchRelay(args: readonly string[], options: Omit<RelayLauncherOptions, "prepare"> = {}): Promise<number> {
   const { buildUnderBind, runRelayCommand } = await import("../dev/relay.js");
-  return runRelayCommand(args, { backendArguments: [join(outdir, "relay-backend.js")], ...options, prepare: () => buildUnderBind(() => buildRelay(outdir)) });
+  const outdir = options.outdir ?? BACKEND_BUILD_DIR;
+  // Its own build, not the launcher's default: that imports this module, which never resolves while this module's top level waits here.
+  return runRelayCommand(args, { ...options, outdir,
+    prepare: bind => buildUnderBind(() => buildRelay({ bind, lockPort: options.lockPort, outdir, write: options.write })) });
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === "launch") process.exitCode = await launchRelay(process.argv.slice(3));
-  else {
-    await buildRelay();
-    process.stdout.write(`Built the backend into ${relative(ROOT, BACKEND_BUILD_DIR)}.\n`);
-  }
+  else await buildRelay();
 }
