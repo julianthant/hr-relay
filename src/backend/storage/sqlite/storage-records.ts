@@ -1,5 +1,6 @@
 import { AssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
 import { AssistantChainRowSchema, AssistantChainStepRowSchema } from "./assistant-chains.js";
+import { AssistantRunWatchRowSchema } from "./assistant-run-watches.js";
 import { ASSISTANT_START_ROWS_MAX, AssistantAttachmentRecordSchema, AssistantConversationRecordSchema, AssistantM1MessageRecordSchema, AssistantProposalSnapshotSchema,
   AssistantProposalStateSchema, AssistantRowResultSchema, AssistantMessageRecordSchema, AssistantModelPreferenceRecordSchema,
   AssistantSessionClaimSchema, AssistantSessionOutcomeSchema } from "../../../models/dashboard/assistant.js";
@@ -98,6 +99,7 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   assistant_applied_edits: AssistantAppliedEditRowSchema,
   assistant_chains: AssistantChainRowSchema,
   assistant_chain_steps: AssistantChainStepRowSchema,
+  assistant_run_watches: AssistantRunWatchRowSchema,
   run_batches: RunSessionRecordSchema,
   deleted_runs: DeletedRunRecordSchema,
   runs: RunRecordSchema,

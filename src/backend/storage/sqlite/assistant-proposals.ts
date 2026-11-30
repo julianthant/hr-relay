@@ -216,7 +216,10 @@ export function createAssistantProposalRepository(ports: Ports) {
       return ports.mutate("assistant_proposals", () => {
         const shown = find(input.proposalId), answer = shown === undefined ? undefined : answeredBy(shown.snapshot, answerMessageId);
         const rendered = shown === undefined ? undefined : message(shown.snapshot.renderedMessageId);
-        if (shown === undefined || answer === undefined || rendered === undefined || answer.ordinal !== rendered.ordinal + 1
+        if (shown === undefined || answer === undefined || rendered === undefined || answer.ordinal <= rendered.ordinal
+          || database.prepare(`SELECT 1 FROM assistant_messages WHERE conversation_id=? AND ordinal>? AND ordinal<?
+            AND json_extract(payload_json,'$.recording.kind') IS NOT 'run-watch' LIMIT 1`)
+            .get(answer.conversationId, rendered.ordinal, answer.ordinal) !== undefined
           || canonicalJsonStringify(answer.payload.recording.kind === "accepted-turn" ? answer.payload.recording.acceptedTurn : null) !== canonicalJsonStringify(input.attempt.acceptedTurn)
           || !ports.accepted.sending(input.attempt, input.now)) return { result: false, changes: 0 };
         owned(shown.snapshot.conversationId);

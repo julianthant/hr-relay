@@ -4,6 +4,7 @@ import { sessionsPlugin } from '../../../assistant/plugins/sessions/index.js';
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from '../../../assistant/service.js';
 import { createAssistantTypedProposals, latestAssistantPdfBatch, type AssistantTypedProposalPorts } from '../../../assistant/typed-proposals.js';
 import { assistantChainPlugin, createAssistantChains } from '../../../assistant/chains.js';
+import { createAssistantRunWatcher } from '../../../assistant/run-watcher.js';
 import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
@@ -142,6 +143,7 @@ export function attributionOwnsCommand(store: AuthorityDatabase['authority']['as
 export function composeAssistant(options: Readonly<{
   service: Omit<AssistantM1ServiceOptions, 'history' | 'proposals' | 'tools'>;
   chainStore?: AuthorityDatabase['authority']['assistantChains'];
+  watchStore?: AuthorityDatabase['authority']['assistantRunWatches'];
   onRunChange?: Parameters<typeof createAssistantChains>[0]["onRunChange"];
   database: Pick<AuthorityDatabase, 'authority' | 'withAuthorityReadSnapshot' | 'withAuthorityTransaction'>;
   starts: Pick<AssistantTypedProposalPorts, 'descriptors' | 'served' | 'plans' | 'runs' | 'guard' | 'rerunValues' | 'attachment' | 'ocrSources' | 'submit'>;
@@ -192,6 +194,13 @@ export function composeAssistant(options: Readonly<{
   const chains = options.chainStore === undefined ? undefined : createAssistantChains({ store: options.chainStore, proposals, session: sessions,
     runs: options.starts.runs, readClaim: id => store.sessions.byAction(id), attachment: options.starts.attachment, plugins, atomic, clock: service.clock, onRunChange: options.onRunChange,
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
+  const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock,
+    assertCurrent: () => { service.owner(); },
+    run: id => { const read = options.starts.runs.read(id); return read.state === 'present' && read.disposition === 'live' ? read.run : undefined; },
+    batch: id => database.withAuthorityReadSnapshot(() => database.authority.runs.listBySession(id)),
+    label: id => options.starts.descriptors.resolve(id)?.label ?? id,
+    append: (event, part, now) => database.authority.assistantHistory.appendRunWatch(event, part, now),
+  });
   let activeEdit: LocalEditCommand | undefined;
   const applyEdit = createAssistantEditApply({ clock: service.clock, transaction: work => database.withAuthorityTransaction(work),
     record: input => database.authority.assistantAppliedEdits.insert(input),
@@ -208,11 +217,11 @@ export function composeAssistant(options: Readonly<{
       } finally { activeEdit = undefined; }
     },
   });
-  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic,
+  const assistant = createAssistantM1Service({ ...service, proposals, chains, atomic, watchView: watcher?.view,
     history: () => { service.assertComposition?.(); return database.authority.assistantHistory; },
     tools: () => ({ plugins: plugins(), sessions,
       bindings: assistantValueBindings }) });
-  return Object.freeze({ assistant, applyEdit, chains,
+  return Object.freeze({ assistant, applyEdit, chains, watcher,
     /** The command and worker effect hook: an assistant command runs only from its claimed proposal row or session claim. */
     assertEffect(commandId: string, command?: CommandRequest): void {
       proposals.assertEffect(commandId, command);

@@ -53,6 +53,7 @@ describe("authority.health preflight and static recovery boundary", () => {
       "src/backend/storage/sqlite/assistant-history.ts",
       "src/backend/storage/sqlite/assistant-model-preference.ts",
       "src/backend/storage/sqlite/assistant-proposals.ts",
+      "src/backend/storage/sqlite/assistant-run-watches.ts",
       "src/backend/storage/sqlite/authority-change-admission.ts",
       "src/backend/storage/sqlite/authority-connection.ts",
       "src/backend/storage/sqlite/authority-dashboard-snapshot.ts",

@@ -5,7 +5,7 @@ import type { PredecessorRunRecord } from "../../../models/run/record.js";
 import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
-export const RUN_STATE_FACTS_SCHEMA_VERSION = 53;
+export const RUN_STATE_FACTS_SCHEMA_VERSION = 54;
 
 const StepIdentity = {
   attempt: PositiveIntSchema,

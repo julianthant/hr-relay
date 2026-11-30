@@ -18,6 +18,7 @@ import { CapturedWorkbookWriteSourceSchema, RunWorkbookReferenceSchema, RunWorkb
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
+import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSISTANT_RUN_WATCHES_STATEMENTS, ASSISTANT_RUN_WATCHES_TABLE } from "./assistant-run-watches.js";
 import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
 import {
@@ -1276,6 +1277,10 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     `CREATE INDEX attachments_conversation_idx ON ${LIST_INDEXES.attachments_conversation_idx.on}`,
     ...changeLogTriggers("assistant_attachments"),
   ] },
+  { version: ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, statements: [
+    ...ASSISTANT_RUN_WATCHES_STATEMENTS, ...changeLogTriggers(ASSISTANT_RUN_WATCHES_TABLE),
+    `SELECT '${ASSISTANT_RUN_WATCH_SEED_ID}'`,
+  ] },
   { version: RUN_STATE_FACTS_SCHEMA_VERSION, statements: [
     ...RUN_STATE_FACTS_MIGRATION_STATEMENTS,
     ...changeLogTriggers("run_state_facts"),
@@ -1303,6 +1308,7 @@ export function migrationTableNames(version: number): readonly (AuthorityTableNa
     && (version >= ASSISTANT_PHASE_ONE_SCHEMA_VERSION || !ASSISTANT_PHASE_ONE_TABLES.some(table => table === name))
     && (version >= ASSISTANT_APPLIED_EDITS_SCHEMA_VERSION || name !== ASSISTANT_APPLIED_EDITS_TABLE)
     && (version >= ASSISTANT_CHAIN_SCHEMA_VERSION || !ASSISTANT_CHAIN_TABLES.some(table => table === name))
+    && (version >= ASSISTANT_RUN_WATCHES_SCHEMA_VERSION || name !== ASSISTANT_RUN_WATCHES_TABLE)
     && (version >= RUN_STATE_FACTS_SCHEMA_VERSION || name !== "run_state_facts")
     && (version >= 14 || name !== "exclusive_session_leases")
     && (version >= 17 || !name.startsWith("ocr_"))

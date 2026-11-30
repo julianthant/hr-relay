@@ -35,8 +35,8 @@ it("upgrades an existing chat to ten attachments and retains its earlier files a
     assert.equal((await f.run()).state, "upgraded");
     const after = open();
     try {
-      assert.equal(after.prepare("PRAGMA user_version").get()?.user_version, 53);
-      assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 53);
+      assert.equal(after.prepare("PRAGMA user_version").get()?.user_version, 54);
+      assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 54);
       assert.ok(after.prepare("SELECT 1 FROM pragma_table_info('assistant_chain_steps') WHERE name='operation_json'").get());
       const storage = assistantM1HistoryFixture({ now, acceptedAt: now, profileId }, after);
       assert.deepEqual(storage.history.turnAttachments(saved.message, now), saved.attachments);

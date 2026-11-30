@@ -388,7 +388,8 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
   49: () => undefined, // Assistant chains live in the person database.
   50: () => undefined, // Chain plans and attempts live in the person database.
   51: () => undefined, // Assistant attachments live in the person database.
-  52: archive => {
+  52: () => undefined, // Assistant run watches live in the person database.
+  53: archive => {
     createHistoryTable(archive, "run_state_facts", ["cursor", "run_id", "payload_json", "kind", "worker_id"]);
     archive.exec(`INSERT INTO run_state_facts
       SELECT cursor,run_id,payload_json,payload_json->>'$.kind',payload_json->>'$.workerId'

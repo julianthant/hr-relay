@@ -74,6 +74,7 @@ export const AuthorityTableNameSchema = z.enum([
   ...ASSISTANT_PHASE_ONE_TABLES,
   "assistant_applied_edits",
   ...ASSISTANT_CHAIN_TABLES,
+  "assistant_run_watches",
   "run_state_facts",
 ]);
 

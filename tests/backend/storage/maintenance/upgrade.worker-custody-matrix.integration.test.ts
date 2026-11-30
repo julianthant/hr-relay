@@ -250,7 +250,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   const { assistant_grants: grants, ...keptBefore } = before.kept;
   assert.deepEqual(grants, []);
   assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], debug_events: [], assistant_applied_edits: [],
-    assistant_chains: [], assistant_chain_steps: [] });
+    assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
   assert.deepEqual(after.upgrades.slice(0, before.upgrades.length), before.upgrades);
   assert.ok(after.upgrades.length > before.upgrades.length);
   assert.deepEqual(after.triggers, s.freshTriggers, "the upgraded trigger definitions match a fresh current authority");
