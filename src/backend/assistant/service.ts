@@ -424,7 +424,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           };
           const workflowLabel = (id: string) => facts.facts.find(entry => entry.id === id)?.label ?? id;
           const context = { signal, references: table, actorId: options.actorId, conversationId, operatorText: masked, assertCurrent: assertAuthority,
-            acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(),
+            acceptedTurn: acceptance.acceptedTurn, editReads: new Map<string, string>(), ...(selectedRun === undefined ? {} : { selectedRunId: selectedRun.runId }),
             assertRetainedCurrent: () => { assertOwner(); modelCurrent(); if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError(); } };
           for (let step = 0; step < MAX_MODEL_CALLS; step++) {
             assertAuthority();

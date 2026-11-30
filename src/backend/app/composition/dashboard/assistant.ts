@@ -171,7 +171,7 @@ export function composeAssistant(options: Readonly<{
     label: id => options.starts.descriptors.resolve(id)?.label ?? "workflow" });
   const watcher = options.watchStore === undefined ? undefined : createAssistantRunWatcher({ store: options.watchStore, atomic, clock: service.clock,
     assertCurrent: () => { service.owner(); },
-    run: id => { const read = options.starts.runs.read(id); return read.state === 'present' ? read.run : undefined; },
+    run: id => { const read = options.starts.runs.read(id); return read.state === 'present' && read.disposition === 'live' ? read.run : undefined; },
     batch: id => database.withAuthorityReadSnapshot(() => database.authority.runs.listBySession(id)),
     label: id => options.starts.descriptors.resolve(id)?.label ?? id,
     append: (event, part, now) => database.authority.assistantHistory.appendRunWatch(event, part, now),

@@ -255,6 +255,7 @@ export const ERROR_CATALOG = Object.freeze({
   ASSISTANT_UNDO_STALE: catalogEntry("Not undone: changed since.", EmptyParametersSchema),
   ASSISTANT_UNDO_PRIOR_UNPROVED: catalogEntry("Not undone: the previous version could not be verified.", EmptyParametersSchema),
   ASSISTANT_EDIT_REFUSED: catalogEntry("Relay could not apply this edit.", EmptyParametersSchema),
+  ASSISTANT_WATCH_TARGET_REQUIRED: catalogEntry("Which run or batch should I watch or unwatch?", EmptyParametersSchema),
   ASSISTANT_SPREADSHEET_REFUSED: catalogEntry("Spreadsheets refused this change. Review the workbook there.", EmptyParametersSchema),
   ASSISTANT_PROPOSAL_REFUSED: catalogEntry("The plan refused this proposal. Review it in Run.", EmptyParametersSchema),
   ASSISTANT_PROPOSAL_EXPIRED: catalogEntry("This card expired. Ask again for a new one.", EmptyParametersSchema),

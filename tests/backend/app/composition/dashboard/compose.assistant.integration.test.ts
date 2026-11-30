@@ -429,6 +429,12 @@ it(runWatchScenario.name, async () => {
     transport.setResponse(init => {
       assert.ok(typeof init.body === 'string');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+      if (init.body.includes('Tell me when this run started.')) {
+        const token = /selected the run (\[\[R1\.g\d+\]\])/u.exec(init.body)?.[1];
+        assert.ok(token);
+        return new Response(completedResponseStream([{ type: 'function_call', namespace: 'relay', name: 'change_run_watch', call_id: 'refused_watch',
+          status: 'completed', arguments: JSON.stringify({ run: token }) }], request.model, 'resp_refused_watch'), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
       calls++;
       let output: unknown[];
       if (calls === 1) {
@@ -438,7 +444,7 @@ it(runWatchScenario.name, async () => {
         assert.ok(token);
         watchRequestTokens = Math.ceil(Buffer.byteLength(init.body) / 4);
         output = [{ type: 'function_call', namespace: 'relay', name: 'change_run_watch', call_id: 'watch', status: 'completed',
-          arguments: JSON.stringify({ action: 'add', target: 'run', run: token }) }];
+          arguments: JSON.stringify({ run: token }) }];
       } else if (calls === 2) {
         output = [{ type: 'function_call', namespace: 'relay', name: 'propose_workflow_start', call_id: 'propose', status: 'completed',
           arguments: JSON.stringify({ workflow: 'person-lookup', entries: [EXECUTOR_EID], dryRun: false }) }];
@@ -450,6 +456,8 @@ it(runWatchScenario.name, async () => {
     });
     const respond = (message: string, expectedRevision: number, selected?: string) => client.assistantRespond({ conversationId, expectedRevision, message,
       messageId: randomUUID(), ...(selected === undefined ? {} : { subjectRef: selected }) });
+    assert.deepEqual(await send(clientDoor(client), { message: 'Tell me when this run started.', subjectRef }),
+      { state: 'refused', code: 'ASSISTANT_WATCH_TARGET_REQUIRED', message: 'Which run or batch should I watch or unwatch?' });
     const subscribed = await respond(runWatchScenario.message, 1, subjectRef);
     assert.ok(subscribed.kind === 'result' && subscribed.result.state === 'answered' && subscribed.receipt);
     assert.equal(replyText(subscribed.result.reply.parts), runWatchScenario.reply);

@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { AssistantReferenceError } from "../../references.js";
 import type { createAssistantRunWatcher } from "../../run-watcher.js";
 import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantPlugin } from "../plugin.js";
 
-const parameters = z.strictObject({ action: z.enum(["add", "remove"]), target: z.enum(["run", "batch"]), run: referenceSchema("R") });
+const parameters = z.strictObject({ run: referenceSchema("R") });
 const scope = String.raw`(?:this\s+|the\s+|selected\s+)?(run|batch)(?:\s+#?(\d+))?`;
 const future = String.raw`(?:finishes|ends|fails|completes|needs (?:me|my attention|attention)|is (?:done|finished|complete|blocked)|has (?:finished|failed|ended|completed))`;
 const request = (words: string) => new RegExp(`^(?:please\\s+)?${words}(?:\\s+please)?[.!?]*$`, "iu");
@@ -19,21 +20,30 @@ const intents = {
 
 export function watcherPlugin(watcher: Pick<ReturnType<typeof createAssistantRunWatcher>, "change">): AssistantPlugin {
   return { domain: "watcher", tools: [{ kind: "change", tier: "write-local", name: "change_run_watch",
-    description: "Add or remove a local watch only when the operator asks to watch a run or to be told when it changes. Use a run reference from the selected run or find_runs. For a batch, supply a run in that batch. Relay posts each relevant state in this chat.",
+    description: "Change a watch only when the operator asks to watch, be told about future changes, or stop watching. Supply the selected run or the run explicitly named. Relay reads the scope and action from the operator's words.",
     parameters, output: AssistantChangeOutput, privacy: [],
     async change(value, context) {
-      const { action, target, run } = parameters.parse(value);
+      const { run } = parameters.parse(value);
       const text = context.operatorText.trim();
-      const match = intents[action].map(intent => intent.exec(text)).find(result => result?.[1]?.toLowerCase() === target);
-      if (match === undefined || match === null) throw new AssistantToolRefusal("ASSISTANT_EDIT_REFUSED");
-      const runNumber = match[2] === undefined ? undefined : Number(match[2]);
-      if (runNumber !== undefined && (target !== "run" || !Number.isSafeInteger(runNumber) || runNumber < 1)) {
-        throw new AssistantToolRefusal("ASSISTANT_EDIT_REFUSED");
+      const add = intents.add.map(intent => intent.exec(text)).find(match => match !== null);
+      const match = add ?? intents.remove.map(intent => intent.exec(text)).find(candidate => candidate !== null);
+      if (match === undefined) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
+      const kind = match[1].toLowerCase() === "run" ? "run" : "batch";
+      const number = match[2] === undefined ? undefined : Number(match[2]);
+      if (number !== undefined && (kind !== "run" || !Number.isSafeInteger(number) || number < 1)) {
+        throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
       }
-      const entry = context.references.resolve(run, ["R"]);
+      const selected = context.selectedRunId;
+      if (number === undefined && selected === undefined) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
+      let runId: string;
+      try { runId = context.references.resolve(run, ["R"]).target; }
+      catch (error) {
+        if (error instanceof AssistantReferenceError) throw new AssistantToolRefusal("ASSISTANT_WATCH_TARGET_REQUIRED");
+        throw error;
+      }
       return () => {
         context.assertRetainedCurrent();
-        return watcher.change(context.acceptedTurn.conversationId, entry.target, target, action, runNumber);
+        return watcher.change(context.acceptedTurn.conversationId, runId, kind, add === undefined ? "remove" : "add", { selected, number });
       };
     },
   }] };

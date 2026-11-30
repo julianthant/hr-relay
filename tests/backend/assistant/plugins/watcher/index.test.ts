@@ -1,54 +1,65 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { it, vi } from "vitest";
+import { it } from "vitest";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
 import { watcherPlugin } from "../../../../../src/backend/assistant/plugins/watcher/index.js";
 import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
-import { AssistantAcceptedTurnSchema, type AssistantReplyPart } from "../../../../../src/models/dashboard/assistant.js";
+import { createAssistantRunWatcher } from "../../../../../src/backend/assistant/run-watcher.js";
+import type { RunWatchStore } from "../../../../../src/backend/storage/sqlite/assistant-run-watches.js";
+import { ASSISTANT_FAILURES, AssistantAcceptedTurnSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { manualClock } from "../../../../../src/rules/time/clock.js";
+import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 
-const conversationId = randomUUID(), runId = randomUUID();
+const conversationId = randomUUID(), runId = QUEUED_RUN.envelope.runId, otherId = randomUUID(), sessionId = randomUUID();
+const selected = RunRecordSchema.parse({ ...QUEUED_RUN, runNumber: 12, sessionId });
+const other = RunRecordSchema.parse({ ...selected, envelope: { ...selected.envelope, runId: otherId }, runNumber: 13 });
 const acceptedTurn = AssistantAcceptedTurnSchema.parse({ conversationId, messageId: randomUUID(), profileId: randomUUID(),
   epoch: 1, acceptedAt: "2026-11-28T18:00:00.000Z", ordinal: 1, acceptedRevision: 2, proposalAnswer: null });
+const cases = [
+  ["matching number", "Watch run #12.", "Stop watching run #12.", "selected", runId, "run"],
+  ["matching selection", "Watch this run.", "Stop watching this run.", "selected", runId, "run"],
+  ["requested batch", "Tell me when the batch is done.", "Stop watching this batch.", "selected", runId, "batch"],
+  ["different run number", "Watch run 12.", "Stop watching run 12.", "other", runId, null],
+  ["ambiguous workflow-local number", "Watch run 12.", "Stop watching run 12.", "selected", undefined, null, true],
+  ["batch membership without batch intent", "Watch this run.", "Stop watching this run.", "other", runId, null],
+  ["unselected batch anchor", "Watch this batch.", "Stop watching this batch.", "other", runId, null],
+  ["no selection", "Watch this run.", "Stop watching this run.", "selected", undefined, null],
+  ["no future intent", "Tell me when this run started.", "Did I stop watching this run?", "selected", runId, null],
+  ["unresolved reference", "Watch this run.", "Stop watching this run.", "unknown", runId, null],
+  ["numbered batch", "Watch batch #12.", "Stop watching batch #12.", "selected", runId, null],
+  ["unsafe ordinal", "Watch run #9007199254740993.", "Stop watching run #9007199254740993.", "selected", runId, null],
+  ["compound scopes", "Watch this run and this batch.", "Stop watching this run and this batch.", "selected", runId, null],
+] as const;
 
-function fixture(operatorText: string) {
-  const change = vi.fn((): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text: "Watch changed." }] }));
-  const [tool] = watcherPlugin({ change }).tools;
+it.each(cases.flatMap(([name, add, remove, target, selectedRunId, kind, ambiguous]) => [
+  { name, action: "add" as const, operatorText: add, target, selectedRunId, kind, ambiguous },
+  { name, action: "remove" as const, operatorText: remove, target, selectedRunId, kind, ambiguous },
+]))("binds $action to the operator's target for $name", async ({ action, operatorText, target, selectedRunId, kind, ambiguous }) => {
+  const clock = manualClock(new Date(QUEUED_RUN.createdAt));
+  const writes: Parameters<RunWatchStore["change"]>[0][] = [];
+  const store: RunWatchStore = { change: input => { writes.push(input); }, runIdByNumber: number => number === 12 && !ambiguous ? runId : undefined,
+    pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) };
+  const watcher = createAssistantRunWatcher({ store, clock, atomic: work => work(), assertCurrent() {},
+    run: id => [selected, other].find(row => row.envelope.runId === id), batch: () => [selected, other],
+    label: () => "Person Lookup", append: () => ({ state: "deferred" }) });
+  const [tool] = watcherPlugin(watcher).tools;
   assert.ok(tool?.kind === "change");
   const references = createAssistantReferenceTable(1);
-  const run = references.issue("R", runId, "selected run", runId, 1);
+  const tokens = { selected: references.issue("R", runId, "run 12"), other: references.issue("R", otherId, "run 13"), unknown: "[[R99.g1]]" };
   const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId, operatorText,
-    assertCurrent() {}, assertRetainedCurrent() {}, acceptedTurn, editReads: new Map<string, string>() };
-  return { change, prepare: (action: string, target: string) => tool.change({ run, action, target }, context) };
-}
-
-it.each([
-  ["Tell me when this run started.", "add", "run"],
-  ["Tell me when the batch finished.", "add", "batch"],
-  ["Watch this run.", "add", "batch"],
-  ["Watch this batch.", "add", "run"],
-  ["Stop watching this run.", "remove", "batch"],
-  ["Watch this run and this batch.", "add", "batch"],
-  ["Watch batch #12.", "add", "batch"],
-  ["Watch run #9007199254740993.", "add", "run"],
-  ["Tell me when this run is done.", "remove", "run"],
-])("refuses %s for %s %s", async (text, action, target) => {
-  const { change, prepare } = fixture(text);
-  await assert.rejects(prepare(action, target), error => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_EDIT_REFUSED");
-  assert.equal(change.mock.calls.length, 0);
-});
-
-it.each([
-  ["Watch this run.", "add", "run", undefined],
-  ["Tell me when the batch is done.", "add", "batch", undefined],
-  ["Let me know when this run fails.", "add", "run", undefined],
-  ["Stop watching this run.", "remove", "run", undefined],
-  ["Watch run #12.", "add", "run", 12],
-  ["Tell me when run 12 is done.", "add", "run", 12],
-  ["Stop watching run #12.", "remove", "run", 12],
-] as const)("admits %s for %s %s", async (text, action, target, number) => {
-  const { change, prepare } = fixture(text);
-  const settle = await prepare(action, target);
-  assert.equal(change.mock.calls.length, 0);
-  settle();
-  assert.deepEqual(change.mock.calls, [[conversationId, runId, target, action, number]]);
+    ...(selectedRunId === undefined ? {} : { selectedRunId }), assertCurrent() {}, assertRetainedCurrent() {}, acceptedTurn, editReads: new Map<string, string>() };
+  const apply = async () => {
+    const settle = await tool.change({ run: tokens[target] }, context);
+    assert.deepEqual(writes, []);
+    return settle();
+  };
+  if (kind === null) {
+    await assert.rejects(apply(), error => error instanceof AssistantToolRefusal && error.code === "ASSISTANT_WATCH_TARGET_REQUIRED"
+      && ASSISTANT_FAILURES[error.code] === "Which run or batch should I watch or unwatch?");
+    assert.deepEqual(writes, []);
+  } else {
+    await apply();
+    assert.deepEqual(writes.map(write => [write.action, write.scope]), [[action, { kind, id: kind === "run" ? runId : sessionId }]]);
+  }
 });

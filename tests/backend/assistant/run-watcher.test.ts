@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { createAssistantRunWatcher } from "../../../src/backend/assistant/run-watcher.js";
-import type { RunWatchStore } from "../../../src/backend/storage/sqlite/assistant-run-watches.js";
-import { RunRecordSchema, type RunLifecycle } from "../../../src/models/run/record.js";
+import type { RunWatchObservation, RunWatchStore } from "../../../src/backend/storage/sqlite/assistant-run-watches.js";
+import type { AssistantRunWatchEvent } from "../../../src/models/dashboard/assistant.js";
+import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
@@ -12,25 +13,20 @@ it("delivers a retained park and completion once each even when the chat and wat
   const clock = manualClock(new Date(QUEUED_RUN.createdAt));
   const conversationId = randomUUID(), runId = QUEUED_RUN.envelope.runId;
   const at = IsoInstantSchema.parse(clock.now().toISOString());
-  const records = new Map<string, ReturnType<RunWatchStore["pending"]>[number]>();
-  const delivered = new Set<string>();
-  let lifecycle: RunLifecycle = { state: "queued" }, accepting = false;
-  const done = { schemaVersion: 1, kind: "done", expectedVersion: 1, authorizedAt: at,
-    claim: { workerId: "fixture-worker", claimGeneration: 1 }, resultDigest: "a".repeat(64) };
+  const observed = { conversationId, runId, at, enqueuedAt: at, workflow: RunRecordSchema.parse(QUEUED_RUN).envelope.workflow, runNumber: null };
+  const records: RunWatchObservation[] = [{ ...observed, id: randomUUID(), version: 2, outcome: "parked", state: "needs-you" }];
+  const delivered = new Map<string, AssistantRunWatchEvent>();
+  let accepting = false;
   const store: RunWatchStore = {
+    runIdByNumber: () => undefined,
     change: () => {},
-    candidates: () => [{ conversationId, runId, since: at, cycle: 0, enqueuedAt: at, afterVersion: 1, needsRecorded: records.has("needs-you") }],
-    firstPark: () => at,
-    firstTerminal: () => undefined,
-    deletedTerminal: () => undefined,
-    observe(event) { if (!records.has(event.state)) records.set(event.state, event); },
-    pending: () => [...records.values()].filter(event => !delivered.has(event.id)),
-    delivered: id => { delivered.add(id); },
-    view: () => ({ events: [...records.values()].filter(event => delivered.has(event.id)), needsYou: 0 }),
+    pending: () => records.filter(event => !delivered.has(event.id)),
+    delivered: event => { delivered.set(event.id, event); },
+    view: () => ({ events: [...delivered.values()], needsYou: 0 }),
   };
   const lines: unknown[] = [];
   const watcher = () => createAssistantRunWatcher({ store, clock, atomic: work => work(), assertCurrent() {},
-    run: () => RunRecordSchema.parse({ ...QUEUED_RUN, lifecycle, ...(lifecycle.state === "terminal" ? { version: 2, claimGeneration: 1, completion: done } : {}) }),
+    run: () => undefined,
     batch: () => [], label: () => "Person Lookup",
     append(_event, part) { if (accepting) lines.push(part); return { state: accepting ? "appended" : "deferred" }; } });
 
@@ -38,7 +34,7 @@ it("delivers a retained park and completion once each even when the chat and wat
   assert.equal(store.pending(at).length, 1);
   assert.deepEqual(lines, []);
 
-  lifecycle = { state: "terminal", outcome: "done", endedAt: at };
+  records.push({ ...observed, id: randomUUID(), version: 3, outcome: "done", state: "finished" });
   accepting = true;
   const reopened = watcher();
   reopened.reconcile();
@@ -61,15 +57,14 @@ it("watches the active members of the selected batch and removes the requested s
   const watch = createAssistantRunWatcher({ clock, atomic: work => work(), assertCurrent() {},
     run: id => id === selected.envelope.runId ? selected : undefined,
     batch: id => { assert.equal(id, selected.sessionId); return [selected, other, finished]; }, label: () => "Person Lookup", append: () => ({ state: "deferred" }),
-    store: { change: input => { changed.push(input); }, candidates: () => [], firstPark: () => undefined, firstTerminal: () => undefined,
-      deletedTerminal: () => undefined,
-      observe() {}, pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) },
+    store: { change: input => { changed.push(input); }, runIdByNumber: () => undefined,
+      pending: () => [], delivered() {}, view: () => ({ events: [], needsYou: 0 }) },
   });
-  watch.change(conversationId, selected.envelope.runId, "batch", "add");
-  watch.change(conversationId, selected.envelope.runId, "batch", "remove");
+  watch.change(conversationId, selected.envelope.runId, "batch", "add", { selected: selected.envelope.runId });
+  watch.change(conversationId, selected.envelope.runId, "batch", "remove", { selected: selected.envelope.runId });
   assert.deepEqual(changed, [
     { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "add", at: clock.now().toISOString(),
-      members: [selected, other].map(row => ({ runId: row.envelope.runId, enqueuedAt: row.envelope.enqueuedAt, version: row.version, park: null })) },
+      members: [selected, other].map(row => ({ runId: row.envelope.runId, version: row.version, park: null })) },
     { conversationId, scope: { kind: "batch", id: selected.sessionId }, action: "remove", at: clock.now().toISOString(), members: [] },
   ]);
 });
