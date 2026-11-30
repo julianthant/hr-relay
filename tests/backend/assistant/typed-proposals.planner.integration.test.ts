@@ -409,15 +409,26 @@ it("starts the whole reviewed PDF batch against the real planner and kernel with
 });
 
 it.each([
-  "File these as Emergency Contact. File to OnBase. Actually, skip it.",
-  "Use Emergency Contact and please file to OnBase, but instead, don't file it.",
-])("binds the corrected OnBase choice to the reviewed PDF input for %s", async operatorText => {
+  ["File these as Emergency Contact. File to OnBase.", "file"],
+  ["Use Emergency Contact and please don't file to OnBase.", "skip"],
+])("binds a single OnBase choice to the reviewed PDF input for %s", async (operatorText, onbaseFiling) => {
   const f = await fixture({ withRoster: true });
   const { rows } = await f.proposePdf(1, operatorText);
   assert.equal(rows.length, 1);
   const operation = rows[0]?.operation;
   assert.ok(operation?.kind === "workflow-start");
-  assert.equal(EmergencyContactInputSchema.parse(operation.submission).onbaseFiling, "skip");
+  assert.equal(EmergencyContactInputSchema.parse(operation.submission).onbaseFiling, onbaseFiling);
+});
+
+it.each([
+  "File these as Emergency Contact. File to OnBase. Actually, skip it.",
+  "Use Emergency Contact and please file to OnBase, but instead, don't file it.",
+])("asks for the OnBase choice before any upload or plan for %s", async operatorText => {
+  const f = await fixture({ withRoster: true });
+  const draft = await f.proposePdf(1, operatorText);
+  assert.deepEqual(assistantProposalParts(draft), [{ kind: "text", runs: [{ kind: "plain", text: "Should I file to OnBase or skip OnBase?" }] }]);
+  assert.equal(f.uploads(), 0);
+  assert.equal(f.planIds.length, 0);
 });
 
 it("asks for the workflow when the latest message withdraws its selection", async () => {

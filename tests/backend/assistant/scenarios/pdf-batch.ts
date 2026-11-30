@@ -111,7 +111,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }],
 }, {
   name: "After a filing reversal, both choices must be stated in the latest message",
-  budget: { largestRequest: 1750, total: 7900 },
+  budget: { largestRequest: 1665, total: 7570 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: ["I see the PDF."],
@@ -126,7 +126,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   }, { message: "yes", provider: [], check: started(1) }],
 }, {
   name: "An attached batch accepts only one unambiguous OnBase choice",
-  budget: { largestRequest: 2300, total: 22000 },
+  budget: { largestRequest: 2193, total: 23171 },
   pdfRoster: "saved",
   turns: [
     ...[
@@ -151,7 +151,7 @@ export const pdfBatchScenarios: readonly AssistantScenario[] = [{
   ],
 }, {
   name: "A later operator message clears the earlier OnBase choice until explicitly restated",
-  budget: { largestRequest: 1852, total: 16084 },
+  budget: { largestRequest: 1839, total: 16013 },
   pdfRoster: "saved",
   turns: [{
     message: "File these as Emergency Contact. File to OnBase.", uploads: [first], provider: [start(1), "Ready for review."],
