@@ -260,7 +260,7 @@ export function createEmergencyContactRetryWorld() {
           || EmergencyContactMemberInputSchema.parse(run.input.parsed.value).record.assertedEid === "10800001")) {
           live.control.failAfterSave = false; throw new Error("fixture-local-failure-after-transaction-settlement");
         }
-    }, record: true, release: true, pageCount: 2, reviewedPages: facts, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
+    }, record: true, release: true, pageCount: 2, reviewedPages: facts, operatorEvidence: startSteps === undefined, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
     assert.equal(live.persistence.size, 0);
     for (let index = 0; index < facts.length; index++) {
       const command = f.command("correct-ocr-record", index + 1, index);
