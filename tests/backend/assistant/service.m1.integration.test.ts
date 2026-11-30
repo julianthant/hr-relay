@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { z } from "zod";
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from "../../../src/backend/assistant/service.js";
@@ -7,7 +7,7 @@ import { ChatGptResourceClosureUnprovedError } from "../../../src/backend/accoun
 import { assistantPersonBinding, resolveAssistantReply } from "../../../src/backend/assistant/replies.js";
 import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantChangeTool, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
 import { sessionsPlugin } from "../../../src/backend/assistant/plugins/sessions/index.js";
-import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
+import { AssistantWorkflowFactSchema, assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { AssistantInferenceRequestSchema, AssistantM1MessagePayloadSchema, AssistantM1RespondEnvelopeSchema, AssistantReplyPartsSchema, AssistantReplySchema, type AssistantM1RespondEnvelope } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
@@ -22,7 +22,7 @@ import { EXECUTOR_EID, personLookupQueuedRun } from "../../support/helpers/phase
 import { sessionAuthorizationFixture } from "../../support/helpers/assistant-session-claims.js";
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
+import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 
 const usage = { input_tokens: 4, output_tokens: 2, total_tokens: 6 };
 const message = (text: string, tokens: unknown = usage) => completedResponseStream([{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text }] }], "gpt-6.1-sol", randomUUID(), tokens === null ? undefined : tokens);
@@ -83,10 +83,15 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
 type AssistantM1Sessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
 function routingFacts() {
   const lookup = DESCRIPTORS.find(descriptor => descriptor.id === "person-lookup") ?? assert.fail();
-  const check = DESCRIPTORS.find(descriptor => descriptor.id === "ucpath-check") ?? {
-    ...lookup, id: WorkflowIdSchema.parse("ucpath-check"), label: "Check in UCPath",
-  };
-  return assistantWorkflowFacts([lookup, check]);
+  const check = DESCRIPTORS.find(descriptor => descriptor.id === "ucpath-check");
+  if (check !== undefined) return assistantWorkflowFacts([lookup, check]);
+  const facts = [...assistantWorkflowFacts([lookup]).facts, AssistantWorkflowFactSchema.parse({
+    id: "ucpath-check", label: "Check in UCPath", summary: "Read the current job status and termination date.", category: "search",
+    input: { placeholder: "Enter one employee ID", entries: "The whole text is one entry", fields: ["emplId"], examples: [] },
+    start: "live-read", steps: [{ label: "Read current job row", description: null }], omittableSteps: [], rerun: "unavailable",
+  })];
+  const bytes = canonicalJsonStringify({ format: 1, workflows: facts });
+  return { facts, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 const sessionCall = (workflow: string) => call("start_session", { workflow, entries: ["[[E1.g1]]"] });
 
