@@ -9,14 +9,6 @@ import { defineStep, defineStepEntries, inheritStepProof } from "../../../../wor
 import { defineWorkflowStep } from "../../../../workflow-kit/workflow.js";
 
 
-export const lookupMethodDisplay = {
-  cases: [
-    { value: "ucpath", text: "UCPath search" }, { value: "eid-match", text: "Employee ID agrees with CRM" },
-    { value: "date-match", text: "Start dates within one week" }, { value: "crm-only", text: "CRM only" },
-    { value: "multiple-matches", text: "Multiple matches" }, { value: "no-match", text: "No match" }, { value: "match", text: "UCPath Match" },
-  ]
-} as const;
-
 export const SEARCHING_NODE = "searching";
 export const MATCHING_NODE = "matching";
 export const SEARCH_IDENTITY_NODE = "search-identity";
@@ -59,7 +51,6 @@ export const SEARCHING_STEP = Object.freeze({
       ]
     })),
     { label: "Drop reason", visibility: "logs", sources: [{ nodeId: "matching", kind: "output", fieldPath: "dropped.reason" }] },
-    { label: "How found", visibility: "logs", display: lookupMethodDisplay, sources: [{ nodeId: "search-identity", kind: "output", fieldPath: "method" }] },
   ],
   review: {
     pages: [
