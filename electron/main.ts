@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream, mkdirSync } from "node:fs";
+import { createWriteStream, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { app, BrowserWindow, dialog } from "electron";
@@ -44,18 +44,23 @@ function showFailure(reason: string): void {
   window.show();
 }
 
-function sidecar(): { node: string; root: string } {
-  if (app.isPackaged) return { node: join(process.resourcesPath, "node", "bin", "node"), root: join(process.resourcesPath, "relay") };
-  // The backend's runtime preflight refuses a node on PATH older than 26.
-  return { node: "node", root: join(import.meta.dirname, "..") };
+function sidecar(): { node: string; root: string; args: string[]; env: NodeJS.ProcessEnv } {
+  const env = { ...process.env };
+  if (app.isPackaged) {
+    const root = realpathSync(join(process.resourcesPath, "relay"));
+    delete env.NODE_OPTIONS;
+    delete env.NODE_COMPILE_CACHE;
+    return { node: join(process.resourcesPath, "node", "bin", "node"), root, args: [join(root, "dist", "backend", "relay-backend.js")], env };
+  }
+  const root = join(import.meta.dirname, "..");
+  return { node: "node", root, args: ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")], env };
 }
 
 function startBackend(): void {
-  const { node, root } = sidecar();
+  const { node, root, args, env } = sidecar();
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
-  const child = spawn(node, ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
+  const child = spawn(node, args, { cwd: root, env, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
   backend = child;
   child.stderr?.pipe(log, { end: false });
   let address: string | undefined;

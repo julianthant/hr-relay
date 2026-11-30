@@ -1,0 +1,15 @@
+{
+  "appId": "io.github.julianthant.hr-relay",
+  "productName": "Relay",
+  "artifactName": "Relay-${version}-mac-${arch}.${ext}",
+  "files": ["main.mjs", "package.json", "LICENSE"],
+  "asar": true,
+  "forceCodeSigning": true,
+  "publish": null,
+  "mac": {
+    "target": ["dmg", "zip"],
+    "identity": "-",
+    "hardenedRuntime": false,
+    "notarize": false
+  }
+}

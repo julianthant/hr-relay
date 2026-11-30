@@ -13,13 +13,16 @@ const SOURCE_META = /import\.meta\.(?:(url)\b|(dirname)\b|resolve\(\s*(["'])(\.{
 const UNHANDLED_META = /import\.meta(?!\.resolve\(\s*["'][^."'])/u;
 
 /** Bundled modules keep their source location, so repo-relative reads, worker entries and lane identities match a source run. */
-function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
+function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string | undefined): Plugin {
   return { name: "relay-source-location", setup(builder) {
     builder.onLoad({ filter: /\.ts$/ }, ({ path }) => {
       if (path.includes(`${sep}node_modules${sep}`)) return undefined;
       const text = patch(pathToFileURL(path).href, readFileSync(path, "utf8"));
       if (UNHANDLED_META.test(text.replace(SOURCE_META, ""))) throw new Error(`relay-backend-build-import-meta-unhandled: ${relative(ROOT, path)}`);
-      const fromBundle = (target: string) => JSON.stringify(relative(outdir, target).split(sep).join("/"));
+      const fromBundle = (target: string) => {
+        const location = packagedRoot === undefined ? target : join(packagedRoot, relative(ROOT, target));
+        return JSON.stringify(relative(outdir, location).split(sep).join("/"));
+      };
       const contents = text.replace(SOURCE_META, (_match, url: string | undefined, directory: string | undefined, _quote, specifier: string | undefined) => {
         if (url !== undefined) return `new URL(${fromBundle(path)}, import.meta.url).href`;
         if (directory !== undefined) return `__relayFileURLToPath(new URL(${fromBundle(dirname(path))}, import.meta.url))`;
@@ -32,20 +35,26 @@ function sourceLocation(outdir: string, patch: SourcePatch): Plugin {
   } };
 }
 
-// Each entry file only turns on Node's compile cache, so the bundle it then imports is parsed from cache.
-const entryStub = (outdir: string, name: string) => [
-  'import { enableCompileCache } from "node:module";',
-  'import { fileURLToPath } from "node:url";',
-  `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, import.meta.url)));`,
+// Packaged entries use the bundled browser and must leave the installed resource tree read-only.
+const entryStub = (outdir: string, name: string, packaged: boolean) => [
+  ...(packaged ? [
+    'process.env.PLAYWRIGHT_BROWSERS_PATH = "0";',
+    // Playwright can detect the physical Apple Silicon host even in an x64 process under Rosetta.
+    'process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = process.arch === "arm64" ? "mac14-arm64" : "mac14";',
+  ] : [
+    'import { enableCompileCache } from "node:module";',
+    'import { fileURLToPath } from "node:url";',
+    `enableCompileCache(fileURLToPath(new URL(${JSON.stringify(relative(outdir, COMPILE_CACHE).split(sep).join("/"))}, import.meta.url)));`,
+  ]),
   `await import("./app/${name}.js");`, "",
 ].join("\n");
 
 /** Rewrites one source module, by file URL, before it is bundled. */
 export type SourcePatch = (url: string, source: string) => string;
 
-/** One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before. Unchanged files are left untouched, so a rebuild beside a running app changes nothing it loads. */
+/** One bundle per process and thread entry. Unchanged files are left untouched, so a rebuild beside a running app changes nothing it loads. */
 export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: Readonly<Record<string, string>> = BACKEND_ENTRIES,
-  patch: SourcePatch = (_url, source) => source): Promise<void> {
+  patch: SourcePatch = (_url, source) => source, packagedRoot?: string): Promise<void> {
   const bundles = join(outdir, "app");
   const result = await build({
     absWorkingDir: ROOT,
@@ -54,11 +63,11 @@ export async function buildBackend(outdir: string = BACKEND_BUILD_DIR, entries: 
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
     define: { RELAY_BACKEND_BUNDLE: "true" },
     banner: { js: 'import { fileURLToPath as __relayFileURLToPath } from "node:url";' },
-    plugins: [sourceLocation(bundles, patch)],
+    plugins: [sourceLocation(bundles, patch, packagedRoot)],
   });
   const outputs = new Map<string, Uint8Array>([
     ...result.outputFiles.map(file => [file.path, file.contents] as const),
-    ...Object.keys(entries).map(name => [join(outdir, `${name}.js`), Buffer.from(entryStub(outdir, name))] as const),
+    ...Object.keys(entries).map(name => [join(outdir, `${name}.js`), Buffer.from(entryStub(outdir, name, packagedRoot !== undefined))] as const),
   ]);
   for (const directory of [outdir, bundles]) {
     mkdirSync(directory, { recursive: true });

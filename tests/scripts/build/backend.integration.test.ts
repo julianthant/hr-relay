@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,4 +33,27 @@ it("emits one runnable bundle per entry that loads without tsx and keeps source 
   const before = files();
   await buildBackend(outdir);
   assert.deepEqual(files(), before, "the build is deterministic");
+});
+
+it("loads packaged entries after relocating the resource root without creating a compile cache", { timeout: 120_000 }, async () => {
+  const resources = join(outdir, "staged");
+  const packagedBackend = join(resources, "dist", "backend");
+  const repo = fileURLToPath(new URL("../../../", import.meta.url));
+  mkdirSync(join(resources, "config"), { recursive: true });
+  for (const file of ["package.json", "config/test-data.json"]) copyFileSync(join(repo, file), join(resources, file));
+  await buildBackend(packagedBackend, { "relay-backend": BACKEND_ENTRIES["relay-backend"] }, undefined, resources);
+  const installed = join(outdir, "installed");
+  renameSync(resources, installed);
+  const entry = pathToFileURL(join(installed, "dist", "backend", "relay-backend.js")).href;
+  const load = () => spawnSync(process.execPath, ["--input-type=module", "--eval",
+    `await import(${JSON.stringify(entry)}); process.stdout.write(process.env.PLAYWRIGHT_BROWSERS_PATH);`], { cwd: tmpdir(), encoding: "utf8" });
+  const loaded = load();
+  assert.equal(loaded.status, 0, loaded.stderr);
+  assert.equal(loaded.stdout, "0");
+  assert.equal(existsSync(join(installed, "node_modules")), false);
+  const packagedConfig = join(installed, "config", "test-data.json");
+  rmSync(packagedConfig);
+  const missing = load();
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.ok(missing.stderr.includes(packagedConfig), "the relocated backend must read its own config");
 });
