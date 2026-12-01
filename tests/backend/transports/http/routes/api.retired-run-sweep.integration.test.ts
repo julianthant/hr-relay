@@ -170,7 +170,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     notificationId: notificationIds,
     commandId: [REFUSED_GATE, APPLIED_GATE],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
-    bundleId: [UUID_5], artifactId: [UUID_5], sourcePage: ["1"],
+    bundleId: [UUID_5], artifactId: [UUID_5], operationId: [UUID_5], sourcePage: ["1"],
   };
   const range = `from=${DAY}&to=${DAY}`;
   const queries: Readonly<Record<string, readonly string[]>> = {
