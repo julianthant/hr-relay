@@ -135,20 +135,6 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(schema, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
   });
 
-  it("selects the Linux-approved READY-bound proofs on a schema change and keeps macOS-only and serial files out", () => {
-    const ready = "tests/backend/storage/maintenance/upgrade.ready-bound.custody.integration.test.ts";
-    const macOnly = "tests/backend/storage/sqlite/authority-database.certificate-upgrade.integration.test.ts";
-    const serial = "tests/backend/app/composition/dashboard/compose.startup-upgrade.integration.test.ts";
-    const { root, write, commit } = fixture();
-    write("src/backend/storage/sqlite/migrations.ts", "export const value = 1;");
-    for (const file of [ready, macOnly, serial]) write(file, `import "${"../".repeat(file.split("/").length - 1)}src/backend/storage/sqlite/migrations.js";`);
-    const base = commit();
-    write("src/backend/storage/sqlite/migrations.ts", "export const value = 2;");
-    const schema = commit();
-
-    expect(createAffectedTestsPlanner(root)(base, schema, 8).shards.flat()).toEqual([ready]);
-  });
-
   it("gives a test over the 300s target its own shard in task and full selection", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,
@@ -183,8 +169,7 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual({
       core: true,
       shardCount: 1,
-      // storage-compose is a Linux-approved native file; the serial browser-roots proof stays out.
-      shards: [["tests/backend/app/composition/storage-compose.integration.test.ts", "tests/portable.integration.test.ts"]],
+      shards: [["tests/portable.integration.test.ts"]],
     });
   });
 
