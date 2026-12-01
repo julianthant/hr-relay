@@ -59,7 +59,7 @@ it("enables the served account control and deletes only after explicit confirmat
   await act(async () => trigger.click());
   const cancelledDialog = document.querySelector('[role="dialog"]');
   assert.ok(cancelledDialog);
-  assert.ok(cancelledDialog.textContent?.includes(`Delete ${FIXTURE_BOOTSTRAP.actor.label}’s account?`));
+  assert.ok(cancelledDialog.textContent?.includes("Delete Account"));
   await act(async () => button("Cancel", cancelledDialog).click());
   assert.deepEqual(requests, []);
   assert.equal(document.querySelector('[role="dialog"]') === null, true);

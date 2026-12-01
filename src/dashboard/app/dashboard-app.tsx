@@ -150,10 +150,9 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
           onProfileLogout={publicProfile.logout}
           deleteAccount={session?.state === "active" && session.duoState === "ready"
             ? <DeleteAccountControl key={`${session.profileId}:${session.epoch}`} presentation={publicProfile.accountDeletion.state === "idle"
-              ? { state: "ready", personName: session.account?.name ?? boot.actor.label, onConfirm: () => { void publicProfile.deleteAccount(); } }
-              : publicProfile.accountDeletion.state === "deleting" ? { state: "deleting", personName: session.account?.name ?? boot.actor.label }
-                : { state: publicProfile.accountDeletion.state, personName: session.account?.name ?? boot.actor.label,
-                  message: operatorFailureSentence(publicProfile.accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : publicProfile.accountDeletion.code) }} />
+              ? { state: "ready", onConfirm: () => { void publicProfile.deleteAccount(); } }
+              : publicProfile.accountDeletion.state === "deleting" ? { state: "deleting" }
+                : { state: publicProfile.accountDeletion.state, message: operatorFailureSentence(publicProfile.accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : publicProfile.accountDeletion.code) }} />
             : undefined}
           accountPage={session?.state === "active" && session.account !== undefined ? { values: session.account, duoKeys: accountOwner?.duoKeys, onDuoSetup: session.duoState === "ready" ? duoReenrol.begin : undefined, details: request => profileClient.changeProfileDetails(request), readAccount: async () => sameSessionAccount(await profileClient.readProfileSession(), session), login: { changePassword: request => profileClient.changeProfilePassword(request), changeUsername: request => profileClient.changeProfileUsername(request), readUsername: async () => sameSessionAccount(await profileClient.readProfileSession(), session)?.username } } : undefined}
           workflowComposition={workflowComposition}
