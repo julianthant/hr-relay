@@ -78,7 +78,10 @@ it("serves run routes and the stream panel through the composed navigation lane"
     envelope: { ...seed.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId },
     input: { ...seed.input, workbookReferences: [] },
   });
-  database.authority.runs.enqueue(run);
+  database.withAuthorityTransaction(({ runs, runStateFacts }) => {
+    runs.enqueue(run);
+    runStateFacts.admit(run.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run", subtitle: null });
+  });
   const { runId, workflow, traceId, attempt } = run.envelope;
   const origin = `http://127.0.0.1:${String(runtime.port)}`;
   const path = `${origin}/api/v1/runs/${runId}`;
@@ -124,8 +127,9 @@ it("serves run routes and the stream panel through the composed navigation lane"
         protectedBindings: [{ kind: "test-data-local", name: "onboardingCanaryRosterRow", inputPath: "email", sourceId: randomUUID() }],
       } },
     });
-    database.withAuthorityTransaction(({ runs }) => {
+    database.withAuthorityTransaction(({ runs, runStateFacts }) => {
       assert.equal(runs.enqueue(canary).state, "inserted");
+      runStateFacts.admit(canary.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject", subtitle: null });
       timeline.emit(runQueuedSpanEvent({ run: canary, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
     });
     const canaryPath = `${origin}/api/v1/runs/${canary.envelope.runId}`;
