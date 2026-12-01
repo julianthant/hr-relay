@@ -41,6 +41,7 @@ const schemaPredecessorTests = [
   "tests/backend/storage/sqlite/migrations.ocr-extractions.integration.test.ts",
   "tests/backend/storage/sqlite/migrations.ocr-search.integration.test.ts",
   "tests/backend/storage/sqlite/migrations.storage-upgrade.integration.test.ts",
+  "tests/backend/storage/sqlite/offline-restore.integration.test.ts",
   "tests/backend/storage/sqlite/run-store-contracts.write-sequencer.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-migration.recovered-write.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts",
