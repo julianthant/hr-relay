@@ -11,7 +11,7 @@ import { storageRecoveryFixture } from "../../../support/helpers/integration/sto
 it("preserves existing Assistant history through the stopped upgrade and fences the new queue format", async () => {
   const fixture = await storageRecoveryFixture(7), now = fixture.clock.now().toISOString();
   const profileId = fixture.admission.profileBinding.profileId;
-  const predecessor = 54, current = 55;
+  const predecessor = 55, current = 56;
   const historyRows = (database: DatabaseSync) => ({
     chats: database.prepare("SELECT * FROM assistant_conversations ORDER BY id").all(),
     messages: database.prepare("SELECT * FROM assistant_messages ORDER BY ordinal").all(),

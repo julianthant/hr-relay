@@ -11,6 +11,7 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { updateRunRecord } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { predecessorRunSearchSources } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { aggregateAssistantUsage } from "../../../../src/models/dashboard/assistant-usage.js";
 import { RunRecordSchema, runClaim } from "../../../../src/models/run/record.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -72,7 +73,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
     }
     clock.advanceWall(1000);
     assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, clock),
-      { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: 55, credentials: "unchanged" });
+      { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION, credentials: "unchanged" });
 
     const admission = profile.machine.admitProfile(profileId);
     try {
