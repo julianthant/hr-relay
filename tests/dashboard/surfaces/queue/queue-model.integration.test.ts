@@ -308,9 +308,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
   });
 
   it_m1("retains every served footer action for the explicitly selected person and exact historical attempt", async () => {
-    // The batch footer also carries Pause all / Stop all; the person's own actions are the other buttons.
-    const memberButton = (): HTMLButtonElement | null => [...document.querySelectorAll<HTMLButtonElement>('[data-queue-member-actions] button')]
-      .find(button => !/^(Pause|Stop) all \d+$/u.test(button.getAttribute("aria-label") ?? button.textContent ?? "")) ?? null;
+    const memberButton = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-member-actions] button');
     const actions = [
       { kind: "command", key: "cancel", command: "cancel", label: "Cancel run", expectedVersion: 11, intent: "destructive", placement: ["footer"], icon: "cancel" },
       { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: 12, intent: "neutral", placement: ["footer"], icon: "pause" },

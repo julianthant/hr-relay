@@ -77,6 +77,6 @@ export function stepInterruptLabel(interrupt: StepInterruptWire | undefined): st
   return undefined;
 }
 
-export const PAUSE_ALL_EFFECT = "A save in progress finishes first. Other steps restart on Resume.";
+export const QUIT_EFFECT = "A save in progress finishes first. Other steps restart on Resume.";
 
 export type { QueueBusinessOutcome } from "../../../../models/dashboard/projection.js";
