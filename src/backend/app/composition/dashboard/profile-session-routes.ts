@@ -480,6 +480,10 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     const active = selection === undefined ? undefined : current(c.req.raw);
     if (active === undefined && (pending === undefined || !carries(c.req.raw, pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    // A repeated log out joins the pending one: its caller gets the same operation and current counts, not a refusal.
+    if (transitioning && active === undefined && !deleting && pending?.deleting === false) {
+      return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts: profileRuntime.busyCounts(pending.profileId) }));
+    }
     if (transitioning) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
     if (deletion !== undefined) {
       const target = active ?? pending;

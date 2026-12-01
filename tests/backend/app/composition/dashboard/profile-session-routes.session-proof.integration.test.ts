@@ -452,3 +452,41 @@ it("tells a valid switch to another person why a busy pending logout still block
     rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+it("joins a repeated log out to the pending one instead of refusing it", async () => {
+  const fixture = await publicProfileShellFixture();
+  let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
+  const queued = RunRecordSchema.parse(QUEUED_RUN), entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>();
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const settle = AuthorityDatabase.prototype.settlePendingLogout;
+  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+    entered.resolve(undefined); await gate.promise;
+    const stopped = await settle.apply(this, args);
+    return { ...stopped, facts: { ...stopped.facts, runs: [queued] } };
+  });
+  try {
+    runtime = await start(fixture, { shutdownBackup: async () => {} });
+    const origin = `http://127.0.0.1:${runtime.port}`;
+    const enrolled = await (await readyPublicSignUp(origin)).finish();
+    const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+    const logout = () => fetch(`${origin}/api/v1/profile/logout`, { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: "{}" });
+    const first = logout();
+    await entered.promise;
+    const repeated = await logout();
+    assert.equal(repeated.status, 200);
+    const joined = PublicProfileStateSchema.parse(await repeated.json());
+    gate.resolve(undefined);
+    const settled = PublicProfileStateSchema.parse(await (await first).json());
+    assert.equal(joined.state, "cancelling");
+    assert.equal(settled.state, "cancelling");
+    assert.equal(joined.state === "cancelling" && settled.state === "cancelling" && joined.operationId === settled.operationId, true);
+    assert.deepEqual(settled.state === "cancelling" && settled.busyCounts, { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 });
+  } finally {
+    gate.resolve(undefined);
+    settlement.mockRestore();
+    await runtime?.stop();
+    fixture.machine.release();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});

@@ -252,6 +252,7 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
     return () => window.clearInterval(timer);
   }, [client, enabled, onboarding, settle, settleRead]);
   const loggingOut = awaitingLogout(state);
+  const pendingLogout = state?.state === "cancelling" ? state.operationId : undefined;
   const closureUnproved = closureUncertain(state);
   const recovering = Boolean(failure) && state === undefined || closureUnproved;
   const awaitingSession = recovering || loggingOut || state?.state === "refused" || state?.state === "error" || state?.state === "signed-out" && state.resumable === true;
@@ -263,11 +264,11 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
       reading = true;
       const request = generation.current;
       void client.readProfileSession().then(value => {
-        if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && value.state !== "cancelling")) settle(value);
+        if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
       }, () => {}).finally(() => { reading = false; });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [client, enabled, awaitingSession, loggingOut, recovering, settle]);
+  }, [client, enabled, awaitingSession, loggingOut, pendingLogout, recovering, settle]);
   const unavailable = Boolean(failure) || closureUnproved;
   const scope = useMemo(() => ({ client, unavailable, operationId: onboarding?.operationId, profileId: onboarding?.profileId, failure }), [client, onboarding?.operationId, onboarding?.profileId, failure, unavailable]);
   const currentScope = useRef(scope); currentScope.current = scope;

@@ -74,6 +74,28 @@ it("ignores superseded session reads and login settlements after logout or unmou
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it("takes status updates of the pending log out and ignores another operation's", async () => {
+  vi.useFakeTimers();
+  const operationId = "00000000-0000-4000-8000-000000000001", counts = { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 };
+  const reads = [{ state: "cancelling", operationId }, { state: "cancelling", operationId, busyCounts: counts },
+    { state: "cancelling", operationId: "00000000-0000-4000-8000-000000000009" }, { state: "signed-out" }];
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async () => Response.json(reads.length > 1 ? reads.shift() : reads[0]) });
+  const host = document.createElement("div"), root = createRoot(host);
+  let session!: ReturnType<typeof usePublicProfileSession>;
+  function Probe() { session = usePublicProfileSession(client, true); return null; }
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    assert.deepEqual(session.state, { state: "cancelling", operationId });
+    await tick();
+    assert.deepEqual(session.state, { state: "cancelling", operationId, busyCounts: counts });
+    await tick();
+    assert.deepEqual(session.state, { state: "cancelling", operationId, busyCounts: counts });
+    await tick();
+    assert.deepEqual(session.state, { state: "signed-out" });
+  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
 it("never carries selected public-session authority into a replacement client", async () => {
   const response = Promise.withResolvers<Response>();
   const a = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async () => Response.json({ state: "active",
