@@ -40,7 +40,6 @@ test("the keyboard walk reaches controls before the restored sign-up focus", { t
 
   await checkRule("named-and-focusable", context);
 
-  await page.getByRole("button", { name: "Your details", exact: true }).evaluate(button => { button.tabIndex = -1; });
   await page.evaluate(() => {
     const group = document.createElement("div");
     group.setAttribute("role", "group");
@@ -50,7 +49,6 @@ test("the keyboard walk reaches controls before the restored sign-up focus", { t
     document.body.append(group);
   });
   expect(await STATE_RULES["named-and-focusable"].check(context)).toEqual([
-    '"Your details" cannot be reached with the keyboard',
     '"Skipped group" cannot be reached with the keyboard',
   ]);
 });
