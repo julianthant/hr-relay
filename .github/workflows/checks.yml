@@ -217,6 +217,9 @@ jobs:
       matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
     steps:
       - uses: actions/checkout@v7
+      - name: Fetch development for architecture baselines
+        if: matrix.suite == 'architecture'
+        run: git fetch --no-tags --depth=1 origin +refs/heads/development:refs/remotes/origin/development
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
