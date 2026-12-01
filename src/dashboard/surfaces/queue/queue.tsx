@@ -316,7 +316,6 @@ function RowFooterLine({
   // Settled durations need a served end; never substitute now for an unmeasured terminal run.
   const timed = !(isTerminalQueueStatus(surface.status) && surface.endedAt.state === "absent")
     && runTiming(surface, nowIso, isTerminalQueueStatus) !== undefined;
-  const groupCount = surface.surfaceKind === "operation" ? Math.max(surface.memberRollup.total - surface.memberRollup.terminal, 1) : undefined;
   return (
     <div
       data-queue-row-footer
@@ -357,7 +356,6 @@ function RowFooterLine({
           actions={actions}
           target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
           onPreviewAction={onPreviewAction}
-          {...(groupCount === undefined ? {} : { groupCount })}
           {...(onAction === undefined ? {} : { onAction })}
         />
       </div>
