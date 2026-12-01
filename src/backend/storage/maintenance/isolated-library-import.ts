@@ -105,9 +105,9 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
     if (database.prepare("PRAGMA user_version").get()?.user_version !== version) {
       throw new IsolatedLibraryImportRefusedError("source-backup-changed");
     }
-    const read = (source: typeof database): SourceLibrary => {
+    const read = (source: typeof database, adoptedTimelineLog?: string): SourceLibrary => {
       // The backup's own timeline log, verified with it, carries the notes and spans its state no longer holds.
-      stage?.(source, manifest.createdAt, manifest.logFiles === undefined ? undefined
+      stage?.(source, manifest.createdAt, manifest.logFiles === undefined ? adoptedTimelineLog
         : join(dirname(manifestPath), `${manifest.backupFileName}.timeline.db`));
       const repository = createWorkbookLibraryRepository({ database: source, read: work => work(),
         mutate: () => { throw new Error("isolated-library-import-source-read-only"); } });

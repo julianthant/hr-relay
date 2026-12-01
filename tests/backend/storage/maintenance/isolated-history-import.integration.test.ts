@@ -28,7 +28,7 @@ import { openDashboardLogReader, openLogDatabases } from "../../../../src/backen
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { withUpgradedBackupCopy } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { RUN_EVIDENCE_SQL } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { RUN_EVIDENCE_SQL, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
@@ -44,7 +44,7 @@ import { manualClock, type Clock } from "../../../../src/rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { dropRunSearchFts, restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
+import { dropRunSearchFts, restoreSchema36QueryIndexes, restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-run-schema.js";
 import { preAssistantFullAccessSnapshot, prePanelModeRetirementSnapshot } from "../../../support/fixtures/storage/person-preferences-predecessor.js";
 import { boundProfileAdmission } from "../../../support/helpers/admission-fixture.js";
 import { DESCRIPTOR_SET_HASH, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -352,6 +352,47 @@ it.each([false, true])("records a refused command with an open run (imported arc
       category: "http", status: 500, method: "POST", route: "/api/v1/debug/errors", reason: "debug-report-identity-conflict",
     } } });
   });
+});
+
+it("archives a schema-56 backup's historical step notes from its state.db timeline", async () => {
+  const source = await openCurrentWorld(), copy = await openCurrentWorld();
+  source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  initializeCopyConfig(copy, clock);
+  const run = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
+  source.database.authority.runs.enqueue(run);
+  const timeline = source.database.authority.timelineEvents;
+  const captured = captureLogs(source.database);
+  createTimelineEmitter({ repository: timeline, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic import" }));
+  const { runId, attempt, traceId } = run.envelope;
+  createNoteTimelineWriter({ repository: timeline, clock }).emitNote({ workflow: "person-lookup",
+    address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Historical step from schema 56" });
+  captured.unbind();
+  const note = captured.timeline().find(record => record.payload.kind === "note");
+  assert.ok(note);
+  const { manifest, manifestPath } = await takeBackup(source);
+  const backupPath = join(source.backupDirectory, manifest.backupFileName);
+  const predecessor = new DatabaseSync(backupPath);
+  try {
+    restoreSchema56LogTables(predecessor);
+    const sequence = Number(predecessor.prepare("SELECT seq FROM sqlite_sequence WHERE name='timeline_events'").get()?.seq);
+    // A schema-56 state.db holds the note among its timeline rows.
+    const columns = timelineEventColumns({ ...note, cursor: sequence + 1 });
+    predecessor.prepare(`INSERT INTO timeline_events(${Object.keys(columns).join(",")}) VALUES (${Object.keys(columns).map(name => `:${name}`).join(",")})`).run(columns);
+  } finally { predecessor.close(); }
+  const verification = withReadonlyAuthoritySnapshot(backupPath, database => inspectNativeAuthority(database, 56));
+  const bytes = readFileSync(backupPath);
+  const { logFiles: _logFiles, ...withoutLogs } = manifest;
+  writeFileSync(manifestPath, JSON.stringify({ ...withoutLogs, schemaVersion: 56, pageCount: verification.pageCount,
+    authorityContentFingerprint: verification.authorityContentFingerprint, byteSize: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"),
+    verification: { ...manifest.verification, schemaVersion: 56, pageCount: verification.pageCount,
+      authorityContentFingerprint: verification.authorityContentFingerprint } }));
+  await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath, binding: source.admission.profileBinding },
+    destination: copy.admission.profileBinding }, clock);
+  const archive = new DatabaseSync(join(copy.stateRoot, "files", "imported-history.sqlite"), { readOnly: true });
+  try {
+    expect(archive.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='note' AND run_id=? AND payload_json LIKE '%Historical step from schema 56%'")
+      .get(runId)?.count).toBe(1);
+  } finally { archive.close(); }
 });
 
 it("refreshes imported runs beside copy-created runs and starts the dashboard on a schema-39 archive with no imported work or outbound requests", async () => {

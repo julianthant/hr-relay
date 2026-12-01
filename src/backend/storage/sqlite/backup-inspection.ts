@@ -16,7 +16,7 @@ import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, readonlyAuthorit
 import { applyAuthorityMigrationsAfter } from "./authority-upgrades.js";
 import { inspectNativeAuthority, inspectNativeBackupCopy, inspectNormalAuthority } from "./authority-inspection.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
 
 export type BackupCopyInspection = ReturnType<typeof inspectOpenDatabase>;
 export type AuthorityBackupSourceReadOnly = Readonly<{
@@ -56,7 +56,7 @@ export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePat
 
 /** Migrates a disposable clone of the verifier's read-only image for the duration of the import read. */
 export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: DatabaseSync, version: number,
-  binding: ProfileDatabaseBinding, now: string, read: (database: DatabaseSync) => T): T {
+  binding: ProfileDatabaseBinding, now: string, read: (database: DatabaseSync, adoptedTimelineLog?: string) => T): T {
   const image = readonlyAuthorityImage(source);
   const sourcePath = source.location();
   if (image === undefined || sourcePath === null || resolve(sourcePath) === image.path) throw new Error("authority-backup-snapshot-required");
@@ -74,13 +74,15 @@ export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: D
     database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false,
       allowExtension: false, allowBareNamedParameters: false, allowUnknownNamedParameters: false, defensive: true });
     database.exec("BEGIN EXCLUSIVE");
-    applyAuthorityMigrationsAfter(database, version, { now, binding,
+    // A predecessor's log rows are adopted into disposable log files before migration 57 drops them from the copy.
+    const adopted = version < LOG_DATABASE_CUTOVER_VERSION;
+    applyAuthorityMigrationsAfter(database, version, { now, binding, ...(adopted ? { logRoot: directory.path } : {}),
       captureFile: () => { throw new Error("authority-backup-upgrade-artifact-unavailable"); } });
     database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
     database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
     inspectNormalAuthority(database);
     database.exec("COMMIT; PRAGMA query_only=ON");
-    result = { value: read(database) };
+    result = { value: read(database, adopted ? join(directory.path, "timeline.db") : undefined) };
   } catch (error) { result = { error }; }
   const failures = "error" in result ? [result.error] : [];
   if (database !== undefined) {
