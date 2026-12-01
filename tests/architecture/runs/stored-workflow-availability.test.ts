@@ -94,19 +94,36 @@ function typePosition(node: ts.Node): boolean {
   return false;
 }
 
-function wiringPosition(node: ts.Node): boolean {
-  for (let current = node; current.parent !== undefined; current = current.parent) {
-    const parent = current.parent;
-    if (ts.isObjectLiteralExpression(parent) || ts.isCallExpression(parent) && parent.arguments.some(argument => argument === current)) return true;
-    if (ts.isStatement(parent) || ts.isVariableDeclaration(parent) || ts.isBlock(parent) || ts.isSourceFile(parent)) return false;
-  }
-  return false;
+/** The expression a port name denotes: its property or bracket access, and for `timeline()` the call. */
+function portExpression(node: ts.Identifier | ts.StringLiteralLike): ts.Node {
+  const access = node.parent;
+  const named = (ts.isPropertyAccessExpression(access) && access.name === node) || (ts.isElementAccessExpression(access) && access.argumentExpression === node);
+  if (!named) return node;
+  return ts.isCallExpression(access.parent) && access.parent.expression === access && portName(node) === "timeline()" ? access.parent : access;
+}
+
+function handedOn(node: ts.Node): boolean {
+  const parent = node.parent;
+  return ts.isPropertyAssignment(parent) && parent.initializer === node || ts.isCallExpression(parent) && parent.arguments.some(argument => argument === node);
+}
+
+/** Wiring names a port, hands it (or a `??` fallback to it) on as a member or argument, or hands on an arrow whose whole body is one method call on it. */
+function wiringPosition(node: ts.Identifier | ts.StringLiteralLike): boolean {
+  const parent = node.parent;
+  if ((ts.isPropertyAssignment(parent) || ts.isShorthandPropertyAssignment(parent)) && parent.name === node) return true;
+  let port = portExpression(node);
+  if (ts.isBinaryExpression(port.parent) && port.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && port.parent.right === port) port = port.parent;
+  if (handedOn(port)) return true;
+  const method = port.parent;
+  if (!ts.isPropertyAccessExpression(method) || method.expression !== port) return false;
+  const call = method.parent;
+  return ts.isCallExpression(call) && call.expression === method && ts.isArrowFunction(call.parent) && call.parent.body === call && handedOn(call.parent);
 }
 
 function portName(node: ts.Identifier | ts.StringLiteralLike): string {
   const access = node.parent;
-  return node.text === "timeline" && ts.isPropertyAccessExpression(access) && access.name === node
-    && ts.isCallExpression(access.parent) && access.parent.expression === access ? "timeline()" : node.text;
+  const named = ts.isPropertyAccessExpression(access) && access.name === node || ts.isElementAccessExpression(access) && access.argumentExpression === node;
+  return node.text === "timeline" && named && ts.isCallExpression(access.parent) && access.parent.expression === access ? "timeline()" : node.text;
 }
 
 function strictResolverViolations(file: string, content: string): string[] {
@@ -224,4 +241,20 @@ it("limits a dashboard composition owner to handing ports to readers", () => {
     "const log = logs.timeline();",
     "const notes = logs.timeline().page({ runId, cursor: 0, limit: 50 });",
   ].join("\n")), [`${lane}:2 uses timeline()`, `${lane}:3 uses timeline()`]);
+});
+
+it("rejects reads wrapped in an object or argument and bracket access to the lane timeline from a composition owner", () => {
+  const wiring = "src/backend/app/composition/dashboard/queue.ts";
+  assert.deepEqual(strictResolverViolations(wiring, [
+    "const deps = { gates: database.authority.gateResults.listByRun(runId) };",
+    "serve({ events: database.authority.timelineEvents.page({ runId, cursor: 0, limit: 50 }) });",
+    "const deps = { listGateResults: runId => database.authority.gateResults.listByRun(runId).map(redact) };",
+  ].join("\n")), [`${wiring}:1 uses gateResults`, `${wiring}:2 uses timelineEvents`, `${wiring}:3 uses gateResults`]);
+  const lane = "src/backend/app/composition/dashboard/run-detail.ts";
+  assert.deepEqual(strictResolverViolations(lane, [
+    "const deps = { page: logs.timeline().page({ runId, cursor: 0, limit: 50 }) };",
+    "serve(logs.timeline().page({ runId, cursor: 0, limit: 50 }));",
+    "const log = logs[\"timeline\"]();",
+    "const timeline = laneTimeline(authority.timelineEvents, logs[\"timeline\"]());",
+  ].join("\n")), [`${lane}:1 uses timeline()`, `${lane}:2 uses timeline()`, `${lane}:3 uses timeline()`]);
 });
