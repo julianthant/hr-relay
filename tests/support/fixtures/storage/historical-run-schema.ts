@@ -74,8 +74,22 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
   }
 }
 
+/** Before schema 54 a run's queued timeline events, not its admission fact, are its search actor sources. */
+function restoreSchema53ActorSources(database: DatabaseSync): void {
+  const queued = "FROM timeline_events event WHERE event.run_id=indexed.run_id AND event.kind='run.queued'";
+  const actor = `(SELECT event.payload_json->>'$.payload.event.actorId' ${queued} ORDER BY event.cursor LIMIT 1)`;
+  database.exec(`UPDATE run_search AS indexed SET
+      actor_source_json=(SELECT json_group_array(json(source)) FROM (
+        SELECT json_object('kind','queued','event',json(event.payload_json)) AS source ${queued}
+        UNION ALL SELECT value FROM json_each(COALESCE(indexed.actor_source_json,'[]')) WHERE value->>'$.kind' NOT IN ('admission','queued'))),
+      actor_id=${actor},
+      metadata_json=json_set(metadata_json,'$.metadata.actor',json_object('state','available','value',${actor}))
+    WHERE EXISTS (SELECT 1 ${queued})`);
+}
+
 export function restoreSchema52RunWatches(database: DatabaseSync): void {
   if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
+    restoreSchema53ActorSources(database);
     database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=53; PRAGMA user_version=53");
   }
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 53);
@@ -367,6 +381,7 @@ export function removeEmptySchema26AssistantHistory(database: DatabaseSync): voi
 /** Returns a current store to the schema-22 worker custody DDL, keeping each worker slot in its predecessor row shape; the schema version is left to the caller. */
 export function restoreSchema22WorkerCustodyFixture(database: DatabaseSync): void {
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  restoreSchema53ActorSources(database);
   dropRunSearchFts(database);
   database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms");
   // The dependency table goes back to its old DDL in place, so the comparison below keeps its rows.
