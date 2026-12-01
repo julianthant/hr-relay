@@ -1,25 +1,11 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { SpanEventWireSchema } from "../../../models/events/types.js";
-import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { changeLogTriggers } from "./authority-change-log.js";
-import { readIntPragma } from "./authority-connection.js";
-import type { LogMutation } from "../events/log-mutations.js";
-import { TimelineAppendSchema, TimelineDiagnosticBudgetError, TimelineEventRecordSchema, TimelinePageRequestSchema,
-  timelineAppendContent, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
-
-interface TimelineRepositoryPorts {
-  cursorOffset?(): number;
-  database: DatabaseSync;
-  publishCommitted?: (mutation: LogMutation) => void;
-  assertDebugAppend?: () => void;
-  /** Must use the owning connection's authority transaction and generation accounting. */
-  mutate<T>(work: () => Readonly<{ result: T; changes: number }>): T;
-  read<T>(work: () => T): T;
-  assertOwner(record: TimelineEventRecord | z.infer<typeof TimelineAppendSchema>, appending: boolean): void;
-}
+import { TimelineAppendSchema, TimelineEventRecordSchema, TimelinePageRequestSchema,
+  timelineAppendContent, type TimelineAppend, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
 
 const RowSchema = z.strictObject({
   cursor: z.number().int().positive(), id: z.string(), workflow: z.string().nullable(),
@@ -34,11 +20,6 @@ const DebugRowSchema = z.strictObject({
   pinned: z.union([z.literal(0), z.literal(1)]), payload_json: z.string(),
 });
 const EventIdSchema = z.uuid();
-const CursorRowSchema = z.strictObject({ cursor: z.number().int().positive() });
-const DataVersionSchema = z.object({ data_version: z.number().int() });
-const DiagnosticBytesRowSchema = z.object({ bytes: z.number().int(), data_version: z.number().int() }).optional();
-const DiagnosticBytesSchema = z.number().int().nonnegative();
-const DiagnosticBytesSumSchema = z.object({ bytes: DiagnosticBytesSchema });
 const HighWaterMarkSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 
 /** Safe diagnostics contain schema-owned field names, never observed keys or values. */
@@ -112,79 +93,37 @@ export function debugEventFromRow(raw: unknown): TimelineEventRecord {
   return record;
 }
 
-export function assertPredecessorLogParity(state: DatabaseSync, logs: Readonly<{
-  timeline: DatabaseSync;
-  dashboard: DatabaseSync;
-  timelineOffset: number;
-}>): void {
-  const checks = [
-    { table: "timeline_events", source: state.prepare("SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor"),
-      target: logs.timeline, offset: logs.timelineOffset, read: timelineEventFromRow },
-    { table: "debug_events", source: state.prepare("SELECT * FROM main.debug_events ORDER BY cursor"),
-      target: logs.dashboard, offset: 0, read: debugEventFromRow },
-  ];
-  for (const { table, source, target, offset, read } of checks) {
-    const mirrored = target.prepare(`SELECT * FROM ${table} WHERE cursor>? ORDER BY cursor`).iterate(offset);
-    try {
-      for (const raw of source.iterate()) {
-        const original = read(raw);
-        const copy = mirrored.next();
-        if (copy.done || canonicalJsonStringify(read(copy.value))
-          !== canonicalJsonStringify({ ...original, cursor: original.cursor + offset })) {
-          throw new Error(`log-database-migration-mismatch: ${table}`);
-        }
-      }
-      if (!mirrored.next().done) throw new Error(`log-database-migration-mismatch: ${table}`);
-    } finally { mirrored.return?.(); }
-  }
-}
-
-export const RUN_EVIDENCE_SPAN_KINDS = ["gate.opened", "gate.resolved", "transaction.fenced"] as const;
-export const RUN_EVIDENCE_KINDS = [
-  "operation-confirmed", "recovery-activity-started", "recovery-activity-ended", "checkpoint-recorded",
-  "checkpoint-replayed", "write-parked", "workbook-write-recorded", "workbook-reference-row-selected",
-  ...RUN_EVIDENCE_SPAN_KINDS,
+/** Kinds that decide run or step state stay in `state.db` as run evidence; every other kind is a log row only. */
+export const RUN_EVIDENCE_PAYLOAD_KINDS = [
+  "operation-confirmed", "recovery-activity-started", "recovery-activity-ended", "checkpoint-recorded", "checkpoint-replayed",
+  "write-parked", "workbook-write-recorded", "workbook-reference-row-selected", "failure-resolution",
 ] as const;
+export const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resolved", "transaction.fenced", "data.observed"] as const;
+export const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
 const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
-const RunEvidenceSpanKindSchema = z.enum(RUN_EVIDENCE_SPAN_KINDS);
-const RunEvidenceSpanPayloadSchema = z.strictObject({
-  kind: RunEvidenceSpanKindSchema, evidence: SpanEventWireSchema,
-}).refine(payload => payload.kind === payload.evidence.t);
-const RunEvidenceSpanRecordSchema = z.strictObject({ ...TimelineEventRecordSchema.shape, payload: RunEvidenceSpanPayloadSchema });
 
-export function stateEvidenceTable(database: DatabaseSync) {
-  return readIntPragma(database, "user_version") >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION
-    ? "run_evidence" as const : "timeline_events" as const;
-}
-
-export function readStateEvidence(database: DatabaseSync, eventId: string): TimelineEventRecord | undefined {
-  const table = stateEvidenceTable(database);
-  const row = database.prepare(`SELECT * FROM ${table} WHERE id=?`).get(eventId);
-  return row === undefined ? undefined : (table === "run_evidence" ? runEvidenceFromRow : timelineEventFromRow)(row);
-}
-
-export function isRunEvidence(record: z.infer<typeof TimelineAppendSchema>): boolean {
+export function isRunEvidence(record: Pick<TimelineAppend, "payload">): boolean {
   const { payload } = record;
   return RunEvidenceKindSchema.safeParse(payload.kind === "span" ? payload.event.t : payload.kind).success;
 }
 
-export function runEvidenceFromRow(raw: unknown): TimelineEventRecord {
-  const row = RowSchema.parse(raw);
-  const kind = RunEvidenceKindSchema.parse(row.kind);
-  if (!RunEvidenceSpanKindSchema.safeParse(kind).success) return timelineEventFromRow(row);
-  const record = RunEvidenceSpanRecordSchema.parse(JSON.parse(row.payload_json));
-  return timelineEventFromRow({ ...row, payload_json: canonicalJsonStringify({ ...record,
-    payload: { kind: "span", event: record.payload.evidence } }) });
-}
-
-export function runEvidenceColumns(record: TimelineEventRecord) {
-  const columns = timelineEventColumns(record);
-  RunEvidenceKindSchema.parse(columns.kind);
-  if (record.payload.kind === "span") {
-    columns.payload_json = canonicalJsonStringify({ ...record,
-      payload: { kind: record.payload.event.t, evidence: record.payload.event } });
+/** Proves every predecessor log row in `state` is present, by event id and content, in its log file. */
+export function assertPredecessorLogParity(state: DatabaseSync, logs: Readonly<{ timeline: DatabaseSync; dashboard: DatabaseSync }>): void {
+  const checks = [
+    { table: "timeline_events", source: "SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor",
+      target: logs.timeline, read: timelineEventFromRow },
+    { table: "debug_events", source: "SELECT * FROM main.debug_events ORDER BY cursor", target: logs.dashboard, read: debugEventFromRow },
+  ] as const;
+  for (const { table, source, target, read } of checks) {
+    const copy = target.prepare(`SELECT * FROM ${table} WHERE id=?`);
+    for (const raw of state.prepare(source).iterate()) {
+      const original = read(raw);
+      const mirrored = copy.get(original.eventId);
+      if (mirrored === undefined || timelineAppendContent(read(mirrored)) !== timelineAppendContent(original)) {
+        throw new Error(`log-database-migration-mismatch: ${table}`);
+      }
+    }
   }
-  return columns;
 }
 
 /** Migration 39 moves debug entries out of the timeline into their own table; the change log does not capture it. */
@@ -241,25 +180,28 @@ export function timelineEventColumns(record: TimelineEventRecord) {
   return { ...timelineBaseColumns(record), cursor: record.cursor, payload_json: canonicalJsonStringify(record) };
 }
 
-function unpinnedDebugBytes(database: DatabaseSync, prepare: (sql: string) => StatementSync): number {
-  database.exec(`CREATE TEMP TABLE IF NOT EXISTS debug_event_bytes(
-    id INTEGER PRIMARY KEY CHECK(id=1), bytes INTEGER NOT NULL, data_version INTEGER NOT NULL);
-    CREATE TEMP TRIGGER IF NOT EXISTS debug_event_bytes_insert AFTER INSERT ON main.debug_events WHEN NEW.pinned=0 BEGIN
-      UPDATE debug_event_bytes SET bytes=bytes+length(CAST(NEW.payload_json AS BLOB)) WHERE id=1; END;
-    CREATE TEMP TRIGGER IF NOT EXISTS debug_event_bytes_delete AFTER DELETE ON main.debug_events WHEN OLD.pinned=0 BEGIN
-      UPDATE debug_event_bytes SET bytes=bytes-length(CAST(OLD.payload_json AS BLOB)) WHERE id=1; END;`);
-  const version = DataVersionSchema.parse(prepare("PRAGMA data_version").get()).data_version;
-  const row = DiagnosticBytesRowSchema.parse(prepare("SELECT bytes,data_version FROM debug_event_bytes WHERE id=1").get());
-  if (row !== undefined && row.data_version === version) return DiagnosticBytesSchema.parse(row.bytes);
-  const bytes = DiagnosticBytesSumSchema.parse(prepare(
-    "SELECT COALESCE(SUM(length(CAST(payload_json AS BLOB))),0) AS bytes FROM debug_events WHERE pinned=0").get()).bytes;
-  prepare("INSERT INTO debug_event_bytes(id,bytes,data_version) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET bytes=excluded.bytes,data_version=excluded.data_version").run(bytes,version);
-  return bytes;
+export type LogPruning = Readonly<{ timelineBefore?: string; debugBefore?: string }>;
+
+interface TimelineRepositoryPorts {
+  /** The archived history's cursor span below this store's own evidence cursors. */
+  cursorOffset?(): number;
+  database: DatabaseSync;
+  /** Hands a log row to the log writer once the enclosing state transaction commits; a rolled-back transaction logs nothing. */
+  publishLog?: (record: TimelineAppend) => void;
+  publishPrune?: (pruning: LogPruning) => void;
+  assertDebugAppend?: () => void;
+  /** Must use the owning connection's authority transaction and generation accounting. */
+  mutate<T>(work: () => Readonly<{ result: T; changes: number }>): T;
+  read<T>(work: () => T): T;
+  assertOwner(record: TimelineEventRecord | TimelineAppend, appending: boolean): void;
 }
 
-const sequenceCursor = (table: "timeline_events" | "debug_events") =>
-  `COALESCE((SELECT seq FROM sqlite_sequence WHERE name='${table}'),0)`;
+const sequenceCursor = "COALESCE((SELECT seq FROM sqlite_sequence WHERE name='run_evidence'),0)";
 
+/**
+ * Run evidence lives in `state.db`; every other record is handed to the log writer, which alone writes `timeline.db`
+ * and `dashboard.db`. Evidence is also handed on, so Logs shows it beside the notes and spans.
+ */
 export function createTimelineRepository(ports: TimelineRepositoryPorts): TimelineRepository {
   const { database } = ports;
   const statements = new Map<string, StatementSync>();
@@ -270,30 +212,13 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
     statements.set(sql, statement);
     return statement;
   };
-  const timelineRow = (id: string) => {
-    const row = prepare("SELECT * FROM timeline_events WHERE id = ?").get(id);
+  const evidenceRow = (id: string) => {
+    const row = prepare("SELECT * FROM run_evidence WHERE id = ?").get(id);
     return row === undefined ? undefined : timelineEventFromRow(row);
-  };
-  const debugRow = (id: string) => {
-    const row = prepare("SELECT * FROM debug_events WHERE id = ?").get(id);
-    return row === undefined ? undefined : debugEventFromRow(row);
-  };
-  const get = (eventId: string): TimelineEventRecord | undefined => ports.read(() => {
-    const id = EventIdSchema.parse(eventId);
-    return timelineRow(id) ?? debugRow(id);
-  });
-  const pageRequest = (input: z.input<typeof TimelinePageRequestSchema>) => {
-    const request = TimelinePageRequestSchema.parse(input);
-    const predicates = ["cursor > ?"];
-    const bindings: (string | number)[] = [request.after];
-    if (request.through !== undefined) { predicates.push("cursor <= ?"); bindings.push(request.through); }
-    if (request.runId !== undefined) { predicates.push("run_id = ?"); bindings.push(request.runId); }
-    if (request.workflow !== undefined) { predicates.push("workflow = ?"); bindings.push(request.workflow); }
-    return { request, predicates, bindings };
   };
   return Object.freeze({
     withReadSnapshot: <T>(read: () => T): T => ports.read(read),
-    get,
+    get: (eventId: string): TimelineEventRecord | undefined => ports.read(() => evidenceRow(EventIdSchema.parse(eventId))),
     append(input: unknown) {
       const parsed = TimelineAppendSchema.safeParse(input);
       if (!parsed.success) throw new Error("timeline-event-invalid");
@@ -301,162 +226,51 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
       if (record.payload.kind === "debug") ports.assertDebugAppend?.();
       const content = canonicalJsonStringify(record);
       if (Buffer.byteLength(content, "utf8") > 256 * 1024) throw new Error("timeline-event-size-exceeded");
-      const result = ports.mutate<ReturnType<TimelineRepository["append"]> | "budget-full">(() => {
-        // One event ID spans both tables; a predecessor store written offline has no debug table yet.
-        const hasDebugTable = prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='debug_events'").get() !== undefined;
-        const existing = timelineRow(record.eventId) ?? (hasDebugTable ? debugRow(record.eventId) : undefined);
+      if (!isRunEvidence(record)) {
+        ports.read(() => ports.assertOwner(record, true));
+        ports.publishLog?.(record);
+        return { state: "logged" as const };
+      }
+      return ports.mutate<ReturnType<TimelineRepository["append"]>>(() => {
+        const existing = evidenceRow(record.eventId);
         if (existing !== undefined) {
           if (timelineAppendContent(existing) !== content) throw new Error("timeline-event-identity-conflict");
           ports.assertOwner(existing, false);
           return { result: { state: "existing" as const, record: existing }, changes: 0 };
         }
         ports.assertOwner(record, true);
-        // SQLite assigns both the cursor and its authenticated JSON mirror from
-        // its AUTOINCREMENT sequence under the same owning write transaction.
-        if (record.payload.kind === "debug") {
-          if (!record.payload.event.pinned) {
-            const bytes = unpinnedDebugBytes(database, prepare);
-            const next = HighWaterMarkSchema.parse(prepare(`SELECT ${sequenceCursor("debug_events")}+1 AS cursor`).get());
-            const recordBytes = Buffer.byteLength(canonicalJsonStringify({ ...record, cursor: next.cursor }), "utf8");
-            if (bytes + recordBytes > 250 * 1024 * 1024) return { result: "budget-full", changes: 0 };
-          }
-          const raw = prepare(`
-            INSERT INTO debug_events(id,workflow,run_id,worker_id,occurred_at,recorded_at,retention_date,pinned,payload_json)
-            VALUES (?,?,?,?,?,?,?,?,json_set(?,'$.cursor',${sequenceCursor("debug_events")}+1)) RETURNING *
-          `).get(record.eventId,record.workflow ?? null,
-            record.scope.kind === "run" ? record.scope.runId : null,record.scope.kind === "worker" ? record.scope.workerId : null,
-            record.occurredAt,record.recordedAt,record.retentionDate,record.payload.event.pinned ? 1 : 0,content);
-          const stored = debugEventFromRow(raw);
-          ports.publishCommitted?.({ kind: "append", row: stored });
-          // Debug rows are no authority change: no generation bump, search invalidation or run publication.
-          return { result: { state: "inserted" as const, record: stored }, changes: 0 };
-        }
+        // SQLite assigns both the cursor and its authenticated JSON mirror from its AUTOINCREMENT sequence.
         const raw = prepare(`
-          INSERT INTO timeline_events(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
+          INSERT INTO run_evidence(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
             retention_class,operation_id,operation_generation,confirmed_at,system,payload_json)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,json_set(?,'$.cursor',${sequenceCursor("timeline_events")}+1)) RETURNING *
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,json_set(?,'$.cursor',${sequenceCursor}+1)) RETURNING *
         `).get(...Object.values(timelineBaseColumns(record)), content);
         const stored = timelineEventFromRow(raw);
-        if (stored.payload.kind !== "operation-confirmed") ports.publishCommitted?.({ kind: "append", row: stored });
+        if (stored.payload.kind !== "operation-confirmed") ports.publishLog?.(record);
         return { result: { state: "inserted" as const, record: stored }, changes: 1 };
       });
-      // Keep the transaction's refreshed byte count when the event itself cannot fit.
-      if (result === "budget-full") throw new TimelineDiagnosticBudgetError();
-      return result;
     },
     page(input: z.input<typeof TimelinePageRequestSchema>) {
-      const { request, predicates, bindings } = pageRequest(input);
-      return ports.read(() => {
-        if (request.spanTypes !== undefined) {
-          predicates.push(`kind IN (${request.spanTypes.map(() => "?").join(",")})`);
-          bindings.push(...request.spanTypes);
-        }
-        const rows = prepare(`SELECT * FROM timeline_events WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
-          .all(...bindings, request.limit);
-        return Object.freeze(rows.map(timelineEventFromRow));
-      });
-    },
-    debugPage(input: z.input<typeof TimelinePageRequestSchema>) {
-      const { request, predicates, bindings } = pageRequest(input);
-      if (request.spanTypes !== undefined) throw new Error("debug-page-span-types-unsupported");
-      return ports.read(() => Object.freeze(prepare(`SELECT * FROM debug_events WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
-        .all(...bindings, request.limit).map(debugEventFromRow)));
-    },
-    debugHighWaterMark() {
-      return ports.read(() => HighWaterMarkSchema.parse(prepare(`SELECT ${sequenceCursor("debug_events")} AS cursor`).get()).cursor);
-    },
-    confirmedActionHeads(input: Parameters<TimelineRepository["confirmedActionHeads"]>[0]) {
-      const request = z.strictObject({ workerStreamIds: z.array(z.string().min(1)).max(200), before: z.number().int().positive() }).parse(input);
-      if (request.workerStreamIds.length === 0) return [];
-      return ports.read(() => {
-        const statement = prepare(`SELECT * FROM timeline_events
-          WHERE json_extract(payload_json,'$.payload.note.confirmedAction.workerStreamId')=? AND cursor<?
-          ORDER BY cursor DESC LIMIT 1`);
-        const rows = [...new Set(request.workerStreamIds)].flatMap(stream => {
-          const row = statement.get(stream, request.before);
-          return row === undefined ? [] : [row];
-        });
-        return Object.freeze(rows.map(timelineEventFromRow));
-      });
-    },
-    lastWorkerClaim(workerId: string) {
-      return ports.read(() => {
-        const row = prepare(`SELECT * FROM timeline_events WHERE kind='run.claimed'
-          AND json_extract(payload_json,'$.payload.event.workerId')=? ORDER BY cursor DESC LIMIT 1`).get(z.string().min(1).parse(workerId));
-        return row === undefined ? undefined : timelineEventFromRow(row);
-      });
+      const request = TimelinePageRequestSchema.parse(input);
+      const predicates = ["cursor > ?"];
+      const bindings: (string | number)[] = [request.after];
+      if (request.through !== undefined) { predicates.push("cursor <= ?"); bindings.push(request.through); }
+      if (request.runId !== undefined) { predicates.push("run_id = ?"); bindings.push(request.runId); }
+      if (request.workflow !== undefined) { predicates.push("workflow = ?"); bindings.push(request.workflow); }
+      if (request.spanTypes !== undefined) {
+        predicates.push(`kind IN (${request.spanTypes.map(() => "?").join(",")})`);
+        bindings.push(...request.spanTypes);
+      }
+      return ports.read(() => Object.freeze(prepare(`SELECT * FROM run_evidence WHERE ${predicates.join(" AND ")} ORDER BY cursor LIMIT ?`)
+        .all(...bindings, request.limit).map(timelineEventFromRow)));
     },
     highWaterMark() {
-      return ports.read(() => HighWaterMarkSchema.parse(prepare(`SELECT ${sequenceCursor("timeline_events")} AS cursor`).get()).cursor
+      return ports.read(() => HighWaterMarkSchema.parse(prepare(`SELECT ${sequenceCursor} AS cursor`).get()).cursor
         + (ports.cursorOffset?.() ?? 0));
     },
-    pruneBefore(retentionDate: string) {
-      const cutoff = z.iso.date().parse(retentionDate);
-      return ports.mutate(() => {
-        // Pair adjacent span boundaries at their native identity before deleting either side.
-        const result = prepare(
-          `WITH span_peers AS MATERIALIZED (
-            SELECT cursor, CASE WHEN kind = 'span.ended'
-              THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
-              ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
-              END AS peer_expires
-            FROM (
-              SELECT cursor, kind, run_id, worker_id, workflow, payload_json,
-                retention_class = 'ordinary' AND retention_date < ?1 AS expires
-              FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed')
-            )
-            WINDOW span AS (PARTITION BY run_id, worker_id, workflow,
-              CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END,
-              json_extract(payload_json,'$.payload.event.pid'),
-              json_extract(payload_json,'$.payload.event.attempt'),
-              json_extract(payload_json,'$.payload.event.traceId'),
-              json_extract(payload_json,'$.payload.event.spanPath'),
-              json_extract(payload_json,'$.payload.event.workerId'),
-              json_extract(payload_json,'$.payload.event.claimGeneration')
-              ORDER BY cursor)
-          )
-          DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1
-            AND kind <> 'gate.resolved'
-            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=timeline_events.run_id AND r.state<>'terminal')
-            AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)
-            AND NOT EXISTS (SELECT 1 FROM run_search AS search_row JOIN runs AS run_owner ON run_owner.id=search_row.run_id,
-              json_each(search_row.actor_source_json) actor_source
-              WHERE search_row.run_id=timeline_events.run_id
-                AND json_extract(actor_source.value,'$.kind')='queued'
-                AND json_extract(actor_source.value,'$.event.eventId')=timeline_events.id)
-            RETURNING cursor`,
-        ).all(cutoff);
-        const changes = result.length;
-        if (changes > 0 && ports.publishCommitted !== undefined) {
-          const cursors = result.map(row => CursorRowSchema.parse(row).cursor);
-          ports.publishCommitted({ kind: "remove", table: "timeline_events", cursors });
-        }
-        return { result: changes, changes };
-      });
-    },
-    pruneDebugBefore(retentionDate: string) {
-      const cutoff = z.iso.date().parse(retentionDate);
-      return ports.mutate(() => {
-        // An SSE start and its settle expire together, when the later of the two does.
-        const result = prepare(
-          `WITH sse_expiry AS MATERIALIZED (
-            SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
-            FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
-              AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
-            WINDOW stream AS (PARTITION BY json_extract(payload_json,'$.scope'),
-              json_extract(payload_json,'$.payload.event.correlationId'))
-          )
-          DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
-            AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id=debug_events.run_id AND r.state<>'terminal')
-            RETURNING cursor`,
-        ).all(cutoff);
-        if (result.length > 0 && ports.publishCommitted !== undefined) {
-          const cursors = result.map(row => CursorRowSchema.parse(row).cursor);
-          ports.publishCommitted({ kind: "remove", table: "debug_events", cursors });
-        }
-        return { result: result.length, changes: 0 };
-      });
+    pruneLogs(pruning: LogPruning) {
+      ports.publishPrune?.({ ...(pruning.timelineBefore === undefined ? {} : { timelineBefore: z.iso.date().parse(pruning.timelineBefore) }),
+        ...(pruning.debugBefore === undefined ? {} : { debugBefore: z.iso.date().parse(pruning.debugBefore) }) });
     },
   });
 }

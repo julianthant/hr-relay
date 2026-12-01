@@ -53,7 +53,7 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     publish: (mutation: LogMutation): void => {
       if (mutation.kind !== "append" || failure !== undefined) return;
       const seq = ++tail;
-      const message: Append = { kind: "worker-log-append", seq, row: mutation.row };
+      const message: Append = { kind: "worker-log-append", seq, record: mutation.record };
       retained.set(seq, message);
       sendOrQueue(message);
     },

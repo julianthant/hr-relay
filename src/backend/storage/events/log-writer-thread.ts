@@ -26,7 +26,7 @@ function run(port: NonNullable<typeof parentPort>) {
       const outcome = committed[index++];
       if (outcome === undefined) throw new Error("log-writer-debug-outcome-missing");
       debug.push({ sequence, eventId: mutation.record.eventId, result: outcome.result });
-      return outcome.row === undefined ? [] : [{ kind: "append", row: outcome.row }];
+      return [];
     });
     if (mutations.length > 0) notes = databases.apply(mutations);
   }, acknowledge);
@@ -40,7 +40,7 @@ function run(port: NonNullable<typeof parentPort>) {
     last = request.sequence;
     if (request.kind === "append") {
       const { mutation } = request;
-      const payload = mutation.kind === "append" ? mutation.row.payload : undefined;
+      const payload = mutation.kind === "append" ? mutation.record.payload : undefined;
       const urgent = (mutation.kind !== "append" && mutation.kind !== "append-debug")
         || (payload?.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task");
       batch.append(last, request, urgent);

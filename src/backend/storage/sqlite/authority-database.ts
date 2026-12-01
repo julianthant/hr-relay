@@ -679,13 +679,6 @@ export class AuthorityDatabase implements Disposable {
             auditId: audit.auditId, requestFingerprint: command.requestFingerprint, appliedVersion: updated.version });
           database.prepare("INSERT INTO run_results(run_id,workflow,attempt,result_digest,payload_json,created_at) VALUES(?,?,?,?,?,?)")
             .run(result.runId, result.workflowId, result.attempt, result.resultDigest, canonicalJsonStringify(result), result.createdAt);
-          createTimelineRepository({ database, read: work => work(), mutate: work => work().result,
-            assertOwner: event => { if (event.scope.kind !== "run" || event.scope.runId !== updated.envelope.runId) throw new Error("timeline-lifecycle-owner-mismatch"); } })
-            .append({ schemaVersion: 1, eventId: lifecycleCommandId("timeline-lifecycle", commandId), workflow: updated.envelope.workflow,
-              scope: { kind: "run", runId: updated.envelope.runId }, occurredAt: now, recordedAt: now, retentionDate: localDatePart(clock.now()),
-              source: { kind: "native" }, payload: { kind: "span", event: { t: "span.ended", kind: "run", outcome: "cancelled",
-                pid: process.pid, ts: now, workflow: updated.envelope.workflow, runId: updated.envelope.runId, attempt: updated.envelope.attempt,
-                traceId: updated.envelope.traceId, spanPath: updated.envelope.traceId } } });
         }
         if (inventory.candidates.length > 0) database.prepare("UPDATE database_states SET authority_generation=authority_generation+1,search_generation=NULL,search_state='invalid',updated_at=? WHERE id=1").run(now);
         inspectNativeAuthority(database, 6); assertHeld();
@@ -4576,7 +4569,7 @@ export class AuthorityDatabase implements Disposable {
         this.#validateExternalQuerySources();
         const selected = selectTransactions(this.#database,input);
         const events = selected.map(record => {
-          const raw = this.#database.prepare("SELECT * FROM timeline_events WHERE id=?").get(record.eventId);
+          const raw = this.#database.prepare("SELECT * FROM run_evidence WHERE id=?").get(record.eventId);
           const publication = readConfirmationPublication(this.#database,record.operationId);
           if (publication === undefined) throw new Error("transaction-history-publication-missing");
           if (raw === undefined && (!authenticatedPublicationDeletion(this.#database,record.runId,publication)
@@ -5984,8 +5977,7 @@ export class AuthorityDatabase implements Disposable {
           for (const { id } of this.#database.prepare("SELECT id FROM write_intents WHERE run_id=?").all(request.runId)) assertConfirmationPublication(this.#database, String(id));
           const prepared = prepareNativeRunDeletion(this.#database,run,request,ref => inspectArtifactDeletionFile(this.#admission,ref));
           const record = executeNativeRunDeletion(this.#database,prepared,step => this.#lifecycleHooks?.afterDeleteStep?.({runId:request.runId,step}));
-          // Debug entries are diagnostics, not run evidence: they leave with the run and stay out of its deletion receipt.
-          this.#database.prepare("DELETE FROM debug_events WHERE run_id=?").run(request.runId);
+          // The run's log rows are diagnostics, not run evidence: they leave with the run and stay out of its deletion receipt.
           this.#publishLogAfterCommit({ kind: "purge-runs", runIds: [request.runId] });
           return {result:record,changes:1 + record.removed.reduce((sum,entry) => sum + entry.rows,0)};
         });

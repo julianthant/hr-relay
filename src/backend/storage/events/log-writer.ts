@@ -112,8 +112,8 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
         if (timelineListeners.size > 0 && committed.some(([, { request }]) => {
           if (request.kind !== "append") return request.kind === "reconcile";
           const { mutation } = request;
-          return mutation.kind === "purge-runs" || (mutation.kind === "remove" && mutation.table === "timeline_events")
-            || (mutation.kind === "append" && mutation.row.payload.kind !== "debug");
+          return mutation.kind === "purge-runs" || (mutation.kind === "prune" && mutation.timelineBefore !== undefined)
+            || (mutation.kind === "append" && mutation.record.payload.kind !== "debug");
         })) {
           for (const listener of timelineListeners) queueMicrotask(() => listener(reply.notes));
         }

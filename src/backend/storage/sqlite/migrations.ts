@@ -10,7 +10,7 @@ import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERS
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LINK_CAPTURE_SCHEMA_VERSION, WATCH_LINK_UPDATE_STATEMENTS, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
-import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_KINDS, RUN_EVIDENCE_SPAN_KINDS } from "./timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_KINDS } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-library-repository.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -97,38 +97,41 @@ const RUN_STATE_FACTS_MIGRATION_STATEMENTS = [
 ] as const;
 export const LOG_DATABASE_CUTOVER_VERSION = LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION;
 export const RETIRED_STATE_LOG_TABLES = ["timeline_events", "debug_events"] as const;
+/** The stopped upgrade proves both log files hold every retired log row before the drop statements that follow it. */
+export const LOG_DATABASE_CUTOVER_ID = "log-database-cutover:v1";
 const runEvidenceKindsSql = RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",");
-const runEvidenceSpanSql = RUN_EVIDENCE_SPAN_KINDS.map(kind => `'${kind}'`).join(",");
+/** Migration 57 keeps the evidence that decides run state as `run_evidence` and drops both log tables from `state.db`. */
 const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSION, statements: [
   `CREATE TABLE run_evidence (
     cursor INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-    workflow TEXT NOT NULL, run_id TEXT NOT NULL REFERENCES runs(id), worker_id TEXT CHECK(worker_id IS NULL),
+    workflow TEXT, run_id TEXT REFERENCES runs(id), worker_id TEXT,
     kind TEXT NOT NULL CHECK(kind IN (${runEvidenceKindsSql})),
     occurred_at TEXT NOT NULL, recorded_at TEXT NOT NULL, retention_date TEXT NOT NULL,
     retention_class TEXT NOT NULL CHECK(retention_class IN ('ordinary','confirmed-operation','protected')),
     operation_id TEXT REFERENCES write_intents(id), operation_generation INTEGER, confirmed_at TEXT, system TEXT,
-    payload_json TEXT NOT NULL CHECK(json_valid(payload_json) AND json_extract(payload_json,'$.payload.kind') IS kind),
+    payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
     CHECK((retention_class='confirmed-operation')=(kind='operation-confirmed')),
-    CHECK(kind<>'operation-confirmed' OR (operation_id IS NOT NULL AND operation_generation>0 AND confirmed_at IS NOT NULL AND system IS NOT NULL))
+    CHECK(kind<>'operation-confirmed' OR (run_id IS NOT NULL AND operation_id IS NOT NULL AND operation_generation>0 AND confirmed_at IS NOT NULL AND system IS NOT NULL))
   ) STRICT`,
-  `INSERT INTO run_evidence SELECT cursor,id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
-    retention_class,operation_id,operation_generation,confirmed_at,system,
-    CASE WHEN kind IN (${runEvidenceSpanSql}) THEN json_set(payload_json,'$.payload',
-      json_object('kind',kind,'evidence',payload_json->'$.payload.event')) ELSE payload_json END
-    FROM timeline_events WHERE kind IN (${runEvidenceKindsSql})`,
+  `INSERT INTO run_evidence SELECT * FROM timeline_events WHERE kind IN (${runEvidenceKindsSql}) ORDER BY cursor`,
+  // Evidence cursors continue past every cursor the timeline issued.
   `INSERT INTO sqlite_sequence(name,seq) SELECT 'run_evidence',seq FROM sqlite_sequence
     WHERE name='timeline_events' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='run_evidence')`,
   `UPDATE sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0))
     WHERE name='run_evidence'`,
   "CREATE INDEX run_evidence_run_idx ON run_evidence(run_id,cursor)",
-  "CREATE INDEX run_evidence_operation_idx ON run_evidence(operation_id,operation_generation) WHERE operation_id IS NOT NULL",
-  "CREATE INDEX run_evidence_confirmation_idx ON run_evidence(confirmed_at,system) WHERE kind='operation-confirmed'",
+  "CREATE INDEX run_evidence_workflow_idx ON run_evidence(workflow,cursor)",
+  "CREATE INDEX run_evidence_transactions_idx ON run_evidence(confirmed_at,id)",
+  "CREATE INDEX run_evidence_run_transactions_idx ON run_evidence(run_id,confirmed_at,id)",
+  "CREATE UNIQUE INDEX run_evidence_confirmation_idx ON run_evidence(operation_id,operation_generation) WHERE kind='operation-confirmed'",
   `CREATE TRIGGER run_evidence_immutable BEFORE UPDATE ON run_evidence
     BEGIN SELECT RAISE(ABORT,'run-evidence-immutable'); END`,
   `CREATE TRIGGER run_evidence_retained BEFORE DELETE ON run_evidence
     WHEN NOT EXISTS(SELECT 1 FROM deleted_runs WHERE run_id=OLD.run_id)
     BEGIN SELECT RAISE(ABORT,'run-evidence-owner-deletion-required'); END`,
   ...changeLogTriggers("run_evidence"),
+  `SELECT '${LOG_DATABASE_CUTOVER_ID}'`,
+  // Moved rows keep no timeline change entries: no reader re-validates a row of a dropped table.
   "DELETE FROM authority_changes WHERE table_name='timeline_events'",
   "DROP TABLE timeline_events",
   "DROP TABLE debug_events",

@@ -7,14 +7,12 @@ export const LOG_DATABASE_NAMES = Object.freeze(["timeline", "dashboard"] as con
 export const PROFILE_LOG_FILES = Object.freeze(LOG_DATABASE_NAMES.flatMap(name =>
   ["", "-wal", "-shm", "-journal"].map(suffix => `${name}.db${suffix}`)));
 
-export const MirrorLogRecordSchema = TimelineEventRecordSchema.refine(
-  record => record.payload.kind !== "operation-confirmed",
-  { message: "operation-confirmed is state evidence" },
-);
+const LogDateSchema = z.iso.date();
+/** One request to the log writer; it assigns each appended row its log cursor. */
 export const LogMutationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("append"), row: MirrorLogRecordSchema }),
-  z.strictObject({ kind: z.literal("remove"), table: z.enum(["timeline_events", "debug_events"]),
-    cursors: z.array(z.number().int().positive()).min(1) }),
+  z.strictObject({ kind: z.literal("append"), record: TimelineAppendSchema.refine(
+    record => record.payload.kind !== "operation-confirmed", { message: "operation-confirmed is state evidence" }) }),
+  z.strictObject({ kind: z.literal("prune"), timelineBefore: LogDateSchema.optional(), debugBefore: LogDateSchema.optional() }),
   z.strictObject({ kind: z.literal("purge-runs"), runIds: z.array(RunIdSchema).min(1) }),
 ]);
 export type LogMutation = z.infer<typeof LogMutationSchema>;

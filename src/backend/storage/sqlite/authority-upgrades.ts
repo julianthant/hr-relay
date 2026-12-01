@@ -32,12 +32,14 @@ import { FAILURE_NOTE_REMOVAL_CONVERSION_ID, migrateFailureNotes } from "./failu
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, assertAssistantHistoryRetirable } from "./assistant-grant-retirement.js";
 import { ASSISTANT_RUN_WATCH_SEED_ID, seedAssistantRunWatchObservations } from "./assistant-run-watches.js";
 import { byteAwareRow } from "./assistant-attachments.js";
-import { AUTHORITY_APPLICATION_ID, BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_BACKFILL_ID, SQLITE_MIGRATIONS, WORKER_CUSTODY_CONVERSION_ID, WORKER_CUSTODY_SCAN_ID, deriveAuthorityUpgradePlanDigest, isSupportedStoppedAuthoritySchemaVersion } from "./migrations.js";
+import { AUTHORITY_APPLICATION_ID, BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_ID, OCR_SEARCH_TERMS_BACKFILL_ID, SQLITE_MIGRATIONS, WORKER_CUSTODY_CONVERSION_ID, WORKER_CUSTODY_SCAN_ID, deriveAuthorityUpgradePlanDigest, isSupportedStoppedAuthoritySchemaVersion } from "./migrations.js";
 import { inspectionTableNames, readIntPragma, readMetaRow, optimizeAuthorityPlanner } from "./authority-connection.js";
 import { AuthoritySchemaVersionError } from "./authority-errors.js";
 import { inspectNormalAuthority, inspectStoppedTransaction, authorityContentFingerprint, commitVerifiedUpgrade } from "./authority-inspection.js";
 import { assertTerminalEvidenceOwner, PREDECESSOR_CUSTODY_READERS } from "./authority-run-evidence.js";
 import { nativeTableKey } from "./authority-stored-rows.js";
+import { adoptPredecessorLogs } from "./profile-local-databases.js";
+import { dirname } from "node:path";
 
 const AuthorityRecordFingerprintRowSchema = z.strictObject({ id: z.string(), payload_json: z.string() });
 
@@ -132,7 +134,9 @@ export function fixedLayoutAppSettings(database: DatabaseSync) {
 /** Internal stopped-upgrade barrier; never exported through the repository entrypoint. */
 /** Applies every migration after `version` with the data steps that run between its statements; the caller owns the transaction and the version stamp. */
 export function applyAuthorityMigrationsAfter(database: DatabaseSync, version: number, input: Readonly<{ now: string;
-  binding?: Readonly<{ installationId: string; profileId: string }>; captureFile: Parameters<typeof convertWorkerCustody>[2] }>): void {
+  binding?: Readonly<{ installationId: string; profileId: string }>; captureFile: Parameters<typeof convertWorkerCustody>[2];
+  /** The profile root whose log files must hold every retired log row before migration 57 drops them; a disposable copy has none. */
+  logRoot?: string }>): void {
   const settleEvidence = (record: Parameters<typeof settlePredecessorRunEvidence>[1], run: Parameters<typeof settlePredecessorRunEvidence>[2]) => settlePredecessorRunEvidence(database, record, run);
   for (const migration of SQLITE_MIGRATIONS.filter(item => item.version > version)) {
     for (const [index, statement] of migration.statements.entries()) {
@@ -157,6 +161,7 @@ export function applyAuthorityMigrationsAfter(database: DatabaseSync, version: n
       if (statement === `SELECT '${OCR_SEARCH_TERMS_BACKFILL_ID}'`) backfillRunSearchOcrSubjects(database);
       if (statement === `SELECT '${WORKER_CUSTODY_SCAN_ID}'`) assertWorkerCustodyConverted(database);
       if (statement === `SELECT '${ASSISTANT_RUN_WATCH_SEED_ID}'`) seedAssistantRunWatchObservations(database, input.now);
+      if (statement === `SELECT '${LOG_DATABASE_CUTOVER_ID}'` && input.logRoot !== undefined) adoptPredecessorLogs(database, input.logRoot);
     }
   }
 }
@@ -240,7 +245,8 @@ export function migrateStoppedAuthority(database: DatabaseSync, clock: Clock, ad
     const planDigest = deriveAuthorityUpgradePlanDigest(version, fingerprint);
     const logout = admission.stoppedUpgradeLogout();
     if (logout?.settlement !== undefined && fingerprint !== logout.settlement.before && fingerprint !== logout.settlement.after) throw new Error("profile-startup-logout-source-changed");
-    applyAuthorityMigrationsAfter(database, version, { now: clock.now().toISOString(), binding, captureFile: ref => inspectArtifactDeletionFile(admission, ref) });
+    applyAuthorityMigrationsAfter(database, version, { now: clock.now().toISOString(), binding, captureFile: ref => inspectArtifactDeletionFile(admission, ref),
+      logRoot: dirname(path) });
     database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
     database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
     const record = AuthorityUpgradeRecordSchema.parse({ recordKey: randomUUID(), upgradeId: fingerprint,

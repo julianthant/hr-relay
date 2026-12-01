@@ -66,7 +66,7 @@ export function createWorkerLogReceiver(writer: Pick<LogWriter, "publish" | "flu
       if (entry.seq !== received + 1) throw new Error("worker-log-sequence-gap");
       drained = false;
       received = entry.seq;
-      writer.publish({ kind: "append", row: entry.row }, error => {
+      writer.publish({ kind: "append", record: entry.record }, error => {
         if (error !== undefined) { onFault(error); return; }
         committed = entry.seq;
         if (replyScheduled) return;
