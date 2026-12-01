@@ -106,6 +106,48 @@ describe("write fence claim admission", () => {
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
   });
 
+  it("unwinds a slow real fence denial with its lost refusal and no slow-operation event", async () => {
+    const slowOperations: string[] = [];
+    let release: (() => void) | undefined;
+    let slowFence = (): void => undefined;
+    const h = await harness({
+      flushDiagnostics: async () => { release?.(); release = undefined; },
+      slowOperation: operation => { slowOperations.push(operation.name); },
+      authority: database => {
+        const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories =>
+          work(overlay(repositories, { writeIntents: overlay(repositories.writeIntents, {
+            fenceAttempt: (fence: Parameters<typeof repositories.writeIntents.fenceAttempt>[0]) => {
+              slowFence();
+              return repositories.writeIntents.fenceAttempt(fence);
+            },
+          }) })));
+        return new Proxy(database, { get: (target, key) => {
+          if (key === "withAuthorityTransaction") return withAuthorityTransaction;
+          const value: unknown = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) as unknown : value;
+        } });
+      },
+    });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    release = () => {
+      const current = h.database.authority.runs.get(run.envelope.runId);
+      assert.ok(current);
+      assert.equal(h.database.authority.runs.requeue({ runId: run.envelope.runId,
+        expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
+    };
+    // Over the slow-operation threshold, so a transaction that committed past the denial would report itself.
+    slowFence = () => { h.clock.advanceMonotonic(51); };
+
+    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof RunLifecycleRefusedError
+      && !(error instanceof AggregateError) && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost");
+    assert.equal(release, undefined);
+    assert.deepEqual(slowOperations, [], "the denied fence transaction unwinds without a slow-operation event");
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+    assert.equal(intentByKey(h.database), undefined);
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+  });
+
   it("keeps the owner check's lost refusal when the claim is released before a probe fact write", async () => {
     let release: (() => void) | undefined;
     const h = await harness({ authority: database => {

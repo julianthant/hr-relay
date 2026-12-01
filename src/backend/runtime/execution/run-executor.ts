@@ -35,7 +35,7 @@ import { ExecutorSpanEventSchema, runSpanPath } from "../../logs/span-emitter.js
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import type { RunPreviewStep } from "../../../models/run/result.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
-import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 import type { ClaimedRunInput, RunExecutionContext, RunExecutionState, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
 import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError, RunExecutionOutcomeSchema, RunPauseRequestedError, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
 import { prepareRunPlan } from "./run-execution-plan.js";
@@ -426,6 +426,9 @@ export async function executeClaimedRun(
       await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return result;
     };
+    const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
+    // A lost owner abandons on its refusal: no cancellation or run reread, no settlement.
+    if (isOwnerLost(error)) return abandoned(error.message);
     let failure = error;
     // An aborted run settles a requested pause or cancellation from durable state; any other abort abandons.
     if ((input.signal.aborted || taskStepPending()) && (failure instanceof RunAbandonedError || failure instanceof WorkerLogChannelError)
@@ -454,7 +457,7 @@ export async function executeClaimedRun(
     }
     // A command can commit cancellation between a boundary read and terminal admission.
     // Settle it here, after any enclosing evidence transaction has unwound.
-    if (failure instanceof RunLifecycleRefusedError) {
+    if (failure instanceof RunLifecycleRefusedError && !isOwnerLost(failure)) {
       try { checkCancellation(); } catch (cancellation) { failure = cancellation; }
     }
     if (failure instanceof RunCancellationRequestedError) {
@@ -465,11 +468,11 @@ export async function executeClaimedRun(
         }, descriptor)));
       } catch (cancellation) { failure = cancellation; }
     }
-    if (failure instanceof RunAbandonedError || (failure instanceof RunLifecycleRefusedError
-      && failure.outcome.state === "refused" && failure.outcome.refusal.reason === "lost")) {
-      if (failure === error && input.signal.aborted && taskStepPending() && failure instanceof RunAbandonedError
+    if (isOwnerLost(failure)) return abandoned(failure.message);
+    if (failure instanceof RunAbandonedError) {
+      if (failure === error && input.signal.aborted && taskStepPending()
         && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) await settleControl(() => undefined);
-      return { state: "handled", outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: failure.message }) };
+      return abandoned(failure.message);
     }
     return { state: "unhandled", failure };
   };

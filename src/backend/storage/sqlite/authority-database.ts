@@ -1728,6 +1728,8 @@ export class AuthorityDatabase implements Disposable {
   #failNativeClosure(errors: readonly unknown[]): never {
     const failure = retainAuthoritySourceClosure(errors, { database: this.#database, admission: this.#admission });
     this.#admission.retainSourceClosure(failure);
+    // The failed closure stays in custody; a lost owner's refusal still goes on unchanged.
+    if (isWorkerExecutionLost(errors[0])) throw errors[0];
     throw failure;
   }
 
@@ -3766,7 +3768,7 @@ export class AuthorityDatabase implements Disposable {
         for (const callback of callbacks) callback();
         return result;
       } catch (error) {
-        ownerLost = error instanceof WorkerControlRefusal && error.message === "worker-execution-lost";
+        ownerLost = isWorkerExecutionLost(error);
         throw error;
       } finally {
         // A lost owner writes nothing more, not even a slow-operation debug event.
@@ -6540,7 +6542,7 @@ export class AuthorityDatabase implements Disposable {
     }
     try { this.#assertCurrentExecution(intent.runId, claim); }
     catch (error) {
-      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") return { reason: "lost" };
+      if (isWorkerExecutionLost(error)) return { reason: "lost" };
       throw error;
     }
     return undefined;
@@ -6689,4 +6691,8 @@ export class AuthorityDatabase implements Disposable {
 
   }
 
+}
+
+function isWorkerExecutionLost(error: unknown): error is WorkerControlRefusal {
+  return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost";
 }
