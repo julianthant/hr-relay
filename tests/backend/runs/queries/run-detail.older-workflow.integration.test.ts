@@ -2,13 +2,13 @@ import { afterAll, afterEach, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { buildRunDetail, buildRunSection, readCommittedRunNotes, readRunPanel, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
+import { buildRunDetail, buildRunSection, readRunPanel, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
 import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend/runs/queries/run-logs.js";
 import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs, projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
-import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
+import { TimelineAppendSchema, TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { assertRunTimelineCompatible } from "../../../../src/backend/runs/queries/run-timeline-compatibility.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
@@ -21,14 +21,14 @@ import { createDashboardStreamHub } from "../../../../src/backend/transports/htt
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { redactDiagnosticFields } from "../../../../src/rules/redaction/redaction.js";
 import { HASH_B } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
+import { createLogFoldedProjectionWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import { failureRecordOf, runEndedEventOf, taskEventsOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupModule } from "../../../support/helpers/registered-workflows.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
-const { world, queuedEventOf, runRecordOf, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
+const { world, queuedEventOf, runRecordOf, cleanup } = createLogFoldedProjectionWorld(profileFixtures.create);
 afterEach(cleanup);
 
 // The Queue resolves the same registered workflow as run detail, so their served workflow IDs agree.
@@ -256,48 +256,30 @@ it.each([false, true])("adds an unmapped action-only node to open Logs (declared
           nodeId: "removed-node", taskId: "ucpath/search-person-org", attempt: 1, claimGeneration: 1, taskAttempt: 1,
           invocationId: "search", occurrencePath: ["search"], logicalActionId: "search", occurrence: 1,
           logicalSessionId: "ucpath" } } : {}) } } } });
-  const logs = openLogDatabases(join(w.stateRoot, "state.db"), w.stateRoot);
+  // The world's timeline reads the log files; ingesting the action note refreshes the touched run's panel.
+  const hub = createDashboardStreamHub({ projection: w.projection,
+    backfillGaps: { detected: () => assert.fail("unexpected stream backfill") },
+    runPanels: { read: (id, signal) => readRunPanel(deps, id, signal) },
+  });
   try {
-    logs.reconcile();
-    const { installationId, profileId } = w.database.getMeta();
-    assert.ok(installationId && profileId);
-    const { page, highWaterMark, withReadSnapshot, close } = openTimelineLogReader(w.stateRoot, { installationId, profileId }, 250);
-    const panelDeps = { ...deps, timeline: { ...deps.timeline, page, highWaterMark, withReadSnapshot } };
-    let publishNotes: ((records: readonly TimelineEventRecord[]) => void) | undefined;
-    const hub = createDashboardStreamHub({ projection: w.projection,
-      backfillGaps: { detected: () => assert.fail("unexpected stream backfill") },
-      runPanels: { read: (id, signal) => readRunPanel(panelDeps, id, signal),
-        committedNotes: {
-          subscribe(listener) { publishNotes = listener; return () => { publishNotes = undefined; }; },
-          project: (id, records) => readCommittedRunNotes(panelDeps, id, records),
-        },
-      },
-    });
-    const unbind = w.database.bindLogPublisher(mutation => {
-      const { notes: committed } = logs.apply([mutation]);
-      assert.ok(publishNotes);
-      publishNotes(committed);
-    });
-    try {
-      const connection = await hub.connect({ day: action.retentionDate, run: run.envelope.runId });
-      const initial = connection.initial.find(frame => frame.type === "snapshot") ?? await connection.next();
-      assert.ok(initial?.type === "snapshot");
-      const starting = initial.rows.find(row => row.model === "run-panel");
-      assert.ok(starting?.value.state === "available");
-      assert.ok(!starting.value.detail.timeline.steps?.some(step => step.label === "Historical steps"));
-      if (!connection.initial.some(frame => frame.type === "health")) assert.equal((await connection.next())?.type, "health");
+    const connection = await hub.connect({ day: action.retentionDate, run: run.envelope.runId });
+    const initial = connection.initial.find(frame => frame.type === "snapshot") ?? await connection.next();
+    assert.ok(initial?.type === "snapshot");
+    const starting = initial.rows.find(row => row.model === "run-panel");
+    assert.ok(starting?.value.state === "available");
+    assert.ok(!starting.value.detail.timeline.steps?.some(step => step.label === "Historical steps"));
+    if (!connection.initial.some(frame => frame.type === "health")) assert.equal((await connection.next())?.type, "health");
 
-      w.timeline.append(action);
-      w.projection.ingestFromTimeline();
-      const change = await connection.next();
-      assert.ok(change?.type === "change");
-      const panel = change.rows.find(row => row.model === "run-panel")?.value;
-      assert.ok(panel?.state === "available");
-      assert.equal(panel.detail.timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "removed-node");
-      assert.deepEqual(panel.detail.timeline.events, []);
-      assert.ok(panel.logs.notes.some(note => note.native?.eventId === action.eventId && note.native.nodeId === "removed-node"));
-    } finally { unbind(); hub.close(); close(); }
-  } finally { logs.close(); }
+    w.timeline.append(action);
+    w.projection.ingestFromTimeline();
+    const change = await connection.next();
+    assert.ok(change?.type === "change");
+    const panel = change.rows.find(row => row.model === "run-panel")?.value;
+    assert.ok(panel?.state === "available");
+    assert.equal(panel.detail.timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "removed-node");
+    assert.deepEqual(panel.detail.timeline.events, []);
+    assert.ok(panel.logs.notes.some(note => note.native?.eventId === action.eventId && note.native.nodeId === "removed-node"));
+  } finally { hub.close(); }
 });
 
 it("refuses ambiguous recorded membership while preserving the explicit no-timeline mode", async () => {

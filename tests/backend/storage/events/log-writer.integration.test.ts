@@ -14,10 +14,11 @@ import { startLogWriter } from "../../../../src/backend/storage/events/log-write
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { DebugTimelineAppendSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { withStagedHistory } from "../../../../src/backend/storage/maintenance/isolated-history-import.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { openAuthorityHarness, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
 function ssePair() {
@@ -31,13 +32,15 @@ function ssePair() {
 }
 
 it("commits BFF debug events in emission order while the state write lock is held", async () => {
-  const { database, path, stateRoot, dispose } = await openAuthorityHarness();
+  const { database, path, stateRoot, profile, clock, dispose } = await openAuthorityHarness();
   const faults: Error[] = [];
   const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
   const events = ssePair();
   try {
     await writer.ready;
-    assert.throws(() => database.authority.timelineEvents.append(events[0]), /log-publisher-unavailable/u);
+    using unbound = AuthorityDatabase.open(profile.admission, { path, busyTimeoutMs: 250, migrationOwner: "unbound-log-test" },
+      clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+    assert.throws(() => unbound.authority.timelineEvents.append(events[0]), /log-publisher-unavailable/u);
     database.bindLogPublisher(writer.publish, "writer-thread");
     assert.throws(() => database.authority.timelineEvents.append(events[0]), /debug-log-writer-thread-required/u);
     using peer = new DatabaseSync(path);

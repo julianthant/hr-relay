@@ -12,7 +12,7 @@ import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight
 import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogQueue, captureLogs } from "../../support/helpers/storage/captured-logs.js";
-import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler } from "../../support/helpers/phase1f-executor-harness.js";
 

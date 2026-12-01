@@ -369,6 +369,8 @@ it("archives a schema-56 backup's historical step notes from its state.db timeli
   captured.unbind();
   const note = captured.timeline().find(record => record.payload.kind === "note");
   assert.ok(note);
+  const files = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { files.apply(captured.mutations); } finally { files.close(); }
   const { manifest, manifestPath } = await takeBackup(source);
   const backupPath = join(source.backupDirectory, manifest.backupFileName);
   const predecessor = new DatabaseSync(backupPath);
@@ -479,7 +481,11 @@ it("keeps imported timeline folds through background polling and recovery", asyn
       ] }] });
   };
   const archived = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
+  const captured = captureLogs(source.database);
   seed(source.database, archived);
+  captured.unbind();
+  const files = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { files.apply(captured.mutations); } finally { files.close(); }
   const backup = await takeBackup(source);
   await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath,
     binding: source.admission.profileBinding }, destination: copy.admission.profileBinding }, clock);
@@ -538,9 +544,10 @@ it("keeps imported timeline folds through background polling and recovery", asyn
 it.each([41, 44])("loads every imported dashboard day with delegated runs and failed Lookup start evidence from a schema-%s archive", async version => {
   const sourceWorld = createOcrReviewWorld();
   cleanups.push(() => sourceWorld.cleanup());
+  const captures: ReturnType<typeof captureLogs>[] = [];
   const source = await sourceWorld.fixture({ coordinator: true, record: true, sessions: sessionFactoryHarness({
     ucpath: () => ({ ...healthyUcpathDriver(), async searchPersonOrg() { throw new Error("synthetic-lookup-failure"); } }),
-  }) });
+  }), onHarness: harness => { captures.push(captureLogs(harness.authority.database)); } });
   const { database, admission, parentRun, clock: sourceClock } = source;
   expect(database.authority.runs.listChildren(parentRun.envelope.runId).length).toBeGreaterThan(0);
   sourceClock.advanceWall(86_400_000);
@@ -553,6 +560,8 @@ it.each([41, 44])("loads every imported dashboard day with delegated runs and fa
   const days = new Set(database.authority.runs.listWorkflows().flatMap(workflow => database.authority.runs.listByWorkflow(workflow)
     .map(run => searchPartitionDay(new Date(run.envelope.enqueuedAt)))));
   expect(days.size).toBe(2);
+  const files = openLogDatabases(source.path, admission.stateRoot);
+  try { files.apply(captures.flatMap(captured => captured.mutations)); } finally { files.close(); }
   const directory = join(admission.stateRoot, "backups", "authority");
   const backup = await new AuthorityBackupService(admission, database, { directory }, sourceClock)
     .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });

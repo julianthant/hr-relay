@@ -70,7 +70,7 @@ it("returns a blocked preflight refusal at drain boot without claiming or openin
   assert.equal(reopen(stateRoot, clock).authority.runs.get(RUN_ID)?.lifecycle.state, "queued");
 });
 
-function persistUnjournaledWorkerSettings(repoRoot: string, clock: TestClock, patch: unknown) {
+function persistUnjournaledWorkerSettings(repoRoot: string, clock: TestClock, patch: unknown, expectedRevision?: number) {
   patch = settingsSetOperations(patch);
   const patchFingerprint = deriveSettingsPatchFingerprint(patch);
   const command = {
@@ -83,8 +83,11 @@ function persistUnjournaledWorkerSettings(repoRoot: string, clock: TestClock, pa
     target: { expectedRevision: 1 },
     payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint, patch },
   };
-  const baseline = reopen(stateRootFor(repoRoot), clock);
-  try { command.target.expectedRevision = readSettings(baseline.authority).revision; } finally { baseline.close(); }
+  if (expectedRevision !== undefined) command.target.expectedRevision = expectedRevision;
+  else {
+    const baseline = reopen(stateRootFor(repoRoot), clock);
+    try { command.target.expectedRevision = readSettings(baseline.authority).revision; } finally { baseline.close(); }
+  }
   return Object.freeze({ command, settingsFingerprint: derivePersistedSettingsFingerprint({ browser: { headless: false } }) });
 }
 
@@ -564,13 +567,11 @@ describe("composed worker runtime", () => {
         },
         afterClaimAdmissionCheck: () => {
           assert.ok(admissionDatabase !== undefined, "claim admission ran before authority opened");
-          const persisted = persistUnjournaledWorkerSettings(
-            repoRoot,
-            clock,
-            { browser: { headless: false } },
-          );
           // Nested settings application must roll back with failed claim admission.
           admissionSettingsRecord = readSettings(admissionDatabase.authority);
+          // Read the baseline revision on the claim connection; a second connection would contend with its write transaction.
+          const persisted = persistUnjournaledWorkerSettings(repoRoot, clock, { browser: { headless: false } },
+            admissionSettingsRecord.revision);
           admissionCurrentRecord = admissionDatabase.authority.settingsCurrent.get();
           journalWorkerSettings(admissionDatabase, persisted, stateRoot);
           admissionCrossed = true;
