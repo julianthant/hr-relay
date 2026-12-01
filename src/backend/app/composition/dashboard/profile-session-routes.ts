@@ -26,8 +26,11 @@ ProfileSignUpRequestSchema,
 PublicProfileStateSchema,
 StartProfileOnboardingDuoRequestSchema,
 ProfileUsernameChangeRequestSchema,
+PROFILE_PENDING_REPLIES,
 PROFILE_WAIT_CODES,
 expectedProfileWait,
+type ProfilePendingState,
+type ProfileRequestKind,
 type PublicProfileState
 } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
@@ -181,6 +184,24 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const path = new URL(request.url).pathname;
     return (path.startsWith("/api/") && !path.startsWith("/api/v1/profile/")) || path.startsWith("/events") || path.startsWith("/artifacts");
   };
+  /** The pending log out state of the session this request's credential belongs to, if any. */
+  const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
+    if (selection !== undefined && carries(request, selection.sessionId)) {
+      const state = transitioning ? "logout-draining" : profileRuntime.logoutHeld(selection.profileId) ? "logout-held" : undefined;
+      return state === undefined ? undefined : { state, profileId: selection.profileId };
+    }
+    return pending !== undefined && transitioning && carries(request, pending.sessionId) ? { state: "logout-resuming", profileId: pending.profileId } : undefined;
+  };
+  /** Refuses with the wait the lifecycle names for this request, carrying the profile's counts; returns when the request is served. */
+  const waitThrough = (request: Request, ask: ProfileRequestKind): void => {
+    const held = pendingState(request);
+    if (held === undefined) return;
+    const replies: Partial<Record<ProfileRequestKind, "PROFILE_LOGOUT_BLOCKED" | "PROFILE_SESSION_STALE" | "PROFILE_TRANSITION_BLOCKED">> = PROFILE_PENDING_REPLIES[held.state];
+    const code = replies[ask];
+    if (code !== undefined) throw new ProfileSessionRefusedError(code, { busyCounts: code === "PROFILE_SESSION_STALE" ? undefined : profileRuntime.busyCounts(held.profileId) });
+  };
+  /** An expected wait returned as a value is still a 409. */
+  const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;
   const publicFailure = (error: Error) => {
     const custodyUnproved = retainPublicFailureCustody(error, retainedCustodyFailures);
     const mapped = failureStatus(error);
@@ -225,6 +246,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   });
   app.get("/api/v1/profile/state", async c => {
     c.header("cache-control", "no-store");
+    waitThrough(c.req.raw, "read");
     if (selection === undefined && onboardingSelection !== undefined && carries(c.req.raw, onboardingSelection.sessionId, "draft")) {
       return c.json(profileRuntime.session.readOnboarding(onboardingSelection.token, onboardingSelection.operationId));
     }
@@ -372,6 +394,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     return { result, session: result.state === "active" ? selection : undefined };
   };
   app.post("/api/v1/profile/sign-in", async c => {
+    waitThrough(c.req.raw, "sign-in");
     const operation = pending;
     if (operation !== undefined) {
       const authorized = carries(c.req.raw, operation.sessionId);
@@ -385,12 +408,12 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     const admitted = await admitProfile("signin", c.req.raw);
     if (admitted.session !== undefined) issue(c, admitted.session);
-    return c.json(admitted.result);
+    return c.json(admitted.result, waitStatus(admitted.result));
   });
   app.post("/api/v1/profile/resume", async c => {
     const admitted = await admitProfile("resume", c.req.raw);
     if (admitted.session !== undefined) issue(c, admitted.session, c.req.header(resumeHeader));
-    return c.json(admitted.result);
+    return c.json(admitted.result, waitStatus(admitted.result));
   });
   app.post("/api/v1/profile/sign-up", async c => {
     const admitted = await admitProfile("signup", c.req.raw);
@@ -399,7 +422,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       c.header("cache-control", "no-store");
       c.header(sessionHeader, credential(c.req.raw, onboardingSelection.sessionId, "draft"));
     }
-    return c.json(admitted.result);
+    return c.json(admitted.result, waitStatus(admitted.result));
   });
   app.post("/api/v1/profile/onboarding/duo/browser", async c => {
     const request = CompleteProfileOnboardingRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
@@ -478,10 +501,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   });
   const endSession = async (c: Context, deleting: boolean) => {
     const deletion = deleting ? DeleteProfileAccountRequestSchema.parse(await c.req.json()) : undefined;
-    if (transitioning && !deleting && selection !== undefined && carries(c.req.raw, selection.sessionId)) {
-      // A log out repeated while the first one drains waits on it; the caller keeps polling until the first one settles.
-      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.busyCounts(selection.profileId) });
-    }
+    if (!deleting) waitThrough(c.req.raw, "logout");
     const active = selection === undefined ? undefined : current(c.req.raw);
     if (active === undefined && (pending === undefined || !carries(c.req.raw, pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     // A repeated log out joins the pending one: its caller gets the same operation and current counts, not a refusal.
@@ -514,8 +534,11 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       await operation.runtime.detach();
       await profileRuntime.awaitClosurePreparation(operation.profileId);
       const result = profileRuntime.session.resumeLogout(operation.operationId);
-      if (result.state !== "signed-out") return c.json(PublicProfileStateSchema.parse({ busyCounts: result.busyCounts, ...(result.state === "refused"
-        ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }) }));
+      if (result.state !== "signed-out") {
+        const unsettled = PublicProfileStateSchema.parse({ busyCounts: result.busyCounts, ...(result.state === "refused"
+          ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }) });
+        return c.json(unsettled, waitStatus(unsettled));
+      }
       if (operation.deleting) profileRuntime.session.deleteLoggedOutAccount(operation.operationId);
       pending = undefined;
 
@@ -562,10 +585,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       result: profileRuntime.session.changeDuoKey(token, request.change) }));
   });
   const serveDuoReenrol = async (c: Context, respond: (token: string, body: unknown) => unknown) => {
-    // The session's own Duo calls wait through a log out or switch in flight; any other credential stays stale.
-    if (transitioning && loopback(c.req.raw) && [selection, pending].some(held => held !== undefined && carries(c.req.raw, held.sessionId))) {
-      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-    }
+    // The session's own Duo calls wait through a log out in flight; any other credential stays stale.
+    waitThrough(c.req.raw, "duo");
     const token = current(c.req.raw).token;
     return c.json(await respond(token, await c.req.json()));
   };

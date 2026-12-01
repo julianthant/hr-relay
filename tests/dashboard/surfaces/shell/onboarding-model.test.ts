@@ -7,7 +7,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it, vi } from "vitest";
 import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation, duoSummary, signInProblems, useDuoBrowser, usePublicProfileSession, useServedDuoSetup, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
-import type { ProfileOnboardingMethodState } from "../../../../src/models/profiles/public-profile.js";
+import { PROFILE_PENDING_WAITS, type ProfileOnboardingMethodState } from "../../../../src/models/profiles/public-profile.js";
 
 describe("onboarding validation", () => {
   const details = { firstName: "Alex", lastName: "Rivera", email: "alex.rivera@ucsd.edu", password: "Relay-demo-42", ucpathUsername: "alex-sso", ucpathPassword: "ucpath-demo-42" };
@@ -153,6 +153,32 @@ describe("a pending log out across every reply it can meet", () => {
       assert.equal(session.signInRefusal, undefined);
     } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
   });
+});
+
+it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s, keeping its counts, until it settles", async code => {
+  vi.useFakeTimers();
+  const blocked = { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 } };
+  const retries: unknown[] = [{ state: "refused", code }, { state: "signed-out", signUpRequired: false }], paths: string[] = [];
+  // The served read reports the held log out; each such read is followed by asking again.
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => {
+    const path = new URL(url).pathname; paths.push(path);
+    if (path.endsWith("/state")) return Response.json(blocked, { status: 409 });
+    const reply = retries.shift();
+    return Response.json(reply, { status: retries.length === 0 ? 200 : 409 });
+  } });
+  const host = document.createElement("div"), root = createRoot(host);
+  let session!: ReturnType<typeof usePublicProfileSession>;
+  function Probe() { session = usePublicProfileSession(client, true); return null; }
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    assert.deepEqual(session.state, blocked);
+    await tick();
+    assert.deepEqual(session.state, blocked);
+    await tick();
+    assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
+    assert.deepEqual(paths.filter(path => path.endsWith("/logout")).length, 2);
+  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
 
 it("never carries selected public-session authority into a replacement client", async () => {

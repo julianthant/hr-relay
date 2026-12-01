@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
-import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
+import { DuoReenrolStateSchema, PROFILE_PENDING_WAITS, PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
 import { useDuoReenrol } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -130,11 +130,8 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
 it("keeps a waiting switch available with its last counts through every later wait until it commits", async () => {
   vi.useFakeTimers();
   // each later reply: [commit reply, read reply before the next retry]
-  const waits = [
-    [{ state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }, Response.json(ready)],
-    [{ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 })],
-    [{ state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, Response.json({ state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }, { status: 409 })],
-  ] as const;
+  const waits = [...PROFILE_PENDING_WAITS["duo-switch"]].map((code, index) => [{ state: "refused", code },
+    index === 0 ? Response.json(ready) : Response.json({ state: "refused", code }, { status: 409 })] as const);
   const commits: unknown[] = [busy, ...waits.map(([reply]) => reply)];
   let reads: Response[] = [];
   const f = await fixture({
@@ -156,5 +153,30 @@ it("keeps a waiting switch available with its last counts through every later wa
     }
     await tick();
     assert.equal(f.reenrol().port, undefined);
+  } finally { await f.close(); vi.useRealTimers(); }
+});
+
+it.each([...PROFILE_PENDING_WAITS["duo-cancel"]])("keeps a cancelled setup pending with its last counts through %s, sends no further commit and settles", async code => {
+  vi.useFakeTimers();
+  let commits = 0;
+  const cancels: unknown[] = [{ state: "refused", code, busyCounts: busy.busyCounts }, { state: "refused", code }];
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/commit": () => { commits++; return Response.json(busy, { status: 409 }); },
+    "/api/v1/profile/duo/reenrol/cancel": () => { const reply = cancels.shift(); return reply === undefined ? Response.json(active) : Response.json(reply, { status: 409 }); },
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+    await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code }); });
+    for (const step of ["after the cancel click", "after a countless wait"]) {
+      assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true, step);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /cancel setup.*1 run, 2 artifacts/u, step);
+      await tick();
+    }
+    assert.equal(f.reenrol().port, undefined);
+    assert.equal(commits, 1);
   } finally { await f.close(); vi.useRealTimers(); }
 });

@@ -1,4 +1,4 @@
-import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES } from "../../../models/profiles/public-profile.js";
+import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
 import type { ConfirmProfileOnboardingDuoRequest, DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
@@ -120,10 +120,10 @@ export function profileFailureSentence(state: Extract<PublicProfileState, { stat
   return withBusyCounts(signInSentence(state.code), state.busyCounts);
 }
 
-/** Log out is still settling: sign-in waits for the session to change. */
 /** The session read refuses as stale while a log out is still moving; that says nothing about how the log out ends. */
 const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
 const waitError = (error: unknown): boolean => error instanceof Error && "code" in error && typeof error.code === "string" && PROFILE_WAIT_CODES.has(error.code);
+/** Log out is still settling: sign-in waits for the session to change. */
 const awaitingLogout = (state: PublicProfileState | undefined): boolean => state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED";
 /** The last browser was not proved closed: sign-in stays blocked until a session read settles it. */
 const closureUncertain = (state: PublicProfileState | undefined): boolean => (state?.state === "refused" || state?.state === "error") && state.code === "BROWSER_CLOSURE_UNPROVED";
@@ -196,13 +196,13 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
     setSettlement(current => {
       const pending = current?.client === client && awaitingLogout(current.state) ? current.state : undefined;
       if (pending !== undefined && (pending.state === "cancelling" || pending.state === "refused")) {
-        // A pending log out ends only on a terminal answer or a failure; a refusal keeps it and its last counts, and a sign-in refusal shows beside it.
-        const ownCounts = value.state === "cancelling" || value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" ? value.busyCounts : undefined;
-        const busyCounts = ownCounts ?? pending.busyCounts;
+        // The lifecycle decides: a wait keeps the log out and its last counts, a sign-in answer shows beside it, and only a terminal reply ends it.
+        const step = profilePendingStep("logout", value);
+        const busyCounts = (step === "wait" && (value.state === "cancelling" || value.state === "refused") ? value.busyCounts : undefined) ?? pending.busyCounts;
         const counted = <T extends PublicProfileState>(kept: T): T => busyCounts === undefined ? kept : { ...kept, busyCounts };
-        if (value.state === "refused" && value.code !== "BROWSER_CLOSURE_UNPROVED") {
+        if (value.state === "refused" && step !== "terminal") {
           return { ...current!, state: counted(value.code === "PROFILE_LOGOUT_BLOCKED" && pending.state === "refused" ? value : pending),
-            signInRefusal: value.code === "PROFILE_LOGOUT_BLOCKED" || value.code === "PROFILE_SESSION_STALE" ? current!.signInRefusal : value };
+            signInRefusal: step === "wait" ? current!.signInRefusal : value };
         }
         if (value.state === "cancelling" && (pending.state !== "cancelling" || value.operationId === pending.operationId)) {
           return { client, state: counted(value), failure: false, gate: current!.gate, signInRefusal: current!.signInRefusal };
@@ -283,7 +283,8 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
       if (busy.current || reading) return;
       reading = true;
       const request = generation.current;
-      void client.readProfileSession().then(value => {
+      // A read that reports the log out held means the session is not revoked yet, so only asking again moves it on.
+      void client.readProfileSession().then(value => loggingOut && value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" ? client.logOutProfile() : value).then(value => {
         if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
       }, () => {}).finally(() => { reading = false; });
     }, 1000);
@@ -423,29 +424,29 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { if (!enabled) setLoaded(undefined); }, [enabled]);
   const operationId = state?.operationId, profileId = state?.profileId;
-  const scope = useMemo(() => ({ client, operationId, profileId, enabled, retry: false, closing: false, closed: false, revision: 0, counts: undefined as ProfileBusyCounts | undefined }), [client, operationId, profileId, enabled]);
+  const scope = useMemo(() => ({ client, operationId, profileId, enabled, pending: undefined as "duo-switch" | "duo-cancel" | undefined, closing: false, closed: false, revision: 0, counts: undefined as ProfileBusyCounts | undefined }), [client, operationId, profileId, enabled]);
   const currentScope = useRef(scope); currentScope.current = scope;
   const current = useCallback(() => live.current && enabled && currentScope.current === scope && !scope.closed, [enabled, scope]);
   const [switchState, setSwitchState] = useState<{ scope: typeof scope; feedback?: string | undefined; switching: boolean; waiting: boolean }>();
   const finish = useCallback(async (action: "complete" | "cancel"): Promise<PublicProfileState> => {
     if (!current() || operationId === undefined || scope.closing) throw new Error("ONBOARDING_SCOPE_REPLACED");
+    const operation = action === "complete" ? "duo-switch" : "duo-cancel";
     scope.closing = true;
     scope.revision++;
-    scope.retry = false;
-    if (action === "cancel") setSwitchState(undefined);
-    else setSwitchState(previous => ({ scope, switching: true, waiting: previous?.scope === scope && previous.waiting, feedback: previous?.scope === scope ? previous.feedback : undefined }));
+    // The click ends any earlier wait, so a cancel sends no further commit; the shown wait and its counts stay until this request settles.
+    scope.pending = undefined;
+    if (action === "complete") setSwitchState(previous => ({ scope, switching: true, waiting: previous?.scope === scope && previous.waiting, feedback: previous?.scope === scope ? previous.feedback : undefined }));
     let feedback: string | undefined;
     try {
       const result = await (action === "complete" ? client.commitProfileDuoReenrol({ operationId }) : client.cancelProfileDuoReenrol({ operationId }));
       if (!current()) throw new Error("ONBOARDING_SCOPE_REPLACED");
       if (result.state === "refused" || result.state === "error") {
-        if (action === "complete") {
-          scope.retry = result.state === "refused" && PROFILE_WAIT_CODES.has(result.code);
-          // A wait without counts keeps the last counted reason until a newer count or the switch ends.
-          if (scope.retry && result.busyCounts !== undefined) scope.counts = result.busyCounts;
-          feedback = scope.retry
-            ? withBusyCounts("Relay will switch to the new key when this profile is idle.", scope.counts) : profileFailureSentence(result);
-        }
+        if (profilePendingStep(operation, result) === "wait") {
+          scope.pending = operation;
+          // A wait without counts keeps the last counted reason until a newer count or the operation ends.
+          scope.counts = result.busyCounts ?? scope.counts;
+          feedback = withBusyCounts(action === "complete" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", scope.counts);
+        } else if (action === "complete") feedback = profileFailureSentence(result);
         throw Object.assign(new Error(result.code), { code: result.code });
       }
       if (result.state !== "active" || result.profileId !== profileId || result.duoState !== "ready") throw new Error("ONBOARDING_SCOPE_REPLACED");
@@ -453,7 +454,8 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       setLoaded(undefined);
       return result;
     } catch (error) {
-      if (action === "complete" && current()) setSwitchState({ scope, switching: false, waiting: scope.retry, feedback: feedback ?? reenrolFailure(error) });
+      // Only a terminal cancel reply clears the wait; a failed switch keeps its line.
+      if (current()) setSwitchState(scope.pending !== undefined || action === "complete" ? { scope, switching: false, waiting: scope.pending !== undefined, feedback: feedback ?? reenrolFailure(error) } : undefined);
       throw error;
     } finally { scope.closing = false; }
   }, [client, current, operationId, profileId, scope]);
@@ -465,11 +467,13 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       reading = true;
       const revision = scope.revision;
       try {
+        // A waiting cancellation is asked again until it settles; no read or commit is sent for it.
+        if (scope.pending === "duo-cancel") { await finish("cancel").catch(() => {}); return; }
         const next = await client.readProfileDuoReenrol({ operationId });
         if (!current() || scope.revision !== revision) return;
         if (next.profileId !== profileId) { setUnavailable(true); return; }
         setLoaded({ client, draft: next }); setUnavailable(false);
-        if (scope.retry && next.step === "ready") await finish("complete").catch(() => {});
+        if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
       } catch (error) { if (current() && scope.revision === revision && !waitError(error)) setUnavailable(true); }
       finally { reading = false; }
     };

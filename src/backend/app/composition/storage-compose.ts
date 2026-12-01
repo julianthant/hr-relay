@@ -1380,6 +1380,8 @@ export function composeProfileRuntime(input: Readonly<{
     entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.readProfileResourceCustody() }; entry.state = "closing";
   };
   return Object.freeze({ session, beginClose, busyCounts,
+    /** A log out whose drain found counted work: its admission hold is kept and the session is not revoked. */
+    logoutHeld: (profileId: string): boolean => resources.get(profileId)?.ordinary?.logoutDrain?.state === "busy",
     async drainForLogout(token: string): Promise<void> {
       const available = session.prepareCurrentStorage(token);
       if (available.state !== "available") throw new ProfileSessionRefusedError(available.code);
@@ -1397,6 +1399,7 @@ export function composeProfileRuntime(input: Readonly<{
       assertCurrent(token);
       const entry = initializeOwners(profileId, held.admission), epoch = selected.epoch;
       entry.state = "closing";
+      let admissionHeld = false;
       const completion = (async () => {
         const commandId = randomUUID();
         entry.context!.database.withAuthorityTransaction(repositories => {
@@ -1404,6 +1407,7 @@ export function composeProfileRuntime(input: Readonly<{
           if (runtime === undefined) throw new Error("application-runtime-unavailable");
           repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });
         });
+        admissionHeld = true;
         entry.activity!.requestCancellation(profileId);
         await entry.activity!.awaitCancellation();
         const lifetime = machine.lifetime;
@@ -1414,6 +1418,11 @@ export function composeProfileRuntime(input: Readonly<{
         settleLogoutDrain(entry, profileId, epoch, commandId);
       })().catch((error: unknown) => {
         if (entry.logoutDrain?.state === "busy") throw error;
+        if (!admissionHeld && error instanceof AuthorityWriterBusyError) {
+          // A held writer lock refuses before the hold is written, so nothing changed and the log out can retry.
+          delete entry.logoutDrain; entry.state = "open";
+          throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+        }
         if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); entry.admission.retainSourceClosure(error); }
         const failure = error instanceof RuntimeCustodyUncertainError ? error : new RuntimeCustodyUncertainError([error]);
         entry.logoutDrain = { state: "failed", epoch, error: failure };

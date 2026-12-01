@@ -14,6 +14,41 @@ export function expectedProfileWait(method: string, route: string, code: string)
   return PROFILE_WAIT_CODES.has(code) || code === "PROFILE_SESSION_STALE" && method.toUpperCase() === "GET" && route === "/api/v1/profile/state";
 }
 
+export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
+/**
+ * Server side of the log out lifecycle, which an account switch and a Duo call meet too: the reply each request carrying the
+ * session's own credential gets in each pending state. A listed cell is a typed 409 with the profile's counts where known; it writes
+ * no fault, is not reported and changes no custody. An unlisted cell is served and its own outcome applies.
+ */
+export const PROFILE_PENDING_REPLIES = Object.freeze({
+  /** The drain is in flight and the session is not yet revoked. */
+  "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_SESSION_STALE", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+  /** The drain found counted work and kept its admission hold; the session is not revoked and the next log out proves idle again. */
+  "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED" }),
+  /** The session is revoked and its closure is being resumed; a repeated log out joins it and the read reports it as cancelling. */
+  "logout-resuming": Object.freeze({ "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+} as const satisfies Record<string, Partial<Record<ProfileRequestKind, string>>>);
+export type ProfilePendingState = keyof typeof PROFILE_PENDING_REPLIES;
+
+const LOGOUT_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_LOGOUT_BLOCKED", "PROFILE_SESSION_STALE"]);
+/** Dashboard side of the lifecycle: the refusals each pending operation waits through. */
+export const PROFILE_PENDING_WAITS = Object.freeze({
+  logout: LOGOUT_WAIT_CODES,
+  "duo-switch": PROFILE_WAIT_CODES,
+  "duo-cancel": PROFILE_WAIT_CODES,
+});
+export type ProfilePendingOperation = keyof typeof PROFILE_PENDING_WAITS;
+/**
+ * One reply to a pending operation. `wait` keeps the operation and its last counts. `beside` is the answer to a sign-in sent during a
+ * pending log out: the log out stays and the answer shows on the form. Only `terminal` clears the operation.
+ */
+export function profilePendingStep(operation: ProfilePendingOperation, reply: PublicProfileState): "wait" | "beside" | "terminal" {
+  if (reply.state === "cancelling") return operation === "logout" ? "wait" : "terminal";
+  if (reply.state !== "refused" || reply.code === "BROWSER_CLOSURE_UNPROVED") return "terminal";
+  if (PROFILE_PENDING_WAITS[operation].has(reply.code)) return "wait";
+  return operation === "logout" ? "beside" : "terminal";
+}
+
 export const ProfileLoginRequestSchema = z.strictObject({ email: z.string().min(1).max(254), password: z.string().min(1).max(1024) });
 export const ProfileSignUpRequestSchema = ProfileLoginRequestSchema.extend({
   firstName: z.string().min(1).max(64), lastName: z.string().min(1).max(64),

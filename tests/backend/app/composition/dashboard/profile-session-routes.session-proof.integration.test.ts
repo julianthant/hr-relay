@@ -17,7 +17,7 @@ import { createServedOnboardingPort } from "../../../../../src/dashboard/surface
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { PROFILE_PENDING_REPLIES, PublicProfileStateSchema, type ProfilePendingState, type ProfileRequestKind } from "../../../../../src/models/profiles/public-profile.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -534,64 +534,102 @@ it("keeps a log out repeated during the pre-revocation drain a typed wait withou
 
 const OPERATION = "00000000-0000-4000-8000-0000000000a1";
 
-it("serves every reply a pending log out meets as a typed wait without a fault, keeping its admission hold", async () => {
+it("serves every cell of the log out lifecycle as a typed wait with its counts, without a fault or a custody change", async () => {
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let profile: ReturnType<typeof storageCompose.composeProfileRuntime> | undefined, token: string | undefined, database: AuthorityDatabase | undefined;
-  const entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>();
+  let draining: PromiseWithResolvers<undefined> | undefined, resuming: PromiseWithResolvers<undefined> | undefined;
+  const entered = Promise.withResolvers<undefined>(), settling = Promise.withResolvers<undefined>();
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const composed = compose(input); profile = composed;
     return { ...composed,
       selectedContext(selected) { const context = composed.selectedContext(selected); token = selected; database = context.database; return context; },
-      async drainForLogout(selected) { entered.resolve(undefined); await gate.promise; return composed.drainForLogout(selected); } };
+      async drainForLogout(selected) {
+        if (draining !== undefined) { entered.resolve(undefined); await draining.promise; }
+        return composed.drainForLogout(selected);
+      } };
+  });
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const settle = AuthorityDatabase.prototype.settlePendingLogout;
+  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+    if (resuming !== undefined) { settling.resolve(undefined); await resuming.promise; }
+    return settle.apply(this, args);
   });
   try {
     runtime = await start(fixture);
     const origin = `http://127.0.0.1:${runtime.port}`;
+    const post = (path: string, body: unknown, sessionCredential: string) => fetch(`${origin}${path}`, { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": sessionCredential }, body: JSON.stringify(body) });
+    const other = await (await readyPublicSignUp(origin, "confirmed", "other@ucsd.edu")).finish();
+    const otherCredential = other.headers.get("x-relay-session") ?? undefined; assert.ok(otherCredential);
+    assert.equal(PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, otherCredential)).json()).state, "signed-out");
     const enrolled = await (await readyPublicSignUp(origin)).finish();
     const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
     assert.ok(profile && token && database);
+    const store = database;
     let holding = true;
     profile.registerCommandActivity(token, { hasUnquiescedWork: () => holding, requestCancellation() {}, awaitCancellation: () => Promise.resolve() });
-    const send = (method: "GET" | "POST", path: string, sessionCredential = credential) => fetch(`${origin}${path}`, { method,
-      headers: { origin, "content-type": "application/json", "x-relay-session": sessionCredential }, ...(method === "POST" ? { body: JSON.stringify({ operationId: OPERATION }) } : {}) });
-    const logout = () => fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: "{}" });
+    const counts = { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 };
+    const logout = () => post("/api/v1/profile/logout", {}, credential);
+    const switchPerson = () => post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" }, credential);
+    // What the session sends for each request kind of the lifecycle.
+    const requests: Readonly<Record<ProfileRequestKind, readonly (() => Promise<Response>)[]>> = {
+      logout: [logout],
+      read: [() => fetch(`${origin}/api/v1/profile/state`, { headers: { origin, "x-relay-session": credential } })],
+      "sign-in": [switchPerson],
+      duo: ["read", "commit", "cancel"].map(step => () => post(`/api/v1/profile/duo/reenrol/${step}`, { operationId: OPERATION }, credential)),
+    };
     const faults = () => {
       const log = readLocalDebugLog(fixture.machine.stateRoot);
       return log.state === "absent" ? 0 : log.records.filter(record => JSON.stringify(record).includes("\"profile-request\"")).length;
     };
-    const counts = { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 };
+    const waits = async (label: string, ask: () => Promise<Response>, code: string, busyCounts: typeof counts | undefined, custody = true) => {
+      const before = faults(), admission = custody ? store.authority.runs.admission() : undefined, response = await ask();
+      assert.deepEqual([response.status, await response.json()], [409, { state: "refused", code, ...(busyCounts !== undefined && { busyCounts }) }], label);
+      assert.equal(faults(), before, `${label} wrote a fault`);
+      if (custody) assert.deepEqual(store.authority.runs.admission(), admission, `${label} changed custody`);
+    };
+    const cells = async (state: ProfilePendingState, busyCounts: typeof counts | undefined, custody = true) => {
+      const replies: Partial<Record<ProfileRequestKind, string>> = PROFILE_PENDING_REPLIES[state];
+      for (const kind of ["logout", "read", "sign-in", "duo"] as const) {
+        const code = replies[kind];
+        if (code === undefined) continue;
+        for (const ask of requests[kind]) await waits(`${state}: ${kind}`, ask, code, code === "PROFILE_SESSION_STALE" ? undefined : busyCounts, custody);
+      }
+    };
+
+    // No log out pending: the busy mounted profile refuses a valid switch to another person.
+    await waits("mounted: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
+
+    draining = Promise.withResolvers<undefined>();
     const first = logout();
     await entered.promise;
-    // [what the session asks while its log out drains, the reply it gets]
-    const drainingRows = [
-      ["repeated log out", () => logout(), { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: counts }],
-      ["session read", () => send("GET", "/api/v1/profile/state"), { state: "refused", code: "PROFILE_SESSION_STALE" }],
-      ["Duo read", () => send("POST", "/api/v1/profile/duo/reenrol/read"), { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }],
-      ["Duo commit", () => send("POST", "/api/v1/profile/duo/reenrol/commit"), { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }],
-    ] as const;
-    for (const [label, ask, reply] of drainingRows) {
-      const before = faults(), response = await ask();
-      assert.deepEqual([response.status, await response.json()], [409, reply], label);
-      assert.equal(faults(), before, `${label} wrote a fault`);
-    }
-    const foreign = await send("POST", "/api/v1/profile/duo/reenrol/read", "relay-profile-session=foreign");
+    await cells("logout-draining", counts);
+    const foreign = await post("/api/v1/profile/duo/reenrol/read", { operationId: OPERATION }, "relay-profile-session=foreign");
     assert.deepEqual([foreign.status, await foreign.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }], "a stale credential stays stale");
-    gate.resolve(undefined);
-    const before = faults();
-    const busyFirst = await first;
+    draining.resolve(undefined);
+    draining = undefined;
+
+    const before = faults(), busyFirst = await first;
     assert.deepEqual([busyFirst.status, await busyFirst.json()], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: counts }]);
-    const held = database.authority.runs.admission();
-    assert.equal(held.state, "draining");
-    const again = await logout();
-    assert.deepEqual([again.status, await again.json()], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: counts }]);
-    assert.deepEqual(database.authority.runs.admission(), held, "the busy drain keeps its hold without writing a new one");
     assert.equal(faults(), before);
+    assert.equal(store.authority.runs.admission().state, "draining");
+    await cells("logout-held", counts);
+    // Served cells of the held state wait the same way: log out proves idle again, and a switch asks the busy profile.
+    await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
+    await waits("logout-held: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
+
     holding = false;
-    assert.deepEqual(PublicProfileStateSchema.parse(await (await logout()).json()), { state: "signed-out", signUpRequired: false });
+    resuming = Promise.withResolvers<undefined>();
+    const last = logout();
+    await settling.promise;
+    await cells("logout-resuming", undefined, false);
+    resuming.resolve(undefined);
+    assert.deepEqual(PublicProfileStateSchema.parse(await (await last).json()), { state: "signed-out", signUpRequired: false });
   } finally {
-    gate.resolve(undefined);
+    draining?.resolve(undefined); resuming?.resolve(undefined);
+    settlement.mockRestore();
     await runtime?.stop();
     fixture.machine.release();
     rmSync(fixture.root, { recursive: true, force: true });

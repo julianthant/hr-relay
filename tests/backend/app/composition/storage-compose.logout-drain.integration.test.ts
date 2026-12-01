@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
 import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -49,6 +50,28 @@ it("refuses synchronous revocation without a completed controller drain", async 
     assert.deepEqual(f.profile.machine.readProfileRegistry(), before); assert.deepEqual(f.runtime.session.logoutOperations(), []);
     assert.equal(f.context.database.authority.runs.admission().state, "open");
   } finally { await f.close(); }
+});
+
+it("refuses a log out that meets a held writer lock before its hold as a retryable wait, then drains once the lock is released", async () => {
+  const f = await fixture();
+  const transaction = f.context.database.withAuthorityTransaction.bind(f.context.database);
+  let locked = true;
+  const spy = vi.spyOn(f.context.database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
+    if (locked && String(args[0]).includes("holdAdmission")) throw new AuthorityWriterBusyError({ cause: new Error("database is locked") });
+    return transaction(...args);
+  });
+  try {
+    await assert.rejects(f.runtime.drainForLogout(f.active.token), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: undefined });
+    assert.equal(f.context.database.authority.runs.admission().state, "open");
+    assert.equal(f.runtime.logoutHeld(f.active.profileId), false);
+    assert.equal(f.runtime.selectedContext(f.active.token), f.context);
+    locked = false;
+    await f.runtime.drainForLogout(f.active.token);
+    const result = f.logout(); assert.equal(result.state, "cancelling");
+    if (result.state !== "cancelling" || result.operationId === undefined) throw new Error("completed drain must admit logout");
+    await f.runtime.awaitClosurePreparation(f.active.profileId);
+    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
+  } finally { spy.mockRestore(); await f.close(); }
 });
 
 it("joins repeated drains and publishes exactly one revocation only after command and worker closure", async () => {
