@@ -264,8 +264,10 @@ it("publishes a retired workflow's gate notice neutral beside a registered one",
   let seed = 500;
   const ids = { uuid: () => uuidOf(++seed) };
   const lifecycle = new RunRecordService({ database, clock, ids, publishQueued: () => undefined });
-  const descriptors = { resolve: (id: string) => id === "person-lookup" ? personLookupDescriptor : undefined };
-  const inbox = createNotificationInbox({ authority: database, clock, ids, actorId: "local-operator" });
+  const descriptors = { resolve: (id: string) => id === "person-lookup" ? personLookupDescriptor : undefined as never };
+  const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: w.runReader, actorId: "local-operator" });
+  queuedEventOf(w, { seed: 7401, descriptor: personLookupDescriptor });
+  queuedEventOf(w, { seed: 7402, workflow: "retired-workflow" });
   const observer = {
     ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
     healthDueAt: () => Infinity,
@@ -281,8 +283,9 @@ it("publishes a retired workflow's gate notice neutral beside a registered one",
     await inbox.publish({ kind: "gate-opened", runId: uuidOf(7402), workflowId: "retired-workflow", gateId: "retired-gate" });
     assert.equal(emitted.length, 2);
     const [registered, retired] = emitted.map(publication => publications.project(publication));
-    assert.ok(registered?.publication.notification.kind === "notification" && retired?.publication.notification.kind === "notification");
-    assert.match(registered.publication.notification.summary, /registered-gate/u);
+    assert.ok(registered !== undefined && retired !== undefined);
+    assert.ok(registered.publication.notification.kind === "notification" && retired.publication.notification.kind === "notification");
+    assert.match(registered.publication.notification.summary ?? "", /registered-gate/u);
     assert.equal(retired.publication.notification.summary, "Unavailable workflow. Open the run for details.");
     assert.doesNotMatch(JSON.stringify(retired), /retired-workflow|retired-gate/u);
     assert.doesNotMatch(JSON.stringify(routes.snapshot("local-operator")), /retired-workflow|retired-gate/u);
