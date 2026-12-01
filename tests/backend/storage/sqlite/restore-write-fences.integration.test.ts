@@ -14,6 +14,7 @@ import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { ATOMIC_WRITE_COMMIT, UUID_5, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { detachBoundFixtureWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { atomicWriteCheckpoint, currentAtomicWriteFixture, seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
@@ -217,7 +218,7 @@ it("matches a schema-56 backup's evidence in timeline_events across the log cuto
       seedAtomicWriteOwner(database, commit, profile.path);
       fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT });
       database.commitWriteAttempt(commit, atomicWriteCheckpoint(commit));
-    } finally { database.close(); }
+    } finally { detachBoundFixtureWorkers(database); database.close(); }
     const backupPath = join(profile.stateRoot, "predecessor-backup.sqlite");
     {
       using source = new DatabaseSync(profile.path, { readOnly: true });

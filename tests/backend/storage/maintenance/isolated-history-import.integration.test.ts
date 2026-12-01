@@ -16,7 +16,7 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { readQueueRecordMembers } from "../../../../src/backend/runs/queries/ocr-record-members.js";
-import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID, WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
+import { ConfigSnapshotIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
@@ -376,12 +376,13 @@ it("archives a schema-56 backup's historical step notes from its state.db timeli
     restoreSchema56LogTables(predecessor);
     const sequence = Number(predecessor.prepare("SELECT seq FROM sqlite_sequence WHERE name='timeline_events'").get()?.seq);
     // A schema-56 state.db holds the note among its timeline rows.
-    const columns = timelineEventColumns({ ...note, cursor: sequence + 1 });
+    const columns = timelineEventColumns({ ...note, cursor: PositiveIntSchema.parse(sequence + 1) });
     predecessor.prepare(`INSERT INTO timeline_events(${Object.keys(columns).join(",")}) VALUES (${Object.keys(columns).map(name => `:${name}`).join(",")})`).run(columns);
   } finally { predecessor.close(); }
   const verification = withReadonlyAuthoritySnapshot(backupPath, database => inspectNativeAuthority(database, 56));
   const bytes = readFileSync(backupPath);
-  const { logFiles: _logFiles, ...withoutLogs } = manifest;
+  const withoutLogs: Record<string, unknown> = { ...manifest };
+  delete withoutLogs.logFiles;
   writeFileSync(manifestPath, JSON.stringify({ ...withoutLogs, schemaVersion: 56, pageCount: verification.pageCount,
     authorityContentFingerprint: verification.authorityContentFingerprint, byteSize: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"),
     verification: { ...manifest.verification, schemaVersion: 56, pageCount: verification.pageCount,

@@ -300,7 +300,7 @@ it("returns an exact log retry and refuses a different row under the same event 
       logs.apply([appended]);
       using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
       assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
-      const changed = { ...appended, record: { ...appended.record, recordedAt: "2099-01-01T00:00:00.000Z" } };
+      const changed = { ...appended, record: { ...appended.record, recordedAt: "2099-01-01T00:00:00.000Z" } } as typeof appended;
       assert.throws(() => logs.apply([changed]), /timeline-event-identity-conflict/u);
       assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
     } finally { logs.close(); }

@@ -26,7 +26,7 @@ it("refuses to log a selection transition when the installed package version can
   } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
 });
 
-it("keeps closed, value-free profile transition evidence when the local spool transfers into SQLite", () => {
+it("keeps closed, value-free profile transition evidence when the local spool transfers into SQLite", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-profile-log-"));
   try {
     const change = { reason: "profile-logout-requested" as const, oldGeneration: 8, newGeneration: 9 };
@@ -46,10 +46,10 @@ it("keeps closed, value-free profile transition evidence when the local spool tr
     }
     const { records, repository } = fixture(), get = repository.get.bind(repository);
     repository.get = () => undefined;
-    assert.throws(() => importLocalDebugLog(root, repository), /verification-failed/u);
+    await assert.rejects(importLocalDebugLog(root, repository, () => Promise.resolve()), /verification-failed/u);
     assert.equal(existsSync(join(root, "logs/boot.jsonl")), true);
     repository.get = get;
-    assert.equal(importLocalDebugLog(root, repository), 2);
+    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), 2);
     assert.equal(records.length, 2);
     assert.equal(existsSync(join(root, "logs/boot.jsonl")), false);
   } finally { rmSync(root, { recursive: true, force: true }); }

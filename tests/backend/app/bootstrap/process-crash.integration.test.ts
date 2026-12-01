@@ -20,7 +20,7 @@ function crash(root: string, body: string, processKind = "dashboard", args: stri
   `], { encoding: "utf8", timeout: 10_000 });
 }
 
-it("persists an uncaught dashboard exception without HR text for import at the next start and exits non-zero", () => {
+it("persists an uncaught dashboard exception without HR text for import at the next start and exits non-zero", async () => {
   const root = mkdtempSync(join(tmpdir(), "relay-process-crash-"));
   try {
     const hrText = "Synthetic employee River Example";
@@ -54,10 +54,10 @@ it("persists an uncaught dashboard exception without HR text for import at the n
     assert.equal(payload.event.message, undefined);
     assert.equal(payload.event.stack, undefined);
     const { repository, records } = debugTimelineFixture();
-    assert.equal(importLocalDebugLog(root, repository), 1);
+    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), 1);
     assert.deepEqual(records.map(record => record.payload), [payload]);
     assert.equal(existsSync(join(root, "logs", "boot.jsonl")), false);
-    assert.equal(importLocalDebugLog(root, repository), 0);
+    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
