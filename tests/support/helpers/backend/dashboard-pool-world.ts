@@ -155,15 +155,15 @@ export function createDashboardPoolTestWorld() {
     return harness.database.authority.workerSlots.active(WORKFLOW).map(workerPoolMember);
   }
 
-  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; workflowId?: "person-lookup" | "separations" } = {}) {
+  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; workflowId?: "person-lookup" | "work-study" } = {}) {
     const active = harness.database.authority.runtimeConfig.get(); assert.ok(active);
     const planner = createStartPlanService({ authority: harness.database, authorityRead: harness.database,
       descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId) }, clock: harness.clock,
       ids: { uuid: nextCommandId }, planTtlMs: 600_000, configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId, plannedBy: "local-operator" });
     const workflowId = options.workflowId ?? WORKFLOW;
-    const submissions = workflowId === "separations" ? [{ documentNumber: "4510" }]
+    const submissions = workflowId === "work-study" ? [{ emplId: eid, effectiveDate: "2026-08-03" }]
       : Array.from({ length: options.items ?? 1 }, (_, index) => ({ emplId: String(Number(eid) + index) }));
-    const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "separations" });
+    const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "work-study" });
     assert.deepEqual(plan.refused, []);
     const request = { commandId: nextCommandId(), requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "start", type: "start-run", target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };

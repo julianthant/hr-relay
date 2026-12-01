@@ -58,9 +58,10 @@ async function startDashboard(processGroup = false, fault?: "stream-close" | "st
     const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, systemClock,
       undefined, undefined, undefined, credentials);
     try {
-      seedInitialSettingsRuntimeConfig(database, systemClock);
+      const pair = { stateRoot: f.stateRoot, artifactRoot: f.admission.artifactRoot };
+      seedInitialSettingsRuntimeConfig(database, systemClock, pair);
       const patch = { "concurrency.defaultWorkers": { set: maxWorkers } };
-      const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, hostConfigFacts({}), systemClock), credentials);
+      const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, hostConfigFacts({}), systemClock, pair), credentials);
       const result = executeSettingsCommand({ authority: database, settings, clock: systemClock, ids: { uuid: randomUUID } }, {
         commandId: randomUUID(), family: "settings", type: "apply-settings", requestedAt: systemClock.now().toISOString(),
         requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: 1 },
@@ -95,7 +96,8 @@ async function startDashboard(processGroup = false, fault?: "stream-close" | "st
   const post = (route: string, body: unknown, credential?: string) => fetch(`${origin}/api/v1/${route}`, { method: "POST",
     headers: { origin, "content-type": "application/json", ...(credential === undefined ? {} : { "x-relay-session": credential }) }, body: JSON.stringify(body) });
   const signIn = await post("profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
-  assert.equal(PublicProfileStateSchema.parse(await signIn.json()).state, "active");
+  const signedIn = PublicProfileStateSchema.parse(await signIn.json());
+  assert.equal(signedIn.state, "active", JSON.stringify(signedIn));
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
   return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, lockPort, output: () => output };
 }

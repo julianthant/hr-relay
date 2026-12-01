@@ -113,7 +113,7 @@ describe("the composed worker pool through the kernel", () => {
       await settleMicrotasks();
       const child = h.children[0]; assert.ok(child);
 
-      const other = "separations";
+      const other = "work-study";
       const second = await commands.submit(dashboardLaunch(h, undefined, { workflowId: other }).request);
       assert.ok(second.state === "applied");
       await settleMicrotasks();
@@ -147,7 +147,9 @@ describe("the composed worker pool through the kernel", () => {
       assert.ok(claim.state === "claimed" && second.affectedTargets.some(target => target.family === "run" && target.runId === claim.run.envelope.runId));
       assert.deepEqual(h.faults, []);
     } finally {
+      const stopping = h.workers.pool.stopAll("shutdown");
       for (const child of h.children) child.exit(0, null);
+      await stopping;
     }
   });
 

@@ -117,6 +117,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     const { workflowId, workerId } = view.member;
     if (idleStop && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
     if (view.exit.outcome === "setup-refused" || view.exit.outcome === "crashed") waiting.delete(workflowId);
+    if (view.exit.outcome === "stopped" && (view.exit.reason === "operator" || view.exit.reason === "remove")) waiting.delete(workflowId);
     if (view.exit.outcome === "crashed" && !respawned.has(workerId) && queuedWork(workflowId)) {
       respawned.add(workerId);
       own(current.start(view.member).then(() => undefined, (error: unknown) => { input.onFault(fault(error), { workerId }); }));
@@ -261,7 +262,9 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     }).length;
     const stopped = candidates.filter(slot => {
       const view = views.get(slot.workerId);
-      return view === undefined || view.state === "exited" && view.exit !== undefined;
+      // Removal closes the process before retiring its slot.
+      return view === undefined || view.state === "exited" && view.exit !== undefined
+        && !(view.exit.outcome === "stopped" && view.exit.reason === "remove");
     });
     const closing = candidates.filter(slot => {
       const view = views.get(slot.workerId);

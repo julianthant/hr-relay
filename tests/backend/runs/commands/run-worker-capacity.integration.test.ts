@@ -51,7 +51,7 @@ function served(h: ControlHarness, startupPending: (workflowId: string) => boole
 
 describe("automatic Run capacity", () => {
   it("starts exactly one worker for a run with no member and replays without another", async () => {
-    const h = await openControlHarness();
+    const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
     const { request } = dashboardLaunch(h, "10873690", { items: 2 });
     assert.equal((await launchCommands(h).submit(request)).state, "applied");
     await waitForStartupSettled(h);
@@ -120,7 +120,7 @@ describe("automatic Run capacity", () => {
   });
 
   it("respawns the stopped sole member once when a bulk Resume re-queues its runs", async () => {
-    const h = await openControlHarness();
+    const h = await openControlHarness({}, undefined, { maxWorkers: 1 });
     const { request } = dashboardLaunch(h, "10873690", { items: 2 });
     const started = await launchCommands(h).submit(request); assert.ok(started.state === "applied"); await waitForStartupSettled(h);
     const runIds = started.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : []);
@@ -187,7 +187,7 @@ describe("automatic Run capacity", () => {
   });
 
   it("keeps a second Start's reply off the first Start's worker startup, and starts one worker for both", async () => {
-    const h = await openControlHarness({ ready: false });
+    const h = await openControlHarness({ ready: false }, undefined, { maxWorkers: 1 });
     const commands = launchCommands(h);
     const first = await replyWhileStartupHeld(h, commands, dashboardLaunch(h, "10873690").request);
     const second = await replyWhileStartupHeld(h, commands, dashboardLaunch(h, "10873691").request);

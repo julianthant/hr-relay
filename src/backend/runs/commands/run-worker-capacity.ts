@@ -3,6 +3,7 @@ import { type CapacityRequest, type CommandRequest, type CommandResult, type Run
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { WorkerSetupRefusedError } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 
@@ -67,14 +68,19 @@ export function createRunWorkerCapacity(deps: {
   const start = async (workflowId: string, request: CapacitySource, planIndex: number, replay: boolean): Promise<void> => {
     const activeCount = deps.authority.workerSlots.active(workflowId).length;
     const desiredWorkers = replay && activeCount > 0 ? activeCount : deps.nextRosterSize(workflowId);
-    if (desiredWorkers > activeCount) {
+    const planned = desiredWorkers > activeCount;
+    if (planned) {
       const outcome = await deps.kernel.executeWorkerPool({ commandId: runCapacityCommandId(request.commandId, "plan-worker-count", planIndex),
         requestedAt: request.requestedAt, requestedBy: request.requestedBy, source: request.source, family: "worker-browser", type: "plan-worker-count",
         target: { workflowId, expectedVersion: deps.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers } }, true);
       if (outcome.state !== "applied" && outcome.state !== "already-applied") fail(`worker plan did not apply: ${JSON.stringify(outcome)}`, "refused");
     }
     try { await deps.ensureRunning(workflowId); }
-    catch (error) { fail(error instanceof Error ? error.message : String(error), "refused", error); }
+    catch (error) {
+      const detail = planned && !(error instanceof WorkerSetupRefusedError) ? "the planned worker did not start"
+        : error instanceof Error ? error.message : String(error);
+      fail(detail, "refused", error);
+    }
   };
   const ensureContinuation = async (workflowId: string, request: CapacitySource, planIndex: number, replay = false): Promise<void> => {
     countPending(workflowId, 1);
