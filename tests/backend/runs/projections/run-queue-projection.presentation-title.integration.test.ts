@@ -105,7 +105,8 @@ it("serves every retired workflow under one neutral ID while rows and gates stay
   w.writer.emit({ ...gate, t: "gate.resolved", resolutionKey: "secret-key", resultHash: "b".repeat(64) });
   const events = readStoredRunTimeline(deps, first).flatMap(({ payload }) => payload.kind === "span" ? [payload.event] : []);
   assert.deepEqual(events.map(event => event.t), ["gate.opened", "gate.resolved"]);
-  assert.doesNotMatch(JSON.stringify(events), /secret-gate|secret-key|b{64}/u);
+  assert.deepEqual(events.map(event => event.spanPath), [first.envelope.traceId, first.envelope.traceId]);
+  assert.doesNotMatch(JSON.stringify(events), /secret-key|b{64}/u);
 });
 
 it("does not use unverified or unrelated result names and EIDs", async () => {

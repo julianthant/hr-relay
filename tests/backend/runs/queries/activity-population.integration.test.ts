@@ -34,6 +34,10 @@ import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rule
 import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
+import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
+
+// The dashboard read lane resolves against the production registry; direct reads must agree with it.
+const registered = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
 
 const range = { from: "2026-10-01", to: "2026-10-01" };
 const at = "2026-10-01T12:00:00.000Z";
@@ -99,7 +103,7 @@ async function fixture() {
     }
     return record;
   };
-  const input = { database, clock, descriptors: { resolve: () => undefined }, ledger: createTransactionHistory(database.authority) };
+  const input = { database, clock, descriptors: registered, ledger: createTransactionHistory(database.authority) };
   const service = createActivityPopulationService(input);
   cleanup.push(async () => { raw.close(); database.close(); await profile.close(); });
   return { database, clock, raw, add, publish, service, input, profile };
@@ -320,7 +324,7 @@ describe("selected Analytics population", () => {
     f.add(66);
     f.publish();
     const report = queryActivitySummaries(f.database, { ...range, generatedAt: at }, {
-      descriptors: { resolve: () => undefined },
+      descriptors: registered,
       ledger: { foldActivityRange: () => ({ systems: [] }) },
     });
     const attention = { done: 0, failed: 0, attention: 3 };
@@ -419,11 +423,11 @@ describe("selected Analytics population", () => {
     const failureHeader = rows.findIndex(row => row[4] === "Workflow" && row[5] === "Label");
     expect(rows.slice(workflowHeader + 1, workflowHeader + 3).map(row => [row[0], row[2]])).toEqual([...labels]);
     expect(rows.slice(failureHeader + 1, failureHeader + 3).map(row => [row[4], row[5]])).toEqual([...labels]);
-    expect(report.failures).toEqual([
+    expect(report.failures.map(({ sample, ...failure }) => ({ ...failure, sample: sample.toSorted() }))).toEqual([
       { workflowId: "person-lookup", code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
         sample: [uuidOf(20)], registration: { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" } },
       { workflowId: "unavailable-workflow", code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 2, transient: 0,
-        sample: expect.arrayContaining([uuidOf(21), uuidOf(22)]), registration: { state: "unregistered", reason: "Unavailable workflow" } },
+        sample: [uuidOf(21), uuidOf(22)].toSorted(), registration: { state: "unregistered", reason: "Unavailable workflow" } },
     ]);
     expect(report.workflows.map(row => row.needsAttention)).toEqual([1, 2]);
     for (const served of [csv, JSON.stringify(report), JSON.stringify(population)]) expect(served).not.toMatch(/retired-workflow/u);

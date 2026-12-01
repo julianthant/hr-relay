@@ -1497,13 +1497,17 @@ export class RunQueueProjection {
     return available;
   }
 
-  #servedWorkflowId(workflowId: string) {
+  #servedWorkflowId(workflowId: RunRecord["envelope"]["workflow"]) {
     return this.#deps.descriptors.resolve(workflowId) === undefined ? UNAVAILABLE_WORKFLOW_ID : workflowId;
   }
 
   /** Summary seeks and attempt history key on the stored workflow; served rows carry the neutral ID for retired workflows. */
-  #storedWorkflowId(context: QueueReadContext, surface: QueueSurfaceWire) {
-    return surface.workflowUnavailable === true ? this.#readRun(context, surface.runId).envelope.workflow : surface.workflowId;
+  #storedWorkflowId(context: QueueReadContext, surface: QueueSurfaceWire, patch: QueueDayPatch | undefined) {
+    if (surface.workflowUnavailable !== true) return surface.workflowId;
+    const stored = context.runs.get(surface.runId)?.envelope.workflow
+      ?? patch?.previous.sources.relationships.find(source => source.runId === surface.runId)?.workflowId;
+    if (stored === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
+    return stored;
   }
 
   #runLink(context: QueueReadContext, run: RunRecord): LinkedRunView {
@@ -2003,7 +2007,7 @@ export class RunQueueProjection {
     const reusable = new Map<string, QueueSurfaceWire>();
     for (const surface of patch.previous.wire.queueSurfaces) {
       if (patch.affected.has(surface.runId) || searchPartitionDay(new Date(surface.startedAt)) !== day) continue;
-      selected.push({ runId: surface.runId, workflowId: this.#storedWorkflowId(context, surface) });
+      selected.push({ runId: surface.runId, workflowId: this.#storedWorkflowId(context, surface, patch) });
       if (patch.previous.reusable.has(surface.runId)) reusable.set(surface.runId, surface);
     }
     // The summary merger uses locale order and SQLite seeks in binary order.
@@ -2090,8 +2094,8 @@ export class RunQueueProjection {
       });
     }
     const itemKey = (workflowId: string, itemId: string) => JSON.stringify([workflowId, itemId]);
-    const visibleItems = new Map(surfaces.map(surface => [itemKey(this.#storedWorkflowId(context, surface), surface.itemId),
-      { workflowId: this.#storedWorkflowId(context, surface), itemId: surface.itemId }]));
+    const visibleItems = new Map(surfaces.map(surface => [itemKey(this.#storedWorkflowId(context, surface, patch), surface.itemId),
+      { workflowId: this.#storedWorkflowId(context, surface, patch), itemId: surface.itemId }]));
     const attempts = visibleItems.size === 0 ? [] : summaries === undefined ? fixtureRuns?.filter(candidate =>
       searchPartitionDay(new Date(candidate.envelope.enqueuedAt)) === parsedDay)
       : summaries.itemAttempts(parsedDay, [...visibleItems.values()]);

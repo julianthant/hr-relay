@@ -56,8 +56,9 @@ export function readStoredRunTimeline(deps: RunDetailQueryDeps, run: RunRecord) 
       return [storedRunNote(record, workflow)];
     }
     if (payload.kind === "span" && (payload.event.t === "gate.opened" || payload.event.t === "gate.resolved")) {
+      // The gate ID stays for timeline ownership checks; run detail serves no gate ID for an unavailable workflow.
       const { parentSpanPath: _parent, ...event } = payload.event;
-      const neutral = { ...event, gate: "unavailable-gate", spanPath: event.traceId };
+      const neutral = { ...event, spanPath: event.traceId };
       return [{ ...record, payload: { kind: "span", event: neutral.t === "gate.resolved"
         ? { ...neutral, resolutionKey: "unavailable", resultHash: "0".repeat(64) } : neutral } }];
     }

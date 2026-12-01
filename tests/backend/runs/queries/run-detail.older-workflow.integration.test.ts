@@ -31,8 +31,11 @@ afterAll(() => profileFixtures.close());
 const { world, queuedEventOf, runRecordOf, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 afterEach(cleanup);
 
+// The Queue resolves the same registered workflow as run detail, so their served workflow IDs agree.
+const queueDescriptors = { resolve: (id: string) => id === personLookupModule.descriptor.id ? personLookupModule.descriptor : undefined };
+
 async function fixture(attempt = 1) {
-  const w = await world();
+  const w = await world({ descriptors: queueDescriptors });
   queuedEventOf(w, { seed: 81, attempt, descriptor: personLookupModule.descriptor });
   const run = w.authority.getRun(uuidOf(81));
   assert.ok(run);
@@ -142,7 +145,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
 });
 
 it.each(["historical", "current"] as const)("checks unmapped observations when opening failed-run Logs (%s)", async definition => {
-  const w = await world();
+  const w = await world({ descriptors: queueDescriptors });
   const original = personLookupModule.descriptor;
   const at = w.clock.now().toISOString();
   const nodeId = "active-status";

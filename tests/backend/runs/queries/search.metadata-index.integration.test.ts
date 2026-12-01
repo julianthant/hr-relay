@@ -294,7 +294,7 @@ it("counts only the requested scope toward the 10000 metadata bound", async () =
     const scoped = f.service().search({ q: "4000", scope: "workflow" });
     assert.equal(scoped.totalMatches, 1);
     assert.deepEqual(scoped.results.map(({ workflowId, match }) => ({ workflowId, match })), [
-      { workflowId: "needle-4000", match: { field: "workflow", strength: "contains" } },
+      { workflowId: "unavailable-workflow", match: { field: "workflow", strength: "contains" } },
     ]);
   } finally {await f.dispose();}
 });
