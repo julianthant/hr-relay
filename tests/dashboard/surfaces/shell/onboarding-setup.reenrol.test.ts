@@ -45,6 +45,16 @@ it("switches through the served port when the security key is proven and shows a
   } finally { await f.close(); }
 });
 
+it("shows what the automatic switch is waiting for and keeps cancellation available", async () => {
+  const feedback = "Relay will switch to the new key when this profile is idle. Busy with 1 run, 2 artifacts.";
+  const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch: { waiting: true, switching: false, feedback } });
+  try {
+    assert.equal(f.host.querySelector(".setup-footer [role=status]")?.textContent, feedback);
+    assert.equal(f.button("Use new key")?.disabled, true);
+    assert.equal(f.button("Cancel setup")?.disabled, false);
+  } finally { await f.close(); }
+});
+
 it("sends one close command when both footer actions are pressed before React re-renders", async () => {
   const calls: string[] = [];
   const pending = (name: string) => () => { calls.push(name); return new Promise<never>(() => undefined); };

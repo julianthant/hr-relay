@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
 import { z } from "zod";
 import { Hono } from "hono";
@@ -11,7 +11,7 @@ import { ChatGptResourceClosureUnprovedError } from "../../../src/backend/accoun
 import { assistantPersonBinding, resolveAssistantReply } from "../../../src/backend/assistant/replies.js";
 import { AssistantChangeOutput, AssistantToolRefusal, referenceSchema, type AssistantChangeTool, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
 import { sessionsPlugin } from "../../../src/backend/assistant/plugins/sessions/index.js";
-import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
+import { AssistantWorkflowFactSchema, assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { AssistantInferenceRequestSchema, AssistantM1MessagePayloadSchema, AssistantM1RespondEnvelopeSchema, AssistantReplyPartsSchema, AssistantReplySchema, type AssistantM1RespondEnvelope } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
@@ -26,6 +26,7 @@ import { EXECUTOR_EID, personLookupQueuedRun } from "../../support/helpers/phase
 import { sessionAuthorizationFixture } from "../../support/helpers/assistant-session-claims.js";
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
+import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { ASSISTANT_PROVIDER_EFFORTS, type AssistantModelPreference } from "../../../src/models/config/assistant-model-preference.js";
 
 const usage = { input_tokens: 4, output_tokens: 2, total_tokens: 6 };
@@ -33,7 +34,7 @@ const message = (text: string, tokens: unknown = usage) => completedResponseStre
 const call = (name = "read_fixture", args: unknown = { query: "lookup" }) => completedResponseStream([{ type: "function_call", namespace: "relay", name, call_id: randomUUID(), arguments: JSON.stringify(args), status: "completed" }], "gpt-6.1-sol", randomUUID(), usage);
 const Wire = AssistantInferenceRequestSchema.safeExtend({ store: z.literal(false), stream: z.literal(true), parallel_tool_calls: z.literal(false), include: z.tuple([z.literal("reasoning.encrypted_content")]) });
 type Step = string | ((body: z.infer<typeof Wire>) => string);
-async function world() {
+async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   const account = await chatGptFixture(); await account.connected();
   const timestamp = account.clock.now().toISOString(), storage = assistantM1HistoryFixture({ now: timestamp, acceptedAt: timestamp, profileId: account.admission.profileBinding.profileId });
   const timeline = debugTimelineFixture(), writer = createDebugEventWriter({ repository: timeline.repository, clock: account.clock, build: "test", development: true, writeStderr() {} });
@@ -67,7 +68,7 @@ async function world() {
       const preference = { slug: "gpt-6.1-sol", effort };
       return { preference, assertCurrent() { if (!current || preference.effort !== effort) throw new Error("model changed"); } };
     },
-    facts: () => { facts++; return assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === "person-lookup")); }, runReferenceLabel: () => "Lookup",
+    facts: () => { facts++; return fixtureFacts ?? assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => ["person-lookup", "separations"].includes(descriptor.id))); }, runReferenceLabel: () => "Lookup",
     tools: () => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])], ...(sessions === undefined ? {} : { sessions }), bindings(table) {
       const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
       return held === undefined ? collect() : held.then(collect);
@@ -92,6 +93,71 @@ async function world() {
     async close() { storage.database.close(); await account.cleanup(); } };
 }
 type AssistantM1Sessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
+function routingFacts() {
+  const lookup = DESCRIPTORS.find(descriptor => descriptor.id === "person-lookup") ?? assert.fail();
+  const check = DESCRIPTORS.find(descriptor => descriptor.id === "ucpath-check");
+  if (check !== undefined) return assistantWorkflowFacts([lookup, check]);
+  const facts = [...assistantWorkflowFacts([lookup]).facts, AssistantWorkflowFactSchema.parse({
+    id: "ucpath-check", label: "Check in UCPath", summary: "Read the current job status and termination date.", category: "search",
+    input: { placeholder: "Enter one employee ID", entries: "The whole text is one entry", fields: ["emplId"], examples: [] },
+    start: "live-read", steps: [{ label: "Read current job row", description: null }], omittableSteps: [], rerun: "unavailable",
+  })];
+  const bytes = canonicalJsonStringify({ format: 1, workflows: facts });
+  return { facts, bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+const sessionCall = (workflow: string) => call("start_session", { workflow, entries: ["[[E1.g1]]"] });
+
+it.each([
+  [`Run Check in UCPath for ${EXECUTOR_EID}`, "ucpath-check", "Check in UCPath"],
+  [`Check UCPath for ${EXECUTOR_EID}`, "ucpath-check", "ucpath-check"],
+  [`Can you check in UCPath for ${EXECUTOR_EID}?`, "ucpath-check", "ucpath-check"],
+  [`Use ucpath-check for ${EXECUTOR_EID}`, "ucpath-check", "ucpath-check"],
+  [`Look up ${EXECUTOR_EID}`, "person-lookup", "person-lookup"],
+  [`Run Person Lookup for ${EXECUTOR_EID}`, "person-lookup", "Person Lookup"],
+])("routes %s through the selected workflow", async (request, expected, toolWorkflow) => {
+  const w = await world(routingFacts()); try {
+    const starts: Parameters<AssistantM1Sessions["start"]>[1][] = [];
+    w.offerSessions({ async start(_turn, input) { starts.push(input); return [w.run()]; } });
+    w.script.push(sessionCall(expected === "ucpath-check" ? "person-lookup" : "ucpath-check"), body => {
+      const output = body.input.at(-1); assert.ok(output && "type" in output && output.type === "function_call_output");
+      assert.match(output.output, new RegExp(expected, "u"));
+      return sessionCall(toolWorkflow);
+    }, message("Started."));
+    assert.ok(answered(await w.send(w.request(undefined, request))).parts.some(part => part.kind === "session"));
+    assert.deepEqual(starts, [{ workflowId: expected, entries: [String(EXECUTOR_EID)] }]);
+  } finally { await w.close(); }
+});
+
+it.each([
+  [`Check the employment status of ${EXECUTOR_EID}`, "start_session"],
+  [`Run Check in UCPath or Person Lookup for ${EXECUTOR_EID}`, "propose_workflow_start"],
+  [`Look up ${EXECUTOR_EID} or check UCPath`, "start_session"],
+  [`Check UCPath and look up ${EXECUTOR_EID}`, "start_session"],
+])("asks which workflow to use for %s before taking action", async (request, tool) => {
+  const w = await world(routingFacts()); try {
+    let starts = 0;
+    w.offerSessions({ async start() { starts++; return [w.run()]; } });
+    const chat = w.create();
+    w.script.push(tool === "start_session" ? sessionCall("person-lookup")
+      : call(tool, { workflow: "person-lookup", entries: ["[[E1.g1]]"], dryRun: false }));
+    assert.deepEqual(answered(await w.send(w.request(chat, request))).parts, [
+      { kind: "text", runs: [{ kind: "plain", text: "Should I use Check in UCPath or Person Lookup?" }] },
+    ]);
+    assert.equal(starts, 0);
+    assert.equal(w.typed().owner.open(chat), undefined);
+  } finally { await w.close(); }
+});
+
+it.each(["Check the queue", "Check the status of the run"])("answers %s without asking which workflow to start", async request => {
+  const w = await world(routingFacts()); try {
+    w.script.push(call(), message("Here is what I found."));
+    assert.deepEqual(answered(await w.send(w.request(undefined, request))).parts, [
+      { kind: "text", runs: [{ kind: "plain", text: "Here is what I found." }] },
+    ]);
+    assert.equal(w.counts().tools, 1);
+  } finally { await w.close(); }
+});
+
 function result(envelope: AssistantM1RespondEnvelope) { assert.equal(envelope.kind, "result"); if (envelope.kind !== "result") assert.fail(); return envelope.result; }
 
 it.each([false, true])("serves the edited FIFO across reload and drains it once after the active turn ends (Stop: %s)", async stop => {
@@ -365,9 +431,9 @@ it("settles a quota refusal with actual usage after atomically rolling back an u
 
 it("starts a session under the accepted turn in ask mode and appends its server-authored session part", async () => {
   const w = await world(); try {
-    const input = w.request(), starts: Parameters<AssistantM1Sessions["start"]>[] = [];
+    const input = w.request(undefined, "Start Person Lookup"), starts: Parameters<AssistantM1Sessions["start"]>[] = [];
     w.offerSessions({ async start(...args) { starts.push(args); return [w.run()]; } });
-    w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), message("Started"));
+    w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), call("start_session", { workflow: "Person Lookup", entries: [String(EXECUTOR_EID)] }), message("Started"));
     const answer = result(await w.send(input)); assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.equal(starts.length, 1);
     const [accepted, request, mode] = starts[0] ?? assert.fail();
@@ -382,7 +448,7 @@ it("keeps a started session's chip when the final inference then fails, and sett
     let starts = 0;
     w.offerSessions({ start() { starts++; return Promise.resolve([w.run()]); } });
     w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), partialTextStream("incomplete"));
-    const input = w.request(), envelope = await w.send(input); const reply = result(envelope);
+    const input = w.request(undefined, "Start Person Lookup"), envelope = await w.send(input); const reply = result(envelope);
     assert.equal(reply.state, "answered"); if (reply.state !== "answered") assert.fail();
     assert.equal(envelope.receipt?.delivery, "answered");
     const [failed, session] = reply.reply.parts;
@@ -397,7 +463,7 @@ it("offers no retry after a session start was attempted and refuses session tool
   const w = await world(); try {
     w.offerSessions({ start() { return Promise.reject(new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE")); } });
     w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), message("No"));
-    const refusal = result(await w.send()); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
+    const refusal = result(await w.send(w.request(undefined, "Start Person Lookup"))); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
     assert.equal(refusal.reason, "ASSISTANT_READ_UNAVAILABLE"); assert.equal(refusal.canRetry, false);
     w.offerSessions(); const posts = w.counts().posts;
     const unowned = result(await w.send()); assert.equal(unowned.state, "no-reply"); if (unowned.state !== "no-reply") assert.fail();
@@ -411,7 +477,7 @@ for (const [mode, allowed] of [["full-access", true], ["ask", true], ["full-acce
       const owner = sessionAuthorizationFixture({ fullAccess: allowed, at: w.account.clock.now().toISOString(), current: () => ({ profileId: w.storage.profileId(), epoch: w.storage.epoch() }) });
       w.offerSessions(owner.authorization);
       w.script.push(call("start_session", { workflow: "separations", entries: ["4502"] }), message("Done"));
-      const envelope = await w.service().respond({ ...w.request(), approvalMode: mode }, new AbortController().signal);
+      const envelope = await w.service().respond({ ...w.request(undefined, "Start a Separations dry run for 4502"), approvalMode: mode }, new AbortController().signal);
       if (mode === "full-access" && allowed) {
         const answer = result(envelope); assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
         assert.equal(owner.submitted.length, 1); assert.equal(owner.plans[0]?.dryRun, true); assert.equal(owner.claims.all()[0]?.claim.approvalMode, "full-access");
@@ -419,13 +485,48 @@ for (const [mode, allowed] of [["full-access", true], ["ask", true], ["full-acce
       } else assert.equal(owner.plans.length + owner.claims.all().length + owner.submitted.length, 0);
     } finally { await w.close(); }
   });
+
+it("starts Separations dry runs from a singular request and a follow-up in the same chat", async () => {
+  const w = await world(); try {
+    const owner = sessionAuthorizationFixture({ fullAccess: true, at: w.account.clock.now().toISOString(), current: () => ({ profileId: w.storage.profileId(), epoch: w.storage.epoch() }) });
+    w.offerSessions(owner.authorization);
+    const chat = w.create();
+    const first = "Start a separation dry run for 4502";
+    for (const [request, entry] of [[first, "4502"], ["Do the same for 4503", "4503"]] as const) {
+      w.script.push(body => {
+        if (entry === "4503") assert.ok(JSON.stringify(body.input).includes(first));
+        return call("start_session", { workflow: "separations", entries: [entry] });
+      }, message("Started."));
+      const reply = answered(await w.service().respond({ ...w.request(chat, request), approvalMode: "full-access" }, new AbortController().signal));
+      assert.equal(reply.parts.at(-1)?.kind, "session");
+    }
+    assert.equal(owner.submitted.length, 2);
+    assert.deepEqual(owner.plans.map(({ workflowId, dryRun }) => ({ workflowId, dryRun })), [
+      { workflowId: "separations", dryRun: true }, { workflowId: "separations", dryRun: true },
+    ]);
+  } finally { await w.close(); }
+});
+
+it("proposes a separation from a singular request and starts it on yes", async () => {
+  const w = await world(); try {
+    const chat = w.create();
+    w.script.push(call("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: false }), message("Ready."));
+    const reply = answered(await w.send(w.request(chat, "Start a separation for document 4502")));
+    assert.ok(reply.parts.some(part => part.kind === "bullets"));
+    assert.equal(w.typed().submitted.length, 0);
+    const approved = answered(await w.send(w.request(chat, "yes")));
+    assert.ok(approved.parts.some(part => part.kind === "session"));
+    assert.equal(w.typed().submitted.length, 1);
+  } finally { await w.close(); }
+});
+
 it("keeps a session command from its effect once the turn's model changes during submit", async () => {
   const w = await world(); try {
     const owner = sessionAuthorizationFixture({ at: w.account.clock.now().toISOString(), current: () => ({ profileId: w.storage.profileId(), epoch: w.storage.epoch() }),
       beforeEffect: () => { w.changeModel(); return Promise.resolve(); } });
     w.offerSessions(owner.authorization);
     w.script.push(call("start_session", { workflow: "person-lookup", entries: [String(EXECUTOR_EID)] }), message("Started"));
-    const refusal = result(await w.send()); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
+    const refusal = result(await w.send(w.request(undefined, "Start Person Lookup"))); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
     assert.equal(refusal.canRetry, false); assert.equal(owner.submitted.length, 0); assert.equal(owner.claims.all()[0]?.outcome.state, "unknown");
   } finally { await w.close(); }
 });

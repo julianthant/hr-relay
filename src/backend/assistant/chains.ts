@@ -398,11 +398,12 @@ export function createAssistantChains(ports: Readonly<{
   return Object.freeze({
     latest: ports.store.latest,
     render,
-    async propose(input: unknown, attempt: AssistantM1Attempt, context: AssistantToolContext) {
+    async propose(input: unknown, attempt: AssistantM1Attempt, context: AssistantToolContext, selectWorkflow: (value: string, kind: "session" | "start") => string) {
       const plan = Parameters.parse(input);
       if (plan.steps.length > 5) return { modelText: "A chain can have at most five steps.", parts: [plain("A chain can have at most five steps.")] };
       const steps = plan.steps.map(value => {
-        const operation = persistedOperation(value, context.references);
+        const selected = value.kind === "session" || value.kind === "start" ? { ...value, workflow: selectWorkflow(value.workflow, value.kind) } : value;
+        const operation = persistedOperation(selected, context.references);
         return { id: randomUUID(), kind: assistantChainStepKind(operation), operation };
       });
       context.assertCurrent();

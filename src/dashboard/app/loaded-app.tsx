@@ -52,7 +52,6 @@ ConfirmCommandDialog,
 type ActionTarget,
 type PendingCommand,
 } from "../surfaces/shared/actions/actions.js";
-import { CommandRecovery } from "../surfaces/shared/actions/command-recovery.js";
 import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
 import { serverLocalDay } from "../surfaces/shell/date-navigation-model.js";
 import { formatTime } from "../lib/date-format.js";
@@ -299,14 +298,12 @@ export function LoadedApp({
   /** the run whose name is being edited; `null` while the dialog is shut */
   const [pendingRename, setPendingRename] = useState<(PendingRename & { readonly scope: CommandExecutionScope }) | null>(null);
   /** Keep partial batch results until dismissed so every outcome can be read. */
-type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: RetainedCommandRequest };
   const [bulkReview, setBulkReview] = useState(false);
   const [openedBulk, setOpenedBulk] = useState<BulkBatchOutcome | null>(null);
   const [noticeRead, setNoticeRead] = useState<ReadonlySet<string>>(() => new Set());
   const [noticeCleared, setNoticeCleared] = useState<ReadonlySet<string>>(() => new Set());
   const [bulkOutcome, setBulkOutcome] = useState<BulkBatchOutcome | null>(() => workflowComposition.harness?.bulkOutcome ?? null);
   const [, refreshCommandRecovery] = useState(0);
-  const [pendingRecovery, setPendingRecovery] = useState<string | null>(null);
   const commandLabels = useRef(new Map<string, string>());
   const routeRef = useRef(route);
   routeRef.current = route;
@@ -367,18 +364,18 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     window.addEventListener("keydown", quit);
     return () => window.removeEventListener("keydown", quit);
   }, [quitting, applicationBusy]);
-  const recoveryEntries: readonly UncertainCommandEntry[] = executor.retainedAttempts().flatMap<UncertainCommandEntry>(attempt => {
+  const recoveryEntries: readonly CommandRecoveryEntry[] = executor.retainedAttempts().flatMap<CommandRecoveryEntry>(attempt => {
     const request = attempt.request;
     if (attempt.state === "pending" && attempt.scope.client === commandScope.client && attempt.scope.authority === commandScope.authority && attempt.scope.dayRequest === commandScope.dayRequest) return [];
     if (attempt.scope.actorId !== commandScope.actorId || !attemptUnresolved(attempt)) return [];
     if ("targets" in request && request.type === "bump") return [];
-    if (!("targets" in request) && request.family === "application") return [{ request, inFlightKey: request.commandId,
+    if (!("targets" in request) && request.family === "application") return [{ inFlightKey: request.commandId,
       label: commandLabels.current.get(request.commandId) ?? request.type,
       targets: request.payload.targets.map(target => ({ ...target, title: dayWire?.queueSurfaces.find(row => row.runId === target.runId)?.title ?? target.runId })) }];
     if (!("targets" in request) && request.family !== "run" && request.family !== "gate" && request.family !== "workflow-batch") return [];
-    if (!("targets" in request) && request.family === "workflow-batch") return [{ request, inFlightKey: request.commandId, label: "Queue grouping", targets: [], detail: `Batch ${request.target.batchId} · revision ${request.target.expectedVersion} · grouping ${request.payload.groupInQueue ? "on" : "off"}` }];
+    if (!("targets" in request) && request.family === "workflow-batch") return [{ inFlightKey: request.commandId, label: "Queue grouping", targets: [], detail: `Batch ${request.target.batchId} · revision ${request.target.expectedVersion} · grouping ${request.payload.groupInQueue ? "on" : "off"}` }];
     const targets = "targets" in request ? request.targets : [request.target];
-    return [{ request, inFlightKey: request.commandId, label: commandLabels.current.get(request.commandId) ?? request.type,
+    return [{ inFlightKey: request.commandId, label: commandLabels.current.get(request.commandId) ?? request.type,
       targets: targets.map(target => ({ runId: target.runId, expectedVersion: target.expectedVersion,
         title: dayWire?.queueSurfaces.find(row => row.runId === target.runId)?.title ?? `run ${target.runId}` })) }];
   });
@@ -532,7 +529,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     }));
   }, [setRoute, day, dayWire, leaveSettings]);
 
-  const executeShell = useCallback(async (request: RetainedCommandRequest, label: string, plan?: BulkVerbPlan, replay = false): Promise<boolean> => {
+  const executeShell = useCallback(async (request: RetainedCommandRequest, label: string, plan?: BulkVerbPlan): Promise<boolean> => {
     if (!commandLabels.current.has(request.commandId)) commandLabels.current.set(request.commandId, label);
     let confirmed = false;
     const options: CommandExecutionOptions = {
@@ -584,7 +581,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         }
       },
     };
-    const execution = replay ? executor.replay(request.commandId, options) : executor.execute(request, options);
+    const execution = executor.execute(request, options);
     refreshCommandRecovery(value => value + 1);
     await execution;
     return confirmed;
@@ -614,7 +611,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && (attempt.request.family === "run" || attempt.request.family === "gate")
       && attempt.request.target.runId === target.runId && attempt.request.type === action.command);
-    if (retained !== undefined) { setPendingRecovery(retained.request.commandId); return Promise.resolve(); }
+    if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return Promise.resolve(); }
     const composed = composeCommandRequest(action, target, { actorId: commandScope.actorId, source: answers.source ?? "queue",
       commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(),
       ...(answers.renameAnswer === undefined ? {} : { renameAnswer: answers.renameAnswer }) });
@@ -645,7 +642,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         }
         const existingUncertain = unresolvedRunAction(target.runId, action.command);
         if (existingUncertain !== undefined) {
-          setPendingRecovery(existingUncertain.request.commandId);
+          toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." });
           return;
         }
         const commandId = crypto.randomUUID();
@@ -658,7 +655,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === target.runId);
         const existingUncertain = unresolvedRunAction(target.runId, action.command);
         if (existingUncertain !== undefined) {
-          setPendingRecovery(existingUncertain.request.commandId);
+          toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." });
           return;
         }
         const commandId = crypto.randomUUID();
@@ -702,12 +699,12 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   const setBatchGrouping = useCallback(async (batch: QueueBatch, groupInQueue: boolean): Promise<void> => {
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && attempt.request.family === "workflow-batch" && attempt.request.target.batchId === batch.id);
-    if (retained !== undefined) { setPendingRecovery(retained.request.commandId); return; }
+    if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return; }
     const request = WorkflowBatchCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: clock.now(),
       requestedBy: boot.actor.id, source: "dashboard", family: "workflow-batch", type: "set-batch-grouping",
       target: { batchId: batch.id, expectedVersion: batch.version }, payload: { groupInQueue } });
     await executeShell(request, "Queue grouping");
-  }, [boot.actor.id, clock, executeShell, executor, commandScope.actorId]);
+  }, [boot.actor.id, clock, executeShell, executor, commandScope.actorId, toast]);
 
   const renameQueueTitle = useCallback((runId: string, name: string) => {
     const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === runId);
@@ -841,7 +838,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   const commandNotices: readonly NotificationItem[] = [
     // A command whose outcome is unknown still waits on the operator, so it cannot be cleared.
     ...shownRecovery.map((entry): NotificationItem => ({ id: `command:${entry.inFlightKey}`, kind: "command", priority: true, standing: true, title: recoveryTitle(entry), subject: "", workflow: "",
-      detail: `${recoveryDetail(entry)}. Review the original request to recover its result.`, tone: "warning", age: "Just now", read: false, action: "Review", destination: { kind: "local-recovery", key: entry.inFlightKey } })),
+      detail: recoveryDetail(entry), tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } })),
     ...commandResults.map((entry): NotificationItem => ({ id: `command-result:${entry.id}`, kind: "command", priority: true, title: commandResultTitle(entry), subject: "", workflow: "",
       detail: commandResultDetail(entry), tone: entry.settlement.reason === "conflict" ? "warning" : "danger", age: entry.clock, read: false,
       action: entry.settlement.reason === "conflict" ? "Refresh row" : "Open run", destination: { kind: "local-command-result", id: entry.id } })),
@@ -879,7 +876,6 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
     const request = ++notificationNavigation.current;
     const destination = commandResultRun(requested);
     if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
-    if (destination.kind === "local-recovery") { setPendingRecovery(destination.key); opened(); return; }
     if (destination.kind === "local-bulk-result") { setBulkReview(true); opened(); return; }
     if (destination.kind === "local-command-result") {
       const entry = commandResults.find(result => result.id === destination.id);
@@ -1020,19 +1016,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
             onSettingsExitGuardChange={onSettingsExitGuardChange} onSettingsSaved={notice => toast({ tone: "success", ...notice })} onSettingsSaveProblem={problem => toast(problem)} theme={theme} onToggleTheme={onToggleTheme}>
           <>
           {}
-          <CommandRecovery
-            entries={shownRecovery}
-            pendingKey={pendingRecovery}
-            onReview={setPendingRecovery}
-            onReplay={(entry) => {
-              setPendingRecovery(null);
-              const retained = recoveryEntries.find(candidate => candidate.inFlightKey === entry.inFlightKey);
-              if (retained === undefined) return;
-              const request = retained.request;
-              const plan: BulkVerbPlan | undefined = "targets" in request && (request.type === "retry" || request.type === "cancel" || request.type === "resume") ? { verb: request.type, label: retained.label, eligible: retained.targets, skipped: [], unavailable: [] } : undefined;
-              void executeShell(request, retained.label, plan, true);
-            }}
-          />
+          {shownRecovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryTitle(entry)} description={recoveryDetail(entry)} />)}
           <BulkCommandFeedback bulkOutcome={openedBulk ?? bulkOutcome} reviewing={bulkReview} onReviewed={() => { setBulkReview(false); if (openedBulk === null) setBulkOutcome(null); setOpenedBulk(null); }} onSelectRun={runId => {
             if (openedBulk === null) { selectRun(runId); return; }
             const runDay = openedBulk.days?.get(runId);

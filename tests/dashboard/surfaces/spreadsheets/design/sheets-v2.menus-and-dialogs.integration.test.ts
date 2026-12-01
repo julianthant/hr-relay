@@ -168,7 +168,7 @@ it('creates a version from a chosen non-current version', async () => {
 });
 
 it('says an uncertain change is not confirmed, not that it failed', async () => {
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Check the result.' }));
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   const dialog = await openVersions(); assert.ok(dialog);
   await click(document.body.querySelector('button[aria-label="Delete v1"]'));
   await click(byText('button', 'Delete version'));
@@ -230,7 +230,7 @@ it('reports a recorded change from Check result as recorded and clears its sync 
   wiring.pending = ['roster'];
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'recorded', message: 'The library has changed again.' }));
   wiring.adapter.snapshot = vi.fn(() => ({ pendingLibraries: ['roster'] }));
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Check the result.' }));
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   await render();
   await openMenu('Roster.xlsx'); await click(byText('[role="menuitem"]', 'Sync now'));
   await render();
