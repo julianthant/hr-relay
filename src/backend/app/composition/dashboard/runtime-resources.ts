@@ -178,6 +178,8 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
   const statePath = join(stateRoot, "state.db");
   admission.assertAuthorityDatabase(statePath);
+  // A copy profile's history archive is upgraded here, before the log writer attaches it for validation only.
+  database.dashboardHistory();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: error => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(), error,
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
