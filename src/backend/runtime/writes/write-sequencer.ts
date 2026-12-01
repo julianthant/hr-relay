@@ -243,7 +243,7 @@ export interface WriteSequencerHooks {
   afterSequencedStep?(step: SequencedWriteCommitStep): void;
 }
 
-import { isOwnerLost, lifecycleCommandId, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
 
 export interface WriteSequencerDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
@@ -1047,12 +1047,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
         ? { kind: "step-started", ...identity, name: role }
         : { kind: "step-finished", ...identity, outcome, notRunReason: null });
-    } catch (error) {
-      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") {
-        throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
-      }
-      throw error;
-    }
+    } catch (error) { throw ownerLostRefusal(error); }
     return ExecutorSpanEventSchema.parse({
       t: outcome === undefined ? "span.started" : "span.ended",
       kind: "task",
@@ -2219,6 +2214,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         });
         const recordCommitFinish = startTaskStep(context, "commit");
         let fencedRecord: WriteIntentRecord;
+        const lost: { refusal?: RunLifecycleRefusedError } = {};
         try {
           // A failed log channel may still settle authority, but cannot admit a new external click.
           if (deps.flushDiagnostics !== undefined) await deps.flushDiagnostics();
@@ -2233,8 +2229,11 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
             const result = refenceExpectedVersion === undefined
               ? writeIntents.fenceAttempt(fence)
               : writeIntents.refenceRetryable({ ...fence, expectedVersion: refenceExpectedVersion });
-            // A lost owner fenced nothing; its refusal goes on before any budget check.
-            if (result.state === "refused" && result.refusal.reason === "lost") return result;
+            if (result.state === "refused" && result.refusal.reason === "lost") {
+              // A lost owner fenced nothing: unwind as the owner check's refusal, so the transaction does no commit-side work.
+              lost.refusal = new RunLifecycleRefusedError(result);
+              throw new WorkerControlRefusal("worker-execution-lost");
+            }
             assertProbeFresh();
             return result;
           });
@@ -2247,6 +2246,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           }
           fencedRecord = resolution.intent;
         } catch (error) {
+          if (lost.refusal !== undefined) throw lost.refusal;
           throw preserveTaskFailure(context, "commit", error, outcome => {
             const end = recordCommitFinish(outcome);
             try { deps.emitter.emit(end); } catch { reportDiagnosticFailure(context); }
