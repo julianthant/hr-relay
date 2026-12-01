@@ -5,7 +5,9 @@ import * as notificationInbox from "../../../../../src/backend/runs/notification
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { SectionNameSchema } from "../../../../../src/backend/runs/queries/run-read.js";
 import * as api from "../../../../../src/backend/transports/http/routes/api.js";
+import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema, type RunRecord } from "../../../../../src/models/run/record.js";
 import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
@@ -33,7 +35,22 @@ const GATE_VALUE = "sweepsentinel-answer";
 const INPUT_ID = "10611004";
 const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
-const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932);
+const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
+const REGISTERED_GATE = "registered-fixture-gate";
+// Control envelopes carry no stored value; every other envelope type the stream contract declares is driven below.
+const CONTROL_ENVELOPES = new Set(["hello", "reset-required", "health"]);
+const PAYLOAD_ENVELOPES = DashboardStreamEnvelopeSchema.options.map(option => option.shape.type.value).filter(type => !CONTROL_ENVELOPES.has(type));
+// Routes whose registered fixture this sweep cannot reach; each still serves no sentinel.
+const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
+  "/api/v1/runs/:runId/ocr/commands/:commandId": "neither fixture run is an OCR run",
+  "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
+  "/api/v1/intake/:sessionId/commands/:commandId": "the fixture holds no intake session",
+};
+
+function workerCommand(commandId: string, workflowId: string) {
+  return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser", type: "plan-worker-count",
+    target: { workflowId, expectedVersion: 0 }, payload: { desiredWorkers: 1 } };
+}
 
 function gateCommand(commandId: string, runId: string) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
@@ -72,12 +89,42 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
     repositories.commands.insert(refused);
     repositories.commandAudits.insert({ auditId: uuidOf(934), request: refused, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
       result: { state: "rejected", commandId: REFUSED_GATE, code: "invalid-state", message: "The gate was already answered" } });
+    for (const [commandId, workflowId, auditId] of [[RETIRED_WORKER, RETIRED_WORKFLOW, 937], [REGISTERED_WORKER, registered.envelope.workflow, 938]] as const) {
+      const request = workerCommand(commandId, workflowId);
+      repositories.commands.insert(request);
+      repositories.commandAudits.insert({ auditId: uuidOf(auditId), request, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
+        result: { state: "rejected", commandId, code: "invalid-state", message: "The pool plan changed" } });
+    }
     admitFixtureSlot(repositories, RETIRED_WORKFLOW, 1, NOW);
   });
   const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   timeline.emit(runQueuedSpanEvent({ run: registered, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Registered fixture run" }));
   timeline.emit(runQueuedSpanEvent({ run: retired, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
   return { registered, retired };
+}
+
+/** A second retired run, admitted after the stream opened so the day sends it as a change. */
+function seedLaterRetiredRun(database: import("../../../../../src/backend/storage/sqlite/authority-database.js").AuthorityDatabase,
+  clock: ReturnType<typeof manualClock>, config: Readonly<{ configFingerprint: string; configSnapshotId: string }>): RunRecord {
+  const base = runRecordOf({ seed: 922, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
+  const later = RunRecordSchema.parse({ ...base, input: { ...base.input, raw: { emplId: INPUT_ID } },
+    envelope: { ...base.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId } });
+  database.withAuthorityTransaction(repositories => {
+    assert.equal(repositories.runs.enqueue(later).state, "inserted");
+    repositories.runStateFacts.admit(later.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE });
+  });
+  createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 })
+    .emit(runQueuedSpanEvent({ run: later, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
+  return later;
+}
+
+/** The type of every envelope the stream body carries. */
+function envelopesOf(text: string): readonly Readonly<{ type: string; text: string }>[] {
+  return [...text.matchAll(/^data: (.*)$/gmu)].map(([, data = ""]) => {
+    const parsed: unknown = JSON.parse(data);
+    assert.ok(typeof parsed === "object" && parsed !== null && "type" in parsed && typeof parsed.type === "string", "every stream event is an envelope");
+    return { type: parsed.type, text: data };
+  });
 }
 
 /** Read the dashboard stream until `done` holds for what arrived, or the deadline passes. */
@@ -139,28 +186,44 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     if (match !== null) leaks.push(`${where} (${String(status)}) serves "${match[0]}"`);
   };
 
-  const publications = (text: string) => text.match(/notification-publication/gu)?.length ?? 0;
+  // Each notice, the committed note and the later run's change arrive while the stream is open.
+  const notices = [
+    { kind: "gate-opened", runId: retiredRunId, workflowId: RETIRED_WORKFLOW, gateId: GATE },
+    { kind: "command-refused", commandId: REFUSED_GATE, outcome: "rejected" },
+    { kind: "command-refused", commandId: RETIRED_WORKER, outcome: "rejected" },
+    { kind: "command-refused", commandId: REGISTERED_WORKER, outcome: "rejected" },
+    { kind: "gate-opened", runId: registered.envelope.runId, workflowId: registered.envelope.workflow, gateId: REGISTERED_GATE },
+  ];
+  let later: RunRecord | undefined;
   let owed: number | undefined;
-  const notified = async () => {
-    owed = publications(served.get("stream")?.body ?? "") + 2;
-    const opened = await inbox?.publish({ kind: "gate-opened", runId: retiredRunId, workflowId: RETIRED_WORKFLOW, gateId: GATE });
-    const refusedNotice = await inbox?.publish({ kind: "command-refused", commandId: REFUSED_GATE, outcome: "rejected" });
-    assert.ok(opened && refusedNotice);
+  const drive = async () => {
+    owed = envelopesOf(served.get("stream")?.body ?? "").filter(envelope => envelope.type === "notification-publication").length + notices.length;
+    for (const notice of notices) assert.ok(await inbox?.publish(notice), `the inbox publishes ${notice.kind}`);
+    createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({ workflow: RETIRED_WORKFLOW,
+      address: { runId: retiredRunId, traceId: retired.envelope.traceId, attempt: retired.envelope.attempt, spanPath: retired.envelope.traceId },
+      level: "step", message: "Sweepsentinel committed note" });
+    later = seedLaterRetiredRun(database, clock, config);
   };
-  const notificationsListed = () => {
-    const listed = served.get("stream")?.body ?? "";
-    return owed !== undefined && listed.includes(retiredRunId) && publications(listed) >= owed;
+  const streamCovered = (text: string) => {
+    const envelopes = envelopesOf(text);
+    const laterRunId = later?.envelope.runId;
+    return owed !== undefined && laterRunId !== undefined
+      && PAYLOAD_ENVELOPES.every(type => envelopes.some(envelope => envelope.type === type))
+      && envelopes.filter(envelope => envelope.type === "notification-publication").length >= owed
+      && envelopes.some(envelope => envelope.type === "run-notes" && envelope.text.includes(retiredRunId))
+      && envelopes.some(envelope => envelope.type === "change" && envelope.text.includes(laterRunId));
   };
   const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, text => {
     served.set("stream", { status: 200, body: text });
-    return notificationsListed();
-  }, notified);
+    return streamCovered(text);
+  }, drive);
   inspect("GET /events/v1", 200, streamBody);
-  assert.ok(notificationsListed(), "the stream carries the day snapshot and both retired-run publications");
+  assert.ok(streamCovered(streamBody), `the stream carries every payload envelope (${PAYLOAD_ENVELOPES.join(", ")}): `
+    + envelopesOf(streamBody).map(envelope => envelope.type).join(", "));
 
   const notifications: unknown = await (await fetch(`${origin}/api/v1/notifications`)).json();
   const notificationIds = [...JSON.stringify(notifications).matchAll(/"notificationId":"([^"]+)"/gu)].map(([, id]) => id);
-  assert.ok(notificationIds.length >= 2, "the inbox lists the retired run's notices");
+  assert.ok(notificationIds.length >= notices.length, "the inbox lists every driven notice");
   const population: unknown = await (await fetch(`${origin}/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`)).json();
   const populationToken = /"token":"([^"]+)"/u.exec(JSON.stringify(population))?.[1] ?? "absent";
 
@@ -168,14 +231,14 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     runId: [retiredRunId, registered.envelope.runId],
     section: SectionNameSchema.options,
     notificationId: notificationIds,
-    commandId: [REFUSED_GATE, APPLIED_GATE],
+    commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
     bundleId: [UUID_5], artifactId: [UUID_5], operationId: [UUID_5], sourcePage: ["1"],
   };
   const range = `from=${DAY}&to=${DAY}`;
   const queries: Readonly<Record<string, readonly string[]>> = {
     "/api/v1/dashboard": [`day=${DAY}`],
-    "/api/v1/search": ["q=", `q=${retiredRunId}&scope=run`, "q=sweepsentinel"],
+    "/api/v1/search": ["q=", `q=${retiredRunId}&scope=run`, "q=sweepsentinel", `q=${RETIRED_WORKFLOW}`, "q=sweepsentinel&scope=subject"],
     "/api/v1/calendar": [`month=${DAY.slice(0, 7)}&day=${DAY}`],
     "/api/v1/reports/activity": [range],
     "/api/v1/reports/activity/population": [range],
@@ -188,6 +251,10 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   // The route table, not a hand list: a GET added later is swept by construction.
   const paths = [...new Set(app.routes.filter(route => route.method === "GET" && route.path !== "/events/v1").map(route => route.path))];
   assert.ok(paths.length > 40, `the sweep enumerates the composed route table (${String(paths.length)} GETs)`);
+  // A request reaches its fixture when it answers 2xx with the registered run or worker command its parameters name.
+  const markers = [registered.envelope.runId, REGISTERED_WORKER];
+  const reached = new Set<string>();
+  const answers = new Map<string, string[]>();
   for (const path of paths) {
     let expanded = [path];
     for (const [, name] of path.matchAll(/:([A-Za-z]+)/gu)) {
@@ -199,12 +266,23 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       for (const query of queries[path] ?? [""]) {
         const target = query === "" ? concrete : `${concrete}?${query}`;
         const response = await fetch(`${origin}${target}`);
-        inspect(`GET ${target}`, response.status, await response.text());
+        const body = await response.text();
+        inspect(`GET ${target}`, response.status, body);
+        if (response.ok && markers.some(marker => body.includes(marker))) reached.add(path);
+        answers.set(path, [...answers.get(path) ?? [], `${String(response.status)} ${body.slice(0, 160)}`]);
       }
     }
   }
 
   assert.deepEqual(leaks, [], "a retired run's stored values never reach a served body");
+  const unreached = paths.filter(path => /:(?:runId|commandId|notificationId)\b/u.test(path) && !reached.has(path));
+  assert.deepEqual(unreached, Object.keys(UNREACHED_BY_FIXTURE).filter(path => paths.includes(path)),
+    `every run, command and notification route reaches its registered fixture: ${JSON.stringify(Object.fromEntries(unreached.map(path => [path, answers.get(path)?.slice(0, 3)])))}`);
+  for (const query of ["sweepsentinel", RETIRED_WORKFLOW, "sweepsentinel&scope=subject"]) {
+    const response = served.get(`GET /api/v1/search?q=${query}`);
+    assert.ok(response?.status === 200, `search for ${query} answers`);
+    assert.ok(!response.body.includes(retiredRunId) && response.body.includes('"totalMatches":0'), `withheld text never matches the retired run: ${response.body.slice(0, 300)}`);
+  }
   for (const where of [`GET /api/v1/dashboard?day=${DAY}`, `GET /api/v1/runs/${retiredRunId}`, "GET /api/v1/search?q=", `GET /api/v1/reports/activity?${range}`]) {
     const response = served.get(where);
     assert.ok(response, `${where} was requested`);
