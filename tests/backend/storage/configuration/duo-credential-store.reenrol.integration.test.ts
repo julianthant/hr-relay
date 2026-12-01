@@ -216,7 +216,7 @@ it("reserves a staged counter only for its exact staged scope and never for a re
     w.store.stage(key.credentialId, key.scope); w.store.stage(second.credentialId, second.scope);
     const first = await w.store.signStagedForScope(signRequest(key), key.scope);
     assert.equal((await w.store.signStagedForScope(signRequest(key), key.scope)).signCount, first.signCount + 1);
-    assert.equal((await w.store.signStagedForScope(signRequest(second), second.scope)).signCount, 1);
+    assert.equal((await w.store.signStagedForScope(signRequest(second), second.scope)).signCount, w.clock.nowMs() / 1000);
     assert.throws(() => owner.reserveStagedDuoCounter(key.credentialId, randomUUID(), { ...key.scope, tabId: 9 }), { code: "CREDENTIAL_UNAVAILABLE" });
     assert.throws(() => owner.reserveStagedDuoCounter(key.credentialId, randomUUID(), second.scope), { code: "CREDENTIAL_UNAVAILABLE" });
     assert.throws(() => owner.reserveStagedDuoCounter(w.old[0].credentialId, randomUUID(), w.old[0].scope), { code: "CREDENTIAL_UNAVAILABLE" });
@@ -270,7 +270,7 @@ it("discards only the re-enrolment account's draft rows and retires their ids an
     const revision = w.store.read().revision;
     w.store.discardDraft(w.reenrolAccount);
     assert.equal(w.store.read().revision, revision);
-    assert.equal((await w.store.sign(signRequest(w.old[0]))).signCount, 1);
+    assert.equal((await w.store.sign(signRequest(w.old[0]))).signCount, w.clock.nowMs() / 1000);
   } finally { await w.f.close(); }
 });
 
@@ -287,7 +287,7 @@ it("refuses to commit a draft whose ids an interrupted discard retired, before t
     assert.deepEqual(storageTree(w.f.workspace), interrupted);
     assert.equal(w.store.identity(), identity);
     assert.ok(w.active.every(id => !head(w).retired.includes(id)));
-    assert.equal((await w.store.sign(signRequest(w.old[0]))).signCount, 1);
+    assert.equal((await w.store.sign(signRequest(w.old[0]))).signCount, w.clock.nowMs() / 1000);
     w.store.discardDraft(w.reenrolAccount);
     assert.deepEqual(Object.keys(states(w)), w.active);
   } finally { await w.f.close(); }
@@ -380,7 +380,7 @@ it("commits staged rows as ready after their arm window has passed and retires t
     assert.ok(rows.every(row => row.state === "ready" && row.confirmedAt === provedAt));
     assert.notEqual(w.store.identity(), before);
     assert.deepEqual(w.store.credentials().map(row => row.credentialId), w.fresh.map(row => row.credentialId));
-    assert.equal((await w.store.sign(signRequest(w.fresh[0]))).signCount, 1);
+    assert.equal((await w.store.sign(signRequest(w.fresh[0]))).signCount, w.clock.nowMs() / 1000);
     for (const row of w.old) await assert.rejects(w.store.sign(signRequest(row)), /duo-credential-scope-mismatch/u);
     assert.throws(() => w.store.discardDraft(w.reenrolAccount), { code: "DUO_CREDENTIAL_CONFLICT" });
     const settled = storageTree(w.f.workspace);

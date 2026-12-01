@@ -95,7 +95,7 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
-import { appendRunStateFact, createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
+import { appendRunStateFact, createRunStateFacts, runStateFactFromRow, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
 import { predecessorRunSearchSources } from "./authority-inspection.js";
 import { continuationDelegationGroups } from "./run-continuation-delegation.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
@@ -2527,19 +2527,14 @@ export class AuthorityDatabase implements Disposable {
       const titles = new Map<string, string>();
       if (input.untitled.length > 0) {
         if (readSingletonImage(this.#database).search_state !== "ready") throw new Error("run-search-index-rebuild-required");
-        // The search index retains the original queue publication, including its display title.
-        const rows = this.#database.prepare(`SELECT source.run_id AS runId,
-          json_extract(entry.value,'$.event.payload.event.runId') AS owner,
-          json_extract(entry.value,'$.event.payload.event.title') AS title
-          FROM json_each(?) selected CROSS JOIN run_search source ON source.run_id=selected.value
-          CROSS JOIN json_each(source.actor_source_json) entry
-          WHERE json_extract(entry.value,'$.kind')='queued' AND json_type(entry.value,'$.event.payload.event.title') IS NOT NULL
-          ORDER BY source.run_id,entry.key`).all(JSON.stringify(input.untitled));
-        const titleRow = z.strictObject({ runId: RunIdSchema, owner: RunIdSchema, title: z.string().min(1) });
-        for (const row of rows) {
-          const { runId, owner, title } = titleRow.parse(row);
-          if (owner !== runId) throw new Error("activity-run-title-owner-mismatch");
-          if (!titles.has(runId)) titles.set(runId, title);
+        // An indexed run's queue title is its admitted run-state fact.
+        const rows = this.#database.prepare(`SELECT fact.* FROM json_each(?) selected
+          CROSS JOIN run_search source ON source.run_id=selected.value
+          CROSS JOIN run_state_facts fact ON fact.run_id=source.run_id AND fact.kind='admitted'
+          ORDER BY fact.run_id,fact.cursor`).all(JSON.stringify(input.untitled));
+        for (const raw of rows) {
+          const { runId, fact } = runStateFactFromRow(raw);
+          if (fact.kind === "admitted" && fact.title !== null && fact.title !== "" && !titles.has(runId)) titles.set(runId, fact.title);
         }
       }
       return {
@@ -3703,6 +3698,7 @@ export class AuthorityDatabase implements Disposable {
         } finally { this.#transactionDepth -= 1; }
       }
       const slow = this.#beginSlowOperation(mode === "authority" ? "authority-transaction" : "projection-transaction");
+      let ownerLost = false;
       try {
         this.#admitMutation();
         const witnesses = new Map(outermostOperationProof()?.witnesses);
@@ -3764,7 +3760,13 @@ export class AuthorityDatabase implements Disposable {
         const callbacks = this.#authorityCommitCallbacks.splice(0);
         for (const callback of callbacks) callback();
         return result;
-      } finally { slow.finish(); }
+      } catch (error) {
+        ownerLost = error instanceof WorkerControlRefusal && error.message === "worker-execution-lost";
+        throw error;
+      } finally {
+        // A lost owner writes nothing more, not even a slow-operation debug event.
+        if (ownerLost) slow.settled(); else slow.finish();
+      }
     });
   }
 
@@ -4332,9 +4334,12 @@ export class AuthorityDatabase implements Disposable {
         const run = runRecordFromRow(raw);
         const owner = fact.kind === "admitted" ? undefined : runClaim(run);
         if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
-          : fact.attempt !== run.envelope.attempt || owner === undefined || claim === undefined
-            || claim.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration) {
+          : fact.attempt !== run.envelope.attempt || claim === undefined) {
           throw new Error("run-state-fact-owner-mismatch");
+        }
+        if (fact.kind !== "admitted" && (owner === undefined
+          || claim?.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
+          throw new WorkerControlRefusal("worker-execution-lost");
         }
         return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
       });
