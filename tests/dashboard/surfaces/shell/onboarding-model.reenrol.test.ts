@@ -226,6 +226,31 @@ it("shows the newer counts of a waiting status read on the pending switch withou
   } finally { await f.close(); vi.useRealTimers(); }
 });
 
+it("ends a cancellation that waited on a switch in another tab once the retry finds the draft gone, sending no commit", async () => {
+  vi.useFakeTimers();
+  const stale = { state: "refused", code: "PROFILE_SESSION_STALE" };
+  let cancels = 0, gone = false;
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => gone ? Response.json(stale, { status: 409 }) : Response.json(ready),
+    // The other tab's switch holds the draft, then commits it.
+    "/api/v1/profile/duo/reenrol/cancel": () => { cancels++; if (cancels === 1) return Response.json(busy, { status: 409 }); gone = true; return Response.json(stale, { status: 409 }); },
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code: busy.code }); });
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    await tick();
+    assert.equal(cancels, 2);
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
+    await tick(); await tick();
+    assert.equal(cancels, 2);
+    assert.equal(f.calls.some(call => call.path.endsWith("/commit")), false);
+  } finally { await f.close(); vi.useRealTimers(); }
+});
+
 it("shows the terminal refusal of a retried cancellation after its busy wait and stops asking", async () => {
   vi.useFakeTimers();
   const cancels: unknown[] = [busy, { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }];

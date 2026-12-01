@@ -751,7 +751,14 @@ export function createProfileSession(input: {
     withProfileLock(machineRoot, () => {
       const operation = authorize();
       if (operation.commit !== undefined || commitHolds.has(operation.profileId)) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_UNCERTAIN");
-      onboarding.beginTransition(operationId);
+      try { onboarding.beginTransition(operationId); }
+      catch (error) {
+        // Another request draining this draft is a wait; it carries the counts of work that started since that request's idle proof.
+        if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
+          throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts: input.activity?.busyCounts?.(operation.profileId) });
+        }
+        throw error;
+      }
     });
     try { await onboarding.drain(operationId).catch(retainOnboardingBrowserFailure); }
     finally { onboarding.endTransition(operationId); }
