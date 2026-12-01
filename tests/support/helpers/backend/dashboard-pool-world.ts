@@ -171,7 +171,7 @@ export function createDashboardPoolTestWorld() {
     const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority, running: harness.workers.running, ensureRunning: harness.workers.ensureRunning,
       own: harness.workers.own, reportDetachedFailure: error => { harness.detachedStartupFailures.push(error); },
       startupPendingChanged: () => { harness.startupPending.push(capacity.startupPending(WORKFLOW)); } });
-    const service = createDashboardCommandService({ kernel: harness.kernel, projection: { ingestFromTimeline: () => {}, refreshRun: () => {} }, startWorkerCapacity: capacity });
+    const service = createDashboardCommandService({ kernel: harness.kernel, projection: { ingestAuthority: () => {}, refreshRun: () => {} }, startWorkerCapacity: capacity });
     return Object.freeze({ ...service, startupPending: capacity.startupPending });
   }
 

@@ -21,6 +21,7 @@ function authorityWithoutFinalizationCheckpoint(
   return {
     authority: {
       timelineEvents: authority.timelineEvents,
+      runStateFacts: authority.runStateFacts,
       runs: authority.runs,
       gateResults: authority.gateResults,
       runResults: authority.runResults,
@@ -52,6 +53,7 @@ function authorityWithoutFinalizationCheckpoint(
           authority.runCheckpoints.listByRunAttempt(workflowId, itemId, runId, attempt),
       },
     },
+    withAuthorityTransaction: work => value.database.withAuthorityTransaction(work),
     afterAuthorityCommit: (publish) =>
       value.database.afterAuthorityCommit(publish),
   };

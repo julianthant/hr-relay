@@ -82,7 +82,7 @@ async function world(wrap?: RepositoryWrap): Promise<{ harness: Harness; inbox: 
 function serviceFor(harness: Harness, inbox: NotificationInbox) {
   return createDashboardCommandService({
     kernel: harness.kernel,
-    projection: { ingestFromTimeline() {}, refreshRun() {} },
+    projection: { ingestAuthority() {}, refreshRun() {} },
     commandNotices: inbox,
   });
 }

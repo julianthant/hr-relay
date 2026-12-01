@@ -129,7 +129,8 @@ it("sweeps diagnostics and timeline rows daily on an unref'd timer and clears it
     assert.equal(timeline.diagnosticRetentionTimer.hasRef(), false);
     // Debug entries keep 7 days, so the startup sweep already removed the 30-day-old one.
     assert.equal(repository.get(debug.eventId), undefined);
-    const projectionGeneration = fixture.world.projection.generation();
+    const projectionGeneration = fixture.world.projection.runLogSnapshot(run.envelope.runId).projectionGeneration;
+    const queueGeneration = fixture.world.projection.generation();
     clock.advanceWall(DAY_MS - 1);
     vi.advanceTimersByTime(DAY_MS - 1);
     assert.ok(fixture.database.authority.diagnosticBundles.get(bundle.bundleId));
@@ -141,7 +142,8 @@ it("sweeps diagnostics and timeline rows daily on an unref'd timer and clears it
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId), undefined);
     assert.equal(existsSync(capture.path(bundle)), false);
     assert.equal(repository.get(record.eventId), undefined);
-    assert.ok(fixture.world.projection.generation() > projectionGeneration);
+    assert.ok(fixture.world.projection.runLogSnapshot(run.envelope.runId).projectionGeneration > projectionGeneration);
+    assert.equal(fixture.world.projection.generation(), queueGeneration);
     await timeline.stop();
     assert.equal(vi.getTimerCount(), 0);
   } finally {

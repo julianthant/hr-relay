@@ -106,6 +106,11 @@ source, and sheet targets show explicit unavailable states.
 
 ## Queue
 
+Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
+The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
+rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
+Logs read the timeline independently.
+
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The focus toolbar sorts and filters the same row
 population. Focus mode and expanded wells are view coordinates; the queue has no bulk selection.

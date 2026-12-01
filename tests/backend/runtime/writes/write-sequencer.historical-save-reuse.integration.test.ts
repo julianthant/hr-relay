@@ -63,6 +63,23 @@ it("reuses the committed proof after a fresh probe confirms the contact is still
   assert.equal(probed, true);
 });
 
+it("keeps the reuse-probe finished fact when diagnostic delivery throws", async () => {
+  let deliveredAfterFinish: boolean | undefined;
+  const f = await world.memberFixture({ sourcePage: null, beforeSequencerSpanDelivery(event, database) {
+    if (event.t !== "data.observed" || event.taskId !== "ucpath/match-emergency-contact-plan") return;
+    const facts = database.authority.runStateFacts.list(event.runId).map(row => row.fact);
+    if (!facts.some(fact => fact.kind === "step-started" && fact.name === "reuse-probe" && fact.execution === event.spanPath)) return;
+    deliveredAfterFinish = facts.some(fact => fact.kind === "step-finished" && fact.execution === event.spanPath && fact.outcome === "done");
+    throw new Error("injected reuse-probe diagnostic delivery failure");
+  } });
+  const fresh = f.execution.start(contactSaveMember.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, null), { dryRun: false });
+  const result = await f.execution.execute(fresh, world.SIGNAL);
+  assert.equal(deliveredAfterFinish, true);
+  assert.ok(result.run?.lifecycle.state === "terminal" && result.run.lifecycle.outcome === "done");
+  assert.equal(f.persistence.submissions.length, 1);
+  assert.equal(f.database.authority.writeIntents.countDryRunEvidenceByRun(fresh.envelope.runId).writeAttempts, 0);
+});
+
 it("probes again after losing the fence to a committed contact Save", async () => {
   let publishWinner: (() => void) | undefined;
   const f = await world.memberFixture({ sourcePage: null, sequencerAuthority: database => ({

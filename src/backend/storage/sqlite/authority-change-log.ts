@@ -61,7 +61,7 @@ export function currentRowKey(table: AuthorityTableName): readonly string[] {
     case "workbook_payloads": return ["digest"];
     case "auth_leases": return ["credential_key"];
     case "assistant_session_claims": return ["action_id"];
-    case "timeline_events": case "debug_events": return ["cursor"];
+    case "timeline_events": case "debug_events": case "run_state_facts": return ["cursor"];
     default: return ["id"];
   }
 }
@@ -117,6 +117,7 @@ const TABLE_KEYS = deepFreeze<Record<CapturedTable, (image: Image) => string[]>>
   run_batches: none,
   deleted_runs: columns({ run: "run_id", command: "command_id" }),
   runs: columns({ run: "id", worker: "owner_worker_id" }),
+  run_state_facts: columns({ run: "run_id", worker: "worker_id" }),
   run_requests: none,
   run_delegations: columns({ run: "parent_run_id" }),
   delegation_dependencies: none,
@@ -243,7 +244,7 @@ function runReferenceCaptureTriggers(): string[] {
 
 const SOURCES = RunReferenceSourceSchema.options;
 /** Authority tables created after migration 31. */
-const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches"]);
+const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts"]);
 
 /**
  * Migration 31. Adds the change log and the run references with their backfill, the capture and reference triggers, and

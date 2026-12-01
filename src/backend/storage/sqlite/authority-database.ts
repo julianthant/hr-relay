@@ -95,6 +95,8 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
+import { appendRunStateFact, createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
+import { predecessorRunSearchSources } from "./authority-inspection.js";
 import { continuationDelegationGroups } from "./run-continuation-delegation.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
@@ -330,7 +332,6 @@ export class AuthorityDatabase implements Disposable {
   #terminalizationHooks: AuthorityTerminalizationHooks | undefined;
 
   #authorityCommitCallbacks: (() => void)[] = [];
-  #logWriteFailure: Error | undefined;
   #logPublisher: ((mutation: LogMutation) => void) | undefined;
   #debugAppendsOwnedByLogWriter = false;
   #lifecycleHooks: AuthorityLifecycleHooks | undefined;
@@ -906,7 +907,8 @@ export class AuthorityDatabase implements Disposable {
       const before = nonProjectionFingerprint(database);
       for (const statement of runSearchDefinitions(version)) database.exec(statement);
       database.exec("UPDATE database_states SET search_generation=NULL,search_state='invalid' WHERE id=1");
-      const index = createRunSearchIndex(database), generation = readMetaRow(database).authority_generation, now = clock.now().toISOString();
+      const index = createRunSearchIndex(database, predecessorRunSearchSources(database, version));
+      const generation = readMetaRow(database).authority_generation, now = clock.now().toISOString();
       const readRun = inspectionRunReader(version);
       index.installTracking();
       let published = index.rebuild({ restart: true, limit: 500 }, generation, now, readRun);
@@ -1755,7 +1757,7 @@ export class AuthorityDatabase implements Disposable {
     if (this.#dashboardReadSources.size > 0) throw new Error("dashboard-background-reader-open");
     if (this.#transactionDepth !== 0) throw new Error("cannot close authority database during a transaction");
     let plannerFailure: { error: unknown } | undefined;
-    if (this.#logWriteFailure === undefined && this.#optimizeOnClose && !this.#database.isTransaction) {
+    if (this.#optimizeOnClose && !this.#database.isTransaction) {
       let admitted = false;
       try {
         this.#admitMutation();
@@ -1940,8 +1942,7 @@ export class AuthorityDatabase implements Disposable {
     through: number;
     retryConfigFingerprint: string | undefined;
     runIds: readonly string[];
-    timelineRunIds: readonly string[];
-    lastWorkerClaims: readonly { workerId: string; cursor: number | null }[];
+    workerIds: readonly string[];
     relationships: readonly { runId: string; parentId: string | null; workflowId: string; itemId: string; day: string }[];
     month: { from: string; to: string; counts: readonly { day: string; count: number }[] };
   }>): { through: number; kind: "full"; retryConfigFingerprint: string | undefined } | { through: number; kind: "unchanged" }
@@ -1985,10 +1986,7 @@ export class AuthorityDatabase implements Disposable {
           WHERE seq > ? AND op='insert' AND table_name IN ('commands','command_audits')
         ),
         observed_runs(id) AS (SELECT value FROM json_each(?)),
-        observed_timelines(key) AS (SELECT 'run:' || value FROM json_each(?)),
-        observed_claims(worker_id, cursor) AS (
-          SELECT json_extract(value, '$.workerId'), json_extract(value, '$.cursor') FROM json_each(?)
-        )
+        observed_workers(id) AS (SELECT value FROM json_each(?))
         SELECT 1 FROM ${CHANGE_LOG_TABLE} change WHERE seq > ? AND (
         table_name IN ('run_batches','run_delegations','delegation_dependencies','run_checkpoints',
           'gate_results','run_failures','run_receipts','write_intents','write_attempts','dryrun_results',
@@ -2021,18 +2019,13 @@ export class AuthorityDatabase implements Disposable {
               OR (c.family = 'run-lifecycle' AND json_extract(c.request_json,'$.operation') IN ('transition','delete')
                 AND json_extract(c.request_json,'$.request.runId') IN (SELECT id FROM changed_runs))
         )))
-        OR (table_name = 'timeline_events' AND (
-          EXISTS (SELECT 1 FROM json_each(change.keys_json) key WHERE key.value IN (SELECT key FROM observed_timelines))
-          OR CAST(json_extract(change.row_key, '$[0]') AS INTEGER) IN (SELECT cursor FROM observed_claims)
-          OR EXISTS (
-            SELECT 1 FROM timeline_events event JOIN observed_claims claim
-              ON claim.worker_id = json_extract(event.payload_json, '$.payload.event.workerId')
-            WHERE event.cursor = CAST(json_extract(change.row_key, '$[0]') AS INTEGER)
-              AND event.kind = 'run.claimed' AND event.cursor > COALESCE(claim.cursor, 0)
-          )
+        OR (table_name = 'run_state_facts' AND EXISTS (
+          SELECT 1 FROM json_each(change.keys_json) key
+          WHERE key.value IN (SELECT 'run:' || id FROM observed_runs)
+            OR key.value IN (SELECT 'worker:' || id FROM observed_workers)
         ))
-      ) LIMIT 1`).get(previous.through, previous.through, JSON.stringify(previous.runIds), JSON.stringify(previous.timelineRunIds),
-        JSON.stringify(previous.lastWorkerClaims), previous.through);
+      ) LIMIT 1`).get(previous.through, previous.through, JSON.stringify(previous.runIds),
+        JSON.stringify(previous.workerIds), previous.through);
       if (sharedChange !== undefined) return full();
 
       const changedRuns = this.#database.prepare(`SELECT 1 FROM ${CHANGE_LOG_TABLE}
@@ -2677,8 +2670,6 @@ export class AuthorityDatabase implements Disposable {
     this.#debugAppendsOwnedByLogWriter = debugAppends === "writer-thread";
     return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
   }
-
-  refuseWritesAfterLogFailure(error: Error): void { this.#logWriteFailure ??= error; }
 
   #publishLogAfterCommit(mutation: LogMutation): void {
     const publish = this.#logPublisher;
@@ -3682,7 +3673,6 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #withTransaction<Result>(mode: "authority" | "projection", work: () => Result, searchValidation: "all" | "progress" | "none" = "all"): Result {
-    if (this.#logWriteFailure !== undefined) throw this.#logWriteFailure;
     if (this.#historyOwner !== undefined) throw new Error("isolated-history-read-only");
     return withOperationProof(() => {
       if (this.#transactionDepth === 0) clearOperationProofSlots();
@@ -4332,6 +4322,20 @@ export class AuthorityDatabase implements Disposable {
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
   #buildAuthorityRepositories(): AuthorityRepositories {
+    const runStateFacts = createRunStateFacts(this.#database);
+    const appendRunFact = (runId: string, fact: RunAdmissionFact | RunStepFact, claim?: Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1]) =>
+      this.#authorityWrite("run_state_facts", () => {
+        const raw = this.#database.prepare("SELECT * FROM main.runs WHERE id=?").get(runId);
+        if (raw === undefined) throw new Error("run-state-fact-owner-missing");
+        const run = runRecordFromRow(raw);
+        const owner = fact.kind === "admitted" ? undefined : runClaim(run);
+        if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
+          : fact.attempt !== run.envelope.attempt || owner === undefined || claim === undefined
+            || claim.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration) {
+          throw new Error("run-state-fact-owner-mismatch");
+        }
+        return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
+      });
     const assistantPorts = { database: this.#database, read: <T>(work: () => T) => this.#withReadSnapshot(work),
       mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => this.#authorityWrite(table, work),
       profileId: () => z.object({ profile_id: z.uuid() }).parse(this.#database.prepare("SELECT profile_id FROM database_states WHERE id=1").get()).profile_id };
@@ -4369,6 +4373,26 @@ export class AuthorityDatabase implements Disposable {
         },
         publishCommitted: mutation => this.#publishLogAfterCommit(mutation),
       }),
+      runStateFacts: {
+        list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),
+        admission: runId => this.#withReadSnapshot(() => runStateFacts.admission(runId)),
+        lastClaim: workerId => this.#withReadSnapshot(() => runStateFacts.lastClaim(workerId)),
+        changes: after => this.#withReadSnapshot(() => {
+          const position = changeLogHighWater(this.#database);
+          if (after === undefined || after > position || position - after > 512) return { position, runIds: null };
+          if (after === position) return { position, runIds: [] };
+          const changes = readAuthorityChanges(this.#database, after, position - after);
+          if (changes.length !== position - after) return { position, runIds: null };
+          const runIds = new Set<string>();
+          for (const change of changes) {
+            if (!["runs", "run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"].includes(change.table)) continue;
+            for (const key of change.keys) if (key.startsWith("run:")) runIds.add(key.slice(4));
+          }
+          return { position, runIds: [...runIds] };
+        }),
+        admit: appendRunFact,
+        step: (runId, claim, fact) => appendRunFact(runId, fact, claim),
+      },
       runs: this.#buildRunRepository(),
       failures: Object.freeze({
         get: (failureId: string) => this.#readRecord("run_failures", failureId, FailureRecordSchema),
@@ -5702,6 +5726,9 @@ export class AuthorityDatabase implements Disposable {
         updatedAt: request.now,
       });
       this.#writeRunRow(claimed, "update");
+      this.#authorityWrite("run_state_facts", () => ({ result: undefined,
+        changes: appendRunStateFact(this.#database, claimed.envelope.runId,
+          { kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now }) }));
       return RunClaimOutcomeSchema.parse({ state: "claimed", run: claimed });
     });
   }
