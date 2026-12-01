@@ -60,7 +60,7 @@ const CAPACITY_AFTER_COMMIT = {
   resume: "submit",
   retry: "submit",
   cancel: "publish",
-  "recover-run": "publish",
+  "recover-run": "none",
   "resolve-gate": "publish",
   "resolve-workbook-reference-row": "publish",
   "enqueue-intake-manifest": "publish",
@@ -68,7 +68,7 @@ const CAPACITY_AFTER_COMMIT = {
   "resolve-write-absent": "publish",
   "fail-read-back": "publish",
   "resume-worker": "worker",
-  "stop-worker": "worker",
+  "stop-worker": "publish",
   "correct-ocr-record": "none",
   "discard-ocr-record": "none",
   "restore-ocr-record": "none",
@@ -123,7 +123,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
       if (CAPACITY_AFTER_COMMIT[request.type] === "publish") {
         const capacity = deps.startWorkerCapacity;
         if (capacity !== undefined) capacity.detach(Promise.resolve().then(async () => {
-          await Promise.all(capacity.queuedWorkflows(result, request.type === "cancel").map((workflow, index) =>
+          await Promise.all(capacity.queuedWorkflows(result, request.type === "cancel" || request.type === "stop-worker").map((workflow, index) =>
             inWorkflowLane(workflow, () => capacity.ensureContinuation(workflow, request, index + 1))));
         }));
       }
@@ -189,7 +189,9 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
   async function submit(input: unknown): Promise<CommandResult> {
     if (AssistantModelPreferenceCommandRequestSchema.safeParse(input).success) return deps.kernel.executeAssistantModelPreference(input);
     if (WorkerBrowserSniffSchema.safeParse(input).success) {
-      return deps.kernel.executeWorkerPool(input);
+      const result = await deps.kernel.executeWorkerPool(input);
+      publish(input, result);
+      return result;
     }
     const parsed = CommandRequestSchema.safeParse(input);
     if (parsed.success && parsed.data.family === "application") {

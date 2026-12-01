@@ -149,7 +149,7 @@ export function createOnboardingRunWorld() {
     };
     /** The start request with the required roster pick and these extra spreadsheets as the second check. */
     const withChecks = (picks: readonly ReturnType<typeof checkSheet>[]) => ({ ...request, workbookReferences: [...request.workbookReferences, ...picks] });
-    return { ...h, profilePath, key, library, repository, id: saved.libraryId, secondId: second?.libraryId, selection, request, plan, start, edit, park, section, choice,
+    return { ...h, profile, profilePath, key, library, repository, id: saved.libraryId, secondId: second?.libraryId, selection, request, plan, start, edit, park, section, choice,
       checkSheet, withChecks, snapshots: () => snapshots };
   }
 

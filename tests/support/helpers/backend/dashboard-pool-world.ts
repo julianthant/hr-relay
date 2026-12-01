@@ -4,7 +4,7 @@ import { createBoundProfileFixture, boundProfileCredentials } from "../admission
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import type { WorkerCliLaunchSpec, WorkerProcessSpawner, WorkerSpawnRequest } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
-import { createCommandKernel, type CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
+import { createCommandKernel, type CommandKernel, type CommandKernelDependencies } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import { createRunWorkerCapacity } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
@@ -15,6 +15,7 @@ import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/l
 import { derivePersistedSettingsFingerprint } from "../../../../src/models/config/settings.js";
 import { WorkerPoolMemberSchema, workerPoolMember, type WorkerPoolMember } from "../../../../src/models/run/worker-slot.js";
 import { WorkerIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import type { RerunSource } from "../../../../src/models/run/rerun.js";
 import { PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
 import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
@@ -58,7 +59,8 @@ export function createDashboardPoolTestWorld() {
   /** `real` swaps the scripted children for real processes from the given launch and spawner. */
   async function openControlHarness(behavior: Partial<ScriptedWorkerBehavior> = {},
     real?: (lifetime: RuntimeLifetimeLock) => Readonly<{ launch: WorkerCliLaunchSpec; spawn: WorkerProcessSpawner }>,
-    options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void }> = {}): Promise<ControlHarness> {
+    options: Readonly<{ holdPreflight?: boolean; maxWorkers?: number; onStopChannelClosed?: (error: Error) => void;
+      intake?: Pick<CommandKernelDependencies, "intakeParser" | "intakeProjections" | "descriptors"> }> = {}): Promise<ControlHarness> {
     const profile = await createBoundProfileFixture(real === undefined ? {} : { sharedMachine: true }), root = profile.stateRoot;
     const clock = manualClock(new Date(NOW));
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "unit-test" }, clock,
@@ -113,6 +115,7 @@ export function createDashboardPoolTestWorld() {
       clock, ids: sequentialIdFactory("b"),
       descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => String(descriptor.id) === workflowId) },
       writeResolution: { recheck: () => { throw new Error("unused in this suite"); }, resolveAbsent: () => { throw new Error("unused in this suite"); } },
+      ...options.intake,
       workerRuntime: { pool: workers.seam },
       settings: { validateRequest: () => undefined, commitPrivate: () => undefined,
         reconcileReplay: () => { throw new Error("worker-pool fixture has no persisted settings replay authority"); },
@@ -148,14 +151,14 @@ export function createDashboardPoolTestWorld() {
     return { workflowId: WORKFLOW, workerId, lifetimeId: current.lifetimeId, expectedVersion: current.version };
   }
 
-  async function planWorkers(harness: ControlHarness, desiredWorkers: number) {
+  async function planWorkers(harness: ControlHarness, desiredWorkers: number, workflowId: string = WORKFLOW) {
     const result = await harness.kernel.executeWorkerPool({ ...envelope(harness), type: "plan-worker-count",
-      target: { workflowId: WORKFLOW, expectedVersion: harness.database.authority.workerPools.get(WORKFLOW)?.version ?? 0 }, payload: { desiredWorkers } });
+      target: { workflowId, expectedVersion: harness.database.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers } });
     assert.equal(result.state, "applied", JSON.stringify(result));
-    return harness.database.authority.workerSlots.active(WORKFLOW).map(workerPoolMember);
+    return harness.database.authority.workerSlots.active(workflowId).map(workerPoolMember);
   }
 
-  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; workflowId?: "person-lookup" | "work-study" } = {}) {
+  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; workflowId?: "person-lookup" | "work-study"; rerunSource?: RerunSource } = {}) {
     const active = harness.database.authority.runtimeConfig.get(); assert.ok(active);
     const planner = createStartPlanService({ authority: harness.database, authorityRead: harness.database,
       descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId) }, clock: harness.clock,
@@ -163,7 +166,8 @@ export function createDashboardPoolTestWorld() {
     const workflowId = options.workflowId ?? WORKFLOW;
     const submissions = workflowId === "work-study" ? [{ emplId: eid, effectiveDate: "08/03/2026" }]
       : Array.from({ length: options.items ?? 1 }, (_, index) => ({ emplId: String(Number(eid) + index) }));
-    const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "work-study" });
+    const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "work-study",
+      ...(options.rerunSource === undefined ? {} : { rerunSource: options.rerunSource, selectedStepKeys: options.rerunSource.selectedStepKeys }) });
     assert.deepEqual(plan.refused, []);
     const request = { commandId: nextCommandId(), requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
       family: "start", type: "start-run", target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
