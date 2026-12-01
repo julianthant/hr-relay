@@ -2,6 +2,7 @@ import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type NotificationD
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { RunExistence } from "../../../models/config/authority.js";
 import type { FailureDetailWire } from "../../../models/dashboard/run-detail.js";
 import { projectFailureDisplay } from "../../../models/dashboard/failure-display.js";
 import { LogIdentityRefusedError } from "../commands/refusals.js";
@@ -18,6 +19,15 @@ export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descript
   const descriptor = resolve(workflowId);
   return descriptor === undefined ? { state: "unavailable" as const, label: UNAVAILABLE_WORKFLOW_LABEL, workflowId: UNAVAILABLE_WORKFLOW_ID }
     : { state: "registered" as const, descriptor, workflowId };
+}
+
+/** A present run whose workflow no longer resolves reads as absent, so trust doors refuse it. */
+export function registeredRunReader(reader: Readonly<{ read(runId: string): RunExistence }>, resolve: (workflowId: string) => unknown) {
+  return { read(runId: string): RunExistence {
+    const existence = reader.read(runId);
+    return existence.state === "present" && resolve(existence.run.envelope.workflow) === undefined
+      ? { state: "absent", runId: existence.run.envelope.runId } : existence;
+  } };
 }
 
 export interface StoredCommandWorkflows {

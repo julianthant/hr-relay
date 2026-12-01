@@ -11,6 +11,7 @@ import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboa
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema, type RunRecord } from "../../../../../src/models/run/record.js";
 import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
+import { deriveDiagnosticContentDigest } from "../../../../../src/models/trust/diagnostic-capture.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
@@ -37,6 +38,7 @@ const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932), RETIRED_WORKER = uuidOf(935), REGISTERED_WORKER = uuidOf(936);
 const REGISTERED_GATE = "registered-fixture-gate";
+const REGISTERED_BUNDLE = uuidOf(941), RETIRED_BUNDLE = uuidOf(942);
 // Control envelopes carry no stored value; every other envelope type the stream contract declares is driven below.
 const CONTROL_ENVELOPES = new Set(["hello", "reset-required", "health"]);
 const PAYLOAD_ENVELOPES = DashboardStreamEnvelopeSchema.options.map(option => option.shape.type.value).filter(type => !CONTROL_ENVELOPES.has(type));
@@ -46,6 +48,7 @@ const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
   "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
   "/api/v1/intake/:sessionId/commands/:commandId": "the fixture holds no intake session",
   "/api/v1/runs/:runId/rerun-values": "a rerun needs a finished run; the registered fixture run is queued",
+  "/api/v1/diagnostic-bundles/:bundleId/attachments/:artifactId": "the fixture bundles hold no attachment",
 };
 
 function workerCommand(commandId: string, workflowId: string) {
@@ -101,6 +104,13 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   timeline.emit(runQueuedSpanEvent({ run: registered, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Registered fixture run" }));
   timeline.emit(runQueuedSpanEvent({ run: retired, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
+  for (const [bundleId, run] of [[REGISTERED_BUNDLE, registered], [RETIRED_BUNDLE, retired]] as const) {
+    const bundle = { runId: run.envelope.runId, origin: { kind: "operator-request", requestedBy: "local-operator" }, capturedAt: NOW,
+      configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint, redaction: { fields: [], warnings: [] }, attachments: [] };
+    const { capturedAt, ...stored } = bundle;
+    database.authority.diagnosticBundles.insert({ ...stored, bundleId, createdAt: capturedAt, contentDigest: deriveDiagnosticContentDigest(bundle),
+      retention: { kind: "pinned", reason: "fix" } });
+  }
   return { registered, retired };
 }
 
@@ -235,7 +245,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     notificationId: notificationIds,
     commandId: [REFUSED_GATE, APPLIED_GATE, RETIRED_WORKER, REGISTERED_WORKER],
     sessionId: [UUID_5], libraryId: [UUID_5], versionId: [UUID_5], version: ["1"], attemptId: [UUID_5], conversationId: [UUID_5],
-    bundleId: [UUID_5], artifactId: [UUID_5], operationId: [UUID_5], sourcePage: ["1"],
+    bundleId: [REGISTERED_BUNDLE, RETIRED_BUNDLE], artifactId: [UUID_5], operationId: [UUID_5], sourcePage: ["1"],
   };
   const range = `from=${DAY}&to=${DAY}`;
   const queries: Readonly<Record<string, readonly string[]>> = {
@@ -254,7 +264,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   const paths = [...new Set(app.routes.filter(route => route.method === "GET" && route.path !== "/events/v1").map(route => route.path))];
   assert.ok(paths.length > 40, `the sweep enumerates the composed route table (${String(paths.length)} GETs)`);
   // A request reaches its fixture when it answers 2xx with the registered run or worker command its parameters name.
-  const markers = [registered.envelope.runId, REGISTERED_WORKER];
+  const markers = [registered.envelope.runId, REGISTERED_WORKER, REGISTERED_BUNDLE];
   const reached = new Set<string>();
   const answers = new Map<string, string[]>();
   for (const path of paths) {
@@ -276,8 +286,11 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     }
   }
 
+  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/manifest`)?.status, 200, "the registered run's bundle manifest is served");
+  assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/manifest`)?.status, 404, "the retired run's bundle manifest is refused");
+
   assert.deepEqual(leaks, [], "a retired run's stored values never reach a served body");
-  const unreached = paths.filter(path => /:(?:runId|commandId|notificationId)\b/u.test(path) && !reached.has(path));
+  const unreached = paths.filter(path => /:(?:runId|commandId|notificationId|bundleId)\b/u.test(path) && !reached.has(path));
   assert.deepEqual(unreached.toSorted((a, b) => a.localeCompare(b)), Object.keys(UNREACHED_BY_FIXTURE).filter(path => paths.includes(path)).toSorted((a, b) => a.localeCompare(b)),
     `every run, command and notification route reaches its registered fixture: ${JSON.stringify(Object.fromEntries(unreached.map(path => [path, answers.get(path)?.slice(0, 3)])))}`);
   for (const query of ["sweepsentinel", RETIRED_WORKFLOW, "sweepsentinel&scope=subject"]) {
