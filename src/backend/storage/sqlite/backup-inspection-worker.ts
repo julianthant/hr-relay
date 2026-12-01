@@ -207,8 +207,8 @@ export function answerInspectionRequest(data: unknown): WorkerReply | Promise<Wo
   if (protocol.data.protocol === LOG_BACKUP_PROTOCOL) {
     const request = LogBackupRequestSchema.safeParse(data);
     if (!request.success) return { kind: "failed", name: "Error", message: "log-backup-request-invalid" };
-    try { backupLogDatabases(request.data.source, request.data.live, request.data.destination); return { kind: "copied" }; }
-    catch (error) { return failedReply(error); }
+    return backupLogDatabases(request.data.source, request.data.live, request.data.destination)
+      .then((): WorkerReply => ({ kind: "copied" }), failedReply);
   }
   return undefined;
 }

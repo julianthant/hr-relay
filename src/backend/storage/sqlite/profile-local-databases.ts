@@ -8,7 +8,7 @@ import { fileModified, fileChanged, fileStatus, sameDirectory } from "../file-id
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 import { posixPrivatePathRejects, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
-import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
+import { backupReadOnlyDatabase, createReadonlyAuthoritySnapshot, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { closeSync, lstatSync, openSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -896,14 +896,13 @@ export function applyProfileOnboardingLogs(statePath: string, root: string, muta
  * A backup's log files: consistent copies of the live ones, since `state.db` no longer holds notes, spans or debug rows.
  * Reconciling against the backup's state snapshot proves their owner and leaves archived history to the restore.
  */
-export function backupLogDatabases(statePath: string, liveRoot: string, destination: string): void {
+export async function backupLogDatabases(statePath: string, liveRoot: string, destination: string): Promise<void> {
   for (const spec of [timeline, dashboard]) {
     const live = join(liveRoot, spec.file);
     if (!validateFile(live, false)) continue;
-    using source = openReadOnlyDatabase(live, 5000);
     const target = join(destination, spec.file);
     closeSync(openSync(target, "wx", 0o600));
-    source.prepare("VACUUM INTO ?").run(target);
+    await backupReadOnlyDatabase(live, target, 5000);
   }
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {
