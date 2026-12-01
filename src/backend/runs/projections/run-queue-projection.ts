@@ -32,6 +32,7 @@ import {
   QueueStatusSchema,
   QueueSurfaceWireSchema,
   TERMINAL_QUEUE_STATUSES,
+  UNAVAILABLE_WORKFLOW_LABEL,
   type DashboardDayWire,
   type QueueSurfaceWire,
   type QueueRecordMembers,
@@ -1499,7 +1500,7 @@ export class RunQueueProjection {
     const known = context.links.get(run.envelope.runId);
     if (known !== undefined) return known;
     const link: LinkedRunView = { runId: run.envelope.runId, partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))),
-      workflowId: run.envelope.workflow, label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? run.envelope.workflow,
+      workflowId: run.envelope.workflow, label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
       panelKind: panelKindOf(run.envelope.shape, this.#reviewAvailable(context, run.envelope.runId)), status: this.#status(run) };
     context.links.set(run.envelope.runId, link);
     return link;

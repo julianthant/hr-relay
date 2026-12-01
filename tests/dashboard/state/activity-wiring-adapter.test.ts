@@ -17,8 +17,9 @@ import { createDashboardClient, type DashboardClient } from "../../../src/dashbo
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { keptActivityRanges, noteRunData, type RunDataRevision } from "../../../src/dashboard/state/run-data-changes.js";
 import { KEPT_DAYS_LIMIT, keptDayFrame, useDashboardDay } from "../../../src/dashboard/state/use-dashboard-day.js";
-import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
-import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
+import { UNAVAILABLE_WORKFLOW_LABEL, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_RUN_DETAILS } from "../../support/fixtures/dashboard/fixture-day.js";
 import { createActivityReportFixtures } from "../../support/helpers/dashboard/activity-report-fixtures.js";
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
@@ -63,7 +64,8 @@ function changeRunData(client: object, day: string): void {
 }
 function browseResult(selected: ActivityPopulationSelection, browse: ActivityPopulationBrowse): ActivityPopulationBrowseResult {
   const all = selected.population.filter(row => browse.metric === "completed" ? row.status === "done" : browse.metric === "timed" ? row.status === "done" && row.parentRunId === null && row.durationMs !== null : browse.metric === "failed" ? row.status === "failed" : ["queued", "running", "cancelling", "blocked", "awaiting-approval"].includes(row.status));
-  const matches = all.filter(row => !browse.query || row.title.includes(browse.query));
+  const matches = all.filter(row => (browse.workflow === undefined || row.workflowId === browse.workflow)
+    && (!browse.query || row.title.includes(browse.query)));
   const identity = { from: selected.report.from, to: selected.report.to, token: selected.snapshot.token, browse };
   return ActivityPopulationBrowseResultSchema.parse({ identity: { ...identity, digest: sha256Hex(canonicalJsonStringify(identity)) }, total: all.length, totalMatches: matches.length, start: browse.page * 20, rows: matches.slice(browse.page * 20, browse.page * 20 + 20), run: browse.run ? matches.find(row => row.runId === browse.run) ?? null : null });
 }
@@ -284,6 +286,53 @@ it("refuses a served detail without exact day membership before reading any logs
   const run = selected.population[0];
   await assert.rejects(projectActivityBrowse(client, selected, browseResult(selected, { metric: "completed", page: 0, run: run.runId }), { fixture: "served" }, new AbortController().signal), /The Analytics selection is out of date\. Select the period again\./u);
   assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
+});
+
+it("opens registered and retained Logs from the same report and labels the retained workflow scope", async () => {
+  const retired = "retired-workflow";
+  const registeredLabel = "Registered workflow";
+  const both = selection([{ status: "done" }, { status: "done", workflowId: retired }]);
+  const one = selection([{ status: "done" }]);
+  const workflow = one.report.workflows[0];
+  const selected = ActivityPopulationSelectionSchema.parse({ ...both, report: { ...both.report, workflows: [
+    { ...workflow, registration: { state: "registered", label: registeredLabel, code: "fix", categoryId: "fixture" } },
+    { ...workflow, workflowId: retired },
+  ], categories: [
+    { category: { state: "registered", categoryId: "fixture" }, runs: 1 },
+    ...one.report.categories,
+  ] }, successfulTiming: [...one.successfulTiming, { ...one.successfulTiming[0], workflowId: retired }] });
+  const client = clientOf(selected);
+  const fixtureRow = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.doneRun);
+  assert.ok(fixtureRow);
+  const rows = selected.population.map(run => ({ ...fixtureRow, runId: run.runId, workflowId: run.workflowId,
+    ...(run.workflowId === retired ? { workflowUnavailable: true as const } : {}) }));
+  client.dashboardDay = vi.fn(async () => ({ ...FIXTURE_DAY_WIRE, queueSurfaces: rows }));
+  client.runDetail = vi.fn(async runId => {
+    const row = rows.find(row => row.runId === runId);
+    assert.ok(row);
+    const detail = FIXTURE_RUN_DETAILS[FIXTURE_IDS.doneRun];
+    return RunDetailWireSchema.parse({ ...detail, runId, rowRevision: row.rowRevision, availableSections: ["logs"], timeline: { events: [] },
+      captures: undefined, header: { ...detail.header, runId, attempt: row.attempt, traceId: row.traceId,
+        workflowId: row.workflowId, workflowUnavailable: row.workflowUnavailable } });
+  });
+  client.runSection = vi.fn(async runId => RunDetailSectionResponseSchema.parse({ section: "logs",
+    payload: { runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } } }));
+  const policy = { fixture: "served" as const };
+  const signal = new AbortController().signal;
+  const summary = projectActivityPopulation(selected);
+  assert.deepEqual(summary.workflows.map(row => row.label), [registeredLabel, UNAVAILABLE_WORKFLOW_LABEL]);
+  assert.deepEqual(summary.analytics?.workflows.map(row => row.label), [registeredLabel, UNAVAILABLE_WORKFLOW_LABEL]);
+  for (const [index, run] of selected.population.entries()) {
+    const label = index === 0 ? registeredLabel : UNAVAILABLE_WORKFLOW_LABEL;
+    const result = await projectActivityBrowse(client, selected,
+      browseResult(selected, { metric: "completed", page: 0, workflow: run.workflowId, run: run.runId }), policy, signal);
+    assert.ok(result.state === "loaded");
+    assert.equal(result.workflowLabel, label);
+    assert.equal(result.rows[0]?.workflowLabel, label);
+    assert.equal(result.run?.id, run.runId);
+    assert.equal(result.run?.workflowLabel, label);
+  }
+  assert.deepEqual(vi.mocked(client.runDetail).mock.calls.map(([id]) => id), selected.population.map(row => row.runId));
 });
 
 import { FIXTURE_START_PICKER_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-start.js";

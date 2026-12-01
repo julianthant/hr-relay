@@ -228,13 +228,13 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
   const run = existence.run;
 
   const descriptor = deps.descriptors.resolve(run.envelope.workflow);
-  const observations = runDataObservationsForRun(deps, run, runId);
   const exactDescriptor = deps.canonical?.descriptors.resolve(run.envelope.workflow);
   if (descriptor === undefined || exactDescriptor === undefined) {
     return ContextDataSectionSchema.parse({
-      runId, state: "unavailable", reason: "descriptor-unavailable", entries: [], observations,
+      runId, state: "unavailable", reason: "descriptor-unavailable", entries: [], observations: [],
     });
   }
+  const observations = runDataObservationsForRun(deps, run, runId, descriptor);
   const archived = exactDescriptor.version !== run.envelope.descriptorVersion
     || exactDescriptor.contractFingerprint !== run.envelope.contractFingerprint;
   const fields = typeof descriptor.capabilities?.editData === "object"

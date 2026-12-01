@@ -454,7 +454,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
       order.set(write.writeIntentId, requireNative(write.native).order); node.set(write.writeIntentId, requireNative(write.native).nodeId);
       steps.push({ id: write.writeIntentId, time: formatTimeWithSeconds(write.parkedAt), title: "Write parked", system: write.system,
         entries: [{ kind: "decision", id: write.writeIntentId, time: formatTimeWithSeconds(write.parkedAt), decision: { title: write.decision?.title ?? "Write parked", state: "parked",
-          message, ...(write.decision === undefined ? {} : { served: write.decision }) } }] });
+          message, ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }) } }] });
     } else if (section.section === "failure" && section.payload.state === "available") {
       const failure = section.payload.value;
       const message = (failure.code === "CRM_SIGN_IN_FAILED" ? failure.display?.observation : undefined)
@@ -763,6 +763,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   commandRef.current = command;
   const gate = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "identity-gate") : undefined;
   const detail = value.snapshot?.detail;
+  const workflowAvailable = row.workflowUnavailable !== true && detail?.header.workflowUnavailable !== true;
   const batchRetry = batchMemberRetryAction(row);
   const detailGate = detail?.gate;
   const parked = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "parked-write") : undefined;
@@ -784,6 +785,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
     && detailGate?.state === "open" && detailGate.nodeId?.valueOf() === envelope.target.gateId.valueOf() && gate.payload.value.expectedVersion === envelope.target.expectedVersion
     && row.rowRevision.valueOf() === envelope.target.expectedVersion.valueOf(), [gate, detailGate, row.rowRevision]);
   const matchesDecision = useCallback((envelope: DashboardCommandRequest) => {
+    if (!workflowAvailable) return false;
     if (envelope.family === "gate") return matchesGate(envelope);
     if (envelope.family === "run" && envelope.type === "retry" && detail?.childRetry?.kind === "command") {
       const composed = composeCommandRequest(detail.childRetry, { runId: row.runId, expectedVersion: row.rowRevision }, {
@@ -842,7 +844,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
         commandId: envelope.commandId, requestedAt: envelope.requestedAt,
         ...(envelope.type === "recheck-write" ? { transactionId: envelope.payload.transactionId } : {}) }) : undefined;
     return composed?.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
-  }, [matchesGate, gate, parked, failure, correctionCommand, row.runId, row.rowRevision, row.parent, row.actions, workbookWrites, detail, batchRetry]);
+  }, [workflowAvailable, matchesGate, gate, parked, failure, correctionCommand, row.runId, row.rowRevision, row.parent, row.actions, workbookWrites, detail, batchRetry]);
   const commandApplies = useCallback((attempt: NonNullable<typeof command>) => attempt.state === "pending" || attempt.state === "uncertain"
     || matchesDecision(attempt.envelope) || (attempt.state === "settled" && attempt.envelope.family === "run" && attempt.envelope.type !== "resolve-workbook-reference-row" && parked === undefined
       && row.rowRevision > attempt.envelope.target.expectedVersion) || (attempt.state === "settled" && attempt.envelope.family === "gate" && detailGate?.state === "resolved"
@@ -862,9 +864,11 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   currentReferenceChoices.current = workbookWrites?.section === "workbook-writes" ? workbookWrites.payload.referenceChoices ?? [] : [];
   const currentDetail = useRef(detail);
   currentDetail.current = detail;
+  const currentWorkflowAvailable = useRef(workflowAvailable);
+  currentWorkflowAvailable.current = workflowAvailable;
   const send = useCallback(async (envelope: DashboardCommandRequest, replay = false) => {
     const replayDetail = currentDetail.current;
-    if (!mounted.current || currentCommandOwner.current !== commandOwner || binding === undefined
+    if (!mounted.current || !currentWorkflowAvailable.current || currentCommandOwner.current !== commandOwner || binding === undefined
       || binding.scope.client !== client || bindingRef.current?.scope !== binding.scope
       || envelope.requestedBy !== binding.scope.actorId
       || envelope.family === "run" && envelope.type === "retry" && bindingRef.current.authority.dayState.day.state !== "loaded") return;
@@ -916,7 +920,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   // display-only row, and the stream delivers a panel before the day it came with. A panel ahead of the queue row is
   // shown, but every answer is checked against the row's revision. In either case no answer is offered, and a
   // confirmation opened earlier sends nothing.
-  const answerable = value.state === "loaded" && value.snapshot?.detail.rowRevision.valueOf() === row.rowRevision.valueOf()
+  const answerable = workflowAvailable && value.state === "loaded" && value.snapshot?.detail.rowRevision.valueOf() === row.rowRevision.valueOf()
     && binding?.authority.dayState.day.state === "loaded";
   const currentAnswerable = useRef(answerable);
   currentAnswerable.current = answerable;
@@ -1142,7 +1146,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const visibleCommand = command?.owner === commandOwner && command !== undefined && commandApplies(command)
     && (command.state !== "refused" || newest === undefined || newest.request.commandId === command.envelope.commandId) ? command : retainedCommand;
   const currentCommand = visibleCommand?.envelope.commandId === sampleRefusedId ? undefined : visibleCommand;
-  const replayEnvelope = currentCommand?.state === "uncertain" ? currentCommand.envelope : undefined;
+  const replayEnvelope = workflowAvailable && currentCommand?.state === "uncertain" ? currentCommand.envelope : undefined;
   const replay = useCallback(() => { if (replayEnvelope !== undefined) void send(replayEnvelope, true); }, [replayEnvelope, send]);
   return { ...value, onDecision: answerable && binding !== undefined && (currentCommand === undefined || !commandBlocksDecision(currentCommand)) ? onDecision : undefined,
     onChildRetry: answerable && binding?.authority.dayState.day.state === "loaded" && detail?.childRetry !== undefined

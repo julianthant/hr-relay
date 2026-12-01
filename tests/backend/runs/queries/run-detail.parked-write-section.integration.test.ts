@@ -3,7 +3,7 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { availableSections, buildRunDetail, buildRunSection, type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
+import { availableSections, buildRunDetail, buildRunSection, readRunPanel, type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../../src/models/run/rerun.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -82,13 +82,13 @@ const PARKED_LIFECYCLE = {
 } as const;
 
 
-function depsOf(w: DashboardWorld, writeContracts?: RunDetailWriteContractView[]): RunDetailQueryDeps {
+function depsOf(w: DashboardWorld, writeContracts: RunDetailWriteContractView[] | null = []): RunDetailQueryDeps {
   return { runReader: w.runReader, timeline: w.timeline,
     stateRoot: w.stateRoot,
     projection: w.projection,
     authority: w.authority,
     descriptors: {
-      resolve: () => (writeContracts === undefined ? undefined : { details: [], writeContracts }),
+      resolve: () => (writeContracts === null ? undefined : { details: [], writeContracts }),
     },
   };
 }
@@ -244,17 +244,21 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.deepEqual(contract.fields.map((field) => field.path), ["kind", "transactionId"]);
     });
 
-    it("names the missing descriptor rather than serving a form for a workflow it cannot describe", async () => {
+    it("serves retained parked evidence without execution choices when the descriptor is missing", async () => {
       const w = await world();
       seed(w);
-      const contract = parkedSection(w).proofContract;
+      const panel = await readRunPanel(depsOf(w, null), RUN_ID, new AbortController().signal);
+      assert.equal(panel.detail.header.workflowUnavailable, true);
+      const parked = panel.sections.find(section => section.section === "parked-write");
+      assert.ok(parked?.section === "parked-write");
+      const contract = parked.payload.proofContract;
       assert.equal(contract.state, "unavailable");
       if (contract.state !== "unavailable") throw new Error("unreachable");
-      assert.match(contract.reason, /person-lookup/);
       assert.match(contract.reason, /no registered descriptor/);
-
-      assert.ok(parkedSection(w).actions.some((action) =>
-        action.kind === "command" && action.command === "resolve-write-absent"));
+      assert.deepEqual(parked.payload.actions, []);
+      assert.deepEqual(parked.payload.decision?.options, []);
+      assert.equal(parked.payload.check?.state, "unavailable");
+      assert.equal(parked.payload.writeIntentId, INTENT_ID);
     });
 
     it("names the missing transaction node when no contract commits this task", async () => {

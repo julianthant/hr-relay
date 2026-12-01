@@ -477,7 +477,7 @@ export function buildRunDetail(
     return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr);
   });
   const reviewAvailable = review !== undefined;
-  const childRetry = canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
+  const childRetry = descriptorView === undefined || canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
       workflowId => canonical.descriptors.resolve(workflowId)) || aggregateMemberRetryAvailable(canonical.database.authority, canonical.reader, authority,
       workflowId => canonical.descriptors.resolve(workflowId))) ? undefined : {
     key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: authority.version,

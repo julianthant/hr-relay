@@ -442,10 +442,15 @@ it("opens the run panel for a retained run whose workflow this build does not de
   w.writer.emit({ ...identity, t: "span.ended", kind: "task", outcome: "done" });
   w.projection.ingestFromTimeline();
 
-  const panel = await readRunPanel({ ...deps, descriptors: { resolve: () => undefined } }, run.envelope.runId, new AbortController().signal);
+  const unavailable = { ...deps, descriptors: { resolve: () => undefined } };
+  const panel = await readRunPanel(unavailable, run.envelope.runId, new AbortController().signal);
   assert.equal(panel.detail.header.workflowUnavailable, true);
   const logs = JSON.stringify(panel.logs);
   assert.match(logs, /Unavailable for this historical run/u);
   assert.match(logs, /transaction-fenced/u);
   assert.doesNotMatch(JSON.stringify(panel), /retired-result/u);
+  assert.deepEqual(buildRunSection(unavailable, run.envelope.runId, "context-data"), {
+    section: "context-data", payload: { runId: run.envelope.runId, state: "unavailable",
+      reason: "descriptor-unavailable", entries: [], observations: [] },
+  });
 });

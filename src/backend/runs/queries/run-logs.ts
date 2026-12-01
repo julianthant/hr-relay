@@ -292,9 +292,9 @@ export function runDataObservationsForRun(
   deps: RunDetailQueryDeps,
   authority: RunRecord,
   runId: string,
+  descriptor: RunDetailDescriptorView,
 ): readonly z.infer<typeof ObservedLogRowWireSchema>[] {
   const row = deps.projection.runFold(runId);
-  const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
   const historical = hasRunDescriptorDrift(authority, descriptor);
   const observed: RunLogScanEntry[] = [];
   for (const { line, event } of deps.projection.runLogSnapshot(runId).entries) {
@@ -494,9 +494,10 @@ function logRowOf(
 function dryRunPreviewForLogs(deps: RunDetailQueryDeps, authority: RunRecord, row: RunFoldRecord | undefined) {
   if (!authority.envelope.dryRun) return undefined;
   if (deps.canonical === undefined) return DryRunPreviewWireSchema.parse({ state: "unavailable", reason: "preview-authority-unavailable" });
+  const descriptor = deps.canonical.descriptors.resolve(authority.envelope.workflow);
+  if (descriptor === undefined) return DryRunPreviewWireSchema.parse({ state: "unavailable", reason: "preview-authority-unavailable" });
   const result = runResultCurrent(authority) ? deps.canonical.database.authority.runResults.get(authority.envelope.runId) : undefined;
   const preview = result === undefined ? undefined : readRunPreviewResult(result);
-  const descriptor = deps.canonical.descriptors.resolve(authority.envelope.workflow);
   if (result === undefined || preview === undefined) {
     const support = descriptor?.contractFingerprint === authority.envelope.contractFingerprint ? workflowDryRunSupport(descriptor) : undefined;
     if (authority.envelope.parent !== undefined && support?.state === "unsupported" && support.reason === "no-transaction-node") return undefined;
