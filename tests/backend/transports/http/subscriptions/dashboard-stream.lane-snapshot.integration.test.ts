@@ -344,7 +344,7 @@ describe("a stream snapshot read on the navigation lane", () => {
 
   it("hands each publication out once, in publish order, when a fold passes one while the read is pending", async () => {
     const { w, main, hub, reads, fold, publish } = await laneHarness();
-    queuedEventOf(w, { seed: 1 }); fold();
+    queuedEventOf(w, { seed: 1 }); claimRunOf(w, 1); fold();
     const earlyConnecting = hub.connect({ day: DAY });
     lastRead(reads).answer(lastRead(reads).capture());
     const early = await earlyConnecting;
@@ -354,7 +354,8 @@ describe("a stream snapshot read on the navigation lane", () => {
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
     await publish("a");
-    claimRunOf(w, 1);
+    // A step of the running run: a patch, which a resume replays without a new snapshot.
+    taskEventsOf(w, 1, "searching");
     const reply = read.capture();
     // Main folds the peer write after A, so the baseline passes A; B is published above that baseline before the read answers.
     fold();
