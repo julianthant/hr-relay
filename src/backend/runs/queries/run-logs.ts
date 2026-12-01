@@ -186,16 +186,11 @@ function producerOf(
   line: TimelineLine,
   historical: boolean,
 ): RunLogProducer {
-  if (descriptor === undefined) {
-    throw new Error(
-      `spans line ${line.file.path}:${String(line.lineNumber)} cannot resolve system for ${event.t} node ${event.t === "data.observed" ? event.nodeId : event.node} `
-      + `task ${event.taskId}: workflow ${event.workflow} has no descriptor view`,
-    );
-  }
   const nodeId = event.t === "data.observed" ? event.nodeId : event.node;
-  const matches = (descriptor.dataOrigins ?? []).filter((origin) =>
+  const matches = (descriptor?.dataOrigins ?? []).filter((origin) =>
     origin.nodeId === nodeId && origin.taskId === event.taskId);
-  if (matches.length === 0 && historical) {
+  // A retained run whose workflow this build lacks shows its evidence without values, like a drifted run.
+  if (matches.length === 0 && (historical || descriptor === undefined)) {
     if (!event.spanPath.startsWith(`${event.traceId}/`) || nodeIdOfTaskSpanPath(event.spanPath) !== nodeId) {
       throw new LogIdentityRefusedError(`node ${nodeId} disagrees with the recorded span at ${line.file.path}:${String(line.lineNumber)}`);
     }

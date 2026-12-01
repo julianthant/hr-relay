@@ -426,3 +426,26 @@ it.each(["version", "fingerprint", "missing-version", "missing-fingerprint"] as 
   else assert.equal(readDetail().timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "outside-timeline");
   assert.equal(timelineReads, 1);
 });
+
+it("opens the run panel for a retained run whose workflow this build does not declare", async () => {
+  const { w, run, deps } = await fixture();
+  const at = w.clock.now().toISOString();
+  const nodeId = "searching";
+  const taskId = "ucpath/search-person-org";
+  taskEventsOf(w, 81, nodeId);
+  const identity = { ts: at, workflow: run.envelope.workflow, runId: run.envelope.runId, attempt: 1,
+    traceId: run.envelope.traceId, spanPath: `${run.envelope.traceId}/${nodeId}#1` };
+  w.writer.emit({ ...identity, t: "data.observed", observedAt: at, nodeId, taskId,
+    points: [{ direction: "read", field: "results", values: [{ key: "results", state: "allowed",
+      classification: "safe-diagnostic", transform: "allow", value: "retired-result" }] }] });
+  w.writer.emit({ ...identity, t: "transaction.fenced", node: nodeId, taskId });
+  w.writer.emit({ ...identity, t: "span.ended", kind: "task", outcome: "done" });
+  w.projection.ingestFromTimeline();
+
+  const panel = await readRunPanel({ ...deps, descriptors: { resolve: () => undefined } }, run.envelope.runId, new AbortController().signal);
+  assert.equal(panel.detail.header.workflowUnavailable, true);
+  const logs = JSON.stringify(panel.logs);
+  assert.match(logs, /Unavailable for this historical run/u);
+  assert.match(logs, /transaction-fenced/u);
+  assert.doesNotMatch(JSON.stringify(panel), /retired-result/u);
+});
