@@ -84,7 +84,7 @@ const OUTCOME = {
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   "version-used": scene("A version put in use", { play: done(loaded, click(/^Versions of Department roster/), click(/Version 2|v2/, "radio"), click("Use version"), click("Use version")), story: { ready: 'ul[aria-label="Pinned"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Couldn\'t save the change/' } }),
-  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/The library change is not yet confirmed/' } }),
+  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Library change not confirmed/' } }),
   "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: "text=/Couldn't sync Hiring tracker.xlsx/" } }),
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text="Synced Hiring tracker.xlsx"' } }),
 } satisfies Record<Outcome, Story>;
@@ -136,7 +136,7 @@ const KNOWN_BREAKS = {
     "outcome/cloned": ["named-and-focusable"],
    "outcome/deleted": ["named-and-focusable"],
    "outcome/linked": ["named-and-focusable"],
-   "outcome/pending": ["named-and-focusable", "word-limits"],
+   "outcome/pending": ["named-and-focusable"],
    "outcome/refused": ["named-and-focusable"],
    "outcome/renamed": ["named-and-focusable"],
    "outcome/version-used": ["named-and-focusable"],

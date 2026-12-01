@@ -4,10 +4,12 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
 import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -50,6 +52,28 @@ it("refuses synchronous revocation without a completed controller drain", async 
   } finally { await f.close(); }
 });
 
+it("refuses a log out that meets a held writer lock before its hold as a retryable wait, then drains once the lock is released", async () => {
+  const f = await fixture();
+  const transaction = f.context.database.withAuthorityTransaction.bind(f.context.database);
+  let locked = true;
+  const spy = vi.spyOn(f.context.database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
+    if (locked && String(args[0]).includes("holdAdmission")) throw new AuthorityWriterBusyError({ cause: new Error("database is locked") });
+    return transaction(...args);
+  });
+  try {
+    await assert.rejects(f.runtime.drainForLogout(f.active.token), { name: "ProfileSessionRefusedError", code: "PROFILE_LOGOUT_BLOCKED", busyCounts: undefined });
+    assert.equal(f.context.database.authority.runs.admission().state, "open");
+    assert.equal(f.runtime.logoutHeld(f.active.profileId), false);
+    assert.equal(f.runtime.selectedContext(f.active.token), f.context);
+    locked = false;
+    await f.runtime.drainForLogout(f.active.token);
+    const result = f.logout(); assert.equal(result.state, "cancelling");
+    if (result.state !== "cancelling" || result.operationId === undefined) throw new Error("completed drain must admit logout");
+    await f.runtime.awaitClosurePreparation(f.active.profileId);
+    assert.equal(f.runtime.session.resumeLogout(result.operationId).state, "signed-out");
+  } finally { spy.mockRestore(); await f.close(); }
+});
+
 it("joins repeated drains and publishes exactly one revocation only after command and worker closure", async () => {
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(); let stops = 0, cancellations = 0, busy = true;
   const f = await fixture(async () => { stops++; entered.resolve(); await release.promise; });
@@ -58,7 +82,8 @@ it("joins repeated drains and publishes exactly one revocation only after comman
   try {
     const first = f.runtime.drainForLogout(f.active.token), second = f.runtime.drainForLogout(f.active.token); await entered.promise;
     assert.equal(f.profile.machine.readProfileRegistry().sessionGeneration, f.active.epoch);
-    assert.throws(f.logout, blocked); assert.equal(f.runtime.session.logoutOperations().length, 0);
+    assert.throws(f.logout, { code: "PROFILE_LOGOUT_BLOCKED", busyCounts: { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 } });
+    assert.equal(f.runtime.session.logoutOperations().length, 0);
     assert.equal(f.context.database.authority.runs.admission().state, "draining");
     release.resolve(); await Promise.all([first, second]); await f.runtime.drainForLogout(f.active.token);
     const result = f.logout(); assert.equal(result.state, "cancelling");
@@ -167,7 +192,8 @@ it("retains a genuine UNKNOWN submit and its exact attempt without revoking the 
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("genuine retained profile required");
     context = runtime.selectedContext(active.token);
     runtime.beginSupervisorConstruction(active.token); runtime.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => [] });
-    const contains = (error: unknown): boolean => error instanceof Error && error.message === "profile-logout-work-unsettled"
+    const contains = (error: unknown): boolean => error instanceof ProfileSessionRefusedError && error.code === "PROFILE_LOGOUT_BLOCKED"
+      && isDeepStrictEqual(error.busyCounts, { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 })
       || error instanceof AggregateError && error.errors.some(contains);
     await assert.rejects(runtime.drainForLogout(active.token), contains);
     assert.equal(h.profile.machine.readProfileRegistry().sessionGeneration, active.epoch);
@@ -235,6 +261,18 @@ it("forgets the signing-out person's ChatGPT account and leaves another person's
     await runtime.drainForLogout(other.token); await connect(kept); await logOut(other.token, other.profileId);
     const otherFile = join(machine.stateRoot, "profiles", other.profileId, "credentials", "chatgpt-account.json"), otherBytes = readFileSync(otherFile);
     const active = await signUp("fixture@ucsd.edu"), repository = repositoryFor(active.token); await connect(repository);
+    let commandRunning = true;
+    runtime.registerCommandActivity(active.token, { hasUnquiescedWork: () => commandRunning,
+      requestCancellation() {}, awaitCancellation: async () => {} });
+    const switchLogin = { email: "other@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() };
+    const blocked = runtime.session.signIn(switchLogin, active.token, true);
+    assert.equal(blocked.state, "refused");
+    if (blocked.state !== "refused") throw new Error("busy account switch must refuse");
+    assert.equal(blocked.code, "PROFILE_TRANSITION_BLOCKED");
+    assert.deepEqual(blocked.busyCounts, { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 });
+    const unrelated = runtime.session.signIn(switchLogin, active.token);
+    assert.equal(unrelated.state === "refused" && unrelated.busyCounts, undefined);
+    commandRunning = false;
     await runtime.drainForLogout(active.token);
     const forgotten = repository.read(); assert.ok(forgotten);
     assert.deepEqual({ ...forgotten, hostId: connected.hostId }, { ...connected, revision: 2, clientId: null, registration: null, session: null });

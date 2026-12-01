@@ -48,12 +48,11 @@ export function createTrustNotifications(input: { admission?: RuntimeAdmission; 
   reader: Pick<RunRecordService, "read" | "list">; readLanes?: Pick<DashboardReadLanes, "read">; stateRoot?: string; sampleLogWriterState?: LogWriter["sampleStateVersion"] }) {
   const { database, clock, ids, stateRoot, sampleLogWriterState } = input;
   const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: input.reader, actorId: LOCAL_OPERATOR_ACTOR_ID });
-  // A stop ends a backup inspection still running in the health pass instead of waiting for it.
-  const healthStop = new AbortController(), signal = healthStop.signal;
+  const stopping = new AbortController(), signal = stopping.signal;
   const observeHealth = stateRoot === undefined ? undefined : createNotificationHealthObserver({ database, clock, inbox, signal, sampleLogWriterState,
     read: () => readNotificationHealth({ admission: requireRuntimeAdmission(input.admission), database, clock, reader: input.reader, stateRoot, signal, sampleLogWriterState }) });
   let healthDueAt = Infinity;
-  const read = input.readLanes === undefined ? () => readNotificationSources(database, input.reader) : createLaneNotificationSourceReader(input.readLanes);
+  const read = input.readLanes === undefined ? () => readNotificationSources(database, input.reader) : createLaneNotificationSourceReader(input.readLanes, signal);
   const observation = createNotificationObserver({ inbox, read,
     health: async () => {
       if (observeHealth === undefined) return;
@@ -65,7 +64,7 @@ export function createTrustNotifications(input: { admission?: RuntimeAdmission; 
     },
   });
   const observer = Object.freeze({ ...observation, ...(input.readLanes === undefined ? {} : { sourceReadOnLane: true }),
-    healthDueAt: () => healthDueAt, async stop() { healthStop.abort(); await observation.stop(); } });
+    healthDueAt: () => healthDueAt, async stop() { stopping.abort(); await observation.stop(); } });
   return { observer, inbox, backfillGapNotifier: createBackfillGapNotifier({ inbox }), gateParkNotifier: createGateParkNotifier({ inbox }), readParks: () => readGateParks(database, input.reader) };
 }
 
