@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
@@ -189,14 +189,16 @@ describe("affected integration tests", () => {
     });
   });
 
-  it("ranks the run-state projection tests first when a run-state or timeline source changes", () => {
-    const projection = "tests/backend/runs/queries/queue-summaries.integration.test.ts";
+  it.each([
+    "tests/backend/runs/queries/queue-summaries.integration.test.ts",
+    "tests/backend/transports/http/subscriptions/dashboard-stream.run-panel.integration.test.ts",
+  ])("ranks the run-state projection test %s first when a run-state or timeline source changes", projection => {
     const { root, write, commit } = fixture({ [projection]: 300, "tests/a.integration.test.ts": 300 });
     write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 1;");
     write("src/other.ts", "export const value = 1;");
     write("src/harness.ts", 'export { value } from "./backend/storage/sqlite/run-state-facts.js";');
     write("tests/a.integration.test.ts", 'import "../src/backend/storage/sqlite/run-state-facts.js"; import "../src/other.js";');
-    write(projection, 'import "../../../../src/harness.js";');
+    write(projection, `import "${relative(dirname(projection), "src/harness.js")}";`);
     const base = commit();
     write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 2;");
     const facts = commit();

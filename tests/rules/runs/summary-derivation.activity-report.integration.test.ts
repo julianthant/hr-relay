@@ -684,13 +684,12 @@ describe("the Activity report refuses rather than inventing a window", () => {
   it("refuses to serve aggregates while the projection is degraded", async () => {
     const w = await world({ descriptors: REGISTRY, collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
-    // A claim naming a run with no `run.queued` cannot fold. `apply` never
-    // throws into the emitting path; it degrades and schedules the rebuild.
-    w.projection.apply({
-      t: "run.claimed", ts: w.clock.now().toISOString(), workflow: "person-lookup", pid: 4242,
-      runId: uuidOf(60), attempt: 1, traceId: "pl-100060-0060", spanPath: "pl-100060-0060",
-      workerId: "person-lookup-worker-1",
-    } as never);
+    // Counts come from authority, so an unreadable authority source is what degrades them.
+    const workerMembers = w.authority.workerMembers.bind(w.authority);
+    w.authority.workerMembers = () => {
+      throw new Error("pool unreadable");
+    };
+    w.projection.reconcileWorkerAuthority();
 
     assert.equal(w.projection.health().state, "degraded");
     assert.throws(
@@ -700,6 +699,7 @@ describe("the Activity report refuses rather than inventing a window", () => {
 
     // A half-folded range is never served as healthy; the guarded rebuild is
     // what makes it answerable again.
+    w.authority.workerMembers = workerMembers;
     w.scheduledRebuilds[0]();
     assert.equal(w.projection.health().state, "live");
     assert.equal(w.projection.buildActivityReportWire(D0, D2).totalRuns, 1);
