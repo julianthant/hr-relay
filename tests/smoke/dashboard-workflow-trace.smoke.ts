@@ -4,6 +4,7 @@ import { answerScriptedGate, seededRequestOver, startScriptedRun } from "../supp
 import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, ONBOARDING_EMAIL, ONBOARDING_SCRIPT, PERSON_LOOKUP_SCRIPT, SEPARATIONS_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { COMPOSITION_EID } from "../support/helpers/separations-composition-fixtures.js";
 import { appliedRunIds } from "../support/fixtures/operator-command-fixtures.js";
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
@@ -20,6 +21,34 @@ import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fi
 
 const abortedRead = (runId: string) => new RegExp(String.raw`^requestfailed: http://127\.0\.0\.1:\d+/api/v1/runs/${runId}(?:/[a-z-]+)? net::ERR_ABORTED$`, "u");
 const ABORTED_READ_REASON = "The panel abandons a read of the run in flight when the run's next state arrives, and reads again.";
+
+const TEARDOWN_READ = "/api/v1/smoke-teardown-read";
+const teardownTest = test.extend({
+  page: async ({ page }, use) => {
+    let finished = false;
+    page.on("requestfinished", request => { if (new URL(request.url()).pathname === TEARDOWN_READ) finished = true; });
+    await use(page);
+    expect(finished, "the API read finished before the scripted fixture closed the page").toBe(true);
+  },
+});
+
+teardownTest("scripted teardown lets a late API read finish", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const requested = Promise.withResolvers<void>();
+  const endOfTest = Promise.withResolvers<void>();
+  await page.route(url => url.pathname === TEARDOWN_READ, async route => {
+    requested.resolve();
+    await endOfTest.promise;
+    await delay(1_000);
+    if (!page.isClosed()) await route.fulfill({ status: 200, body: "ready" });
+  });
+  try {
+    await page.evaluate(path => { void fetch(path); }, TEARDOWN_READ);
+    await requested.promise;
+  } finally {
+    endOfTest.resolve();
+  }
+});
 
 test("Work-Study: start, gate, one press of Continue anyway, done, then Back, Forward and Reload hold the URL's state", async ({ dashboard, seeded, page, failures }) => {
   const request = seededRequestOver(seeded.baseUrl);

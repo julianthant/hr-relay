@@ -3703,6 +3703,7 @@ export class AuthorityDatabase implements Disposable {
         } finally { this.#transactionDepth -= 1; }
       }
       const slow = this.#beginSlowOperation(mode === "authority" ? "authority-transaction" : "projection-transaction");
+      let ownerLost = false;
       try {
         this.#admitMutation();
         const witnesses = new Map(outermostOperationProof()?.witnesses);
@@ -3764,7 +3765,13 @@ export class AuthorityDatabase implements Disposable {
         const callbacks = this.#authorityCommitCallbacks.splice(0);
         for (const callback of callbacks) callback();
         return result;
-      } finally { slow.finish(); }
+      } catch (error) {
+        ownerLost = error instanceof WorkerControlRefusal && error.message === "worker-execution-lost";
+        throw error;
+      } finally {
+        // A lost owner writes nothing more, not even a slow-operation debug event.
+        if (ownerLost) slow.settled(); else slow.finish();
+      }
     });
   }
 
@@ -4332,9 +4339,12 @@ export class AuthorityDatabase implements Disposable {
         const run = runRecordFromRow(raw);
         const owner = fact.kind === "admitted" ? undefined : runClaim(run);
         if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
-          : fact.attempt !== run.envelope.attempt || owner === undefined || claim === undefined
-            || claim.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration) {
+          : fact.attempt !== run.envelope.attempt || claim === undefined) {
           throw new Error("run-state-fact-owner-mismatch");
+        }
+        if (fact.kind !== "admitted" && (owner === undefined
+          || claim?.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
+          throw new WorkerControlRefusal("worker-execution-lost");
         }
         return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
       });
