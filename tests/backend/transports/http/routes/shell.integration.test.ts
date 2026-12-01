@@ -664,9 +664,10 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       }));
       const record = h.database.authority.runs.get(runId);
       if (record === undefined) assert.fail(`run ${runId} did not enqueue`);
+      // Each run publishes on its own, so the authority change log yields one update per run.
+      projectCurrentSeparationsRuns(h, [record]);
       return record;
     });
-    for (const run of runs) projectCurrentSeparationsRuns(h, [run]);
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     const live: DashboardStreamEnvelope[] = [];

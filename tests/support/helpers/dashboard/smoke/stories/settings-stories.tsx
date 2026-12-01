@@ -20,7 +20,7 @@ type SearchState = "results" | "none" | "reading" | "unavailable";
 type DialogName = "edit-name" | "edit-name-refused" | "edit-username" | "edit-username-refused" | "change-password" | "change-password-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-refused";
 /** What a press on the Account page comes back as, once the dialog or button has closed. */
-type AccountAction = "password-changed" | "password-not-confirmed" | "name-not-saved" | "duo-not-opened";
+type AccountAction = "password-changed" | "password-not-confirmed" | "name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
@@ -131,12 +131,13 @@ const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string)
 const CHATGPT = {
   loading: scene("ChatGPT account being read", { host: { chatGpt: { state: "loading" } }, story: { ready: '[aria-label="Loading ChatGPT account"]', slowFetch: { region: '[aria-label="Loading ChatGPT account"]' } } }),
   "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'text="Not connected"'),
-  expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Not connected"'),
+  expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Session expired"'),
   "sign-in-expired": chatGpt("ChatGPT sign-in attempt timed out", { state: "sign-in-expired" }, 'text="Your sign-in attempt expired. Sign in to try again."'),
   "signing-in": chatGpt("Waiting for ChatGPT sign-in in the browser", { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish signing in to ChatGPT in your browser."'),
-  unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="Sign-in unavailable. Try again later."'),
+  unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="ChatGPT unavailable"'),
   connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="Jordan Lee"'),
-} satisfies Record<ChatGptAccountSnapshot["state"], Story>;
+  "renewal-refused": chatGpt("ChatGPT reconnect refused on this copy", { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } }, 'text="Reconnect not allowed on this copy"'),
+} satisfies Record<ChatGptAccountSnapshot["state"] | "renewal-refused", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
@@ -149,10 +150,10 @@ const deleting = (title: string, deleteAccount: DeleteAccountPresentation, ready
   scene(title, { section: "account", host: { deleteAccount }, story: { ready } });
 const DELETE = {
   unavailable: deleting("Delete account not available", { state: "unavailable" }, 'text="Not available right now."'),
-  ready: deleting("Delete account ready", { state: "ready", personName: "Jordan Lee", onConfirm: () => undefined }, 'button:has-text("Delete")'),
-  deleting: deleting("Account being deleted", { state: "deleting", personName: "Jordan Lee" }, 'text="Deleting your account…"'),
-  refused: deleting("Account deletion refused", { state: "refused", personName: "Jordan Lee", message: "Couldn't delete your account." }, 'text="Couldn\'t delete your account."'),
-  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", personName: "Jordan Lee", message: "Couldn't confirm the deletion. Reopen Relay to check." }, 'text="Couldn\'t confirm the deletion. Reopen Relay to check."'),
+  ready: deleting("Delete account ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Delete")'),
+  deleting: deleting("Account being deleted", { state: "deleting" }, 'text="Deleting your account…"'),
+  refused: deleting("Account deletion refused", { state: "refused", message: "Couldn't delete your account." }, 'text="Couldn\'t delete your account."'),
+  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Couldn't confirm the deletion. Reopen Relay to check." }, 'text="Couldn\'t confirm the deletion. Reopen Relay to check."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
 /** Typing leaves focus in the search box; a click on the sidebar title puts the keyboard walk back at the top of the page, as a user's Tab would start. */
@@ -181,7 +182,7 @@ const DIALOG = {
   "change-password-refused": onAccount("A password change with the wrong password", then(click("Change Relay password"), type("Current password", "wrong"), type("New password", "a-new-password"), type("Confirm new password", "a-new-password"), click("Save"), still), '[role="dialog"] [role="alert"], [role="dialog"] [data-slot="field-error"]', { host: { account: refusedLogin } }),
   "edit-credential": onAccount("Editing the UCPath username", click("Edit UCPath username"), '[role="dialog"]'),
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
-  "delete-account": onAccount("Asked to delete the account", click("Delete"), 'text=/Delete .* account\\?/', { host: { deleteAccount: { state: "ready", personName: "Jordan Lee", onConfirm: () => undefined } } }),
+  "delete-account": onAccount("Asked to delete the account", click("Delete"), 'role=dialog[name="Delete Account"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
   "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
   "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click(/^Edit .* shortcut 1$/u, false), story: { ready: 'text="Edit shortcut"' } }),
   "edit-shortcut-refused": scene("A shortcut the page refused", { section: "keyboard", play: then(click(/^Edit .* shortcut 1$/u, false), async page => { await page.getByLabel("Shortcut keys").press("r"); }, click("Save")), story: { ready: 'text="Edit shortcut"' } }),
@@ -193,6 +194,8 @@ const ACTION = {
   "password-not-confirmed": onAccount("A password change whose answer was lost", fillPassword, 'text="Relay password change not confirmed"', { host: { account: { login: { state: "unknown", code: "PROFILE_LOGIN_CHANGE_UNKNOWN" } } } }),
   "name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit name"), type("Name", "Jordan Q Lee"), click("Save")), 'text="Name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
   "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Couldn't open Duo setup." } } }),
+  "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
+  "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),
 } satisfies Record<AccountAction, Story>;
 
 type DuoKeysStory = "loading" | "unavailable" | "one-key" | "several-keys" | "rename" | "confirm-removal" | "last-key-removed";
