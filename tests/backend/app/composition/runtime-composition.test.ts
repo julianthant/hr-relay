@@ -324,10 +324,17 @@ describe("isolated runtime composition", () => {
         () => runtime.registerWorkerComposer(() => { throw new Error("duplicate invoked"); }),
         () => runtime.registerDashboardComposer(() => { throw new Error("duplicate invoked"); }),
       ]) assert.throws(duplicate, /already registered; two compositions cannot own one runtime/u);
-      await assert.rejects(runtime.startRebuildRuntime({
-        isolation: rebuildRuntimeIsolation, args: ["worker", "separations", "--pool-index", "1"],
-        write: value => output.push(value),
-      }), /worker-launch-ipc-required/u);
+      const transport = Object.getOwnPropertyDescriptor(process, "connected");
+      Object.defineProperty(process, "connected", { configurable: true, value: false });
+      try {
+        await assert.rejects(runtime.startRebuildRuntime({
+          isolation: rebuildRuntimeIsolation, args: ["worker", "separations", "--pool-index", "1"],
+          write: value => output.push(value),
+        }), /worker-launch-ipc-required/u);
+      } finally {
+        if (transport === undefined) Reflect.deleteProperty(process, "connected");
+        else Object.defineProperty(process, "connected", transport);
+      }
       for (const command of ["explain", "ocr", "storage", "test-data"]) {
         await runtime.startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: [command, "registered-argument"], write: value => output.push(value) });
       }

@@ -118,7 +118,7 @@ it("publishes a committed worker note while the timeline read is in flight", asy
   const child = createWorkerLogChannel();
   const receiver = createWorkerLogReceiver(logs, message => child.receive(message), child.fail);
   child.attach(message => receiver.receive(message));
-  const unbind = database.bindLogPublisher(child.publish);
+  const unbind = database.bindLogPublisher(mutation => (mutation.kind === "append" ? child.publish : logs.publish)(mutation));
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const poll = projection.pollBackground.bind(projection);
   vi.spyOn(projection, "pollBackground").mockImplementationOnce((read, now, revisions) => poll(async request => {

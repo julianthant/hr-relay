@@ -606,9 +606,10 @@ export class AuthorityBackupService {
     const root = this.#admission.stateRoot, path = join(root, "state.db");
     const writer = activeLogWriter(path);
     if (writer === undefined && this.#purpose === "in-session") throw new Error("backup-log-writer-unavailable");
-    using state = openReadOnlyDatabase(path, 250);
-    const version = (db: typeof state) => db.prepare("PRAGMA data_version").get()?.data_version;
-    const before = version(state);
+    // The stopped source already proves that its authority files did not change, including its WAL companions.
+    using state = writer === undefined ? undefined : openReadOnlyDatabase(path, 250);
+    const version = (db: NonNullable<typeof state>) => db.prepare("PRAGMA data_version").get()?.data_version;
+    const before = state === undefined ? this.#source.getMeta().authorityGeneration : version(state);
     const copy = async () => {
       const sources = LOG_DATABASE_NAMES.map(name => join(root, `${name}.db`));
       const readers = new DisposableStack();
@@ -621,7 +622,8 @@ export class AuthorityBackupService {
         try { await copyLiveLogsOffThread(root, logRoot, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
-        if (before === undefined || before !== version(state) || probes.some((db, index) =>
+        const after = state === undefined ? this.#source.getMeta().authorityGeneration : version(state);
+        if (before === undefined || before !== after || probes.some((db, index) =>
           db === undefined ? existsSync(sources[index]) : versions[index] === undefined || versions[index] !== version(db))) {
           throw new Error("backup-log-boundary-unproved");
         }

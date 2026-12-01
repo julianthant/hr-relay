@@ -99,7 +99,7 @@ it("keeps the worker boot spool when an individual row is refused", async () => 
   const receiver = createWorkerLogReceiver(writer, message => child.receive(message), child.fail);
   child.attach(message => receiver.receive(message));
   try {
-    appendLocalDebug({ stateRoot, build: "fixture", now: clock.now(), event: { category: "boot", phase: "failed" } });
+    appendLocalDebug({ stateRoot, build: "fixture", now: clock.now(), event: { category: "boot", phase: "failed", pinned: false } });
     const spool = readLocalDebugLog(stateRoot);
     assert.equal(spool.state, "present");
     const record = DebugTimelineAppendSchema.parse(spool.records[0]);

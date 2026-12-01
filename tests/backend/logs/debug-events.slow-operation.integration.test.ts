@@ -11,7 +11,8 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { captureLogs } from "../../support/helpers/storage/captured-logs.js";
+import { bindFixtureLogQueue, captureLogs } from "../../support/helpers/storage/captured-logs.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler } from "../../support/helpers/phase1f-executor-harness.js";
 
@@ -154,6 +155,12 @@ describe("slow storage operations in the debug report", () => {
         duoCeremony: duoCeremonyGatesOver(context.database, clock, new ManualScheduler(clock)),
         sessionFactory: { probeProfile: async () => undefined, open: () => { throw new Error("no browser may open"); } },
         write: () => undefined,
+        openDatabase(options, clock, slowOperation) {
+          const database = AuthorityDatabase.open(profile.admission, options, clock, undefined, undefined, undefined,
+            boundProfileCredentials(profile.admission), slowOperation);
+          bindFixtureLogQueue(database);
+          return database;
+        },
         closeDatabase(database) {
           const workerLogs = captureLogs(database);
           database.withAuthorityTransaction(() => { clock.advanceMonotonic(51); });

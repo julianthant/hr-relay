@@ -56,6 +56,7 @@ export class WorkerLogChannelError extends Error {
 
 const sequence = z.number().int().positive();
 export const LogAppendReceiptSchema = z.strictObject({ sequence, eventId: z.uuid(), result: LogAppendResultSchema });
+export type LogAppendReceipt = z.infer<typeof LogAppendReceiptSchema>;
 export const LogWriterRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("append"), sequence, mutation: LogMutationSchema }),
   z.strictObject({ kind: z.enum(["flush", "reconcile", "close"]), sequence }),

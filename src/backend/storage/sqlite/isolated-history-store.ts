@@ -24,7 +24,7 @@ import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
 import { backfillRunSearchOcrSubjects, copySeedSearchColumns } from "./run-search-index.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
-import { isRunEvidence, RUN_EVIDENCE_SQL, timelineEventColumns } from "./timeline-repository.js";
+import { isRunEvidence, RUN_EVIDENCE_SQL, runEvidenceTable, timelineEventColumns } from "./timeline-repository.js";
 import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
@@ -320,7 +320,8 @@ export function readCopySeedSamples(path: string, binding: ProfileDatabaseBindin
 
 /** Refuse ambiguous identities before replacing the last usable archive, and after local commits while serving it. */
 function checkIdentities(database: DatabaseSync): void {
-  for (const [table] of tables) {
+  const evidence = runEvidenceTable(database);
+  for (const table of tables.map(([name]) => name === "run_evidence" ? evidence : name)) {
     const hasId = database.prepare(`SELECT * FROM history.${table} LIMIT 0`).columns().some(column => column.name === "id");
     if (hasId && database.prepare(`SELECT 1 FROM history.${table} JOIN main.${table} USING(id) LIMIT 1`).get()) {
       throw new Error(`isolated-history-local-id-collision: ${table}`);

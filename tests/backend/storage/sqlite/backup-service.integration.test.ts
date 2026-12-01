@@ -253,7 +253,7 @@ describe("backup log copy and state snapshot order", () => {
       assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", doomedId), 1);
       assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", admitted.envelope.runId), 1);
       const [timelineCopy] = backupLogPaths(backupPath);
-      assert.ok(manifest.logFiles);
+      assert.equal(manifest.manifestVersion, 4);
       assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId), 0);
       assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=? AND kind='run.queued'", admitted.envelope.runId), 1);
     } finally { unbind(); await writer.close(); }

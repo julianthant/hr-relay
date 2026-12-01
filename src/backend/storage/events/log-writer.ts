@@ -3,7 +3,7 @@ import { Worker, type WorkerOptions } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { workerExecArgv } from "../sqlite/backup-inspection-worker.js";
-import { LogWriterReplySchema, logAppendError, type LogAppendResult, type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
+import { LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult, type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 
 type Pending = {
   request: Exclude<LogWriterRequest, { kind: "state-version" }>;
@@ -12,6 +12,29 @@ type Pending = {
 };
 
 const activeWriters = new Map<string, LogWriter>();
+
+function matchReceipts(pending: Map<number, Pending>, through: number, rows: readonly LogAppendReceipt[]) {
+  const committed: [number, Pending][] = [];
+  const results = new Map(rows.map(row => [row.sequence, row]));
+  let appends = 0;
+  for (const entry of pending) {
+    const [sequence, { request }] = entry;
+    if (sequence > through) break;
+    committed.push(entry);
+    if (request.kind !== "append" || request.mutation.kind !== "append") continue;
+    appends++;
+    if (results.get(sequence)?.eventId !== request.mutation.record.eventId) throw new Error("log-writer-row-acknowledgment-invalid");
+  }
+  if (results.size !== rows.length || results.size !== appends) throw new Error("log-writer-row-acknowledgment-invalid");
+  return { committed, results };
+}
+
+function updatesTimeline([, { request }]: [number, Pending]): boolean {
+  if (request.kind !== "append") return request.kind === "reconcile";
+  const { mutation } = request;
+  return mutation.kind === "purge-runs" || (mutation.kind === "prune" && mutation.timelineBefore !== undefined)
+    || (mutation.kind === "append" && mutation.record.payload.kind !== "debug");
+}
 
 export function activeLogWriter(statePath: string): LogWriter | undefined {
   return activeWriters.get(resolve(statePath));
@@ -102,28 +125,12 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
           return;
         }
         if (reply.through <= through || reply.through > sent) throw new Error("log-writer-acknowledgment-invalid");
-        const committed: [number, Pending][] = [];
-        for (const entry of pending) {
-          if (entry[0] > reply.through) break;
-          committed.push(entry);
-        }
-        const results = new Map(reply.rows.map(result => [result.sequence, result]));
-        const appends = committed.flatMap(([sequence, { request }]) =>
-          request.kind === "append" && request.mutation.kind === "append" ? [{ sequence, eventId: request.mutation.record.eventId }] : []);
-        if (results.size !== reply.rows.length || appends.length !== results.size
-          || appends.some(({ sequence, eventId }) => results.get(sequence)?.eventId !== eventId)) {
-          throw new Error("log-writer-row-acknowledgment-invalid");
-        }
+        const { committed, results } = matchReceipts(pending, reply.through, reply.rows);
         through = reply.through;
         retried = false;
         for (const [sequence] of committed) pending.delete(sequence);
         for (const [sequence, entry] of committed) entry.settle?.(results.get(sequence)?.result);
-        if (timelineListeners.size > 0 && committed.some(([, { request }]) => {
-          if (request.kind !== "append") return request.kind === "reconcile";
-          const { mutation } = request;
-          return mutation.kind === "purge-runs" || (mutation.kind === "prune" && mutation.timelineBefore !== undefined)
-            || (mutation.kind === "append" && mutation.record.payload.kind !== "debug");
-        })) {
+        if (timelineListeners.size > 0 && committed.some(updatesTimeline)) {
           for (const listener of timelineListeners) queueMicrotask(() => listener(reply.notes));
         }
         for (const waiter of waiters) {
