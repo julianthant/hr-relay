@@ -9,7 +9,7 @@ import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/s
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import { IsoInstantSchema } from "../../../../../../src/rules/identity/ids.js";
 import type { AccountPage, AccountValues, ProfileDetailsChangeResult, ProfileLoginChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
-import type { DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
+import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../../src/models/dashboard/bootstrap.js";
 import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import type { DashboardAuthority } from "../../../../../../src/dashboard/app/dashboard-app-model.js";
@@ -66,6 +66,8 @@ export interface AccountStub {
   /** The Duo setup window could not be opened: the sentence Settings shows. */
   readonly duo?: string;
   readonly duoKeys?: DuoKeysSnapshot["keys"] | "loading" | "unavailable";
+  /** What a security key rename or removal comes back as; unset, it applies. */
+  readonly duoChange?: DuoKeyChangeResult;
 }
 
 export function accountPageStub(stub: AccountStub = {}): AccountPage {
@@ -79,6 +81,7 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
     duoKeys: {
       read: () => keys === "loading" ? new Promise(() => undefined) : keys === "unavailable" ? Promise.reject(new Error("Duo keys unavailable")) : Promise.resolve(snapshot),
       change: change => {
+        if (stub.duoChange !== undefined) return Promise.resolve(stub.duoChange);
         const keys = change.kind === "remove" ? snapshot.keys.filter(key => key.id !== change.keyId)
           : snapshot.keys.map(key => key.id === change.keyId ? { ...key, name: change.name } : key);
         snapshot = { revision: snapshot.revision + 1, keys };

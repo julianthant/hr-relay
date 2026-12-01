@@ -21,7 +21,7 @@ const triggers = () => [...(host?.querySelectorAll("button") ?? [])];
 describe("Settings > Account Delete card", () => {
   it("is one titled row: a Delete Account title, no description, a filled red Delete", async () => {
     await mount(createElement("div", null,
-      createElement(DeleteAccountControl, { presentation: { state: "ready", personName: "Alex Morgan", onConfirm: () => {} } }),
+      createElement(DeleteAccountControl, { presentation: { state: "ready", onConfirm: () => {} } }),
       createElement("span", { id: "reference" }, createElement(Button, { variant: "danger" }, "Delete"))));
     const section = host?.firstElementChild as HTMLElement;
     assert.equal(section.querySelector("h1, h2, h3, h4")?.textContent, "Delete Account");
@@ -34,18 +34,18 @@ describe("Settings > Account Delete card", () => {
 
   it("Delete opens the existing confirm, and only its Delete account button confirms", async () => {
     const confirmed: string[] = [];
-    await mount(createElement(DeleteAccountControl, { presentation: { state: "ready", personName: "Alex Morgan", onConfirm: () => { confirmed.push("confirmed"); } } }));
+    await mount(createElement(DeleteAccountControl, { presentation: { state: "ready", onConfirm: () => { confirmed.push("confirmed"); } } }));
     await act(async () => triggers()[0]?.click());
     const dialog = document.body.querySelector('[role="dialog"]');
     assert.ok(dialog);
-    assert.ok(dialog.textContent?.includes("Delete Alex Morgan’s account?"));
+    assert.equal(dialog.querySelector("h1, h2, h3, h4")?.textContent, "Delete Account");
     assert.deepEqual(confirmed, []);
     await act(async () => [...dialog.querySelectorAll("button")].find(item => item.textContent === "Delete account")?.click());
     assert.deepEqual(confirmed, ["confirmed"]);
   });
 
   it("keeps the deleting and failure notes visible and the button off", async () => {
-    await mount(createElement(DeleteAccountControl, { presentation: { state: "deleting", personName: "Alex Morgan" } }));
+    await mount(createElement(DeleteAccountControl, { presentation: { state: "deleting" } }));
     assert.equal(triggers()[0]?.textContent, "Deleting…");
     assert.equal(triggers()[0]?.disabled, true);
     assert.match(host?.textContent ?? "", /Deleting your account…/u);
