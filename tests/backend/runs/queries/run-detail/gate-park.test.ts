@@ -59,7 +59,7 @@ it("reads a parked write's prior check and document number only for a registered
     lifecycle: { state: "parked-write", writeIntentId: original.writeIntentId,
       intentGeneration: 1, parkedAt: original.updatedAt, code: "unknown", message: "Uncertain" } });
   const { runId, traceId } = run.envelope;
-  const key = CONTRACT_KEYS[taskId]!;
+  const key = "kuali:3170001|finalization|T00012345";
   const bindingProof = { ...original.bindingProof, runId, attempt: 1, taskId, afterPrepareSpanPath: `${traceId}/${node.id}/prepare` };
   const intent = WriteIntentRecordSchema.parse({ ...original, runId, workflowId: "separations", itemId: run.envelope.itemId, taskId,
     system: "kuali", idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("kuali", key),
