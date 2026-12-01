@@ -29,7 +29,9 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 - Keep only current code and current documentation. Delete replaced code and obsolete tests.
   Stored-data changes use forward migrations that remove the readers they replace. Add no
   compatibility readers, shims, old-code backups, history comments or change ledgers.
-- Add a layer only for a second real use. Prefer one cohesive module to many tiny files.
+- Add a layer only for a second real use. Prefer one cohesive module to many tiny files. A file stays
+  at or under 800 lines, a function 200, a class 35 methods; one already over may not grow. Reduce
+  size by moving a job behind a module interface, never by cutting at a line count.
 - Add a guard only for a real recurring mistake, with its reason in `docs/guard-inventory.json`.
 - Use kebab-case filenames, named exports, `.js` relative imports and `.tsx` only in the dashboard.
   Use recursively strict Zod schemas at durable, wire and config boundaries; no unchecked casts
