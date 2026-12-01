@@ -88,9 +88,9 @@ it('mounts read-only retained Logs for an undeclared workflow and reaches them f
       const detail = await transport.runDetail(runId, signal);
       if (runId !== retained.runId) return detail;
       titles.push(detail.header.title);
-      return { ...detail, captures: { state: 'absent', reason: 'not-captured' }, header: { ...detail.header, workflowId, workflowUnavailable: true } };
+      return { ...detail, captures: { state: 'absent' as const, reason: 'not-captured' }, header: { ...detail.header, workflowId, workflowUnavailable: true as const } };
     },
-    subscribeDay: input => { input.onDay(day); input.onState({ state: 'live' }); return { select() {}, close() {} }; } };
+    subscribeDay: input => { input.onDay(day); input.onState({ state: 'live' }); return streamingRunPanel(input, client); } };
   window.history.replaceState(null, '', `/?day=${day.day}&run=${retained.runId}&section=logs`);
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: servedLogsComposition }) })));
@@ -105,7 +105,7 @@ it('mounts read-only retained Logs for an undeclared workflow and reaches them f
   const skip = [...document.querySelectorAll('a')].find(link => link.textContent?.trim() === 'Skip to run logs');
   assert(skip);
   await act(async () => { skip.click(); });
-  assert.equal(document.activeElement, logs);
+  assert.ok(document.activeElement === logs, 'Skip to run logs focuses the mounted Logs region');
 });
 
 it('shows the day-loading failure for a selected run instead of calling the run absent', async () => {
