@@ -321,11 +321,12 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(measured.panel.value.detail.runId, runId);
   assert.equal(measured.panel.value.logs.rows?.length, 201);
   assert.deepEqual(measured.panel.value.sections.map(section => section.section), ["workbook-writes"]);
-  // Last: the refused fold degrades main's projection.
+  // No request-triggered fold was refused above; the one below degrades main, so it runs last.
+  assert.notEqual(main.health().state, "degraded");
   guardHttp = true;
   const refusedBefore = refused;
   vi.spyOn(runDetails, "readRunAttemptHistoryBody").mockImplementationOnce(() => {
-    main.ingestAuthority();
+    main.rebuildFromAuthority();
     throw new Error("request-triggered fold was not refused");
   });
   await (await fetch(`${path}/attempt-history?limit=1`)).text();
