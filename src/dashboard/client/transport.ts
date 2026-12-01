@@ -17,6 +17,13 @@ const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.fr
   "POST /api/v1/preflight/rerun": Object.freeze([429]),
 });
 
+/** The Duo switch polls its commit while the profile is busy; only that typed busy refusal is expected. */
+function duoSwitchBusy(method: string, path: string, status: number, body: unknown): boolean {
+  if (status !== 409 || method.toUpperCase() !== "POST" || path !== "/api/v1/profile/duo/reenrol/commit") return false;
+  const state = PublicProfileStateSchema.safeParse(body).data;
+  return state?.state === "refused" && state.code === "PROFILE_DUO_REENROL_BUSY";
+}
+
 export interface SseMessage {
   readonly id?: string;
   readonly data: string;
@@ -166,6 +173,7 @@ export function createDashboardTransport(input: Readonly<{
   const reportFailure = (path: string, body: unknown, status = 200, method = "GET", reason?: string): void => {
     if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
     if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
+    if (duoSwitchBusy(method, path, status, body)) return;
     const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
     for (const failure of debugFailureOutcomes(body, status, readRoute)) input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
   };

@@ -259,6 +259,17 @@ describe("expected refusals", () => {
     await assert.rejects(transport.requestJson("/api/v1/preflight/rerun", { method: "POST", body: "{}" }));
     assert.deepEqual(failures, []);
   });
+  it("does not report the Duo switch's busy refusal, and reports its other failures", async () => {
+    const commit = "/api/v1/profile/duo/reenrol/commit";
+    const busy = { state: "refused", code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } };
+    for (const [status, body, reported] of [[409, busy, 0], [409, { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }, 1],
+      [500, { state: "error", code: "INTERNAL_FAILURE", message: "failed", retryable: false }, 1]] as const) {
+      const failures: unknown[] = [];
+      const transport = createDashboardTransport({ baseUrl: "http://relay.test", onFailure: failure => { failures.push(failure); }, fetchImpl: async () => Response.json(body, { status }) });
+      await transport.requestJsonResponse(commit, { method: "POST", body: "{}" });
+      assert.equal(failures.length, reported, `${String(status)} ${body.code}`);
+    }
+  });
   it("reports every other failure of the same route or status", async () => {
     for (const [path, method, status] of [["/api/v1/preflight/rerun", "POST", 500], ["/api/v1/settings/editable", "GET", 429]] as const) {
       const failures: unknown[] = [];
