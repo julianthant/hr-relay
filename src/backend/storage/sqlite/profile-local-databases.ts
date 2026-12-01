@@ -663,10 +663,19 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
         reconcileHistory(state, timelineLog, lineage, restoring);
         purgeDeletedRuns(state, opened);
       },
-      assertRunOwners: () => {
+      assertBackupBoundary: () => {
         for (const sidecar of opened) {
           for (const row of sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL`).iterate()) {
             if (runOwner.get(z.object({ run_id: z.string() }).parse(row).run_id) === undefined) throw new Error("backup-log-boundary-unproved");
+          }
+        }
+        // A worker's queued admission can be durable in state before its IPC append reaches the paused writer.
+        for (const row of state.prepare(`SELECT evidence.* FROM main.run_evidence evidence
+          JOIN main.runs run ON run.id=evidence.run_id WHERE evidence.kind='run.queued' AND run.state<>'terminal'`).iterate()) {
+          const evidence = timelineEventFromRow(row);
+          const logged = timelineLog.byId.get(evidence.eventId);
+          if (logged === undefined || timelineAppendContent(timelineLog.read(logged)) !== timelineAppendContent(evidence)) {
+            throw new Error("backup-log-boundary-unproved");
           }
         }
       },

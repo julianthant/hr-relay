@@ -88,7 +88,7 @@ export function sealBackupLogDatabases(statePath: string, destination: string): 
     const logs = openLogDatabases(snapshot.path, destination);
     try {
       logs.reconcile();
-      logs.assertRunOwners();
+      logs.assertBackupBoundary();
     } finally { logs.close(); }
   } finally { snapshot.dispose(); }
 }

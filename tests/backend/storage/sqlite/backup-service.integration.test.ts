@@ -275,4 +275,28 @@ describe("backup log copy and state snapshot order", () => {
     } finally { state.close(); }
     assert.throws(() => sealBackupLogDatabases(statePath, logDir), /backup-log-boundary-unproved/u);
   });
+
+  it("waits for an admission whose committed log row is still in transit", async () => {
+    const world = await openCurrentWorld();
+    world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const run = runRecordOf({ seed: 704, enqueuedAt: NOW });
+    const captured = captureLogs(world.database);
+    world.database.withAuthorityTransaction(repositories => {
+      assert.equal(repositories.runs.enqueue(run).state, "inserted");
+      createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
+        .emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Admission in transit" }));
+    });
+    captured.unbind();
+    const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
+    try {
+      await writer.ready;
+      await assert.rejects(takeBackup(world), /backup-log-boundary-unproved/u);
+      assert.deepEqual(readdirSync(world.backupDirectory), []);
+      for (const mutation of captured.mutations) writer.publish(mutation);
+      const { manifestPath } = await takeBackup(world);
+      const { backupPath } = await verifyBackupManifestAtPath(world.admission, manifestPath);
+      assert.equal(countRows(backupLogPaths(backupPath)[0],
+        "SELECT count(*) AS count FROM timeline_events WHERE run_id=? AND kind='run.queued'", run.envelope.runId), 1);
+    } finally { await writer.close(); }
+  });
 });
