@@ -218,11 +218,24 @@ export const chainScenarios: readonly AssistantScenario[] = [{
     },
   }],
 }, {
+  name: "Two explicitly ordered workflows form one chain without a clarification",
+  chain: true,
+  budget: { largestRequest: 2600, total: 2600 },
+  turns: [{
+    message: `Run Person Lookup for ${SCENARIO_PERSON.eid}, then dry run Separations for 4502.`,
+    provider: [plan(session("[[E1.g1]]"), separation("4502"))],
+    check(observation) {
+      assert.deepEqual(states(observation), ["done", "waiting-for-yes"]);
+      assert.equal(observation.sessionStarts, 1);
+      assert.equal(observation.proposalStarts, 0);
+    },
+  }],
+}, {
   name: "Two identical read-only sessions run as distinct chain steps",
   chain: true,
   budget: { largestRequest: 2600, total: 2600 },
   turns: [{
-    message: `Run Person Lookup twice for ${SCENARIO_PERSON.eid}.`,
+    message: `Pull the person record twice for ${SCENARIO_PERSON.eid}.`,
     provider: [plan(session("[[E1.g1]]"), session("[[E1.g1]]"))],
     check(observation) {
       assert.deepEqual(states(observation), ["done", "done"]);
