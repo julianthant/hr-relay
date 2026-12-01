@@ -377,7 +377,7 @@ describe_m4("logical item attempt grouping", () => {
       workflowId: "retired-workflow", workflowUnavailable: true, status: "done", session: { state: "present",
         sessionId: runId(session), itemScope: "workflow", presentation: { layout: "batch", groupInQueue: true,
           version: 1, startedAt: "2026-08-14T16:00:00.000Z" } } });
-    const first = run(1, 9, 1), retry = run(2, 9, 2), separate = run(3, 10, 1);
+    const first = run(1, 9, 1), retry = run(2, 9, 2), separate = run(3, 7, 1);
     assert_m4.deepEqual(groupQueueAttempts_m4([first, retry, separate]).map(group => group.attempts.map(row => row.runId)),
       [[retry.runId, first.runId], [separate.runId]]);
     assert_m4.equal(lookupBatchId_m4(first), undefined);
