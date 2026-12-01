@@ -16,6 +16,8 @@ import { createDashboardClient } from "../../../../../src/dashboard/client/index
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
@@ -405,6 +407,43 @@ it("admits the owned frontend but refuses its use of the backend origin's active
     assert.ok(probed);
   } finally {
     await frontend[Symbol.asyncDispose]();
+    await runtime?.stop();
+    fixture.machine.release();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+it("tells a valid switch to another person why a busy pending logout still blocks it", async () => {
+  const fixture = await publicProfileShellFixture();
+  let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, busy = false;
+  const settle = AuthorityDatabase.prototype.settlePendingLogout, queued = RunRecordSchema.parse(QUEUED_RUN);
+  const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
+    const stopped = await settle.apply(this, args);
+    return busy ? { ...stopped, facts: { ...stopped.facts, runs: [queued] } } : stopped;
+  });
+  try {
+    runtime = await start(fixture);
+    const origin = `http://127.0.0.1:${runtime.port}`;
+    const other = await (await readyPublicSignUp(origin, "confirmed", "other@ucsd.edu")).finish();
+    assert.equal(PublicProfileStateSchema.parse(await other.json()).state, "active");
+    const post = (path: string, body: unknown, credential: string) => fetch(`${origin}${path}`, { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: JSON.stringify(body) });
+    const otherCredential = other.headers.get("x-relay-session") ?? undefined; assert.ok(otherCredential);
+    assert.equal(PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, otherCredential)).json()).state, "signed-out");
+    const enrolled = await (await readyPublicSignUp(origin)).finish();
+    assert.equal(PublicProfileStateSchema.parse(await enrolled.json()).state, "active");
+    const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+    busy = true;
+    const counts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
+    const logout = PublicProfileStateSchema.parse(await (await post("/api/v1/profile/logout", {}, credential)).json());
+    assert.deepEqual(logout.state === "cancelling" && logout.busyCounts, counts);
+    const wrong = await post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "incorrect-fixture-password" }, credential);
+    assert.deepEqual(PublicProfileStateSchema.parse(await wrong.json()), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
+    const switching = await post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" }, credential);
+    assert.equal(switching.status, 409);
+    assert.deepEqual(PublicProfileStateSchema.parse(await switching.json()), { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: counts });
+  } finally {
+    settlement.mockRestore();
     await runtime?.stop();
     fixture.machine.release();
     rmSync(fixture.root, { recursive: true, force: true });

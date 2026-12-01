@@ -1266,6 +1266,10 @@ export function createProfileSession(input: {
       admission.lifetime.assertRuntimeAvailable();
       withProfileLock(machineRoot, () => {
         const identified = verifiers.identify(fields.email);
+        if (identified !== "unknown" && identified.profileId !== expected.profileId && checkLoginPassword(identified.profileId, fields.password, at)) {
+          const busyCounts = input.activity?.busyCounts?.(expected.profileId);
+          if (busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
+        }
         if (identified === "unknown" || identified.profileId !== expected.profileId
           || !checkLoginPassword(expected.profileId, fields.password, at)) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
         const selected = registry.read();
