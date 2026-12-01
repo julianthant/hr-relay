@@ -114,6 +114,7 @@ Paths in this table are relative to `src/backend/`.
 | `systems/ui-task-links.ts` | Explorer task attribution from system registries. |
 | `transports/cli/` | CLI dispatch and command handling. |
 | `transports/http/` | Dashboard HTTP routes, request schemas, and SSE subscriptions. `routes/operator-mutation-ingress.ts` owns same-origin loopback Host and Origin admission for browser mutations, including Preflight reruns. |
+| `transports/http/subscriptions/` | `dashboard-stream.ts` admits subscriptions, reads projection rows, and routes publications. `stream-outbox.ts` owns the bounded subscriber queue, envelope delivery, overflow reset, and shared replay retention. |
 | `workbooks/` | Typed workbook library: one mutable master, ordered durable keyed writes, cell ownership, operation receipts, manual named versions, immutable creation proofs and reference snapshots. `sharepoint-sync.ts` binds manual Sync to a fresh profile/settings/credential command and the authenticated SharePoint download. |
 | `systems/sharepoint/driver/interpreter.ts` | Canonical workbook URLs, account authentication and GUID-pinned workbook reads through an owned command browser. The workbook composition injects its bounded browser transport. |
 | `systems/browser-shared/command-session.ts` | Command input, browser scope and callback contracts shared by runtime acquisition and workbook composition. The runtime retains native custody and private Duo cleanup handles. |
@@ -162,6 +163,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/` | Root-level TypeScript modules for task and workflow declaration, flow construction, compilation, sessions, providers, artifacts, and capabilities. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |
+| `src/workflow-kit/workflow-terminal.ts` | Terminal and preview dependency resolution and run-result authorization for workflow descriptors. |
 | `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, and the build manifest. |
 
 ### Workflow ownership and imports

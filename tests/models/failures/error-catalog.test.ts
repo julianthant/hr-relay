@@ -1,15 +1,67 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "vitest";
 import {
   ERROR_CATALOG,
   ErrorCatalogCodeSchema,
+  type ErrorCatalogParameters,
+  catalogCodeForThrown,
   createErrorCatalogFailure,
   formatErrorCatalogFailure,
+  operatorFailureSentence,
   resolveErrorCatalogFailure,
 } from "../../../src/models/failures/error-catalog.js";
 import { AssistantRefusalCodeSchema } from "../../../src/models/profiles/assistant-permissions.js";
 
 describe("error catalog", () => {
+  it("matches the reviewed snapshot of codes, texts, and parameter keys", () => {
+    const snapshot: unknown = JSON.parse(
+      readFileSync(new URL("./error-catalog.snapshot.json", import.meta.url), "utf8"),
+    );
+    const rows = [...ErrorCatalogCodeSchema.options].sort().map((code) => {
+      const entry = ERROR_CATALOG[code];
+      return { code, text: entry.text, parameterKeys: Object.keys(entry.parameters.shape).sort() };
+    });
+    assert.deepEqual(rows, snapshot);
+  });
+
+  it("preserves the lookup interface for one code per prefix", () => {
+    const seenPrefixes = new Set<string>();
+    for (const code of [...ErrorCatalogCodeSchema.options].sort()) {
+      const prefix = code.replace(/_.*/u, "");
+      if (seenPrefixes.has(prefix)) continue;
+      seenPrefixes.add(prefix);
+
+      const parameters: ErrorCatalogParameters<typeof code> = code === "BOUNDARY_VALIDATION_FAILED"
+        ? { source: "http-response" }
+        : {};
+      const failure = createErrorCatalogFailure(code, parameters);
+      assert.deepEqual(failure, { code, parameters }, code);
+
+      const message = { code, parameters, text: ERROR_CATALOG[code].text };
+      assert.deepEqual(formatErrorCatalogFailure(failure), message, code);
+      assert.equal(operatorFailureSentence(code), message.text, code);
+      assert.equal(catalogCodeForThrown(failure), undefined, code);
+      assert.deepEqual(resolveErrorCatalogFailure(failure, "http-response"), {
+        ...message,
+        state: "resolved",
+        originalFailure: failure,
+      }, code);
+    }
+
+    const timeout = new Error("Top-level failure", {
+      cause: { code: "browser-session-acquisition-timeout" },
+    });
+    assert.equal(catalogCodeForThrown(timeout), "BROWSER_SESSION_ACQUISITION_TIMEOUT");
+    assert.deepEqual(resolveErrorCatalogFailure(timeout, "http-response"), {
+      code: "BROWSER_SESSION_ACQUISITION_TIMEOUT",
+      parameters: {},
+      text: "Sign-in took too long. Run it again; if it repeats, check Sessions.",
+      state: "resolved",
+      originalFailure: timeout,
+    });
+  });
+
   it("keeps stopped backup closure and changed-source refusals fixed and private", () => {
     const expected = {
       STORAGE_BACKUP_CLOSURE_UNPROVED: "The browser may not have closed, so the backup was refused. Keep this installation.",
