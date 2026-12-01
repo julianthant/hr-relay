@@ -182,14 +182,17 @@ function captureLocalDebugLog(stateRoot: string) {
   return { records, remove };
 }
 
-export function importLocalDebugLog(stateRoot: string, repository: TimelineRepository): number {
+/** Hands boot diagnostics over and removes their files only after `committed` proves the log writer holds every logged row. */
+export async function importLocalDebugLog(stateRoot: string, repository: TimelineRepository, committed: () => Promise<void>): Promise<number> {
   const { records, remove } = captureLocalDebugLog(stateRoot);
+  let logged = false;
   for (const record of records) {
     // A debug row is a log row: the log writer owns it once handed over, and state.db never holds it.
-    if (repository.append(record).state === "logged") continue;
+    if (repository.append(record).state === "logged") { logged = true; continue; }
     const stored = repository.get(record.eventId);
     if (stored === undefined || timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("boot-log-import-verification-failed");
   }
+  if (logged) await committed();
   return remove();
 }
 

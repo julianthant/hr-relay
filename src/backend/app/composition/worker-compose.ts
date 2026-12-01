@@ -423,7 +423,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   slowOperations.attach(debugEvents);
 
   try {
-  importLocalDebugLog(stateRoot, database.authority.timelineEvents);
   const taskNotes = createNoteTimelineWriter({ repository: loggingRepository, clock });
   const protectedSecrets = createCredentialSecretSource({ read: () => { assertCurrent(); return protectedAuthority.read(); } }, () => { const identity = readAdmittedProfileIdentity(machine, admission); assertCurrent(); return identity; });
   const executionDescriptor = resolveDescriptor;
@@ -617,9 +616,15 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         try {
           if (message.kind === "worker-log-enabled") {
             WorkerLogEnableSchema.parse(message);
-            logChannel?.attach(logMessage => {
+            const enabled = logChannel;
+            enabled?.attach(logMessage => {
               try { send(logMessage, undefined, undefined, error => { if (error !== null) fail(error); }); }
               catch (error) { fail(error); }
+            });
+            // Boot diagnostics leave their files only once the parent's writer committed them; a worker without a writer keeps them.
+            if (enabled !== undefined) importLocalDebugLog(stateRoot, database.authority.timelineEvents, () => enabled.flush()).catch((error: unknown) => {
+              // A boot line written meanwhile keeps every file for the next import; its rows replay as exact retries.
+              if (!(error instanceof Error && error.message === "boot-log-import-concurrent-write")) fail(error);
             });
           } else if (message.kind.startsWith(WORKER_LOG_PREFIX)) {
             logChannel?.receive(message);
