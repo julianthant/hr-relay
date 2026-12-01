@@ -1,4 +1,4 @@
-import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
+import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
 import type { ConfirmProfileOnboardingDuoRequest, DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
@@ -121,6 +121,8 @@ export function profileFailureSentence(state: Extract<PublicProfileState, { stat
 }
 
 /** Log out is still settling: sign-in waits for the session to change. */
+/** The session read refuses as stale while a log out is still moving; that says nothing about how the log out ends. */
+const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
 const awaitingLogout = (state: PublicProfileState | undefined): boolean => state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED";
 /** The last browser was not proved closed: sign-in stays blocked until a session read settles it. */
 const closureUncertain = (state: PublicProfileState | undefined): boolean => (state?.state === "refused" || state?.state === "error") && state.code === "BROWSER_CLOSURE_UNPROVED";
@@ -264,7 +266,7 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
       reading = true;
       const request = generation.current;
       void client.readProfileSession().then(value => {
-        if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
+        if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
       }, () => {}).finally(() => { reading = false; });
     }, 1000);
     return () => window.clearInterval(timer);
@@ -419,7 +421,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       if (!current()) throw new Error("ONBOARDING_SCOPE_REPLACED");
       if (result.state === "refused" || result.state === "error") {
         if (action === "complete") {
-          scope.retry = result.state === "refused" && result.code === "PROFILE_DUO_REENROL_BUSY";
+          scope.retry = result.state === "refused" && PROFILE_WAIT_CODES.has(result.code);
           feedback = scope.retry && result.state === "refused"
             ? withBusyCounts("Relay will switch to the new key when this profile is idle.", result.busyCounts) : profileFailureSentence(result);
         }

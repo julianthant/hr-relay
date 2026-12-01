@@ -81,7 +81,7 @@ it("cancels through the served route and closes the window", async () => {
   } finally { await f.close(); }
 });
 
-it.each(["settles", "cancels", "loses the commit reply"] as const)("retries only an explicitly requested busy switch until it %s", async outcome => {
+it.each(["settles", "settles after a transition wait", "cancels", "loses the commit reply"] as const)("retries only an explicitly requested busy switch until it %s", async outcome => {
   vi.useFakeTimers();
   let current = ready, commits = 0;
   let delayedRead: Promise<Response> | undefined;
@@ -89,7 +89,7 @@ it.each(["settles", "cancels", "loses the commit reply"] as const)("retries only
     "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
     "/api/v1/profile/duo/reenrol/read": () => delayedRead ?? Response.json(current),
     "/api/v1/profile/duo/reenrol/commit": () => {
-      if (++commits === 1) return Response.json(busy, { status: 409 });
+      if (++commits === 1) return Response.json(outcome === "settles after a transition wait" ? { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" } : busy, { status: 409 });
       if (outcome === "loses the commit reply") throw new Error("synthetic lost reply");
       return Response.json(active);
     },
@@ -100,8 +100,13 @@ it.each(["settles", "cancels", "loses the commit reply"] as const)("retries only
     await act(() => f.reenrol().begin());
     await tick();
     assert.equal(commits, 0);
-    await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+    if (outcome === "settles after a transition wait") {
+      await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: "PROFILE_TRANSITION_BLOCKED" }); });
+      assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    } else {
+      await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+    }
     current = draft;
     await tick();
     assert.equal(commits, 1);

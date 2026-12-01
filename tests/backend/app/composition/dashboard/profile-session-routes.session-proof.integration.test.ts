@@ -9,6 +9,8 @@ import type { DashboardComposeInput } from "../../../../../src/backend/app/compo
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
+import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createServedOnboardingPort } from "../../../../../src/dashboard/surfaces/shell/onboarding-model.js";
@@ -485,6 +487,45 @@ it("joins a repeated log out to the pending one instead of refusing it", async (
   } finally {
     gate.resolve(undefined);
     settlement.mockRestore();
+    await runtime?.stop();
+    fixture.machine.release();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+it("keeps a log out repeated during the pre-revocation drain a typed wait without a fault until the first one settles", async () => {
+  const fixture = await publicProfileShellFixture();
+  let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
+  const entered = Promise.withResolvers<undefined>(), gate = Promise.withResolvers<undefined>();
+  const compose = storageCompose.composeProfileRuntime;
+  using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
+    const profile = compose(input);
+    return { ...profile, async drainForLogout(token) { entered.resolve(undefined); await gate.promise; return profile.drainForLogout(token); } };
+  });
+  try {
+    runtime = await start(fixture);
+    const origin = `http://127.0.0.1:${runtime.port}`;
+    const enrolled = await (await readyPublicSignUp(origin)).finish();
+    const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+    const headers = { origin, "content-type": "application/json", "x-relay-session": credential };
+    const logout = () => fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers, body: "{}" });
+    const faults = () => {
+      const log = readLocalDebugLog(fixture.machine.stateRoot);
+      return log.state === "absent" ? 0 : log.records.filter(record => JSON.stringify(record).includes("\"profile-request\"")).length;
+    };
+    const before = faults();
+    const first = logout();
+    await entered.promise;
+    const repeated = await logout();
+    assert.deepEqual([repeated.status, await repeated.json()], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }]);
+    const read = await fetch(`${origin}/api/v1/profile/state`, { headers });
+    assert.deepEqual([read.status, await read.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+    assert.equal(faults(), before);
+    gate.resolve(undefined);
+    assert.deepEqual(PublicProfileStateSchema.parse(await (await first).json()), { state: "signed-out", signUpRequired: false });
+    assert.equal(PublicProfileStateSchema.parse(await (await fetch(`${origin}/api/v1/profile/state`, { headers })).json()).state, "signed-out");
+  } finally {
+    gate.resolve(undefined);
     await runtime?.stop();
     fixture.machine.release();
     rmSync(fixture.root, { recursive: true, force: true });
