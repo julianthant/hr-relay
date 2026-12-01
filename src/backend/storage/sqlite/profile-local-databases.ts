@@ -724,4 +724,3 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     throw error;
   }
 }
-
