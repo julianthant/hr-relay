@@ -19,6 +19,7 @@ const reviewed = new Map([
   ["src/backend/runtime/execution/run-execution-task.ts#handle", "Spaces task retries during workflow execution."],
   ["src/backend/runtime/execution/run-execution-task.ts#deadline", "Enforces the immutable task deadline for each invocation."],
   ["src/backend/runtime/workers/worker-pool.ts#observeExit", "Bounds OS exit observation for each worker during drain."],
+  ["src/backend/runtime/workers/worker-pool.ts#refreshIdleTimers", "Checks for queued work at the last runnable worker's five-minute idle deadline before releasing it."],
   ["src/backend/runtime/workers/worker-pool.ts#deadline", "Bounds the stop message send while a worker exits during drain."],
   ["src/backend/runtime/workers/worker-pool.ts#window", "Waits briefly for exit after a closed worker channel during drain."],
   ["src/backend/runtime/workers/worker-pool.ts#escalate (timeouts.gracefulMs)", "Bounds the graceful stop window during worker drain."],

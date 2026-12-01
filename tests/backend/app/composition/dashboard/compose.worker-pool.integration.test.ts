@@ -93,7 +93,7 @@ describe("the composed worker pool through the kernel", () => {
         now: h.clock.now().toISOString() }).state, "applied");
       workerSlots.allocate({ workflow: WORKFLOW, poolIndex: 1, now: h.clock.now().toISOString() });
     });
-    assert.deepEqual(h.children, []);
+    assert.equal(h.children.length, 0);
     try {
       const initial = await commands.submit(dashboardLaunch(h).request);
       assert.ok(initial.state === "applied");
