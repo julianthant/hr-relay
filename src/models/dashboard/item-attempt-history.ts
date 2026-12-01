@@ -24,7 +24,6 @@ export const ItemAttemptHistoryRequestSchema = z.strictObject({
 export const ItemAttemptHistoryCursorSchema = z.strictObject({
   schemaVersion: z.literal(ITEM_ATTEMPT_HISTORY_VERSION),
   selectedRunId: RunIdSchema,
-  workflowId: WorkflowIdSchema,
   itemId: ItemIdSchema,
   authorityGeneration: z.number().int().nonnegative(),
   offset: z.number().int().nonnegative(),

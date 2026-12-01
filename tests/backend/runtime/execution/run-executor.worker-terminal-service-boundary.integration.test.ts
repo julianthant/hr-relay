@@ -60,4 +60,66 @@ describe("worker terminal service boundary", () => {
       assert.equal(h.emitter.events().filter((event) => event.t === "span.ended" && event.kind === "run").length, 0);
     });
   }
+
+  for (const afterLoss of ["failing-read", "pending-stop"] as const) {
+    it(`abandons on the owner check's lost refusal before any cancellation reread: ${afterLoss}`, async () => {
+      const h = await executorHarness();
+      const { database, clock } = h.authority;
+      const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+      const lifecycleBefore = database.authority.runs.get(RUN_ID)?.lifecycle.state;
+      let lost = false;
+      let terminalizeCalls = 0;
+      const runs = database.authority.runs;
+      const authority = { ...database.authority, runs: { ...runs, get: (runId: string) => {
+        if (lost && afterLoss === "failing-read") throw new Error("run read after owner loss");
+        return runs.get(runId);
+      } } };
+      const deps: RunExecutorDependencies = { ...h.deps,
+        authority: new Proxy(h.deps.authority, { get: (target, key) => {
+          if (key === "authority") return authority;
+          const value: unknown = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) as unknown : value;
+        } }),
+        lifecycle: { ...h.deps.lifecycle,
+          workerTransition: () => {
+            if (afterLoss === "pending-stop") {
+              const current = runs.get(RUN_ID);
+              assert.ok(current);
+              assert.equal(runs.requestCancellation({ runId: RUN_ID, expectedVersion: current.version, now: clock.now().toISOString() }).state, "applied");
+            }
+            lost = true;
+            return { state: "refused", refusal: { reason: "lost" } };
+          },
+          terminalize: (...args) => { terminalizeCalls += 1; return h.deps.lifecycle.terminalize(...args); },
+        } };
+      const outcome = await executeClaimedRun(deps, { ...claimed, signal: SIGNAL });
+      assert.equal(outcome.state, "abandoned");
+      assert.equal(outcome.state === "abandoned" ? outcome.reason : undefined, "run lifecycle lost");
+      assert.equal(terminalizeCalls, 0, "a pending Stop starts no settlement after owner loss");
+      assert.equal(runs.get(RUN_ID)?.lifecycle.state, lifecycleBefore);
+    });
+  }
+
+  it("settles a Stop that raced terminal admission while this worker still holds the claim", async () => {
+    const h = await executorHarness();
+    const { database, clock } = h.authority;
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+    let terminalizeCalls = 0;
+    const deps: RunExecutorDependencies = { ...h.deps, lifecycle: { ...h.deps.lifecycle, terminalize: (...args) => {
+      terminalizeCalls += 1;
+      if (terminalizeCalls === 1) {
+        // Stop commits between the last boundary read and success admission, so admission sees only a stale version.
+        const current = database.authority.runs.get(RUN_ID);
+        assert.ok(current);
+        assert.equal(database.authority.runs.requestCancellation({ runId: RUN_ID, expectedVersion: current.version, now: clock.now().toISOString() }).state, "applied");
+      }
+      return h.deps.lifecycle.terminalize(...args);
+    } } };
+    const outcome = await executeClaimedRun(deps, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "abandoned");
+    assert.equal(terminalizeCalls, 2, "the stale admission is followed by the Stop settlement");
+    const settled = database.authority.runs.get(RUN_ID);
+    assert.ok(settled?.lifecycle.state === "terminal");
+    assert.equal(settled.lifecycle.outcome, "cancelled");
+  });
 });

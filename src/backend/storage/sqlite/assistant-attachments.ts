@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
-  ASSISTANT_ATTACHMENT_PROFILE_MAX_BYTES, ASSISTANT_ATTACHMENT_STAGE_TTL_MS, ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, AssistantAttachmentRecordSchema,
+  ASSISTANT_ATTACHMENT_PROFILE_MAX_BYTES, ASSISTANT_ATTACHMENT_STAGE_TTL_MS, ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, AssistantAttachmentNameSchema, AssistantAttachmentRecordSchema,
   type AssistantAttachmentMediaType, type AssistantAttachmentRecord,
 } from "../../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -65,8 +65,10 @@ export function byteAwareRow(row: Readonly<Record<string, unknown>>): Record<str
 /** Stores, claims and reads chat attachments; every call runs inside the caller's authority transaction or read snapshot. */
 export function createAssistantAttachmentStore(database: DatabaseSync, profileId: () => string, refuse: (code: "ASSISTANT_ATTACHMENT_UNAVAILABLE" | "ASSISTANT_ATTACHMENT_STORAGE_LIMIT") => never) {
   const read = (sql: string, ...params: (string | number | null)[]) => database.prepare(sql).all(...params).map(assistantAttachmentFromRow);
+  const reserved = `EXISTS (SELECT 1 FROM assistant_conversations chat, json_each(chat.payload_json,'$.turnQueue.items') turn,
+    json_each(turn.value,'$.request.attachments') attachment WHERE chat.id=a.conversation_id AND attachment.value=a.id)`;
   const storedBytes = (now: string) => z.object({ bytes: z.number() }).parse(database.prepare(`SELECT COALESCE(SUM(a.byte_length),0) AS bytes FROM assistant_attachments a
-    JOIN assistant_conversations c ON c.id=a.conversation_id WHERE c.profile_id=? AND a.expires_at>?`).get(profileId(), now)).bytes;
+    JOIN assistant_conversations c ON c.id=a.conversation_id WHERE c.profile_id=? AND (a.expires_at>? OR ${reserved})`).get(profileId(), now)).bytes;
   return Object.freeze({
     /** Stages validated bytes under an owned, unexpired chat until the earlier of 15 minutes and the chat's expiry. */
     stage(input: Readonly<{ id: string; conversationId: string; chatExpiresAt: string; mediaType: AssistantAttachmentMediaType; name: string; bytes: Uint8Array; now: string }>): AssistantAttachmentRecord {
@@ -79,11 +81,16 @@ export function createAssistantAttachmentStore(database: DatabaseSync, profileId
         canonicalJsonStringify({ name: record.name }), record.byteLength, record.sha256, input.bytes, record.createdAt, record.expiresAt);
       return record;
     },
-    /** Claims owned, unexpired stages for a new turn in send order; any missing, foreign, consumed or expired stage refuses the whole send. */
-    accept(conversationId: string, messageId: string, ids: readonly string[], chatExpiresAt: string, now: string): void {
+    stagedName(conversationId: string, id: string, now?: string): string | undefined {
+      return z.strictObject({ name: AssistantAttachmentNameSchema }).optional().parse(database.prepare(`SELECT json_extract(payload_json,'$.name') AS name
+        FROM assistant_attachments WHERE id=? AND conversation_id=? AND message_id IS NULL${now === undefined ? "" : " AND expires_at>?"}`)
+        .get(id, conversationId, ...now === undefined ? [] : [now]))?.name;
+    },
+    /** Staged files pinned by the queue may outlive their original staging window. */
+    accept(conversationId: string, messageId: string, ids: readonly string[], chatExpiresAt: string, now: string, queued = false): void {
       ids.forEach((id, index) => {
-        const changed = database.prepare(`UPDATE assistant_attachments SET message_id=?,ordinal=?,expires_at=? WHERE id=? AND conversation_id=? AND message_id IS NULL AND expires_at>?`)
-          .run(messageId, index + 1, chatExpiresAt, id, conversationId, now).changes;
+        const changed = database.prepare(`UPDATE assistant_attachments SET message_id=?,ordinal=?,expires_at=? WHERE id=? AND conversation_id=? AND message_id IS NULL${queued ? "" : " AND expires_at>?"}`)
+          .run(messageId, index + 1, chatExpiresAt, id, conversationId, ...queued ? [] : [now]).changes;
         if (changed !== 1) refuse("ASSISTANT_ATTACHMENT_UNAVAILABLE");
       });
     },
@@ -94,7 +101,8 @@ export function createAssistantAttachmentStore(database: DatabaseSync, profileId
     ofMessage: (messageId: string) => read("SELECT * FROM assistant_attachments WHERE message_id=? ORDER BY ordinal", messageId),
     /** Stages and expired rows that no live send can claim. */
     reclaim(now: string, startup: boolean): number {
-      return Number(database.prepare(`DELETE FROM assistant_attachments WHERE expires_at<=?${startup ? " OR message_id IS NULL" : ""}`).run(now).changes);
+      return Number(database.prepare(`DELETE FROM assistant_attachments AS a WHERE (expires_at<=?${startup ? " OR message_id IS NULL" : ""})
+        AND (message_id IS NOT NULL OR NOT ${reserved})`).run(now).changes);
     },
   });
 }

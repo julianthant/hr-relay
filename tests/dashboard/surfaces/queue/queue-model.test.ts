@@ -35,6 +35,7 @@ attentionQueueKeys as attentionQueueKeys_m4,
 bandOf as bandOf_m4,
 filterQueueSurfaces as filterQueueSurfaces_m4,
 groupQueueAttempts as groupQueueAttempts_m4,
+lookupBatchId as lookupBatchId_m4,
 queueMemberPresentation as queueMemberPresentation_m4,
 sortQueueBand as sortQueueBand_m4,
 visibleQueueKeys as visibleQueueKeys_m4
@@ -369,6 +370,25 @@ describe_m4("logical item attempt grouping", () => {
     assert_m4.equal(groups[0]?.representative.runId, retry.runId);
     assert_m4.equal(groups[1]?.representative.workflowId, "other-workflow");
     assert_m4.deepEqual(visibleQueueKeys_m4([first, retry]), [first.runId, retry.runId]);
+  });
+
+  it_m4("keeps unavailable sessions distinct without exposing batch presentation", () => {
+    const run = (id: number, session: number, attempt: number) => settled({ runId: runId(id), itemId: runId(8), attempt,
+      workflowId: "retired-workflow", workflowUnavailable: true, status: "done", session: { state: "present",
+        sessionId: runId(session), itemScope: "workflow", presentation: { layout: "batch", groupInQueue: true,
+          version: 1, startedAt: "2026-08-14T16:00:00.000Z" } } });
+    const first = run(1, 9, 1), retry = run(2, 9, 2), separate = run(3, 7, 1);
+    assert_m4.deepEqual(groupQueueAttempts_m4([first, retry, separate]).map(group => group.attempts.map(row => row.runId)),
+      [[retry.runId, first.runId], [separate.runId]]);
+    assert_m4.equal(lookupBatchId_m4(first), undefined);
+  });
+
+  it_m4("lays out retired workflows sharing an item ID and attempt as separate rows", () => {
+    const retained = (id: number) => settled({ runId: runId(id), itemId: runId(8), attempt: 1,
+      workflowId: "unavailable-workflow", workflowUnavailable: true, status: "done" });
+    const first = retained(1), second = retained(2);
+    assert_m4.deepEqual(groupQueueAttempts_m4([first, second]).map(group => group.attempts.map(row => row.runId)), [[first.runId], [second.runId]]);
+    assert_m4.deepEqual(visibleQueueKeys_m4([first, second]).toSorted(), [first.runId, second.runId].toSorted());
   });
 
   it_m4("numbers the day's runs by start time, including a run in progress", () => {

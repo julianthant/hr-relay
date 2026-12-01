@@ -69,8 +69,9 @@ it('pins and unpins with the row pin, filled while pinned', async () => {
   await click(unpin);
   assert.deepEqual(wiring.changeLibrary.mock.calls.at(-1)?.[1], { kind: 'unpin' });
   await openMenu('Keys.xlsx');
-  assert.ok(byText('[role="menuitem"]', 'Download'));
-  assert.ok(!byText('[role="menuitem"]', 'Pin') && !byText('[role="menuitem"]', 'Edit tags'));
+  assert.ok(!byText('[role="menuitem"]', 'Download') && !byText('[role="menuitem"]', 'Edit tags'));
+  await click(byText('[role="menuitem"]', 'Pin'));
+  assert.deepEqual(wiring.changeLibrary.mock.calls.at(-1)?.[1], { kind: 'pin' });
 });
 
 it('adds a tag from the library\'s tags with the row +', async () => {

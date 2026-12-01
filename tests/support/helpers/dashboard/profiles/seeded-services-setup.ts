@@ -101,7 +101,10 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor, stores: taskStoreRegistry.stores }) };
     };
     const runDetailDeps = { runReader, timeline: database.authority.timelineEvents,
-      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader }),
+      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors: {
+        resolve: (workflowId: string) => workflowId === personLookupDescriptor.id ? personLookupDescriptor
+          : scripting === undefined ? undefined : scriptedDescriptorOf(workflowId),
+      } }),
       stateRoot,
       projection,
       authority: {

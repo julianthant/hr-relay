@@ -1,7 +1,7 @@
 /** The ONE transport implementation (ref frontend-backend-integration ): nothing outside `src/dashboard/client/**` may call `fetch` or open an event stream.
  * The */
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
+import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcome, debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError,networkError,markDashboardErrorReported } from "./errors.js";
 import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
@@ -16,6 +16,12 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.freeze({
   "POST /api/v1/preflight/rerun": Object.freeze([429]),
 });
+
+/** A profile wait is shown as state, not reported. */
+function profileWait(body: unknown): boolean {
+  const state = PublicProfileStateSchema.safeParse(body).data;
+  return state?.state === "refused" && PROFILE_WAIT_CODES.has(state.code);
+}
 
 export interface SseMessage {
   readonly id?: string;
@@ -166,6 +172,7 @@ export function createDashboardTransport(input: Readonly<{
   const reportFailure = (path: string, body: unknown, status = 200, method = "GET", reason?: string): void => {
     if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
     if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
+    if (profileWait(body)) return;
     const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
     for (const failure of debugFailureOutcomes(body, status, readRoute)) input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
   };

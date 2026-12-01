@@ -49,7 +49,7 @@ function valueClosure(entry: string, override?: string): Set<string> {
       if (!specifier.startsWith(".")) continue;
       const target = resolve(file, "..", specifier);
       if (!target.endsWith(".js")) continue;
-      const candidates = [target.slice(0, -3) + ".ts", target.slice(0, -3) + ".tsx"];
+      const candidates = [target.slice(0, -3) + ".ts", target.slice(0, -3) + ".tsx", target];
       const resolved = candidates.find(candidate => existsSync(candidate));
       assert.ok(resolved, `Unresolved fixture value import: ${repoRelative(file)} -> ${specifier}`);
       pending.push(resolved);

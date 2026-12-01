@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
+import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, WATCH_LINK_UPDATE_STATEMENTS } from "../../../../src/backend/storage/sqlite/authority-change-log.js";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, RUN_SEARCH_FTS_TABLES } from "../../../../src/models/config/authority.js";
@@ -38,9 +38,9 @@ function migrateTo36(database: DatabaseSync): void {
 }
 
 describe("query index migration 37", () => {
-  it("is schema version 37, under the current schema 54, and changes no table", () => {
+  it("is schema version 37, under the current schema 56, and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 54);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 56);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -58,11 +58,13 @@ describe("query index migration 37", () => {
       const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits",
         ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts", ...RUN_SEARCH_FTS_TABLES]);
       const conversationUpdate = ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_conversations_change_update "));
-      assert.ok(conversationUpdate);
+      const messageUpdate = WATCH_LINK_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_messages_change_update "));
+      assert.ok(conversationUpdate && messageUpdate);
       assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)
         && !laterObjectChanges.has(object.name) && !laterTables.has(object.tbl_name)),
         prior.filter(object => object.name !== "checkpoints_replay_idx" && !laterObjectChanges.has(object.name)).map(object => {
           if (object.name === "assistant_conversations_change_update") return { ...object, sql: conversationUpdate };
+          if (object.name === "assistant_messages_change_update") return { ...object, sql: messageUpdate };
           if (object.name === "assistant_attachments") return { ...object, sql: object.sql?.replace("BETWEEN 1 AND 4", "BETWEEN 1 AND 10") };
           return object;
         }));
