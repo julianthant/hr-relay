@@ -38,7 +38,7 @@ async function fixture(pending = false, shared = false) {
   const clock = manualClock(new Date("2026-11-01T12:00:01.000Z"));
   const view = createDuoCredentialStore(f.admission, clock), input = material();
   view.enroll(input); view.confirm(input.credentialId, input.scope);
-  const owner = createCanonicalCredentials(f.admission), profileId = f.admission.profileBinding.profileId;
+  const owner = createCanonicalCredentials(f.admission, { clock }), profileId = f.admission.profileBinding.profileId;
   return { f, clock, input, view, owner, profileId,
     duoPath: join(f.machine.stateRoot, "machine", "duo-credentials", `${profileId}.json`),
     headPath: join(f.machine.stateRoot, "machine", "credential-keys", `${profileId}.json`) };
@@ -71,7 +71,7 @@ it("publishes pending material durably and reserves only its exact confirmed sco
     assert.deepEqual(readFileSync(path), pending);
     view.confirm(input.credentialId, input.scope);
     assert.throws(() => view.reserveForAttempt(input.credentialId, randomUUID(), { ...input.scope, armId: randomUUID() }), /duo-credential-scope-mismatch/u);
-    assert.equal(view.reserveForAttempt(input.credentialId, randomUUID(), input.scope).count, 1);
+    assert.equal(view.reserveForAttempt(input.credentialId, randomUUID(), input.scope).count, clock.nowMs() / 1000);
     clock.advanceWall(600_000);
     assert.throws(() => view.provision(input.credentialId, input.scope), /duo-arm-expired/u);
   } finally { await f.close(); }
@@ -131,7 +131,7 @@ for (const boundary of ["before-head-rename", "after-head-rename", "after-head-f
     try {
       assert.equal(fired, true);
       assert.deepEqual(w.f.machine.readProfileRegistry().profiles, []);
-      const fresh = createCanonicalCredentials(w.f.admission);
+      const fresh = createCanonicalCredentials(w.f.admission, { clock: w.clock });
       if (boundary === "before-head-rename") {
         assert.deepEqual(readFileSync(w.headPath), before);
         const directory = join(w.f.machine.stateRoot, "machine", "credential-keys");
@@ -139,7 +139,7 @@ for (const boundary of ["before-head-rename", "after-head-rename", "after-head-f
         assert.equal(stages.length, 1); const name = stages[0]; assert.ok(name);
         const stagePath = join(directory, name), stageBytes = readFileSync(stagePath), stageIdentity = lstatSync(stagePath);
         const pending = CanonicalCredentialHeadSchema.parse(JSON.parse(stageBytes.toString("utf8")));
-        assert.equal(pending.counters.find(counter => counter.credentialId === w.input.credentialId)?.count, 1);
+        assert.equal(pending.counters.find(counter => counter.credentialId === w.input.credentialId)?.count, w.clock.nowMs() / 1000);
         const current = CanonicalCredentialHeadSchema.parse(JSON.parse(before.toString("utf8")));
         assert.equal(current.counters.some(counter => counter.credentialId === w.input.credentialId), false);
         assert.throws(() => fresh.reserveDuoCounter(w.input.credentialId, request), error => error instanceof Error
@@ -150,7 +150,7 @@ for (const boundary of ["before-head-rename", "after-head-rename", "after-head-f
       } else {
         assert.notDeepEqual(readFileSync(w.headPath), before);
         assert.throws(() => fresh.reserveDuoCounter(w.input.credentialId, request), { code: "CREDENTIAL_CONFLICT" });
-        assert.equal(fresh.reserveDuoCounter(w.input.credentialId, randomUUID()).count, 2);
+        assert.equal(fresh.reserveDuoCounter(w.input.credentialId, randomUUID()).count, w.clock.nowMs() / 1000 + 1);
       }
     } finally { await w.f.close(); }
   });
@@ -179,7 +179,7 @@ it("keeps the external reservation high water across a real controller restart o
   try {
     signInBoundProfileFixture(machine); admission = machine.admitProfile(binding.profileId);
     assert.deepEqual(admission.profileBinding, binding);
-    const reopened = createCanonicalCredentials(admission);
+    const reopened = createCanonicalCredentials(admission, { clock: w.clock });
     assert.throws(() => reopened.reserveDuoCounter(w.input.credentialId, "before controller close"), { code: "CREDENTIAL_CONFLICT" });
     assert.equal(reopened.reserveDuoCounter(w.input.credentialId, "after controller restart").count, first.count + 1);
   } finally { admission?.release(); machine.release(); await lifetime.close(); await w.f.close(); }
@@ -188,7 +188,7 @@ it("keeps the external reservation high water across a real controller restart o
 it("fails closed at a monotonically prepared uint32 boundary without changing that authenticated head", async () => {
   const w = await fixture();
   try {
-    const first = w.owner.reserveDuoCounter(w.input.credentialId, "known first reservation"); assert.equal(first.count, 1);
+    const first = w.owner.reserveDuoCounter(w.input.credentialId, "known first reservation"); assert.equal(first.count, w.clock.nowMs() / 1000);
     const head = CanonicalCredentialHeadSchema.parse(JSON.parse(readFileSync(w.headPath, "utf8"))); assert.equal(head.state, "active");
     if (head.state !== "active") throw new Error("fresh active head required");
     const entry = new FakeKeyringEntry("Relay", `${head.installationId}:${head.profileId}`), fakeKey = entry.getPassword();
@@ -212,7 +212,7 @@ it("burns a real inherited process allocation when that process exits before rel
   let restarted: RuntimeLifetimeLock | undefined, machine: ReturnType<typeof acquireEntrypointAdmission> | undefined, admission: ReturnType<typeof w.f.machine.admitProfile> | undefined;
   try {
     const run = (request: string, mode: string) => runInheritedRuntimeChild(restarted ?? w.f.lifetime, new URL("../../../support/processes/duo-credential-worker.ts", import.meta.url),
-      [w.f.workspace, w.profileId, w.input.credentialId, request, mode], { env: credentialKeychainTestEnvironment(process.env) });
+      [w.f.workspace, w.profileId, w.input.credentialId, request, mode, w.clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env) });
     const [first, peer] = await Promise.all([run("first independent process", "close"), run("concurrent independent process", "close")]);
     assert.equal(peer.status, 0); assert.equal(peer.signal, null); assert.equal(peer.stderr, "");
     const concurrent = JSON.parse(peer.stdout) as { pid: number; count: number };
@@ -339,7 +339,7 @@ it("keeps exact canonical credential bytes and the current counter when the pers
     const head = readFileSync(w.headPath), record = readFileSync(w.duoPath);
     writeFileSync(w.f.path, backup);
     assert.deepEqual(readFileSync(w.headPath), head); assert.deepEqual(readFileSync(w.duoPath), record);
-    const refreshed = createCanonicalCredentials(w.f.admission);
+    const refreshed = createCanonicalCredentials(w.f.admission, { clock: w.clock });
     assert.equal(refreshed.reserveDuoCounter(w.input.credentialId, "after person DB replacement").count, first.count + 1);
     assert.throws(() => refreshed.reserveDuoCounter(w.input.credentialId, "before person DB replacement"), { code: "CREDENTIAL_CONFLICT" });
   } finally { await w.f.close(); }
@@ -414,7 +414,7 @@ it("refuses a competing actual writer lock and reserves only after its observed 
       assert.throws(() => w.owner.reserveDuoCounter(w.input.credentialId, "while peer writer owns lock"), { code: "CREDENTIAL_BUSY" });
       assert.deepEqual(readFileSync(w.headPath), before);
     });
-    assert.equal(w.owner.reserveDuoCounter(w.input.credentialId, "after writer release").count, 1);
+    assert.equal(w.owner.reserveDuoCounter(w.input.credentialId, "after writer release").count, w.clock.nowMs() / 1000);
   } finally { await w.f.close(); }
 });
 
@@ -498,7 +498,7 @@ it("reopens an actual unpublished draft after controller closure without replayi
   try {
     assert.deepEqual(machine.readProfileRegistry().profiles, []);
     admission = machine.admitProfile(binding.profileId); assert.deepEqual(admission.profileBinding, binding);
-    const owner = createCanonicalCredentials(admission);
+    const owner = createCanonicalCredentials(admission, { clock: w.clock });
     assert.throws(() => owner.reserveDuoCounter(w.input.credentialId, requestId), { code: "CREDENTIAL_CONFLICT" });
     assert.equal(owner.reserveDuoCounter(w.input.credentialId, "fresh unpublished-draft reservation").count, first.count + 1);
     const continued = SignUpOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot, "machine", "operations", `${operation.operationId}.json`), "utf8")));
