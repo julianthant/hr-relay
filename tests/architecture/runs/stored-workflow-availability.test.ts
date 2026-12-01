@@ -83,8 +83,8 @@ const composition = /^src\/backend\/app\/composition\/dashboard\//u;
 // A composition owner hands a port to a reader as an object member or call argument; these few read a port's own facts.
 const compositionReaders = new Map<string, readonly string[]>([
   ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts"]], // Retention prunes the log; it serves nothing.
-  ["timeline()", ["src/backend/app/composition/dashboard/activity.ts"]], // Activity reads span timing and its revision only.
 ]);
+const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
 const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys(), ...payloadOwners.keys()].map(name => name.replace("()", "")).join("|")})\\b`, "u");
 
 function typePosition(node: ts.Node): boolean {
@@ -120,10 +120,25 @@ function wiringPosition(node: ts.Identifier | ts.StringLiteralLike): boolean {
   return ts.isCallExpression(call) && call.expression === method && ts.isArrowFunction(call.parent) && call.parent.body === call && handedOn(call.parent);
 }
 
+/** `timeline()` is the call, or the method taken into a variable or destructured before it is called. */
 function portName(node: ts.Identifier | ts.StringLiteralLike): string {
+  if (node.text !== "timeline") return node.text;
   const access = node.parent;
   const named = ts.isPropertyAccessExpression(access) && access.name === node || ts.isElementAccessExpression(access) && access.argumentExpression === node;
-  return node.text === "timeline" && named && ts.isCallExpression(access.parent) && access.parent.expression === access ? "timeline()" : node.text;
+  const holder = access.parent;
+  const called = named && ts.isCallExpression(holder) && holder.expression === access;
+  const aliased = named && (ts.isVariableDeclaration(holder) && holder.initializer === access
+    || ts.isBinaryExpression(holder) && holder.operatorToken.kind === ts.SyntaxKind.EqualsToken && holder.right === access);
+  const destructured = ts.isBindingElement(access) && (access.propertyName ?? access.name) === node && ts.isVariableDeclaration(access.parent.parent);
+  return called || aliased || destructured ? "timeline()" : node.text;
+}
+
+/** Activity's one approved read: `const timing = readLogTiming ? logs.timeline() : undefined`, span timing and its revision only. */
+function activityTimingWiring(file: string, node: ts.Identifier | ts.StringLiteralLike): boolean {
+  if (file !== activityComposition || portName(node) !== "timeline()") return false;
+  const call = portExpression(node), choice = call.parent, declaration = choice.parent;
+  return ts.isCallExpression(call) && ts.isConditionalExpression(choice) && choice.whenTrue === call && ts.isVariableDeclaration(declaration)
+    && declaration.initializer === choice && ts.isIdentifier(declaration.name) && declaration.name.text === "timing";
 }
 
 function strictResolverViolations(file: string, content: string): string[] {
@@ -137,7 +152,7 @@ function strictResolverViolations(file: string, content: string): string[] {
       const strict = strictOwners.get(name);
       const owners = strict ?? (projection ? payloadOwners.get(name) : undefined);
       const allowed = owners?.includes(file) === true && (strict !== undefined || !composition.test(file)
-        || wiringPosition(node) || compositionReaders.get(name)?.includes(file) === true);
+        || wiringPosition(node) || compositionReaders.get(name)?.includes(file) === true || activityTimingWiring(file, node));
       if (owners !== undefined && !allowed) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         violations.add(`${file}:${line + 1} uses ${name}`);
@@ -257,4 +272,22 @@ it("rejects reads wrapped in an object or argument and bracket access to the lan
     "const log = logs[\"timeline\"]();",
     "const timeline = laneTimeline(authority.timelineEvents, logs[\"timeline\"]());",
   ].join("\n")), [`${lane}:1 uses timeline()`, `${lane}:2 uses timeline()`, `${lane}:3 uses timeline()`]);
+});
+
+it("admits only Activity's timing expression and rejects aliased lane timeline reads", () => {
+  assert.deepEqual(strictResolverViolations(activityComposition, [
+    "const timing = readLogTiming ? logs.timeline() : undefined;",
+    "const page = logs.timeline().page({ runId, cursor: 0, limit: 50 });",
+    "const log = readLogTiming ? logs.timeline().page({ runId, cursor: 0, limit: 50 }) : undefined;",
+    "const read = logs.timeline; const notes = read().page({ runId, cursor: 0, limit: 50 });",
+    "const { timeline } = logs;",
+  ].join("\n")), [`${activityComposition}:2 uses timeline()`, `${activityComposition}:3 uses timeline()`,
+    `${activityComposition}:4 uses timeline()`, `${activityComposition}:5 uses timeline()`]);
+  const reader = "src/backend/runs/queries/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(reader, [
+    "const read = logs.timeline;",
+    "let other; other = logs[\"timeline\"];",
+    "const { timeline: page } = context.logs;",
+    "const steps = descriptor.timeline.map(group => group.key);",
+  ].join("\n")), [`${reader}:1 uses timeline()`, `${reader}:2 uses timeline()`, `${reader}:3 uses timeline()`]);
 });
