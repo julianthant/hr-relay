@@ -371,6 +371,9 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   expect(copy.database.dashboardHistory().authority.runs.listByWorkflow("person-lookup")).toHaveLength(3);
   source.database.authority.runs.enqueue(runRecordOf({ seed: 598, enqueuedAt: clock.now().toISOString() }));
   await expect(refresh()).rejects.toThrow("isolated-history-local-id-collision: runs");
+  const lifecycle = new RunRecordService({ database: copy.database, clock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  expect(lifecycle.pause({ commandId: randomUUID(), runId: local.envelope.runId, expectedVersion: local.version }))
+    .toMatchObject({ state: "applied", run: { pause: { state: "paused" } } });
   copy.closeDatabase();
   // Restore the schema-39, format-1 layout and let dashboard startup upgrade it.
   const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite");
