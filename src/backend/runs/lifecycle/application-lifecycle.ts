@@ -33,6 +33,8 @@ export function createApplicationLifecycle(input: Readonly<{
         ...(run.pause === undefined ? {} : { pause: run.pause }), pauseUnavailable: input.workflowRegistered?.(run.envelope.workflow) === false
           || interruptTransition(run, { kind: "pause" }).state === "refused" })),
       update: input.updateHost === undefined ? "installer-unavailable" : busy || blocked ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
+      ...(active.some(run => run.lifecycle.state !== "parked-write" && input.workflowRegistered?.(run.envelope.workflow) === false)
+        ? { quitUnavailable: true } : {}),
     });
   });
   const observeQuit = () => {

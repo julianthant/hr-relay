@@ -476,7 +476,8 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
           || detail.header.traceId !== owner.traceId || detail.header.attempt !== owner.attempt
           || detail.rowRevision !== owner.rowRevision || detail.panelKind !== owner.panelKind) return refuse();
         return await resolveRunNavigation(client,{ kind: "run",runId: target.runId,day: target.partitionDay },origin,(id,row) => {
-          if (id !== target.workflowId || row.panelKind !== target.panelKind || row.parent === null && !canSelectWorkflowId(id)) return false;
+          if (id !== target.workflowId || row.panelKind !== target.panelKind
+            || row.parent === null && !canSelectWorkflowId(id) && storedRunWorkflowSource(row, dataSources) !== "unavailable") return false;
           if (!parent) return row.parent?.runId === owner.runId && row.parent.workflowId === owner.workflowId && row.parent.panelKind === owner.panelKind && row.parent.partitionDay === day;
           if (owner.parent?.runId !== row.runId || owner.parent.workflowId !== row.workflowId || owner.parent.partitionDay !== target.partitionDay) return false;
           const reciprocal = row.linkedRuns.find(link => link.runId === owner.runId);
@@ -499,7 +500,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
         else void resolve().then(open);
       });
     });
-  },[client,commandScope,day,dayWire,canSelectWorkflowId,setActiveWorkflowId,leaveSettings,setRoute,toast]);
+  },[client,commandScope,day,dayWire,dataSources,canSelectWorkflowId,setActiveWorkflowId,leaveSettings,setRoute,toast]);
   const assistantNavigation = useRef(0);
   const openAssistantTarget = useCallback((target: AssistantDataTarget): void => {
     const request = ++assistantNavigation.current;
@@ -611,7 +612,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
   };
 
   const quitApplication = () => {
-    if (application === undefined || application.state !== "ready" || applicationBusy || quitting) return;
+    if (application === undefined || application.state !== "ready" || application.quitUnavailable === true || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
     const targets = application.targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
     void executeShell(CommandRequestSchema.parse({ ...envelope, family: "application", type: "pause-all-and-quit",
@@ -1153,7 +1154,7 @@ type UncertainCommandEntry = CommandRecoveryEntry & { readonly request: Retained
       /></Suspense>
       </PanelBoundary>
 
-      <QuitDialog requested={quitRequested} canQuit={application?.state === "ready" && application.pause !== "pause-pending" && !applicationBusy && !quitting} onDismiss={() => setQuitRequested(false)} onQuit={quitApplication} />
+      <QuitDialog requested={quitRequested} canQuit={application?.state === "ready" && application.pause !== "pause-pending" && application.quitUnavailable !== true && !applicationBusy && !quitting} onDismiss={() => setQuitRequested(false)} onQuit={quitApplication} />
 
       {/* Destructive commands use their served blast-radius confirmation before dispatch. */}
       <ConfirmCommandDialog
