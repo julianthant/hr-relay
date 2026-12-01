@@ -180,7 +180,7 @@ it("publishes profile selection across two full boot-log rotations and imports a
     assert.deepEqual(local.records.slice(-2).map(record => record.payload.kind === "debug" && record.payload.event.phase), ["started", "settled"]);
     const { repository, records } = debugTimelineFixture();
     vi.spyOn(repository, "get").mockReturnValueOnce(undefined);
-    assert.throws(() => importLocalDebugLog(root, repository), /boot-log-import-verification-failed/u);
+    await assert.rejects(importLocalDebugLog(root, repository, () => Promise.resolve()), /boot-log-import-verification-failed/u);
     const total = local.records.length + fill() + 2;
     assert.equal(registry.advanceSession(before.activeProfileId), before.sessionGeneration + 2);
     assert.equal(registry.read().activeProfileId, before.activeProfileId);
@@ -188,7 +188,7 @@ it("publishes profile selection across two full boot-log rotations and imports a
     assert.strictEqual(retained.state, "present");
     assert.equal(retained.records.length, total);
     assert.deepEqual(retained.records.slice(0, local.records.length), local.records);
-    assert.equal(importLocalDebugLog(root, repository), total);
+    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), total);
     assert.deepEqual(records.map(record => record.eventId), retained.records.map(record => record.eventId));
     assert.ok(records.some(record => record.eventId === pinned.eventId));
     assert.equal(readLocalDebugLog(root).state, "absent");
@@ -333,19 +333,19 @@ afterEach(_afterEachFixture0);
 
     };
     writer.emit(queued);
+    // Task spans live only in timeline.db, which the doctor never reads; the run's own span end is the other span row in state.db's run_evidence.
     if (event === "task") writer.emit({
-      ...common, t: "span.started", kind: "task", spanPath: `${e.traceId}/searching#1`,
-      parentSpanPath: e.traceId, name: "searching",
+      ...common, t: "span.ended", kind: "run", spanPath: e.traceId, outcome: "cancelled",
     });
     database.close();
     if (event === "root" || event === "task") {
       using raw = new DatabaseSync(authorityPath);
-      const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name='timeline_events_immutable'").get();
+      const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE name='run_evidence_immutable'").get();
       assert.equal(typeof trigger?.sql, "string");
       try {
-        raw.exec("DROP TRIGGER timeline_events_immutable");
-        assert.equal(raw.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json, ?, ?) WHERE json_extract(payload_json,'$.payload.event.t')=?")
-          .run(`$.payload.event.${field}`, marker, event === "root" ? "run.queued" : "span.started").changes, 1);
+        raw.exec("DROP TRIGGER run_evidence_immutable");
+        assert.equal(raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json, ?, ?) WHERE json_extract(payload_json,'$.payload.event.t')=?")
+          .run(`$.payload.event.${field}`, marker, event === "root" ? "run.queued" : "span.ended").changes, 1);
       } finally { raw.exec(String(trigger?.sql)); }
     }
     if (event === "schema-key" || event === "schema-field") {
@@ -368,10 +368,10 @@ afterEach(_afterEachFixture0);
         }
         const raw = new DatabaseSync(authorityPath);
         try {
-          const trigger = raw.prepare("SELECT sql FROM sqlite_master WHERE name='timeline_events_immutable'").get();
+          const trigger = raw.prepare("SELECT sql FROM sqlite_master WHERE name='run_evidence_immutable'").get();
           assert.equal(typeof trigger?.sql, "string");
-          raw.exec("DROP TRIGGER timeline_events_immutable; PRAGMA ignore_check_constraints=ON");
-          raw.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json, '$.payload.event', json(?))").run(JSON.stringify(invalid));
+          raw.exec("DROP TRIGGER run_evidence_immutable; PRAGMA ignore_check_constraints=ON");
+          raw.prepare("UPDATE run_evidence SET payload_json=json_set(payload_json, '$.payload.event', json(?))").run(JSON.stringify(invalid));
           raw.exec(String(trigger?.sql));
         } finally { raw.close(); }
     }
