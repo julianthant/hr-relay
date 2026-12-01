@@ -30,8 +30,8 @@ const TITLE = "Sweepsentinel Admission Title";
 const SUBTITLE = "Sweepsentinel Start Subtitle";
 const GATE = "sweepsentinel-gate";
 const GATE_VALUE = "sweepsentinel-answer";
-const INPUT_ID = "10999917";
-const SENTINELS = /sweepsentinel|retired-sweep-workflow|10999917/iu;
+const INPUT_ID = "10611004";
+const SENTINELS = /sweepsentinel|retired-sweep-workflow|10611004/iu;
 const DAY = searchPartitionDay(new Date(NOW));
 const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932);
 

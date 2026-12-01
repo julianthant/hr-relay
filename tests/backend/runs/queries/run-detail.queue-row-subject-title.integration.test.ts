@@ -9,6 +9,7 @@ import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { DAY, makeWorld, queuedEventOf, runRecordOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { separationsKualiFinalizationDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 
 const { descriptor: subjectDescriptor, searchingCheckpoint, RESOLVED } = createSubjectTitleTestWorld();
 
@@ -85,9 +86,8 @@ describe("the subject-derived queue-row title (ref dashboard-surfaces)", () => {
     const w = await world("none");
     seedRun(w, 5);
     w.authority.putCheckpoint(searchingCheckpoint(5, RESOLVED) as never);
-    // Same posture as `#pipeline`'s: a build that cannot read the declaration
-    // must not invent an address into the checkpoint it happens to hold.
-    assert.equal(rowOf(w, 5).title, "EID 10873698");
+    // A build that cannot read the declaration serves neither the checkpoint nor the stored admission title.
+    assert.equal(rowOf(w, 5).title, UNAVAILABLE_WORKFLOW_LABEL);
   });
 
   it("refuses by name when the declared leaf holds something that is not a name", async () => {

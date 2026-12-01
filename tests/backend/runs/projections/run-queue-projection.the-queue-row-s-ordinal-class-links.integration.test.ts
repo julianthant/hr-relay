@@ -8,7 +8,7 @@ import type { z } from "zod";
 import { appendRunStateFact, RunStateFactSchema } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { claimEventOf, cleanReceiptOf, DAY, instantOffsetOf, receiptWithOutputOf, runEndedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
-import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../../src/models/trust/evidence-identity.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 
@@ -112,7 +112,7 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     });
   });
   it("serves the worker POOL block from authority — one entry per planned workflow, absent means version 0", async () => {
-    const w = await world();
+    const w = await world({ descriptors: { resolve: workflow => ({ "person-lookup": personLookupDescriptor, separations: separationsDescriptor })[workflow] } });
     assert.deepEqual(w.projection.buildDashboardDayWire(DAY).workerPools, []);
     w.authority.putWorkerPool({
       workflow: "person-lookup", desiredWorkers: 2, plannedBy: "local-operator",
@@ -121,6 +121,11 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     w.authority.putWorkerPool({
       workflow: "separations", desiredWorkers: 1, plannedBy: "local-operator",
       plannedAt: instantOffsetOf(0), version: 1, createdAt: instantOffsetOf(0), updatedAt: instantOffsetOf(0),
+    });
+    // A pool of a workflow this build lacks is stored authority it cannot describe.
+    w.authority.putWorkerPool({
+      workflow: "retired-workflow", desiredWorkers: 4, plannedBy: "local-operator",
+      plannedAt: instantOffsetOf(0), version: 2, createdAt: instantOffsetOf(0), updatedAt: instantOffsetOf(0),
     });
     const day = w.projection.buildDashboardDayWire(DAY);
     assert.deepEqual(day.workerPools, [
