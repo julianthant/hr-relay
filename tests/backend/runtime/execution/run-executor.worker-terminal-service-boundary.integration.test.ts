@@ -123,4 +123,3 @@ describe("worker terminal service boundary", () => {
     assert.equal(settled.lifecycle.outcome, "cancelled");
   });
 });
-
