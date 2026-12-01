@@ -3,11 +3,12 @@ import { testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { separationsDescriptor } from "../registered-workflows.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
+import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { runRecordOf, type SeedRunInput } from "./dashboard-harness.js";
 
 
-export function insertMeasuredSearchRun(database: AuthorityDatabase, input: SeedRunInput & { authorityPath: string }): RunRecord {
+export function insertMeasuredSearchRun(database: AuthorityDatabase, input: SeedRunInput & { authorityPath: string; actorId?: string }): RunRecord {
   const base = runRecordOf({
     ...input,
     workflow: "separations",
@@ -35,6 +36,8 @@ export function insertMeasuredSearchRun(database: AuthorityDatabase, input: Seed
     },
   });
   database.authority.runs.enqueue(queued);
+  if (input.actorId !== undefined) database.authority.runStateFacts.admit(queued.envelope.runId,
+    { kind: "admitted", actorId: ActorIdSchema.parse(input.actorId), title: input.title ?? null, subtitle: null });
   const now = new Date(Date.parse(queued.envelope.enqueuedAt)).toISOString();
   const workerId = database.authority.workerSlots.list("separations").find(slot => slot.poolIndex === 1 && slot.retiredAt === null)?.workerId;
   if (workerId === undefined) throw new Error("search fixture worker admission missing");

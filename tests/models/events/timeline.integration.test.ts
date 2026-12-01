@@ -33,21 +33,14 @@ describe("cross-date search authority read", () => {
     const database=opened.database;
     const raw=new DatabaseSync(path);
     try {
-      const run=insertMeasuredSearchRun(database,{seed:983,enqueuedAt:"2026-08-01T16:00:00.000Z",authorityPath:path});
+      const run=insertMeasuredSearchRun(database,{seed:983,enqueuedAt:"2026-08-01T16:00:00.000Z",authorityPath:path,actorId:"local-operator"});
       const unrelated=insertMeasuredSearchRun(database,{seed:984,enqueuedAt:"2026-08-01T16:00:00.000Z",authorityPath:path});
       const e=run.envelope;
-      const event=TimelineAppendSchema.parse({schemaVersion:1,eventId:randomUUID(),workflow:e.workflow,
-        scope:{kind:"run",runId:e.runId},occurredAt:e.enqueuedAt,recordedAt:e.enqueuedAt,retentionDate:"2026-08-01",source:{kind:"native"},
-        payload:{kind:"span",event:{t:"run.queued",kind:"run",pid:4242,ts:e.enqueuedAt,workflow:e.workflow,runId:e.runId,
-          attempt:e.attempt,traceId:e.traceId,spanPath:e.traceId,itemId:e.itemId,shape:e.shape,priority:e.priority,dryRun:e.dryRun,
-          actorId:"local-operator",title:"Synthetic actor source",descriptorVersion:e.descriptorVersion,contractFingerprint:e.contractFingerprint,
-          resolvedInstance:e.resolvedInstance,configFingerprint:e.configFingerprint,configSnapshotId:e.configSnapshotId}}});
-      database.authority.timelineEvents.append(event);
       const saved=z.object({actor_source_json:z.string(),metadata_json:z.string(),actor_id:z.string()}).parse(raw.prepare("SELECT actor_source_json,metadata_json,actor_id FROM run_search WHERE run_id=?").get(e.runId));
       for(const fault of ["erase","forge"] as const) {
         if(fault === "erase")raw.prepare("UPDATE run_search SET actor_source_json=NULL,actor_id=NULL,metadata_json=json_set(metadata_json,'$.metadata.actor',json(?)) WHERE run_id=?")
           .run('{"state":"unavailable","reason":"not-recorded"}',e.runId);
-        else raw.prepare("UPDATE run_search SET actor_source_json=json_set(actor_source_json,'$[0].event.payload.event.actorId','forged-actor'),actor_id='forged-actor',metadata_json=json_set(metadata_json,'$.metadata.actor.value','forged-actor') WHERE run_id=?").run(e.runId);
+        else raw.prepare("UPDATE run_search SET actor_source_json=json_set(actor_source_json,'$[0].actorId','forged-actor'),actor_id='forged-actor',metadata_json=json_set(metadata_json,'$.metadata.actor.value','forged-actor') WHERE run_id=?").run(e.runId);
         const generation=database.getMeta().authorityGeneration;
         assert.throws(()=>database.authority.runs.search({q:"NONMATCH",scope:"run",facets:{},limit:1}),/run-search-index-rebuild-required/u);
         assert.equal(database.getMeta().authorityGeneration,generation);
@@ -63,24 +56,24 @@ describe("cross-date search authority read", () => {
       finally { readOnly.close(); }
       assert.deepEqual([readFileSync(path),readFileSync(`${path}-wal`)],validBytes);
       assert.equal(database.getMeta().authorityGeneration,validGeneration);
-      const pinned=database.authority.timelineEvents.get(event.eventId);assert.ok(pinned);
+      const admitted=database.authority.runStateFacts.admission(e.runId);assert.equal(admitted?.actorId,"local-operator");
       const debug=TimelineAppendSchema.parse({schemaVersion:1,eventId:randomUUID(),scope:{kind:"transport",connectionId:"synthetic-completed-request"},occurredAt:e.enqueuedAt,recordedAt:e.enqueuedAt,retentionDate:"2026-08-01",source:{kind:"native"},payload:{kind:"debug",event:{category:"http",phase:"settled",correlationId:"synthetic-completed-request",method:"GET",route:"/api/v1/health",status:200,build:"test",pid:4242}}});
       database.authority.timelineEvents.append(debug);
       assert.equal(database.authority.timelineEvents.pruneDebugBefore("2026-10-01"),1);
       assert.equal(database.authority.timelineEvents.get(debug.eventId),undefined);
-      assert.deepEqual(database.authority.timelineEvents.get(event.eventId),pinned);
+      assert.deepEqual(database.authority.runStateFacts.admission(e.runId),admitted);
       assert.deepEqual(database.authority.runs.search({q:e.runId,scope:"run",facets:{},limit:1}),before);
       for(const fault of ["erase","forge"] as const) {
         if(fault === "erase")raw.prepare("UPDATE run_search SET actor_source_json=NULL,actor_id=NULL,metadata_json=json_set(metadata_json,'$.metadata.actor',json(?)) WHERE run_id=?")
           .run('{"state":"unavailable","reason":"not-recorded"}',e.runId);
-        else raw.prepare("UPDATE run_search SET actor_source_json=json_set(actor_source_json,'$[0].event.payload.event.actorId','forged-actor'),actor_id='forged-actor',metadata_json=json_set(metadata_json,'$.metadata.actor.value','forged-actor') WHERE run_id=?").run(e.runId);
+        else raw.prepare("UPDATE run_search SET actor_source_json=json_set(actor_source_json,'$[0].actorId','forged-actor'),actor_id='forged-actor',metadata_json=json_set(metadata_json,'$.metadata.actor.value','forged-actor') WHERE run_id=?").run(e.runId);
         const nonmatchingSearch=()=>database.authority.runs.search({q:"NONMATCH",scope:"run",facets:{actor:"nonmatching-actor"},limit:1});
         const unrelatedBefore=database.authority.runs.get(unrelated.envelope.runId);assert.ok(unrelatedBefore);
         assert.throws(nonmatchingSearch,/run-search-index-rebuild-required/u);
         assert.equal(database.authority.runs.updatePresentation({runId:unrelated.envelope.runId,expectedVersion:unrelatedBefore.version,displayName:`Unrelated ${fault}`,now:clock.now().toISOString()}).state,"applied");
         assert.throws(nonmatchingSearch,/run-search-index-rebuild-required/u);
         const generation=database.getMeta().authorityGeneration;
-        const sourceBefore=raw.prepare("SELECT * FROM timeline_events ORDER BY cursor").all();
+        const sourceBefore=raw.prepare("SELECT * FROM run_state_facts ORDER BY cursor").all();
         assert.throws(()=>{
           const unexpected=AuthorityDatabase.open({path,busyTimeoutMs:1000,migrationOwner:"search-post-prune-corrupt-reopen"},clock);
           unexpected.close();
@@ -93,7 +86,7 @@ describe("cross-date search authority read", () => {
         },/run-search-retained-actor-source-mismatch/u);
         assert.deepEqual([readFileSync(path),readFileSync(`${path}-wal`)],corruptBytes);
         assert.equal(database.getMeta().authorityGeneration,generation);
-        assert.deepEqual(raw.prepare("SELECT * FROM timeline_events ORDER BY cursor").all(),sourceBefore);
+        assert.deepEqual(raw.prepare("SELECT * FROM run_state_facts ORDER BY cursor").all(),sourceBefore);
         raw.prepare("UPDATE run_search SET actor_source_json=?,actor_id=?,metadata_json=? WHERE run_id=?").run(saved.actor_source_json,saved.actor_id,saved.metadata_json,e.runId);
       }
       const reopened=AuthorityDatabase.open({path,busyTimeoutMs:1000,migrationOwner:"search-post-prune-genuine-reopen"},clock);

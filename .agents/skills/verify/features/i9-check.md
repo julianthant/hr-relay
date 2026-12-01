@@ -10,7 +10,9 @@ A dry run executes every read, review gate and read-only child for real. It prev
 
 ## Required data
 
-- An operator-selected I-9 packet and admitted subject provenance. No I-9 subject is currently declared in `config/test-data.json`. Follow the subject-admission decision before reading private inputs; never substitute another workflow's canary.
+- The declared `i9-check-canary` subject in `config/test-data.json` is pending admission until the
+  operator configures the I-9 packet and Action History workbook. Require admission before reading
+  private inputs and use the packet selected for this subject.
 - An imported Action History workbook of type `action-history`, keyed by `eid`, with `eid`, `ppsEid`, `separationDate` and `roster.action` fields. Select its named version before Start. The shared reference-type registration comes from Emergency Contact's activation; this feature does not seed types or operator data.
 - Any required OCR roster reference must be available through the admitted parent/child planning path. Missing data is a refusal.
 - A connected ChatGPT account for subscription OCR and available UCPath and I-9 profiles. The operator completes login and Duo.
