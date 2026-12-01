@@ -228,24 +228,25 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
   const run = existence.run;
 
   const descriptor = deps.descriptors.resolve(run.envelope.workflow);
-  const exactDescriptor = deps.canonical?.descriptors.resolve(run.envelope.workflow);
-  if (descriptor === undefined || exactDescriptor === undefined) {
+  const canonical = deps.canonical;
+  const exactDescriptor = canonical?.descriptors.resolve(run.envelope.workflow);
+  if (descriptor === undefined || (canonical !== undefined && exactDescriptor === undefined)) {
     return ContextDataSectionSchema.parse({
       runId, state: "unavailable", reason: "descriptor-unavailable", entries: [], observations: [],
     });
   }
   const observations = runDataObservationsForRun(deps, run, runId, descriptor);
+  const database = canonical?.database;
+  if (database === undefined || exactDescriptor === undefined) {
+    return ContextDataSectionSchema.parse({
+      runId, state: "unavailable", reason: "checkpoint-reader-unavailable", entries: [], observations,
+    });
+  }
   const archived = exactDescriptor.version !== run.envelope.descriptorVersion
     || exactDescriptor.contractFingerprint !== run.envelope.contractFingerprint;
   const fields = typeof descriptor.capabilities?.editData === "object"
     ? descriptor.capabilities.editData.fields
     : [];
-  const database = deps.canonical?.database;
-  if (database === undefined) {
-    return ContextDataSectionSchema.parse({
-      runId, state: "unavailable", reason: "checkpoint-reader-unavailable", entries: [], observations,
-    });
-  }
   const entries = database.withAuthorityReadSnapshot(() => {
     const rowsByNode = new Map<string, readonly RunCheckpointRecord[]>();
     for (const field of fields) {
