@@ -72,7 +72,7 @@ function initialize(f:Awaited<ReturnType<typeof liveFixture>>){const database=Au
    // A predecessor store holds its debug rows in the timeline; the current writer appends to the schema-39 debug table.
    const emitted=createDebugEventWriter({repository:debugTimelineFixture().repository,clock,build:"test"})
     .emit({category:"http",phase:"failed",correlationId:"retained-history"});
-   assert.ok(emitted.state!=="logged");
+   assert.ok(emitted.state!=="queued");
    const {cursor:_cursor,...debug}=emitted.record;
    raw.prepare(`INSERT INTO timeline_events(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
     VALUES(?,NULL,NULL,NULL,'debug',?,?,?,'ordinary',json_set(?,'$.cursor',COALESCE((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0)+1))`)

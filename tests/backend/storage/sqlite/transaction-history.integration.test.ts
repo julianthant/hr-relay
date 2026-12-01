@@ -263,7 +263,7 @@ function event(runId = RUN_ID) {
     retentionDate: "2026-09-08", payload: { kind: "span", event: span(runId) }, source: { kind: "native" } });
 }
 function inserted(result: ReturnType<TimelineRepository["append"]>) {
-  if (result.state === "logged") throw new Error("run evidence expected");
+  if (result.state === "queued") throw new Error("run evidence expected");
   return result;
 }
 function repository(database: DatabaseSync) {

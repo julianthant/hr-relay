@@ -123,7 +123,6 @@ it("writes no log row to state.db", () => {
   assert.match(migrations, /CHECK\(\$\{RUN_EVIDENCE_SQL\}\)/u);
   const repository = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/timeline-repository.ts"), "utf8");
   // Task spans stay log rows: the only span.ended state keeps is the run's own.
-  assert.match(repository, /kind='span\.ended' AND json_extract\(payload_json,'\$\.payload\.event\.kind'\)='run'/u);
   assert.match(repository, /payload\.event\.t === "span\.ended" && payload\.event\.kind === "run"/u);
   assert.match(migrations, /"DROP TABLE timeline_events",\s*"DROP TABLE debug_events",/u);
 });

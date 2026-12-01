@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
 import { testProcessImport } from "../../../support/compiled-process.js";
-import { importLocalDebugLog, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { debugTimelineFixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 
 const CRASH_MODULE = new URL("../../../../src/backend/app/bootstrap/process-crash.ts", import.meta.url).href;
@@ -54,10 +54,11 @@ it("persists an uncaught dashboard exception without HR text for import at the n
     assert.equal(payload.event.message, undefined);
     assert.equal(payload.event.stack, undefined);
     const { repository, records } = debugTimelineFixture();
-    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), 1);
+    const append: Parameters<typeof importLocalDebugLogViaWriter>[1] = async record => { const receipt = repository.append(record); if (receipt.state === "queued") throw new Error("unexpected queued append"); return receipt.state; };
+    assert.equal(await importLocalDebugLogViaWriter(root, append), 1);
     assert.deepEqual(records.map(record => record.payload), [payload]);
     assert.equal(existsSync(join(root, "logs", "boot.jsonl")), false);
-    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), 0);
+    assert.equal(await importLocalDebugLogViaWriter(root, append), 0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

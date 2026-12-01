@@ -9,6 +9,7 @@ import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/
 import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
+import { appendLocalDebug, importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { DebugTimelineAppendSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
@@ -36,6 +37,7 @@ it("commits BFF debug events in emission order while the state write lock is hel
   const events = ssePair();
   try {
     await writer.ready;
+    assert.throws(() => database.authority.timelineEvents.append(events[0]), /log-publisher-unavailable/u);
     database.bindLogPublisher(writer.publish, "writer-thread");
     assert.throws(() => database.authority.timelineEvents.append(events[0]), /debug-log-writer-thread-required/u);
     using peer = new DatabaseSync(path);
@@ -90,6 +92,26 @@ it("refuses to persist a run-scoped debug event for an imported-only owner", asy
   } finally { await source.dispose(); }
 });
 
+it("keeps the worker boot spool when an individual row is refused", async () => {
+  const { clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: () => {} });
+  const child = createWorkerLogChannel();
+  const receiver = createWorkerLogReceiver(writer, message => child.receive(message), child.fail);
+  child.attach(message => receiver.receive(message));
+  try {
+    appendLocalDebug({ stateRoot, build: "fixture", now: clock.now(), event: { category: "boot", phase: "failed" } });
+    const spool = readLocalDebugLog(stateRoot);
+    assert.equal(spool.state, "present");
+    const record = DebugTimelineAppendSchema.parse(spool.records[0]);
+    assert.equal(await writer.appendDebug({ ...record, occurredAt: IsoInstantSchema.parse("2026-11-29T00:00:00.000Z") }), "inserted");
+    await assert.rejects(importLocalDebugLogViaWriter(stateRoot, child.appendDebug), /timeline-event-identity-conflict/u);
+    assert.deepEqual(readLocalDebugLog(stateRoot), spool);
+    await child.drain();
+  } finally {
+    try { await writer.close(); } finally { await dispose(); }
+  }
+});
+
 it.each(["before commit", "after commit before acknowledgment"])("replays the original SSE pair after a writer exit %s", async (window) => {
   const { path, stateRoot, dispose } = await openAuthorityHarness();
   const events = ssePair(), ids = events.map(event => event.eventId), faults: Error[] = [];
@@ -110,7 +132,7 @@ it.each(["before commit", "after commit before acknowledgment"])("replays the or
         ? `parentPort.on("message", request => { if (request.kind === "flush") process.exit(71); });`
         : `const post = parentPort.postMessage.bind(parentPort);
            parentPort.postMessage = reply => {
-             if (reply.kind === "committed" && reply.debug.length > 0) process.exit(72);
+             if (reply.kind === "committed" && reply.rows.length > 0) process.exit(72);
              post(reply);
            };`;
       const source = `import { parentPort } from "node:worker_threads";\n${crash}\nawait import(${JSON.stringify(entry.href)});`;
@@ -158,9 +180,10 @@ it("copies only committed notes from a worker channel into the timeline log", as
       const message = WorkerLogMessageSchema.parse(raw);
       if (message.kind === "worker-log-append") {
         received.push(message.seq);
-        writer.publish({ kind: "append", record: message.record }, error => {
+        writer.publish({ kind: "append", record: message.record }, (error, result) => {
           if (error !== undefined) child.fail(error);
-          else child.receive({ kind: "worker-log-ack", throughSeq: message.seq });
+          else child.receive({ kind: "worker-log-ack", throughSeq: message.seq,
+            rows: [{ sequence: message.seq, eventId: message.record.eventId, result }] });
         });
       } else {
         void writer.flush().then(() => child.receive({

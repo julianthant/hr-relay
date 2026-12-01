@@ -71,8 +71,8 @@ describe("native logging authority", () => {
       const writer = createDebugEventWriter({ repository, clock: manualClock(AT), build: "test" });
       const input = { category: "client", phase: "failed", correlationId: "native-redaction", message,
         stack: `Error ${message}`, route: "/run?unlabelled=NATIVE_ROUTE_SECRET#fragment", pinned: true };
-      assert.equal(writer.emit(input).state, "logged");
-      assert.equal(writer.emit(input).state, "logged");
+      assert.equal(writer.emit(input).state, "queued");
+      assert.equal(writer.emit(input).state, "queued");
       assert.equal(logged.length, 2);
       assert.equal(logged[0].eventId, logged[1].eventId);
       const payload = logged[0].payload; assert.equal(payload.kind, "debug");
@@ -94,7 +94,7 @@ describe("native logging authority", () => {
       assert.equal(logged[0].payload.kind, "note"); assert.equal(JSON.stringify(logged).includes("CANARY"), false);
       assert.ok(JSON.stringify(note).includes("Ada"));
       assert.deepEqual(repository.page({}), []);
-      assert.equal(repository.append(logged[0]).state, "logged");
+      assert.equal(repository.append(logged[0]).state, "queued");
     } finally { database.close(); }
   });
   it("caps each ordinary append before mutation and publishes nothing for the refused one", () => {
@@ -115,7 +115,7 @@ describe("native logging authority", () => {
       const before = changes();
       const written = createDebugEventWriter({ repository, clock: manualClock(AT), build: "test" })
         .emit({ category: "http", phase: "failed", correlationId: "debug-only" });
-      assert.equal(written.state, "logged");
+      assert.equal(written.state, "queued");
       assert.equal(Number(database.prepare("SELECT count(*) AS n FROM run_evidence").get()?.n), 0);
       assert.equal(changes(), before);
       assert.equal(repository.highWaterMark(), 0);

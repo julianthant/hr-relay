@@ -274,7 +274,7 @@ it.each([false, true])("adds an unmapped action-only node to open Logs (declared
       },
     });
     const unbind = w.database.bindLogPublisher(mutation => {
-      const committed = logs.apply([mutation]);
+      const { notes: committed } = logs.apply([mutation]);
       assert.ok(publishNotes);
       publishNotes(committed);
     });

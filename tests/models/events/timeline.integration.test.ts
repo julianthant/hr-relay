@@ -60,7 +60,7 @@ describe("cross-date search authority read", () => {
       const admitted=database.authority.runStateFacts.admission(e.runId);assert.equal(admitted?.actorId,"local-operator");
       const debug=TimelineAppendSchema.parse({schemaVersion:1,eventId:randomUUID(),scope:{kind:"transport",connectionId:"synthetic-completed-request"},occurredAt:e.enqueuedAt,recordedAt:e.enqueuedAt,retentionDate:"2026-08-01",source:{kind:"native"},payload:{kind:"debug",event:{category:"http",phase:"settled",correlationId:"synthetic-completed-request",method:"GET",route:"/api/v1/health",status:200,build:"test",pid:4242}}});
       const logs=captureLogs(database);
-      assert.deepEqual(database.authority.timelineEvents.append(debug),{state:"logged"});
+      assert.deepEqual(database.authority.timelineEvents.append(debug),{state:"queued"});
       assert.deepEqual(logs.debug().map(record=>record.eventId),[debug.eventId]);
       database.authority.timelineEvents.pruneLogs({debugBefore:"2026-10-01"});
       assert.deepEqual(logs.prunes(),[{kind:"prune",debugBefore:"2026-10-01"}]);
@@ -199,7 +199,7 @@ afterEach(_afterEachFixture0);
             traceId, spanPath: `${traceId}/searching#${String(i + 1)}`, gate: `native-${String(i)}` } }, source: { kind: "native" } }));
       const retained = inputs.map(input => {
         const appended = f.db.authority.timelineEvents.append(input);
-        assert.ok(appended.state !== "logged");
+        assert.ok(appended.state !== "queued");
         return appended.record;
       });
       assert.equal(retained.length, 4); assert.equal(new Set(retained.map(event => event.eventId)).size, 4);

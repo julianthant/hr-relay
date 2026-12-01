@@ -255,7 +255,7 @@ export class TimelineDiagnosticBudgetError extends Error {
 }
 
 /** A log row has no `state.db` copy: the log writer commits it after the call returns. */
-export type TimelineAppendResult = Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> | Readonly<{ state: "logged" }>;
+export type TimelineAppendResult = Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> | Readonly<{ state: "queued" }>;
 
 /** Run evidence in `state.db`; appends of other kinds go to the log files. */
 export interface TimelineRepository {

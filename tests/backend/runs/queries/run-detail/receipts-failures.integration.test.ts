@@ -153,7 +153,7 @@ describe("run-detail failure diagnostic-bundle linkage", () => {
       source: { kind: "native" }, payload: { kind: "span", event: { t: "span.ended", kind: "run", outcome: "failed",
         failureId: h.failure.failureId, runId, attempt: h.failure.attempt, traceId: h.failure.traceId,
         spanPath: h.failure.traceId, workflow: h.run.envelope.workflow, pid: 4242, ts: NOW } } });
-    if (appended.state === "logged") throw new Error("expected evidence");
+    if (appended.state === "queued") throw new Error("expected evidence");
     const { record } = appended;
     const { world } = h.f;
     const e = h.run.envelope;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import { WorkerLogChannelError, type LogMutation } from "../../storage/events/log-mutations.js";
+import { WorkerLogChannelError, logAppendError, type DebugTimelineAppend, type LogAppendSuccess, type LogMutation } from "../../storage/events/log-mutations.js";
 import { WorkerLogAckSchema, WorkerParentMessageSchema, type WorkerActivity, type WorkerChildBrowserObservation, type WorkerChildMessage, type WorkerLogMessage,
   type WorkerControlRequest, type WorkerReplyOutcome, type WorkerStopReason } from "./worker-messages.js";
 import { WorkerIpcProtocolError } from "./worker-ipc-router.js";
@@ -22,7 +22,7 @@ const catalogCodeOf = (error: unknown): ErrorCatalogCode | undefined =>
 
 export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError) => void) {
   type Append = Extract<WorkerLogMessage, { kind: "worker-log-append" }>;
-  const retained = new Map<number, Append>();
+  const retained = new Map<number, { message: Append; receipt?: ReturnType<typeof Promise.withResolvers<LogAppendSuccess>> }>();
   const barriers = new Map<string, { throughSeq: number; finish(error?: Error): void }>();
   let tail = 0, acknowledged = 0, send: ((message: WorkerLogMessage) => void) | undefined;
   const unsent: WorkerLogMessage[] = [];
@@ -32,6 +32,7 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     if (failure !== undefined) return;
     failure = error instanceof WorkerLogChannelError ? error : new WorkerLogChannelError(error);
     onFailure?.(failure);
+    for (const entry of retained.values()) entry.receipt?.reject(failure);
     for (const barrier of barriers.values()) barrier.finish(failure);
     barriers.clear();
   };
@@ -49,13 +50,23 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     sendOrQueue({ kind: "worker-log-flush", requestId, throughSeq, ...(final ? { final: true } : {}) });
     return barrier.promise;
   };
+  const append = (record: Append["record"], receipt?: ReturnType<typeof Promise.withResolvers<LogAppendSuccess>>): void => {
+    if (failure !== undefined) throw failure;
+    const seq = ++tail;
+    const message: Append = { kind: "worker-log-append", seq, record };
+    retained.set(seq, { message, ...(receipt === undefined ? {} : { receipt }) });
+    sendOrQueue(message);
+  };
   return {
     publish: (mutation: LogMutation): void => {
-      if (mutation.kind !== "append" || failure !== undefined) return;
-      const seq = ++tail;
-      const message: Append = { kind: "worker-log-append", seq, record: mutation.record };
-      retained.set(seq, message);
-      sendOrQueue(message);
+      if (mutation.kind !== "append") throw new Error("worker-log-mutation-not-append");
+      append(mutation.record);
+    },
+    appendDebug: (record: DebugTimelineAppend): Promise<LogAppendSuccess> => {
+      if (failure !== undefined) return Promise.reject(failure);
+      const receipt = Promise.withResolvers<LogAppendSuccess>();
+      append(record, receipt);
+      return receipt.promise;
     },
     attach(deliver: (message: WorkerLogMessage) => void): void {
       if (send !== undefined) throw new Error("worker-log-channel-already-attached");
@@ -64,20 +75,28 @@ export function createWorkerLogChannel(onFailure?: (error: WorkerLogChannelError
     },
     receive(input: unknown): void {
       const reply = WorkerLogAckSchema.parse(input);
-      if (reply.throughSeq > tail || (reply.kind === "worker-log-ack" && reply.throughSeq < acknowledged)) {
-        throw new Error("worker-log-acknowledgment-invalid");
+      if (reply.kind === "worker-log-ack") {
+        if (reply.throughSeq > tail || reply.rows.length !== reply.throughSeq - acknowledged
+          || reply.rows.some(({ sequence, eventId }, index) =>
+            sequence !== acknowledged + index + 1 || retained.get(sequence)?.message.record.eventId !== eventId)) {
+          throw new Error("worker-log-acknowledgment-invalid");
+        }
+        for (const { sequence, result } of reply.rows) {
+          const receipt = retained.get(sequence)?.receipt;
+          retained.delete(sequence);
+          if (result === "inserted" || result === "existing") receipt?.resolve(result);
+          else if (receipt !== undefined) receipt.reject(logAppendError(result));
+          else fail(logAppendError(result));
+        }
+        acknowledged = reply.throughSeq;
+        return;
       }
-      for (const seq of retained.keys()) {
-        if (seq > reply.throughSeq) break;
-        retained.delete(seq);
+      const barrier = barriers.get(reply.requestId);
+      if (barrier?.throughSeq !== reply.throughSeq || acknowledged < reply.throughSeq) {
+        throw new Error("worker-log-flush-acknowledgment-invalid");
       }
-      acknowledged = Math.max(acknowledged, reply.throughSeq);
-      if (reply.kind === "worker-log-flushed") {
-        const barrier = barriers.get(reply.requestId);
-        if (barrier?.throughSeq !== reply.throughSeq) throw new Error("worker-log-flush-acknowledgment-invalid");
-        barriers.delete(reply.requestId);
-        barrier.finish();
-      }
+      barriers.delete(reply.requestId);
+      barrier.finish();
     },
     flush: () => flush(),
     drain: () => flush(true),

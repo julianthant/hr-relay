@@ -1,6 +1,6 @@
 import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, type TimelineAppend, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { assertSameClientDebugReport, DebugAppendRefusalSchema, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type DebugAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
+import { assertSameClientDebugReport, LogAppendRefusalSchema, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type LogAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
 import { debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
 import { existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import { requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
@@ -673,55 +673,48 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       apply: (mutations: readonly LogMutation[]) => {
         if (predecessor) throw new Error("log-database-predecessor-state");
         const notes: TimelineEventRecord[] = [];
-        const timelineMutations = mutations.filter(mutation => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
-        const debugMutations = mutations.filter(mutation => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
+        const results: (LogAppendResult | undefined)[] = [];
+        const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
+        const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
+        const outcome = (append: () => LogAppendResult): LogAppendResult => {
+          try { return append(); }
+          catch (error) {
+            const refusal = LogAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
+            if (refusal.success) return refusal.data;
+            throw error;
+          }
+        };
         inTransaction(state, "BEGIN", () => {
-          if (timelineMutations.length > 0) inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
-            for (const mutation of timelineMutations) {
-              if (mutation.kind === "append") {
+          if (timelineEntries.length > 0) inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
+            for (const [index, mutation] of timelineEntries) {
+              if (mutation.kind === "append") results[index] = outcome(() => {
                 const { scope } = mutation.record;
                 if (scope.kind === "run") {
-                  // A row published after its run was deleted is dropped: the deletion already removed the run's logs.
                   const row = runOwner.get(scope.runId);
-                  if (row === undefined) continue;
-                  requireTimelineRunOwner(mutation.record.workflow, runRecordFromRow(row), Error);
+                  requireTimelineRunOwner(mutation.record.workflow, row === undefined ? undefined : runRecordFromRow(row), Error);
                 }
                 const appended = appendNext(timelineLog, mutation.record);
                 if (appended.state === "inserted" && notes.length <= LOG_BATCH_SIZE && isLiveRunNote(appended.record)) notes.push(appended.record);
-              } else if (mutation.kind === "prune") {
+                return appended.state;
+              });
+              else if (mutation.kind === "prune") {
                 if (mutation.timelineBefore !== undefined) pruneTimeline(state, timelineLog, mutation.timelineBefore);
               } else for (const runId of mutation.runIds) timelineLog.removeRun.run(runId);
             }
           });
-          if (debugMutations.length > 0) inTransaction(dashboardLog.db, "BEGIN IMMEDIATE", () => {
-            for (const mutation of debugMutations) {
-              if (mutation.kind === "append") {
-                const record = DebugTimelineAppendSchema.parse(mutation.record);
-                try { appendDebug(record); }
-                catch (error) {
-                  // A worker's debug row is a diagnostic: a refused owner or identity drops that row, never the batch.
-                  if (!DebugAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined).success) throw error;
-                }
-              } else if (mutation.kind === "prune") {
+          if (debugEntries.length > 0) inTransaction(dashboardLog.db, "BEGIN IMMEDIATE", () => {
+            for (const [index, mutation] of debugEntries) {
+              if (mutation.kind === "append") results[index] = outcome(() => {
+                const appended = appendDebug(DebugTimelineAppendSchema.parse(mutation.record));
+                return appended === "budget-full" ? appended : appended.state;
+              });
+              else if (mutation.kind === "prune") {
                 if (mutation.debugBefore !== undefined) pruneDebug(state, dashboardLog, mutation.debugBefore);
               } else for (const runId of mutation.runIds) dashboardLog.removeRun.run(runId);
             }
           });
         });
-        return notes.length <= LOG_BATCH_SIZE ? notes : [];
-      },
-      commitDebug(records: readonly DebugTimelineAppend[]): readonly { result: DebugAppendResult; row?: TimelineEventRecord }[] {
-        if (!liveWriter) throw new Error("debug-log-writer-thread-required");
-        return inTransaction(state, "BEGIN", () => inTransaction(dashboardLog.db, "BEGIN IMMEDIATE", () => records.map(record => {
-          try {
-            const outcome = appendDebug(record);
-            return outcome === "budget-full" ? { result: "budget-full" as const } : { result: outcome.state };
-          } catch (error) {
-            const refusal = DebugAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
-            if (refusal.success) return { result: refusal.data };
-            throw error;
-          }
-        })));
+        return { notes: notes.length <= LOG_BATCH_SIZE ? notes : [], results };
       },
       close,
     };

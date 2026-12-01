@@ -105,7 +105,7 @@ it.each(["rename", "new run", "state change", "removal", "unrelated write"] as c
       case "unrelated write":
         assert.equal(createDebugEventWriter({ repository: w.timeline, clock: w.clock, build: APP_VERSION }).emit({
           category: "boot", phase: "failed", correlationId: uuidOf(7), area: "integration", reason: "unrelated-write",
-        }).state, "logged");
+        }).state, "queued");
         break;
     }
     if (change === "rename") {

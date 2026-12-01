@@ -40,7 +40,7 @@ function predecessorLogs(database: DatabaseSync) {
       occurred_at: columns.occurred_at, recorded_at: columns.recorded_at, retention_date: columns.retention_date,
       pinned: record.payload.kind === "debug" && record.payload.event.pinned === true ? 1 : 0, payload_json: columns.payload_json };
     database.prepare(`INSERT INTO ${table}(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
-    return { state: "logged" as const };
+    return { state: "queued" as const };
   };
   return { append, get: () => undefined } as unknown as TimelineRepository;
 }

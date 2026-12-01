@@ -371,7 +371,7 @@ describe("composed worker runtime", () => {
           const fromWorker = WorkerLogMessageSchema.safeParse(message);
           const log = fromWorker.data;
           if (log?.kind === "worker-log-append") {
-            queueMicrotask(() => process.emit("message", { kind: "worker-log-ack", throughSeq: log.seq }, undefined));
+            queueMicrotask(() => process.emit("message", { kind: "worker-log-ack", throughSeq: log.seq, rows: [{ sequence: log.seq, eventId: log.record.eventId, result: "inserted" }] }, undefined));
           } else if (log?.kind === "worker-log-flush") {
             queueMicrotask(() => process.emit("message", { kind: "worker-log-flushed", requestId: log.requestId, throughSeq: log.throughSeq }, undefined));
           } else if (typeof message === "object" && message !== null && "kind" in message && message.kind === "worker-ready") {

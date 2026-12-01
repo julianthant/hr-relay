@@ -17,7 +17,7 @@ import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/p
 import { AuthorityHealthPreflightRunner } from "../../../../src/backend/storage/sqlite/authority-health-runner.js";
 import { buildStorageDoctor } from "../../../../src/backend/runs/queries/storage.js";
 
-import { appendLocalDebug, importLocalDebugLog, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendLocalDebug, importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -179,8 +179,8 @@ it("publishes profile selection across two full boot-log rotations and imports a
     assert.equal(local.records.length, initialCount + 2);
     assert.deepEqual(local.records.slice(-2).map(record => record.payload.kind === "debug" && record.payload.event.phase), ["started", "settled"]);
     const { repository, records } = debugTimelineFixture();
-    vi.spyOn(repository, "get").mockReturnValueOnce(undefined);
-    await assert.rejects(importLocalDebugLog(root, repository, () => Promise.resolve()), /boot-log-import-verification-failed/u);
+    const append: Parameters<typeof importLocalDebugLogViaWriter>[1] = async record => { const receipt = repository.append(record); if (receipt.state === "queued") throw new Error("unexpected queued append"); return receipt.state; };
+    await assert.rejects(importLocalDebugLogViaWriter(root, () => Promise.reject(new Error("boot-log-import-verification-failed"))), /boot-log-import-verification-failed/u);
     const total = local.records.length + fill() + 2;
     assert.equal(registry.advanceSession(before.activeProfileId), before.sessionGeneration + 2);
     assert.equal(registry.read().activeProfileId, before.activeProfileId);
@@ -188,7 +188,7 @@ it("publishes profile selection across two full boot-log rotations and imports a
     assert.strictEqual(retained.state, "present");
     assert.equal(retained.records.length, total);
     assert.deepEqual(retained.records.slice(0, local.records.length), local.records);
-    assert.equal(await importLocalDebugLog(root, repository, () => Promise.resolve()), total);
+    assert.equal(await importLocalDebugLogViaWriter(root, append), total);
     assert.deepEqual(records.map(record => record.eventId), retained.records.map(record => record.eventId));
     assert.ok(records.some(record => record.eventId === pinned.eventId));
     assert.equal(readLocalDebugLog(root).state, "absent");

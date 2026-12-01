@@ -121,7 +121,7 @@ it("sweeps diagnostics and requests log pruning daily on an unref'd timer and cl
     const record = logs.timeline().find(row => row.payload.kind === "note");
     assert.ok(record);
     assert.equal(createDebugEventWriter({ repository, clock, build: "test" })
-      .emit({ category: "http", phase: "settled", correlationId: "daily-debug" }).state, "logged");
+      .emit({ category: "http", phase: "settled", correlationId: "daily-debug" }).state, "queued");
     const debug = logs.debug()[0];
     assert.ok(debug);
     clock.advanceWall(DAY_MS);

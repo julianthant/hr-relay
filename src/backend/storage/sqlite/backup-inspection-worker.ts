@@ -148,12 +148,12 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
   });
 }
 
-/** Copies the live log files; taken before the backup's state snapshot. */
+/** Copies the live log files while the backup holds its snapshot boundary. */
 export function copyLiveLogsOffThread(live: string, destination: string, signal?: AbortSignal): Promise<void> {
   return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination }, signal);
 }
 
-/** Reconciles the copied log files with the later state snapshot and refuses a pair it cannot prove. */
+/** Reconciles the copied log files with the paired state snapshot and refuses a pair it cannot prove. */
 export function sealBackupLogsOffThread(source: string, destination: string, signal?: AbortSignal): Promise<void> {
   return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "seal", source, destination }, signal);
 }

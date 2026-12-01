@@ -11,7 +11,7 @@ import type { Clock } from "../../../../src/rules/time/clock.js";
 /** Fills the unpinned diagnostic budget of the `dashboard.db` beside the state database at `path`; the repository is not written. */
 export function fillDiagnosticBudget(Database: typeof DatabaseSync, path: string, _repository: TimelineRepository, clock: Clock): void {
   const captured: TimelineAppend[] = [];
-  createDebugEventWriter({ repository: { append(input) { captured.push(input as TimelineAppend); return { state: "logged" }; }, get: () => undefined },
+  createDebugEventWriter({ repository: { append(input) { captured.push(input as TimelineAppend); return { state: "queued" }; }, get: () => undefined },
     clock, build: "test" })
     .emit({ category: "boot", phase: "settled", area: "storage", correlationId: randomUUID(), message: "m".repeat(60_000) });
   const [record] = captured;

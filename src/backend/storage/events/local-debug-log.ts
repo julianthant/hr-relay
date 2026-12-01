@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { localDatePart } from "../../../rules/time/clock.js";
-import { DebugEventSchema, debugEventLevel, TimelineAppendSchema, timelineAppendContent, type DebugEvent, type TimelineAppend, type TimelineRepository } from "../../../models/events/timeline.js";
+import { DebugEventSchema, debugEventLevel, TimelineAppendSchema, type DebugEvent, type TimelineAppend } from "../../../models/events/timeline.js";
 import { PROFILE_SELECTION_CHANGE_CALLERS, ProfileSelectionChangeSchema, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { developmentDebugMirrorEnabled } from "../../../models/config/secrets.js";
@@ -182,22 +182,9 @@ function captureLocalDebugLog(stateRoot: string) {
   return { records, remove };
 }
 
-/** Hands boot diagnostics over and removes their files only after `committed` proves the log writer holds every logged row. */
-export async function importLocalDebugLog(stateRoot: string, repository: TimelineRepository, committed: () => Promise<void>): Promise<number> {
-  const { records, remove } = captureLocalDebugLog(stateRoot);
-  let logged = false;
-  for (const record of records) {
-    // A debug row is a log row: the log writer owns it once handed over, and state.db never holds it.
-    if (repository.append(record).state === "logged") { logged = true; continue; }
-    const stored = repository.get(record.eventId);
-    if (stored === undefined || timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("boot-log-import-verification-failed");
-  }
-  if (logged) await committed();
-  return remove();
-}
-
 export async function importLocalDebugLogViaWriter(stateRoot: string, append: (record: DebugTimelineAppend) => Promise<"inserted" | "existing">): Promise<number> {
   const { records, remove } = captureLocalDebugLog(stateRoot);
-  await Promise.all(records.map(append));
+  const receipts = await Promise.all(records.map(append));
+  if (receipts.some(receipt => receipt !== "inserted" && receipt !== "existing")) throw new Error("boot-log-import-verification-failed");
   return remove();
 }

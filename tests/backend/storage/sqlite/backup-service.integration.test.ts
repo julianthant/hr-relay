@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs, { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { afterEach,describe,it,vi } from "vitest";
@@ -15,6 +15,7 @@ import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage
 import { backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { copyLiveLogDatabases, sealBackupLogDatabases } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
@@ -219,31 +220,43 @@ const countRows = (path: string, sql: string, ...params: string[]) => {
 };
 
 describe("backup log copy and state snapshot order", () => {
-  it("accepts a run admitted and purges a run deleted between the log copy and the state snapshot", async () => {
+  it("retries an interleaved deletion and admission before publishing a backup with the queued log row", async () => {
     const world = await openCurrentWorld();
     world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const doomed = runWithLogRows(world, 701), doomedId = doomed.envelope.runId;
     const admitted = runRecordOf({ seed: 702, enqueuedAt: NOW });
     const liveTimeline = join(world.stateRoot, "timeline.db");
     assert.ok(countRows(liveTimeline, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId) > 0);
+    const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
+    const unbind = world.database.bindLogPublisher(writer.publish);
     const original = world.database.onlineBackupTo.bind(world.database);
-    let interleaved = false;
+    let attempts = 0;
     vi.spyOn(world.database, "onlineBackupTo").mockImplementation(async destination => {
-      interleaved = true;
-      const outcome = runService(world).delete({ runId: doomedId, commandId: randomUUID(), expectedVersion: doomed.version });
-      assert.equal(outcome.state, "deleted", JSON.stringify(outcome));
-      assert.equal(world.database.authority.runs.enqueue(admitted).state, "inserted");
+      if (++attempts === 1) {
+        const outcome = runService(world).delete({ runId: doomedId, commandId: randomUUID(), expectedVersion: doomed.version });
+        assert.equal(outcome.state, "deleted", JSON.stringify(outcome));
+        world.database.withAuthorityTransaction(repositories => {
+          assert.equal(repositories.runs.enqueue(admitted).state, "inserted");
+          createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
+            .emit(runQueuedSpanEvent({ run: admitted, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Backup admission" }));
+        });
+      }
       return original(destination);
     });
-    const { manifest } = await takeBackup(world);
-    assert.ok(interleaved);
-    const backupPath = join(world.backupDirectory, manifest.backupFileName);
-    assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", doomedId), 0);
-    assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", doomedId), 1);
-    assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", admitted.envelope.runId), 1);
-    const [timelineCopy] = backupLogPaths(backupPath);
-    assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId), 0);
-    assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", admitted.envelope.runId), 0);
+    try {
+      await writer.ready;
+      const { manifest, manifestPath } = await takeBackup(world);
+      assert.equal(attempts, 2);
+      assert.deepEqual(readdirSync(world.backupDirectory).filter(name => name.endsWith(".manifest.json")), [basename(manifestPath)]);
+      const { backupPath } = await verifyBackupManifestAtPath(world.admission, manifestPath);
+      assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", doomedId), 0);
+      assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", doomedId), 1);
+      assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", admitted.envelope.runId), 1);
+      const [timelineCopy] = backupLogPaths(backupPath);
+      assert.ok(manifest.logFiles);
+      assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId), 0);
+      assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=? AND kind='run.queued'", admitted.envelope.runId), 1);
+    } finally { unbind(); await writer.close(); }
   });
 
   it("refuses a log copy holding a run the state snapshot neither holds nor tombstones", async () => {

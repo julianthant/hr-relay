@@ -1,3 +1,4 @@
+import { LogAppendReceiptSchema } from "../../storage/events/log-mutations.js";
 import { z } from "zod";
 import { WorkerRefusalStandingSchema } from "../../../models/preflight/preflight-contract.js";
 import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../models/run/worker-control.js";
@@ -18,7 +19,7 @@ export const WorkerLogMessageSchema = z.discriminatedUnion("kind", [
 ]);
 export type WorkerLogMessage = z.infer<typeof WorkerLogMessageSchema>;
 export const WorkerLogAckSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("worker-log-ack"), throughSeq: logSequence }),
+  z.strictObject({ kind: z.literal("worker-log-ack"), throughSeq: logSequence, rows: z.array(LogAppendReceiptSchema).min(1) }),
   z.strictObject({ kind: z.literal("worker-log-flushed"), requestId: z.uuid(), throughSeq: z.number().int().nonnegative() }),
 ]);
 export type WorkerLogAck = z.infer<typeof WorkerLogAckSchema>;

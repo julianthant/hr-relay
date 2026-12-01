@@ -1,19 +1,26 @@
+import { resolve } from "node:path";
 import { Worker, type WorkerOptions } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
-import { TimelineDiagnosticBudgetError } from "../../../models/events/timeline.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { workerExecArgv } from "../sqlite/backup-inspection-worker.js";
-import { LogWriterReplySchema, type DebugAppendResult, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
+import { LogWriterReplySchema, logAppendError, type LogAppendResult, type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 
 type Pending = {
   request: Exclude<LogWriterRequest, { kind: "state-version" }>;
-  debug?: DebugTimelineAppend;
-  settle?(result?: DebugAppendResult): void;
+  settle?(result?: LogAppendResult): void;
   reject?(error: Error): void;
 };
 
+const activeWriters = new Map<string, LogWriter>();
+
+export function activeLogWriter(statePath: string): LogWriter | undefined {
+  return activeWriters.get(resolve(statePath));
+}
+
 export function startLogWriter(input: { statePath: string; root: string; onFault(error: Error): void; maxWaitMs?: number;
   createWorker?: (entry: URL, options: WorkerOptions) => Worker }) {
+  const statePath = resolve(input.statePath);
+  if (activeWriters.has(statePath)) throw new Error("log-writer-already-active");
   const ready = Promise.withResolvers<void>();
   void ready.promise.catch(() => {});
   const exited = Promise.withResolvers<void>();
@@ -22,7 +29,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
   const timelineListeners = new Set<(notes: readonly TimelineEventRecord[]) => void>();
   const samples = new Map<number, (version: string | undefined) => void>();
   let sent = 0, through = 0, generation = 0, sampleId = 0, retried = false;
-  let failure: Error | undefined, closure: Promise<void> | undefined;
+  let failure: Error | undefined, closure: Promise<void> | undefined, pausedThrough: number | undefined;
   let post: ((request: LogWriterRequest) => void) | undefined;
   let stop: ((error: unknown) => void) | undefined;
 
@@ -80,7 +87,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
           readySeen = true;
           post = send;
           for (const entry of pending.values()) {
-            if (fault !== undefined) break;
+            if (fault !== undefined || (pausedThrough !== undefined && entry.request.sequence > pausedThrough)) break;
             send(entry.request);
           }
           ready.resolve();
@@ -100,10 +107,12 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
           if (entry[0] > reply.through) break;
           committed.push(entry);
         }
-        const results = new Map(reply.debug.map(result => [result.sequence, result]));
-        if (results.size !== reply.debug.length || committed.filter(([, entry]) => entry.debug !== undefined).length !== results.size
-          || committed.some(([sequence, entry]) => entry.debug?.eventId !== results.get(sequence)?.eventId)) {
-          throw new Error("log-writer-debug-acknowledgment-invalid");
+        const results = new Map(reply.rows.map(result => [result.sequence, result]));
+        const appends = committed.flatMap(([sequence, { request }]) =>
+          request.kind === "append" && request.mutation.kind === "append" ? [{ sequence, eventId: request.mutation.record.eventId }] : []);
+        if (results.size !== reply.rows.length || appends.length !== results.size
+          || appends.some(({ sequence, eventId }) => results.get(sequence)?.eventId !== eventId)) {
+          throw new Error("log-writer-row-acknowledgment-invalid");
         }
         through = reply.through;
         retried = false;
@@ -132,7 +141,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
   const enqueue = (entry: Pending) => {
     sent = entry.request.sequence;
     pending.set(sent, entry);
-    post?.(entry.request);
+    if (pausedThrough === undefined || sent <= pausedThrough) post?.(entry.request);
   };
   const request = (kind: "flush" | "reconcile" | "close"): Promise<void> => {
     if (failure !== undefined) return Promise.reject(failure);
@@ -140,7 +149,21 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
     enqueue({ request: { kind, sequence: sent + 1 }, settle: () => result.resolve(), reject: result.reject });
     return result.promise;
   };
-  return {
+  const publish = (mutation: LogMutation, acknowledged?: (error?: Error, result?: LogAppendResult) => void): void => {
+    if (failure !== undefined || closure !== undefined) {
+      const error = failure ?? new Error("log-writer-closing");
+      if (acknowledged === undefined) throw error;
+      acknowledged(error);
+      return;
+    }
+    enqueue({ request: { kind: "append", sequence: sent + 1, mutation },
+      settle(result) {
+        const error = result === undefined ? undefined : logAppendError(result);
+        if (acknowledged !== undefined) acknowledged(error, result);
+        else if (error !== undefined) input.onFault(error);
+      }, reject: acknowledged });
+  };
+  const writer = {
     ready: ready.promise,
     committedRevision: () => {
       if (failure !== undefined) throw failure;
@@ -158,22 +181,13 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
       waiters.add({ through: sent, committed: deferred.resolve, failed: deferred.reject });
       await deferred.promise;
     },
-    publish: (mutation: LogMutation, acknowledged?: (error?: Error) => void): void => {
-      if (failure !== undefined || closure !== undefined) {
-        acknowledged?.(failure ?? new Error("log-writer-closing"));
-        return;
-      }
-      enqueue({ request: { kind: "append", sequence: sent + 1, mutation },
-        settle: () => acknowledged?.(), reject: acknowledged });
-    },
-    appendDebug: (record: DebugTimelineAppend): Promise<"inserted" | "existing"> => {
-      if (failure !== undefined || closure !== undefined) return Promise.reject(failure ?? new Error("log-writer-closing"));
-      const receipt = Promise.withResolvers<"inserted" | "existing">();
-      enqueue({ request: { kind: "append", sequence: sent + 1, mutation: { kind: "append-debug", record } }, debug: record,
-        settle(result) {
-          if (result === "inserted" || result === "existing") receipt.resolve(result);
-          else receipt.reject(result === "budget-full" ? new TimelineDiagnosticBudgetError() : new Error(result));
-        }, reject: receipt.reject });
+    publish,
+    appendDebug: (record: DebugTimelineAppend): Promise<LogAppendSuccess> => {
+      const receipt = Promise.withResolvers<LogAppendSuccess>();
+      publish({ kind: "append", record }, (error, result) => {
+        if (result === "inserted" || result === "existing") receipt.resolve(result);
+        else receipt.reject(error ?? new Error("log-writer-row-outcome-missing"));
+      });
       return receipt.promise;
     },
     sampleStateVersion: (): Promise<string | undefined> => {
@@ -182,6 +196,21 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
       samples.set(id, result.resolve);
       post({ kind: "state-version", id });
       return result.promise;
+    },
+    async withPausedQueue<T>(copy: () => Promise<T>): Promise<T> {
+      if (pausedThrough !== undefined || closure !== undefined || failure !== undefined) throw new Error("backup-log-boundary-unproved");
+      const boundary = sent + 1;
+      pausedThrough = boundary;
+      try {
+        await request("flush");
+        const epoch = generation;
+        const result = await copy();
+        if (epoch !== generation || post === undefined) throw new Error("backup-log-boundary-unproved");
+        return result;
+      } finally {
+        pausedThrough = undefined;
+        for (const [sequence, entry] of pending) if (sequence > boundary) post?.(entry.request);
+      }
     },
     flush: () => closure ?? request("flush"),
     reconcile: () => closure === undefined ? request("reconcile") : Promise.reject(new Error("log-writer-closing")),
@@ -195,12 +224,14 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
     close: (): Promise<void> => {
       closure ??= (async () => {
         try { await request("close"); }
-        finally { await exited.promise; }
+        finally { await exited.promise; activeWriters.delete(statePath); }
         if (failure !== undefined) throw failure;
       })();
       return closure;
     },
   };
+  activeWriters.set(statePath, writer);
+  return writer;
 }
 
 export type LogWriter = ReturnType<typeof startLogWriter>;

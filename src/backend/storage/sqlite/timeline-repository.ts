@@ -109,7 +109,7 @@ export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "time
 }
 
 export const RUN_EVIDENCE_SQL = `(kind IN (${RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",")})
-  OR (kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind')='run'))`;
+  OR (kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind') IS 'run'))`;
 
 export function isRunEvidence(record: Pick<TimelineAppend, "payload">): boolean {
   const { payload } = record;
@@ -208,7 +208,7 @@ interface TimelineRepositoryPorts {
   cursorOffset?(): number;
   database: DatabaseSync;
   /** Hands a log row to the log writer once the enclosing state transaction commits; a rolled-back transaction logs nothing. */
-  publishLog?: (record: TimelineAppend) => void;
+  publishLog?: (record: TimelineAppend, required?: boolean) => void;
   publishPrune?: (pruning: LogPruning) => void;
   assertDebugAppend?: () => void;
   /** Must use the owning connection's authority transaction and generation accounting. */
@@ -249,8 +249,9 @@ export function createTimelineRepository(ports: TimelineRepositoryPorts): Timeli
       if (Buffer.byteLength(content, "utf8") > 256 * 1024) throw new Error("timeline-event-size-exceeded");
       if (!isRunEvidence(record)) {
         ports.read(() => ports.assertOwner(record, true));
-        ports.publishLog?.(record);
-        return { state: "logged" as const };
+        if (ports.publishLog === undefined) throw new Error("log-publisher-unavailable");
+        ports.publishLog(record, true);
+        return { state: "queued" as const };
       }
       return ports.mutate<ReturnType<TimelineRepository["append"]>>(() => {
         const existing = evidenceRow(record.eventId);

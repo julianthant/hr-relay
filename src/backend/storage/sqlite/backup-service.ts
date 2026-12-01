@@ -23,7 +23,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
-import { createReadonlyAuthoritySnapshot, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { pipeline } from "node:stream/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -32,6 +32,8 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { type Clock, systemClock } from "../../../rules/time/clock.js";
 import { inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
+import { validateFile as validateLogFile } from "./profile-local-databases.js";
+import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { isCurrentAuthoritySchemaVersion } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
@@ -563,13 +565,13 @@ export class AuthorityBackupService {
 
   async #runBatch(): Promise<AuthorityBackupRunReport> {
     const manifests: StoppedAuthorityBackupManifest[] = [];
-    manifests.push(await this.#createOne());
+    manifests.push(await this.#createAtBoundary());
     const requiredAfterFirst = Math.max(
       this.#requiredGeneration,
       this.#source.getMeta().authorityGeneration,
     );
     if (manifests[0].authorityGeneration < requiredAfterFirst) {
-      manifests.push(await this.#createOne());
+      manifests.push(await this.#createAtBoundary());
     }
     const requiredAtCompletion = Math.max(
       this.#requiredGeneration,
@@ -591,6 +593,44 @@ export class AuthorityBackupService {
     });
   }
 
+  async #createAtBoundary(): Promise<StoppedAuthorityBackupManifest> {
+    try { return await this.#createOne(); }
+    catch (error) {
+      if (!(error instanceof Error) || error.message !== "backup-log-boundary-unproved") throw error;
+      this.#signal?.throwIfAborted();
+      return this.#createOne();
+    }
+  }
+
+  async #snapshotProfile(stateCopy: string, logRoot: string): Promise<void> {
+    const root = this.#admission.stateRoot, path = join(root, "state.db");
+    const writer = activeLogWriter(path);
+    if (writer === undefined && this.#purpose === "in-session") throw new Error("backup-log-writer-unavailable");
+    using state = openReadOnlyDatabase(path, 250);
+    const version = (db: typeof state) => db.prepare("PRAGMA data_version").get()?.data_version;
+    const before = version(state);
+    const copy = async () => {
+      const sources = LOG_DATABASE_NAMES.map(name => join(root, `${name}.db`));
+      const readers = new DisposableStack();
+      try {
+        const probes = sources.map(path => validateLogFile(path, false) ? readers.use(openReadOnlyDatabase(path, 250)) : undefined);
+        if (writer !== undefined && probes.some(db => db === undefined)) throw new Error("backup-log-boundary-unproved");
+        const versions = probes.map(db => db === undefined ? undefined : version(db));
+        await this.#source.onlineBackupTo(stateCopy);
+        this.#admission.assertAuthorityBackupWrite(this.#directory);
+        try { await copyLiveLogsOffThread(root, logRoot, this.#signal); }
+        finally { await backupThreadIdle(); }
+        this.#signal?.throwIfAborted();
+        if (before === undefined || before !== version(state) || probes.some((db, index) =>
+          db === undefined ? existsSync(sources[index]) : versions[index] === undefined || versions[index] !== version(db))) {
+          throw new Error("backup-log-boundary-unproved");
+        }
+      } finally { readers.dispose(); }
+    };
+    if (writer === undefined) await copy();
+    else await writer.withPausedQueue(copy);
+  }
+
   async #createOne(): Promise<StoppedAuthorityBackupManifest> {
     this.#admission.assertAuthorityBackupWrite(this.#directory);
     const expected = this.#admission.authorityBackupExpectedSource();
@@ -605,16 +645,11 @@ export class AuthorityBackupService {
     let result: StoppedAuthorityBackupManifest | undefined;
     let primary: { error: unknown } | undefined;
     try {
-      // The log files are copied before the state snapshot, so the seal below can prove every copied run row against it.
       const withLogs = expected.kind === "profile" && isCurrentAuthoritySchemaVersion(this.#source.getMeta().schemaVersion);
       if (withLogs) {
         mkdirSync(temporaryLogRoot, { mode: 0o700 });
-        try { await copyLiveLogsOffThread(this.#admission.stateRoot, temporaryLogRoot, this.#signal); }
-        finally { await backupThreadIdle(); }
-        this.#signal?.throwIfAborted();
-        this.#admission.assertAuthorityBackupWrite(this.#directory);
-      }
-      await this.#source.onlineBackupTo(temporaryBackupPath);
+        await this.#snapshotProfile(temporaryBackupPath, temporaryLogRoot);
+      } else await this.#source.onlineBackupTo(temporaryBackupPath);
       this.#admission.assertAuthorityBackupWrite(this.#directory);
       const inspectedDigest = await sha256File(temporaryBackupPath);
       const copyAdmission = this.#purpose === "in-session" ? await this.#admission.verifiedReadOnlyCopyAsync(temporaryBackupPath, inspectedDigest)

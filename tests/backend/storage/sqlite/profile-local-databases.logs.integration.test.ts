@@ -1,17 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { LogMutationSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
+import { historyArchivePath, writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { assertPredecessorLogParity, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -45,7 +48,7 @@ function predecessorLogRepository(state: DatabaseSync): TimelineRepository {
       pinned: record.payload.kind === "debug" && record.payload.event.pinned === true ? 1 : 0, payload_json: columns.payload_json };
     state.prepare(`INSERT INTO ${table}(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(() => "?").join(",")})`)
       .run(...Object.values(row));
-    return { state: "logged" as const };
+    return { state: "queued" as const };
   };
   return { append, get: () => undefined } as unknown as TimelineRepository;
 }
@@ -96,6 +99,59 @@ it("removes both predecessor log tables after verifying the copied rows", async 
   } finally { await fixture.dispose(); }
 });
 
+it("keeps a mirrored native note searchable on first startup after the stopped archive grows", async () => {
+  const fixture = await stoppedMirroredLogs();
+  const source = await openAuthorityHarness();
+  try {
+    const binding = fixture.admission.profileBinding;
+    const archivePath = historyArchivePath(fixture.root);
+    mkdirSync(dirname(archivePath), { recursive: true, mode: 0o700 });
+    {
+      using db = new DatabaseSync(source.path, { readOnly: true });
+      writeHistoryArchive(db, archivePath, binding, IsoInstantSchema.parse(fixture.clock.now().toISOString()));
+    }
+    chmodSync(archivePath, 0o600);
+    const mirror = openLogDatabases(fixture.path, fixture.root);
+    try { mirror.reconcile(); } finally { mirror.close(); }
+    let eventId: string;
+    {
+      using state = new DatabaseSync(fixture.path, { readOnly: true });
+      const native = TimelineEventRecordSchema.parse(JSON.parse(String(state.prepare("SELECT payload_json FROM timeline_events WHERE kind='note'").get()?.payload_json)));
+      eventId = native.eventId;
+      if (native.payload.kind !== "note") throw new Error("native note required");
+      using archive = new DatabaseSync(archivePath);
+      const row = timelineEventColumns(TimelineEventRecordSchema.parse({
+        ...native, eventId: randomUUID(), cursor: native.cursor + 10,
+        payload: { kind: "note", note: { ...native.payload.note, message: "Archived imported note" } },
+      }));
+      archive.prepare(`INSERT INTO timeline_events(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(() => "?").join(",")})`)
+        .run(...Object.values(row));
+    }
+    assert.equal((await fixture.run()).state, "upgraded");
+    const writer = startLogWriter({ statePath: fixture.path, root: fixture.root, onFault: () => {} });
+    try {
+      await writer.ready;
+      const reader = openTimelineLogReader(fixture.root, binding, 250);
+      try {
+        assert.deepEqual(reader.searchStepNotes("cutover").map(row => row.eventId), [eventId]);
+        assert.equal(reader.searchStepNotes("imported").length, 1);
+      } finally { reader.close(); }
+    } finally { await writer.close(); }
+  } finally { await source.dispose(); await fixture.dispose(); }
+});
+
+it("rejects missing, null and task kinds in the run-evidence span CHECK", async () => {
+  const { path, dispose } = await openAuthorityHarness();
+  try {
+    using state = new DatabaseSync(path);
+    const insert = state.prepare(`INSERT INTO run_evidence(id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
+      VALUES(?,'span.ended','fixture','fixture','fixture','ordinary',?)`);
+    for (const kind of [undefined, null, "task"]) {
+      assert.throws(() => insert.run(randomUUID(), JSON.stringify({ payload: { event: { kind } } })), /CHECK constraint failed/u);
+    }
+  } finally { await dispose(); }
+});
+
 it("copies a predecessor row the log file is missing before it drops the state table", async () => {
   const fixture = await stoppedMirroredLogs();
   try {
@@ -118,7 +174,7 @@ it("proves parity by event id and content, and names a missing or diverged row",
   for (const db of [state, timeline]) db.exec(`CREATE TABLE timeline_events (${columns})`);
   for (const db of [state, dashboard]) db.exec(`CREATE TABLE debug_events (${debugColumns})`);
   const captured: TimelineAppend[] = [];
-  createNoteTimelineWriter({ repository: { append: (input: unknown) => { captured.push(input as TimelineAppend); return { state: "logged" }; } } as unknown as TimelineRepository,
+  createNoteTimelineWriter({ repository: { append: (input: unknown) => { captured.push(input as TimelineAppend); return { state: "queued" }; } } as unknown as TimelineRepository,
     clock: systemClock }).emitNote({ workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message: "Parity" });
   const row = timelineEventColumns(TimelineEventRecordSchema.parse({ ...captured[0], cursor: 1 }));
   const insert = (db: DatabaseSync, value: typeof row) => db.prepare(`INSERT INTO timeline_events(${Object.keys(value).join(",")}) VALUES(${Object.keys(value).map(() => "?").join(",")})`)
@@ -219,7 +275,7 @@ it("refuses unfiltered diagnostics for a deleted run while its sidecar purge is 
     const pending: LogMutation[] = [];
     database.bindLogPublisher(mutation => { pending.push(mutation); });
     const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
-    assert.equal(writer.emit({ category: "worker", phase: "failed", correlationId: "pending-purge" }, { kind: "run", runId }, workflow).state, "logged");
+    assert.equal(writer.emit({ category: "worker", phase: "failed", correlationId: "pending-purge" }, { kind: "run", runId }, workflow).state, "queued");
     const [appended] = pending;
     assert.ok(appended?.kind === "append");
     const record = appended.record;
@@ -296,12 +352,12 @@ it("returns an exact log retry and refuses a different row under the same event 
     const logs = openLogDatabases(path, stateRoot);
     try {
       logs.reconcile();
-      logs.apply([appended]);
-      logs.apply([appended]);
+      assert.deepEqual(logs.apply([appended]).results, ["inserted"]);
+      assert.deepEqual(logs.apply([appended]).results, ["existing"]);
       using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
       assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
       const changed = { ...appended, record: { ...appended.record, recordedAt: "2099-01-01T00:00:00.000Z" } } as typeof appended;
-      assert.throws(() => logs.apply([changed]), /timeline-event-identity-conflict/u);
+      assert.deepEqual(logs.apply([changed]).results, ["timeline-event-identity-conflict"]);
       assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
     } finally { logs.close(); }
   } finally { await dispose(); }

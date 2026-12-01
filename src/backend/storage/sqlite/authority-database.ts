@@ -2677,9 +2677,9 @@ export class AuthorityDatabase implements Disposable {
   }
 
   /** Inside an authority transaction the log row waits for the commit; anywhere else it goes to the writer now. */
-  #publishLogAfterCommit(mutation: LogMutation): void {
+  #publishLogAfterCommit(mutation: LogMutation, required = false): void {
     const publish = this.#logPublisher;
-    if (publish === undefined) return;
+    if (publish === undefined) { if (required) throw new Error("log-publisher-unavailable"); return; }
     if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); }); else publish(mutation);
   }
 
@@ -4393,7 +4393,7 @@ export class AuthorityDatabase implements Disposable {
         assertDebugAppend: () => {
           if (this.#debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
         },
-        publishLog: record => { this.#publishLogAfterCommit({ kind: "append", record }); }, publishPrune: pruning => { this.#publishLogAfterCommit({ kind: "prune", ...pruning }); },
+        publishLog: (record, required) => this.#publishLogAfterCommit({ kind: "append", record }, required), publishPrune: pruning => { this.#publishLogAfterCommit({ kind: "prune", ...pruning }); },
       }),
       runStateFacts: {
         list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),

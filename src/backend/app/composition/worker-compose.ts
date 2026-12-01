@@ -261,6 +261,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   assertNoMigratedEnvironmentKeys(env);
   const { workflowId, poolIndex, drain, launch } = input.executionRegistry === undefined
     ? parseWorkerArguments(input.args) : parseWorkerArgumentSyntax(input.args);
+  if (input.lifetimeLock instanceof WorkerRuntimeLifetimeLock && launch === undefined) throw new Error("worker-launch-ipc-required");
   const stores = input.executionRegistry?.stores ?? taskStoreRegistry;
   const selectedRegistry = input.executionRegistry ?? {
     resolve: (id: string) => SERVER_REGISTRY[id], resolveChild: childWorkflowModuleOf, stores,
@@ -331,7 +332,6 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   });
   const log = input.log ?? lineTaskLogger(write, clock);
   const heartbeatIntervalMs = input.heartbeatIntervalMs ?? WORKER_HEARTBEAT_INTERVAL_MS;
-
 
 
   const hostFacts = hostConfigFacts(env);
@@ -620,7 +620,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
               try { send(logMessage, undefined, undefined, error => { if (error !== null) fail(error); }); }
               catch (error) { fail(error); }
             });
-            importBootDiagnostics(stateRoot, database.authority.timelineEvents, logChannel, fail);
+            importBootDiagnostics(stateRoot, logChannel, fail);
           } else if (message.kind.startsWith(WORKER_LOG_PREFIX)) {
             logChannel?.receive(message);
           } else opened.receive(message);

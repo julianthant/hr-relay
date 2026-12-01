@@ -87,7 +87,7 @@ it("writes no timeline rows after an acknowledgement timeout at the task checkpo
   child.attach(message => {
     if (message.kind === "worker-log-append") {
       if (message.record.payload.kind === "note") taskNoteSent = true;
-      if (!taskNoteSent) child.receive({ kind: "worker-log-ack", throughSeq: message.seq });
+      if (!taskNoteSent) child.receive({ kind: "worker-log-ack", throughSeq: message.seq, rows: [{ sequence: message.seq, eventId: message.record.eventId, result: "inserted" }] });
     } else if (taskNoteSent) reached.resolve(database.authority.timelineEvents.page({}));
   });
   try {
