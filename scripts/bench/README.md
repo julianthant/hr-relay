@@ -106,6 +106,10 @@ delivery to the window and the longest synchronous publication. The limits
 are 500 ms for delivery and 20 ms for publication. The G4 event-loop histogram
 also covers the batch. Reports contain counts and timings.
 
+Because `read-lanes-log-push.ts` emits through the BFF's main-thread
+`noteWriter`, `deliveryMs` starts before append and includes commit and stream
+delivery, with worker-to-writer IPC outside the measurement.
+
 # Settings editor benchmark (G6)
 
 Run this from a Relay checkout with its dependencies installed. Stop the copy dashboard first; the copy must be signed in.
