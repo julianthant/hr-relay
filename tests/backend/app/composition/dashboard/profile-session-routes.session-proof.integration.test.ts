@@ -559,11 +559,15 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   });
   // Holds the next registry proof, once, until the test releases it.
   let proofHold: PromiseWithResolvers<undefined> | undefined;
-  const proving = Promise.withResolvers<undefined>(), prove = fixture.machine.withDashboardRegistryProof.bind(fixture.machine);
-  vi.spyOn(fixture.machine, "withDashboardRegistryProof").mockImplementation(async check => {
+  const proving = Promise.withResolvers<undefined>();
+  // The admission is sealed, so the proof is held on its class.
+  const admission = Object.getPrototypeOf(fixture.machine) as typeof fixture.machine;
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const prove = admission.withDashboardRegistryProof;
+  const proof = vi.spyOn(admission, "withDashboardRegistryProof").mockImplementation(async function (this: typeof fixture.machine, check) {
     const hold = proofHold; proofHold = undefined;
     if (hold !== undefined) { proving.resolve(undefined); await hold.promise; }
-    return prove(check);
+    return prove.call(this, check);
   });
   try {
     runtime = await start(fixture);
@@ -663,7 +667,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.deepEqual(PublicProfileStateSchema.parse(await (await last).json()), { state: "signed-out", signUpRequired: false });
   } finally {
     draining?.resolve(undefined); resuming?.resolve(undefined); proofHold?.resolve(undefined);
-    settlement.mockRestore();
+    settlement.mockRestore(); proof.mockRestore();
     await runtime?.stop();
     fixture.machine.release();
     rmSync(fixture.root, { recursive: true, force: true });
