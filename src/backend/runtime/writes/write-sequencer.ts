@@ -1192,6 +1192,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     try {
       verdict = await runLiveProbe(context, commitContract, commitInput, role);
     } catch (error) {
+      if (isLostRefusal(error)) throw error;
       throw new WriteSafetyAuthorityError(
         `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
           + "refusing to fence or click because the target state is unknown",
@@ -2598,6 +2599,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       try {
         verdict = await runLiveProbe(context, commitContract, commitInput);
       } catch (error) {
+        if (isLostRefusal(error)) throw error;
         throw new WriteSafetyAuthorityError(
           `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
             + "the preview refuses because the real run could not prove a safe target state",

@@ -102,6 +102,34 @@ describe("write fence claim admission", () => {
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
   });
 
+  it("keeps the owner check's lost refusal when the claim is released before a probe fact write", async () => {
+    let release: (() => void) | undefined;
+    const h = await harness({ authority: database => {
+      const facts = database.authority.runStateFacts;
+      const authority = { ...database.authority, runStateFacts: { ...facts,
+        step: (...args: Parameters<typeof facts.step>) => { release?.(); release = undefined; facts.step(...args); } } };
+      return new Proxy(database, { get: (target, key) => {
+        if (key === "authority") return authority;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) as unknown : value;
+      } });
+    } });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    release = () => {
+      const current = h.database.authority.runs.get(run.envelope.runId);
+      assert.ok(current);
+      assert.equal(h.database.authority.runs.requeue({ runId: run.envelope.runId,
+        expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
+    };
+
+    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof RunLifecycleRefusedError
+      && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost");
+    assert.equal(release, undefined);
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+    assert.equal(intentByKey(h.database), undefined);
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+  });
+
   it("propagates an unrelated step-fact failure unchanged when the claim is gone by the time it fails", async () => {
     const unrelated = new Error("synthetic step-fact failure");
     let release: (() => void) | undefined;
