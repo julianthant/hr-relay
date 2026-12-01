@@ -16,13 +16,12 @@ import { buildRunDetail } from '../../../../src/backend/runs/queries/run-detail.
 import { queryActivitySummaries } from '../../../../src/backend/runs/queries/activity-summaries.js';
 import { queryQueueSummaries } from '../../../../src/backend/runs/queries/queue-summaries.js';
 import { composeQueueSummaries } from "../../../../src/backend/app/composition/dashboard/queue-summaries.js";
-import { createTimelineEmitter } from '../../../../src/backend/storage/events/timeline-emitter.js';
 import { createTransactionHistory } from '../../../../src/backend/storage/sqlite/transaction-history.js';
 import { RunRecordSchema } from '../../../../src/models/run/record.js';
 import { SearchPersonOrgOutputSchema } from '../../../../src/models/systems/ucpath/search-person-org.js';
 import { deriveSchemaHash } from '../../../../src/models/validation/schema-bound-value.js';
 import { RunCheckpointRecordSchema } from '../../../../src/models/workflow/checkpoint.js';
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { ActorIdSchema, FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { foundationFixture, HASH, id, NOW, failure as failure_m3, terminalizeFixtureFailure } from '../../../support/helpers/database-foundation/fixtures.js';
 import { personLookupDescriptor } from '../../../support/helpers/registered-workflows.js';
@@ -78,6 +77,7 @@ try {
       parsed: { ...f.run.input.parsed, value: { emplId: '10000000', keepNonHdh: false, includeCrmDates: false }, protectedBindings: [] } },
     lifecycle: { state: 'queued' }, claimGeneration: 0, version: 1, createdAt: NOW, updatedAt: NOW,
   }));
+  f.db.authority.runStateFacts.admit(runId, { kind: 'admitted', actorId: ActorIdSchema.parse('local-operator'), title: 'Synthetic ingress title', subtitle: null });
   const pool = f.db.authority.workerPools.get("person-lookup"); assert.ok(pool);
   const worker = testAdmittedWorker(f.db, f.clock, { path: f.path, workflow: "person-lookup", poolIndex: 2,
     browserSystems: workflowProjections(personLookupDescriptor).systems });
@@ -97,13 +97,6 @@ try {
   assert.equal(running.state, 'applied');
   if (running.state !== 'applied') throw new Error('fixture-not-running');
   const e = running.run.envelope;
-  createTimelineEmitter({ repository: f.db.authority.timelineEvents, clock: f.clock, pid: 4242, uuid: () => id(722) }).emit({
-    t: 'run.queued', kind: 'run', ts: NOW, workflow: e.workflow, runId, attempt: e.attempt,
-    traceId: e.traceId, spanPath: e.traceId, itemId: e.itemId, shape: e.shape, priority: e.priority,
-    dryRun: e.dryRun, actorId: 'local-operator', title: 'Synthetic ingress title',
-    descriptorVersion: e.descriptorVersion, contractFingerprint: e.contractFingerprint,
-    resolvedInstance: e.resolvedInstance, configFingerprint: e.configFingerprint, configSnapshotId: e.configSnapshotId,
-  });
   const reader = new RunRecordService({ database: f.db, clock: f.clock, ids: { uuid: () => id(723) }, publishQueued: () => {} });
   const ledger = createTransactionHistory(f.db.authority);
   const descriptors = { resolve: (workflow: string) => workflow === 'person-lookup' ? subjectDescriptor : undefined };
@@ -388,15 +381,17 @@ it("maintains parent rollups and dependencies while batch grouping stays a bound
   } finally { await world.cleanup(); }
 });
 
-it("consumes relevant timeline cursors transactionally and exact replay does not rewrite",async ()=>{
+it("consumes relevant run-state facts transactionally and a repeated admission does not rewrite",async ()=>{
   const f=await foundationFixture({ profileFixture: profileFixtures.create });try{
-    const run=f.run,envelope=run.envelope;
-    const event={schemaVersion:1,eventId:id(5100),workflow:envelope.workflow,scope:{kind:"run",runId:envelope.runId},occurredAt:envelope.enqueuedAt,recordedAt:NOW,retentionDate:"2026-09-09",source:{kind:"native"},payload:{kind:"span",event:{t:"run.queued",kind:"run",pid:1,ts:envelope.enqueuedAt,workflow:envelope.workflow,runId:envelope.runId,attempt:envelope.attempt,traceId:envelope.traceId,spanPath:envelope.traceId,itemId:envelope.itemId,shape:envelope.shape,priority:envelope.priority,dryRun:envelope.dryRun,actorId:"local-operator",title:"Timeline title",descriptorVersion:envelope.descriptorVersion,contractFingerprint:envelope.contractFingerprint,resolvedInstance:envelope.resolvedInstance,configFingerprint:envelope.configFingerprint,configSnapshotId:envelope.configSnapshotId}}};
-    f.db.authority.timelineEvents.append(event);
-    const before=f.db.readRunSummaries();assert.equal(before[0].title,"Timeline title");assert.ok(before[0].sourceCursor>0);
-    f.db.authority.timelineEvents.append(event);assert.deepEqual(f.db.readRunSummaries(),before);
-    const claimed={t:"run.claimed",pid:1,ts:envelope.enqueuedAt,workflow:envelope.workflow,runId:envelope.runId,attempt:envelope.attempt,traceId:envelope.traceId,spanPath:envelope.traceId,workerId:run.lifecycle.state==="running"?run.lifecycle.workerId:"invalid"};
-    assert.throws(()=>f.db.withAuthorityTransaction(()=>{f.db.authority.timelineEvents.append({...event,eventId:id(5101),payload:{kind:"span",event:claimed}});throw new Error("timeline-rollback");}),/timeline-rollback/);
+    const enqueue=(runId:string)=>f.db.authority.runs.enqueue(RunRecordSchema.parse({...f.run,envelope:{...f.run.envelope,runId,itemId:runId},
+      lifecycle:{state:"queued"},claimGeneration:0,version:1,createdAt:NOW,updatedAt:NOW}));
+    const admit=(runId:string)=>f.db.authority.runStateFacts.admit(runId,{kind:"admitted",actorId:ActorIdSchema.parse("local-operator"),title:"Admitted title",subtitle:null});
+    const runId=id(5100);
+    enqueue(runId);admit(runId);
+    const before=f.db.readRunSummaries(),row=before.find(summary=>summary.runId===runId);
+    assert.equal(row?.title,"Admitted title");assert.ok((row?.sourceCursor??0)>0);
+    assert.throws(()=>admit(runId),/UNIQUE constraint failed/u);assert.deepEqual(f.db.readRunSummaries(),before);
+    assert.throws(()=>f.db.withAuthorityTransaction(()=>{enqueue(id(5101));admit(id(5101));throw new Error("state-rollback");}),/state-rollback/);
     assert.deepEqual(f.db.readRunSummaries(),before);
   }finally{await f.dispose();}
 });

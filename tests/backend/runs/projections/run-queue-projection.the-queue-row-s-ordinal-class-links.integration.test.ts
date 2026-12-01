@@ -11,7 +11,7 @@ import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/id
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
-const {world, runRecordOf, queuedEventOf, appendOther, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
+const {world, runRecordOf, queuedEventOf, appendOther, appendOtherFact, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 
 
 afterEach(cleanup);
@@ -303,12 +303,18 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     const line = (event: Record<string, unknown>, pid = 778): void => {
       appendOther(w, event, pid);
     };
+    const step = { attempt: 1, execution: base.spanPath } as const;
     line({ ...base, t: "span.started", kind: "task", ts: instantOffsetOf(0, 1_000), name: "searching" });
+    appendOtherFact(w, base.runId, { ...step, kind: "step-started", name: "searching", at: instantOffsetOf(0, 1_000) });
     line({ ...base, t: "span.ended", kind: "task", ts: instantOffsetOf(0, 5_000), outcome: "done" });
+    appendOtherFact(w, base.runId, { ...step, kind: "step-finished", outcome: "done", notRunReason: null, at: instantOffsetOf(0, 5_000) });
     line({ ...base, t: "span.started", kind: "task", ts: instantOffsetOf(0, 9_000), name: "searching" }, 779);
+    appendOtherFact(w, base.runId, { ...step, kind: "step-started", name: "searching", at: instantOffsetOf(0, 9_000) });
     line({ ...base, t: "span.ended", kind: "task", ts: instantOffsetOf(0, 12_000), outcome: "done" }, 779);
+    appendOtherFact(w, base.runId, { ...step, kind: "step-finished", outcome: "done", notRunReason: null, at: instantOffsetOf(0, 12_000) });
 
     w.projection.ingestFromTimeline();
+    w.projection.ingestAuthority();
 
     const fold = w.projection.runFold(uuidOf(1));
     assert.equal(fold?.taskSpans.length, 2);
