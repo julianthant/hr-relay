@@ -1,6 +1,7 @@
 import { wireError } from "./failure-status.js";
 import { z } from "zod";
 import { ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, AssistantModelPreferenceViewSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema,
+  AssistantTurnOperationSchema, AssistantTurnOperationResultSchema,
   AssistantActivityWireSchema, AssistantM1ConversationWireSchema, AssistantHistoryOperationSchema, AssistantHistoryResultSchema, AssistantHistoryWireSchema, AssistantStageResultSchema } from "../../../../models/dashboard/assistant.js";
 import type { AssistantService } from "../../../assistant/service.js";
 import type { DashboardApp } from "./api-types.js";
@@ -68,6 +69,17 @@ export function registerAssistantRoutes(app: DashboardApp, service: AssistantSer
       const input = AssistantM1RequestSchema.parse(await readInput(c.req.raw));
       return c.json(AssistantM1RespondEnvelopeSchema.parse(service === undefined ? UNAVAILABLE_NO_REPLY : await service.respond(input, c.req.raw.signal)));
     } catch { return c.json({ kind: "result", result: { state: "no-reply", reason: "ASSISTANT_INVALID", canRetry: false, turn: null } }, 400); }
+  });
+  app.use("/api/v1/assistant/turns", operatorMutationIngressGuard);
+  app.post("/api/v1/assistant/turns", async c => {
+    c.header("Cache-Control", "no-store");
+    let input;
+    try { input = AssistantTurnOperationSchema.parse(await readInput(c.req.raw)); }
+    catch { return c.json({ state: "refused", code: "ASSISTANT_INVALID" }, 400); }
+    try {
+      if (service?.changeTurn === undefined) return c.json({ state: "refused", code: "ASSISTANT_UNAVAILABLE" });
+      return c.json(AssistantTurnOperationResultSchema.parse(service.changeTurn(input)));
+    } catch { return c.json({ state: "refused", code: "ASSISTANT_UNAVAILABLE" }, 503); }
   });
   const HISTORY_UNAVAILABLE = ["ASSISTANT_HISTORY_UNAVAILABLE", ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE, false] as const;
   app.get("/api/v1/assistant/activity", c => {

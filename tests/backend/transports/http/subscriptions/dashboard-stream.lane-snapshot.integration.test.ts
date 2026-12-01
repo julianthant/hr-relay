@@ -32,7 +32,7 @@ import { createCredentialStore } from "../../../../support/helpers/synthetic-sto
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import {
   APP_VERSION,
-  claimEventOf,
+  claimEventOf, claimRunOf,
   DAY,
   DESCRIPTOR_SET_HASH,
   makeWorld,
@@ -86,7 +86,8 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
       const reply = Promise.withResolvers<Readonly<{ body: string; processRevision: number }>>();
       reads.push({ day, signal: request.signal, initialSnapshot: request.initialSnapshot === true,
         capture: () => {
-          replica.ingestFromTimeline();
+          // As the lane's queue-day read: the replica folds authority only.
+          replica.ingestAuthority();
           const built = replica.buildLaneDay(day);
           return { body: JSON.stringify(built), processRevision: state.revision };
         },
@@ -95,7 +96,7 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
     },
   };
   const main = createRunQueueProjection({ ...projectionDeps(w), dayLane: lane });
-  main.ingestFromTimeline();
+  main.ingestFromTimeline(); main.ingestAuthority();
   const changes: RunQueueProjectionChange[] = [];
   main.onChange(change => changes.push(change));
   const inbox = createNotificationInbox({ authority: w.database, clock: w.clock, ids: sequentialIdFactory("f"), runReader: w.runReader, actorId: "local-operator" });
@@ -119,10 +120,13 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
     },
   });
   hubs.push(hub);
-  /** Folds new timeline records into main, as its ingest loop would. */
-  const fold = () => main.ingestFromTimeline();
-  /** One distinct publication from its own source. */
-  const publish = (identity: string) => inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
+  /** Folds new timeline records and run-state facts into main, as its ingest loop would. */
+  const fold = () => { main.ingestFromTimeline(); main.ingestAuthority(); };
+  /** One distinct publication from its own source. Its authority rows move the change log, which main's observer folds. */
+  const publish = async (identity: string) => {
+    await inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
+    main.ingestAuthority();
+  };
   const status = {
     reads: statusReads,
     /** The observer reports a move: the hub reads the row again for every connection. */
@@ -241,7 +245,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     queuedEventOf(w, { seed: 1 }); fold();
     const connecting = hub.connect({ day: DAY });
     const dispatched = cursorOf(main.cursor());
-    claimEventOf(w, 1); fold();
+    claimRunOf(w, 1); fold();
     const read = lastRead(reads);
     const reply = read.capture();
     const position = decodeLaneDay(reply.body).facts.position;
@@ -259,12 +263,13 @@ describe("a stream snapshot read on the navigation lane", () => {
 
   it("replays a peer write the lane's day does not hold above the dispatch cursor", async () => {
     const { w, main, hub, reads, fold } = await laneHarness();
-    queuedEventOf(w, { seed: 1 }); fold();
+    queuedEventOf(w, { seed: 1 }); claimRunOf(w, 1); fold();
     const connecting = hub.connect({ day: DAY });
     const dispatched = cursorOf(main.cursor());
     const read = lastRead(reads);
     const reply = read.capture();
-    claimEventOf(w, 1); fold();
+    // A step of the running run moves its row and no count.
+    taskEventsOf(w, 1, "searching"); fold();
     assert.equal(reads.length, 1, "the write is a patch, not a new snapshot");
     read.answer(reply);
     const connection = await connecting;
@@ -279,7 +284,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     queuedEventOf(w, { seed: 1 }); fold();
     const connecting = hub.connect({ day: DAY });
     const dispatched = cursorOf(main.cursor());
-    claimEventOf(w, 1);
+    claimRunOf(w, 1);
     const read = lastRead(reads);
     const reply = read.capture();
     const skipped = decodeLaneDay(reply.body).facts.position;
@@ -299,11 +304,11 @@ describe("a stream snapshot read on the navigation lane", () => {
   });
 
   it("asks again when a publication is made while the read is pending, and hands it out in the snapshot alone", async () => {
-    const { main, hub, reads, publish } = await laneHarness();
+    const { main, hub, reads, changes, publish } = await laneHarness();
     const connecting = hub.connect({ day: DAY });
-    const position = main.position();
+    const changed = changes.length;
     await publish("a");
-    assert.equal(main.position(), position, "the publication is at the same timeline position");
+    assert.equal(changes.length, changed, "the publication changes no run");
     await answerAll(reads);
     assert.equal(reads.length, 2, "a day read under the publication may or may not hold it, so it is asked again");
     const connection = await connecting;
@@ -318,7 +323,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     const connecting = hub.connect({ day: DAY });
     await publish("a");
     const published = cursorOf(main.cursor());
-    claimEventOf(w, 1);
+    claimRunOf(w, 1);
     const read = lastRead(reads);
     const reply = read.capture();
     // Main folds the peer write after the publication, so the snapshot is framed above the publication's cursor.
@@ -339,7 +344,7 @@ describe("a stream snapshot read on the navigation lane", () => {
 
   it("hands each publication out once, in publish order, when a fold passes one while the read is pending", async () => {
     const { w, main, hub, reads, fold, publish } = await laneHarness();
-    queuedEventOf(w, { seed: 1 }); fold();
+    queuedEventOf(w, { seed: 1 }); claimRunOf(w, 1); fold();
     const earlyConnecting = hub.connect({ day: DAY });
     lastRead(reads).answer(lastRead(reads).capture());
     const early = await earlyConnecting;
@@ -349,7 +354,8 @@ describe("a stream snapshot read on the navigation lane", () => {
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
     await publish("a");
-    claimEventOf(w, 1);
+    // A step of the running run: a patch, which a resume replays without a new snapshot.
+    taskEventsOf(w, 1, "searching");
     const reply = read.capture();
     // Main folds the peer write after A, so the baseline passes A; B is published above that baseline before the read answers.
     fold();
@@ -378,7 +384,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     const { w, main, hub, reads, changes, fold, publish } = await laneHarness();
     const connecting = hub.connect({ day: DAY });
     await publish("a");
-    queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimEventOf(w, 1); claimEventOf(w, 2); fold();
+    queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimRunOf(w, 1); claimRunOf(w, 2); fold();
     assert.ok(changes.some(change => change.kind === "snapshot"), "the fold asks for a new snapshot");
     assert.equal(reads.length, 1, "the handoff keeps its place and its read");
     await answerAll(reads);
@@ -448,7 +454,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     const connecting = hub.connect({ day: DAY });
     const read = lastRead(reads);
     const stale = read.capture();
-    main.rebuildFromTimeline();
+    main.rebuildFromAuthority();
     assert.equal(read.signal?.aborted, true, "the abandoned read is aborted");
     read.answer(stale);
     const connection = await connecting;
@@ -475,7 +481,7 @@ describe("a stream snapshot read on the navigation lane", () => {
   it("keeps a pending handoff read for a projection snapshot change, and answers the place once", async () => {
     const { w, main, hub, reads, changes, fold } = await laneHarness();
     const connecting = hub.connect({ day: DAY });
-    queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimEventOf(w, 1); claimEventOf(w, 2); fold();
+    queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimRunOf(w, 1); claimRunOf(w, 2); fold();
     assert.ok(changes.some(change => change.kind === "snapshot"), "the fold asks for a new snapshot");
     assert.equal(reads.length, 1, "no second read is asked for a connection already holding a place");
     assert.equal(reads[0]?.signal?.aborted, false, "the pending read is not abandoned");
@@ -517,7 +523,7 @@ describe("a stream snapshot read on the navigation lane", () => {
     const read = lastRead(reads);
     // The lane read its day before the fold: no publication is made and the process facts do not move.
     const stale = read.capture();
-    queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimEventOf(w, 1); claimEventOf(w, 2); fold();
+    queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 }); claimRunOf(w, 1); claimRunOf(w, 2); fold();
     assert.ok(changes.some(change => change.kind === "snapshot"), "the fold asks for a new snapshot");
     assert.equal(changes.some(change => change.kind === "patch"), false, "and makes no patch that could correct an older day");
     assert.equal(reads.length, 1, "the handoff keeps its place and its read");

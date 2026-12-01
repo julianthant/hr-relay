@@ -190,6 +190,7 @@ export const ERROR_CATALOG = Object.freeze({
   CREDENTIAL_KEYCHAIN_UNAVAILABLE: catalogEntry("The system keychain is unavailable. Unlock it before opening Relay.", EmptyParametersSchema),
   CREDENTIAL_KEYCHAIN_MISSING: catalogEntry("This profile’s encryption key is missing from the keychain.", EmptyParametersSchema),
   CREDENTIAL_KEYCHAIN_MISMATCH: catalogEntry("The keychain key does not match this profile. Keep this installation.", EmptyParametersSchema),
+  CREDENTIAL_KEYCHAIN_READ_ONLY: catalogEntry("Disposable copies can read the keychain only.", EmptyParametersSchema),
   CREDENTIAL_KEYCHAIN_UNCERTAIN: catalogEntry("The encryption key could not be confirmed. Keep this installation.", EmptyParametersSchema),
   CREDENTIAL_BUSY: catalogEntry("Credentials are in use by another operation.", EmptyParametersSchema),
   CREDENTIAL_CONFLICT: catalogEntry("Credentials changed. Reload their current state and try again.", EmptyParametersSchema),

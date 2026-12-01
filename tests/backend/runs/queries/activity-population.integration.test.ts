@@ -28,8 +28,6 @@ import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js"
 import { deriveRunStatus } from "../../../../src/rules/runs/run-status.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
-import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
@@ -198,8 +196,8 @@ describe("selected Analytics population", () => {
     const f = await fixture();
     const run = runRecordOf({ seed: 15, enqueuedAt: at, dryRun: true });
     f.database.authority.runs.enqueue(run);
-    const emitter = createTimelineEmitter({ repository: f.database.authority.timelineEvents, clock: f.clock });
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title" }));
+    f.database.authority.runStateFacts.admit(run.envelope.runId,
+      { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title", subtitle: null });
     f.publish();
     // Admit the fixture's writes before tracing the population's source queries.
     f.database.summaryWorkflows();
