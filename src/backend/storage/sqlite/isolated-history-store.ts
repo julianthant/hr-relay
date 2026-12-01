@@ -94,7 +94,10 @@ function writeArchivedLog(source: DatabaseSync, archive: DatabaseSync, timelineL
     return z.object({ count: z.number().int() }).parse(archive.prepare("SELECT count(*) AS count FROM timeline_events").get()).count;
   }
   const runs = new Set(archive.prepare("SELECT id FROM runs").all().map(row => z.object({ id: z.string() }).parse(row).id));
-  const log = new DatabaseSync(timelineLog, { readOnly: true });
+  // The source is a closed backup snapshot: an immutable open reads it without creating -wal or -shm beside it.
+  const logUrl = pathToFileURL(timelineLog);
+  logUrl.search = "mode=ro&immutable=1";
+  const log = new DatabaseSync(logUrl, { readOnly: true });
   try {
     for (const row of log.prepare(`SELECT ${columns.join(",")} FROM timeline_events ORDER BY cursor`).iterate()) {
       if (row.run_id !== null && !runs.has(z.string().parse(row.run_id))) continue;
