@@ -832,6 +832,11 @@ export class RunQueueProjection {
   }
 
 
+  /** Who started the run and the title it was queued under, from its admission fact. */
+  admission(run: RunRecord): ReturnType<typeof runStatePresentation>["admission"] {
+    return runStatePresentation(run, this.#deps.authority.runStateFacts).admission;
+  }
+
   queueSurface(runId: string): QueueSurfaceWire | undefined {
     return this.queueSurfaces([runId])[0];
   }
