@@ -301,7 +301,6 @@ it("serves run routes and the stream panel through the composed navigation lane"
     if (guarded && inCapture.getStore() !== true) refuse();
     return readSnapshot(read);
   });
-  const transact = database.withAuthorityTransaction.bind(database);
   vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
   vi.spyOn(database, "listItemAttemptHistorySources").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runFold").mockImplementation(refuse);
