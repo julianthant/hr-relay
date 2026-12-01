@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, it } from 'vitest';
 import { DashboardApp } from '../../../src/dashboard/app/dashboard-app.js';
 import { createDashboardClient, DashboardClientError, type DashboardClient } from '../../../src/dashboard/client/index.js';
-import { IdentityGateDetailWireSchema, RunDetailSectionResponseSchema } from '../../../src/models/dashboard/run-detail.js';
+import { IdentityGateDetailWireSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from '../../../src/models/dashboard/run-detail.js';
 import { DashboardDayWireSchema } from '../../../src/models/dashboard/projection.js';
 import { FIXTURE_IDENTITY_GATE } from '../../support/fixtures/dashboard/run-detail/gates-park.js';
 import { DashboardClientProvider } from '../../../src/dashboard/state/client-context.js';
@@ -88,7 +88,7 @@ it('mounts read-only retained Logs for an undeclared workflow and reaches them f
       const detail = await transport.runDetail(runId, signal);
       if (runId !== retained.runId) return detail;
       titles.push(detail.header.title);
-      return { ...detail, captures: { state: 'absent' as const, reason: 'not-captured' }, header: { ...detail.header, workflowId, workflowUnavailable: true as const } };
+      return RunDetailWireSchema.parse({ ...detail, captures: { state: 'absent', reason: 'not-captured' }, header: { ...detail.header, workflowId, workflowUnavailable: true } });
     },
     subscribeDay: input => { input.onDay(day); input.onState({ state: 'live' }); return streamingRunPanel(input, client); } };
   window.history.replaceState(null, '', `/?day=${day.day}&run=${retained.runId}&section=logs`);
