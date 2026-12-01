@@ -738,6 +738,8 @@ export function projectCurrentSeparationsRuns(h: Harness, runs: readonly RunReco
     });
   }
   h.projection.ingestFromTimeline();
+  // The queue projection publishes run changes from the authority change log, not the timeline.
+  h.projection.ingestAuthority();
 }
 
 export async function activityPeople(h: Harness): Promise<unknown> {
