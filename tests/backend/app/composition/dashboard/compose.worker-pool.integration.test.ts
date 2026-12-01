@@ -116,7 +116,7 @@ describe("the composed worker pool through the kernel", () => {
       await settleMicrotasks();
       assert.equal(h.children.length, 1);
       assert.deepEqual(h.settled, []);
-      first.exit();
+      first.exit(0, null);
       await settleMicrotasks();
       assert.equal(h.children.length, 2);
       assert.deepEqual(h.settled, [WORKER_1]);
@@ -125,7 +125,7 @@ describe("the composed worker pool through the kernel", () => {
       assert.ok(next.state === "claimed" && second.affectedTargets.some(target => target.family === "run" && target.runId === next.run.envelope.runId));
       assert.deepEqual(h.faults, []);
     } finally {
-      for (const child of h.children) child.exit();
+      for (const child of h.children) child.exit(0, null);
     }
   });
 
