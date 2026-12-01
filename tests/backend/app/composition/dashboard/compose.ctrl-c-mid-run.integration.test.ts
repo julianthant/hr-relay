@@ -11,10 +11,10 @@ import { executeSettingsCommand } from "../../../../../src/backend/runs/commands
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
-import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
@@ -234,7 +234,9 @@ it("an idle Person Lookup worker claims and starts a task within two seconds of 
     const timing = JSON.stringify({ queued, claimed, firstTask, claimMs, firstTaskMs });
     assert.ok(0 <= claimMs && claimMs <= firstTaskMs && firstTaskMs <= 2_000, timing);
 
-    const queue = DashboardDayWireSchema.parse(await (await fetch(`${origin}/api/v1/dashboard?day=${localDatePart(new Date(queued))}`, { headers })).json());
+    const client = createDashboardClient({ baseUrl: origin,
+      fetchImpl: (url, init) => fetch(url, { ...init, headers: { ...init?.headers, ...headers } }) });
+    const queue = await client.dashboardDay(localDatePart(new Date(queued)));
     assert.equal(queue.queueSurfaces.find(row => row.runId === run.runId)?.status, "running", timing);
     process.stdout.write(`Person Lookup startup ${timing}\n`);
   } finally {
