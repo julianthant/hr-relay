@@ -640,7 +640,7 @@ export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
             if (timelineAppendContent(sidecar.read(mirrored)) !== timelineAppendContent(record)) throw new Error("log-database-migration-mismatch");
             continue;
           }
-          const stored = { ...record, cursor: record.cursor + cursorOffset };
+          const stored = TimelineEventRecordSchema.parse({ ...record, cursor: record.cursor + cursorOffset });
           sidecar.append(stored, canonicalJsonStringify(stored));
         }
         sidecar.advance.run(sequence + cursorOffset);
@@ -742,7 +742,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       const shift = first !== undefined && first <= archived ? archived - first + 1 : 0;
       let last = archived;
       for (const record of native) {
-        const moved = { ...record, cursor: record.cursor + shift };
+        const moved = TimelineEventRecordSchema.parse({ ...record, cursor: record.cursor + shift });
         timelineLog.append(moved, canonicalJsonStringify(moved));
         last = moved.cursor;
       }
