@@ -3,7 +3,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
-import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronDown, ChevronUp, FileText, Pause, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronDown, ChevronUp, FileText, Pause, RotateCcw } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
 import {
@@ -740,9 +740,6 @@ export function QueueRow({
     ? onRenameTitle : undefined;
   const selectedBatchMember = batch === undefined ? undefined
     : batch.items.flatMap(item => item.attempts).find(attempt => attempt.runId === state.selectedRunId);
-  /** The batch footer's Pause all / Stop all: one command per member still running. */
-  const batchAll = (command: "pause" | "cancel") => (batch?.members ?? []).filter(member => !isTerminalQueueStatus(member.status)).flatMap(member =>
-    actionsOf(member).filter(action => action.kind === "command" && action.command === command).map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision })));
   /** A group card retries only its failed people, each through the retry the server served on that member. */
   const retryFailed = surface.surfaceKind === "operation" ? members.flatMap(member => actionsOf(member)
     .filter(action => action.kind === "command" && action.key === "retry-member")
@@ -923,11 +920,6 @@ export function QueueRow({
               title={selectedBatchMember === undefined ? "Select a person for run actions"
                 : `${queueRowTitle(selectedBatchMember)} · attempt ${selectedBatchMember.attempt} · run ${selectedBatchMember.runId} · revision ${selectedBatchMember.rowRevision}`}
               className="flex shrink-0 items-center gap-[var(--ds-space-tight)]">
-              {([["pause", "Pause all", <Pause key="p" aria-hidden className={dsIcon.md} />], ["cancel", "Stop all", <X key="x" aria-hidden className={dsIcon.md} />]] as const).map(([command, word, icon]) => {
-                const each = batchAll(command);
-                return each.length === 0 ? null : <IconActionButton key={command} tone="muted" icon={icon} label={`${word} ${each.length}`}
-                  onClick={event => { event.stopPropagation(); each.forEach(run => run()); }} />;
-              })}
               <span className="sr-only">{selectedBatchMember === undefined ? "Select a person for run actions" : `Selected person: ${queueRowTitle(selectedBatchMember)}, attempt ${selectedBatchMember.attempt}`}</span>
               {selectedBatchMember !== undefined && <FooterActions actions={actionsOf(selectedBatchMember)}
                 target={{ runId: selectedBatchMember.runId, expectedVersion: selectedBatchMember.rowRevision }}
