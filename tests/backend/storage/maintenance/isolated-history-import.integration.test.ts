@@ -24,10 +24,12 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { importedLibraryId, importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
-import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { openDashboardLogReader, openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { withUpgradedBackupCopy } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { RUN_EVIDENCE_SQL } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
@@ -203,7 +205,9 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
   const counts = (path: string) => withReadonlyAuthoritySnapshot(path, db => Object.fromEntries([
     "runs", "run_batches", "deleted_runs", "run_delegations", "delegation_dependencies", "run_search",
     "diagnostic_snapshots", "diagnostic_files", "dryrun_results", "ocr_approved_snapshots", "ocr_review_revisions", "run_checkpoints", "gate_results", "write_intents", "write_attempts", "run_results", "run_failures", "run_receipts", "run_evidence", "notifications",
-  ].map(name => [name, db.prepare(`SELECT count(*) AS count FROM ${name}`).get()?.count])));
+  ].map(name => [name, db.prepare(name === "run_evidence" && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='run_evidence'").get() === undefined
+    // A backup older than schema 57 holds its run evidence in timeline_events.
+    ? `SELECT count(*) AS count FROM timeline_events WHERE ${RUN_EVIDENCE_SQL}` : `SELECT count(*) AS count FROM ${name}`).get()?.count])));
   expect(counts(historyPath)).toEqual(counts(backupPath));
   expect(withReadonlyAuthoritySnapshot(historyPath, database => database.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
     .toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
@@ -357,10 +361,15 @@ it("refreshes imported runs beside copy-created runs and starts the dashboard on
   const sourceRun = runRecordOf({ seed: 596, enqueuedAt: clock.now().toISOString() });
   source.database.authority.runs.enqueue(sourceRun);
   const timeline = source.database.authority.timelineEvents;
+  // The source's note reaches its timeline.db, which the backup copies.
+  const captured = captureLogs(source.database);
   createTimelineEmitter({ repository: timeline, clock }).emit(runQueuedSpanEvent({ run: sourceRun, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic import" }));
   const { runId, traceId, attempt } = sourceRun.envelope;
   createNoteTimelineWriter({ repository: timeline, clock }).emitNote({ workflow: "person-lookup",
     address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Archived step from source" });
+  captured.unbind();
+  const sourceLogs = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { sourceLogs.reconcile(); sourceLogs.apply(captured.mutations); } finally { sourceLogs.close(); }
   const refresh = async () => {
     const backup = await takeBackup(source);
     return importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath: backup.manifestPath, binding: source.admission.profileBinding },

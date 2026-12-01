@@ -248,9 +248,8 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.deepEqual([selections, conversations, messages, attachments, proposals, proposalRows, sessionClaims], [[], [], [], [], [], [], []]);
   // Schema 29 drops the empty grant table.
   // Schema 57 drops `debug_events` from state.db and keeps the run evidence as `run_evidence`; timeline rows of other kinds moved to the log files.
-  const { assistant_grants: grants, debug_events: debugBefore, ...keptBefore } = before.kept;
+  const { assistant_grants: grants, ...keptBefore } = before.kept;
   assert.deepEqual(grants, []);
-  assert.ok(Array.isArray(debugBefore));
   assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], assistant_applied_edits: [],
     assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
   assert.ok(evidence !== undefined && evidence.length > 0, "the kept run's evidence moved into run_evidence");
