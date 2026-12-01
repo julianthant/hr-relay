@@ -111,7 +111,7 @@ describe("write fence claim admission", () => {
       return new Proxy(database, { get: (target, key) => {
         if (key === "authority") return authority;
         const value: unknown = Reflect.get(target, key);
-        return typeof value === "function" ? value.bind(target) : value;
+        return typeof value === "function" ? value.bind(target) as unknown : value;
       } });
     } });
     const { run, claim } = claimRunning(h.database, h.clock);
@@ -122,7 +122,9 @@ describe("write fence claim admission", () => {
         expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
     };
 
-    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error === unrelated);
+    // The probe wraps its step failure; the sequencer must hand that failure over as-is.
+    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof Error
+      && !(error instanceof RunLifecycleRefusedError) && error.cause === unrelated);
     assert.equal(release, undefined);
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
   });
