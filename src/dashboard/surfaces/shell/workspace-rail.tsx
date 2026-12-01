@@ -1,5 +1,6 @@
 import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter.js";
 import { memo, useState, type ReactNode } from "react";
+import { AppLockup } from "./app-lockup.js";
 import { LogOut, PanelLeft, Settings } from "lucide-react";
 import { IconButton, Tooltip, useToasts } from "../../ds/ui.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
@@ -39,7 +40,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ workflows, counts, ac
   const [collapsed, setCollapsed] = useRailCollapsed();
   return <aside aria-label="Workspace" className="workspace-rail ui-theme-scope" data-settings-open={settingsOpen} data-collapsed={collapsed || undefined}>
     <header className="workspace-rail-header">
-      <h2>Relay</h2>
+      <h2><AppLockup /></h2>
       <div className="workspace-rail-actions">
         <Tooltip side={collapsed ? "right" : "bottom"} content={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
           <IconButton variant="ghost" size="sm" label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title="" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={<PanelLeft aria-hidden className="size-4" />} />
