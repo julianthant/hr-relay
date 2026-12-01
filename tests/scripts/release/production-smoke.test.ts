@@ -17,7 +17,7 @@ const privateDiagnostic = "private\ndiagnostic";
 function production(gitOverrides: ReadonlyMap<string, string> = new Map()) {
   const heading = vi.fn(async () => {});
   const getByRole = vi.fn(() => ({ waitFor: heading }));
-  const goto = vi.fn(async () => ({ ok: () => true, url: () => signIn }));
+  const goto = vi.fn(async (): Promise<{ ok: () => boolean; url: () => string }> => ({ ok: () => true, url: () => signIn }));
   const context = {
     route: vi.fn(async () => {}),
     newPage: vi.fn(async () => ({ goto, getByRole })),
