@@ -429,7 +429,7 @@ it("starts Separations dry runs from a singular request and a follow-up in the s
         if (entry === "4503") assert.ok(JSON.stringify(body.input).includes(first));
         return call("start_session", { workflow: "separations", entries: [entry] });
       }, message("Started."));
-      const reply = answered(await w.send({ ...w.request(chat, request), approvalMode: "full-access" }));
+      const reply = answered(await w.service().respond({ ...w.request(chat, request), approvalMode: "full-access" }, new AbortController().signal));
       assert.equal(reply.parts.at(-1)?.kind, "session");
     }
     assert.equal(owner.submitted.length, 2);
