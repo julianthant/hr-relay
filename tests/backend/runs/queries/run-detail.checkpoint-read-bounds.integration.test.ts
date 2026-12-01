@@ -49,7 +49,8 @@ it("keeps checkpoint reads fixed as timeline nodes and checkpoint executions gro
       const request = TimelinePageRequestSchema.parse(input);
       return native.records.filter(record => record.cursor > request.after && record.cursor <= (request.through ?? native.cursor)).slice(0, request.limit);
     } };
-    return countSqliteStatements(() => buildRunDetail({ ...deps, timeline }, uuidOf(1)));
+    // The read lane serves run detail inside one authority snapshot; run-state reads join it.
+    return w.database.withAuthorityReadSnapshot(() => countSqliteStatements(() => buildRunDetail({ ...deps, timeline }, uuidOf(1))));
   }
   const before = countCheckpointRead();
   for (let index = 0; index < 20; index += 1) {
@@ -76,7 +77,7 @@ it("keeps checkpoint reads fixed as timeline nodes and checkpoint executions gro
   }
   assert.equal(members?.[21]?.state, "pending");
   assert.equal(members?.[22]?.state, "pending");
-  const unneeded = countSqliteStatements(() => buildRunDetail({ ...deps, descriptors: { resolve: () => undefined } }, uuidOf(1)));
+  const unneeded = w.database.withAuthorityReadSnapshot(() => countSqliteStatements(() => buildRunDetail({ ...deps, descriptors: { resolve: () => undefined } }, uuidOf(1))));
   assert.equal(unneeded.count.statements, 0);
 
   const raw = new DatabaseSync(join(w.stateRoot, "state.db"));
