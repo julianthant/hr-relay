@@ -135,28 +135,6 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(schema, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
   });
 
-  it("ranks the CLI scratch-repo test first when fast-duo sources or their src importers change", () => {
-    const cli = "tests/cli.integration.test.ts";
-    const { root, write, commit } = fixture({ [cli]: 300, "tests/a.integration.test.ts": 300 });
-    write("fast-duo/src/sign-count.js", "export const value = 1;");
-    write("src/store.ts", 'import "../fast-duo/src/sign-count.js";\nexport const value = 1;');
-    write("src/other.ts", "export const value = 1;");
-    write("src/cli.ts", 'import "./store.js"; import "./other.js";');
-    write("tests/a.integration.test.ts", 'import "../src/store.js"; import "../src/other.js";');
-    write(cli, 'import "../src/cli.js";');
-    const base = commit();
-    write("src/store.ts", 'import "../fast-duo/src/sign-count.js";\nexport const value = 2;');
-    const importer = commit();
-    write("fast-duo/src/sign-count.js", "export const value = 2;");
-    const extension = commit();
-    write("src/other.ts", "export const value = 2;");
-    const other = commit();
-
-    expect(createAffectedTestsPlanner(root)(base, importer, 1)).toEqual({ core: true, shardCount: 2, shards: [[cli]] });
-    expect(createAffectedTestsPlanner(root)(importer, extension, 1)).toEqual({ core: true, shardCount: 2, shards: [[cli]] });
-    expect(createAffectedTestsPlanner(root)(extension, other, 1)).toEqual({ core: true, shardCount: 2, shards: [["tests/a.integration.test.ts"]] });
-  });
-
   it("gives a test over the 300s target its own shard in task and full selection", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,

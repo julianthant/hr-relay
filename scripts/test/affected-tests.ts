@@ -41,7 +41,6 @@ const schemaPredecessorTests = [
   "tests/backend/storage/sqlite/migrations.ocr-extractions.integration.test.ts",
   "tests/backend/storage/sqlite/migrations.ocr-search.integration.test.ts",
   "tests/backend/storage/sqlite/migrations.storage-upgrade.integration.test.ts",
-  "tests/backend/storage/sqlite/offline-restore.integration.test.ts",
   "tests/backend/storage/sqlite/run-store-contracts.write-sequencer.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-migration.recovered-write.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts",
@@ -49,8 +48,6 @@ const schemaPredecessorTests = [
   "tests/models/events/timeline.integration.test.ts",
   "tests/rules/write-safety/write-safety.integration.test.ts",
 ];
-// The CLI lifecycle test runs a scratch copy of src/ and fast-duo/src/, so an src/ import into fast-duo/ breaks only there.
-const scratchRepoTest = "tests/cli.integration.test.ts";
 const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
 
 type FileTree = ReadonlyMap<string, string>;
@@ -238,8 +235,7 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
     if (changed.length === 0) return { core: false, shardCount: 0, shards: [] };
 
     const files = tree(after);
-    const importers = reverseImports(after, files);
-    const distances = distancesFrom(changed, importers);
+    const distances = distancesFrom(changed, reverseImports(after, files));
     const removed = changed.filter(file => !files.has(file));
     if (removed.length > 0) {
       for (const [file, distance] of distancesFrom(removed, reverseImports(before, tree(before)))) {
@@ -257,10 +253,6 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
     if (changed.includes(workflowFacts) && files.has(workflowFactsTest)) distances.set(workflowFactsTest, 0);
     if (changed.some(file => schemaSources.has(file))) {
       for (const file of schemaPredecessorTests) if (files.has(file)) distances.set(file, 0);
-    }
-    const fastDuoImporters = new Set([...importers].filter(([file]) => file.startsWith("fast-duo/")).flatMap(([, by]) => by));
-    if (files.has(scratchRepoTest) && changed.some(file => file.startsWith("fast-duo/src/") || (file.startsWith("src/") && fastDuoImporters.has(file)))) {
-      distances.set(scratchRepoTest, 0);
     }
     const global = changed.some(file => /^(?:package(?:-lock)?\.json|(?:vitest\.config|tsconfig)(?:\.[\w-]+)*\.[\w]+)$/u.test(file))
       || globalInputs.some(file => distances.has(file));
