@@ -50,15 +50,15 @@ Non-Task PRs get the `development` result from fast checks on open, synchronizat
 ready for review. Edits and label changes rerun metadata alone.
 
 The scheduled or dispatched Full workflow runs `decide` only on `development`. It reads GitHub
-through `scripts/ci/full-run.ts` and starts the full checks only when the development head has no
-green full run and either no other run is queued or in progress or no full run started in the last
-six hours. A running full run keeps CI
-busy, so full runs never overlap; a failed head retries on the next idle tick. Otherwise nothing
-else runs. The full run, titled `Full run <sha>`, runs the
-`full` plan (every unit, architecture and integration shard, lint, static, privacy, perf, smoke
-and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`. Its `full`
-job folds those results and writes the SHA and verdict to the run summary. A green full run is
-that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
+through `scripts/ci/full-run.ts`. A passed or failed full run is final for that commit. A cancelled
+attempt remains eligible. For an eligible commit, full checks start when no other run is queued or
+in progress or when no full run started in the last six hours. A skipped decision succeeds and
+reports `Full run not started` in the run summary.
+
+A started run uses the `full` plan (every unit, architecture and integration shard, lint, static,
+privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
+Its `full` job folds those results and writes the SHA and verdict to the run summary. A green full
+run is that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
 
 Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
 integration shards, lint, static, privacy, perf and smoke. Ready Staging and Production pull
