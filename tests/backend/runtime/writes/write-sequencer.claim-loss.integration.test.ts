@@ -166,10 +166,11 @@ describe("write fence claim admission", () => {
     });
   }
 
-  it("returns the fence's own lost refusal without a closing fact or run reread when those would also fail", async () => {
+  it("returns the fence's own lost refusal without a budget check, closing fact or run reread when those would also fail", async () => {
     const fenceRefusal = { state: "refused", refusal: { reason: "lost" } } as const;
     const secondary: string[] = [];
     let fenced = false;
+    let expireProbeBudget = (): void => undefined;
     const h = await harness({ authority: database => {
       const authority = overlay(database.authority, {
         runs: overlay(database.authority.runs, { get: (runId: string) => {
@@ -187,7 +188,7 @@ describe("write fence claim admission", () => {
       });
       const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories =>
         work(overlay(repositories, { writeIntents: overlay(repositories.writeIntents, {
-          fenceAttempt: () => { fenced = true; return fenceRefusal; },
+          fenceAttempt: () => { fenced = true; expireProbeBudget(); return fenceRefusal; },
         }) })));
       return new Proxy(database, { get: (target, key) => {
         if (key === "authority") return authority;
@@ -196,6 +197,8 @@ describe("write fence claim admission", () => {
         return typeof value === "function" ? value.bind(target) as unknown : value;
       } });
     } });
+    // Past the probe-to-fence budget, so a budget check after the fence would replace the refusal.
+    expireProbeBudget = () => { h.clock.advanceMonotonic(60_000); };
     const { run, claim } = claimRunning(h.database, h.clock);
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
 

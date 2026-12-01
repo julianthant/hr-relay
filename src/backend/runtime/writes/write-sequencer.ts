@@ -2233,6 +2233,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
             const result = refenceExpectedVersion === undefined
               ? writeIntents.fenceAttempt(fence)
               : writeIntents.refenceRetryable({ ...fence, expectedVersion: refenceExpectedVersion });
+            // A lost owner fenced nothing; its refusal goes on before any budget check.
+            if (result.state === "refused" && result.refusal.reason === "lost") return result;
             assertProbeFresh();
             return result;
           });
