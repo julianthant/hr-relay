@@ -35,10 +35,12 @@ on pushes to `main`. Pull request runs are titled with their pull request title.
 
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
-eight five-minute shards). Browser-facing Task changes also run smoke. Non-Task drafts keep plan,
-static, privacy and selected unit shards. Path filters may omit unit and architecture suites,
-including all suites for Markdown-only changes. The `development` result verifies successful
-selected shards, exactly skipped omitted work and all mandatory checks.
+eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
+selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
+Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
+shards. Path filters may omit unit and architecture suites, including all suites for Markdown-only
+changes. The `development` result verifies successful selected shards, exactly skipped omitted work
+and all mandatory checks.
 
 On each development pull request, the independent `PR metadata` job checks the head name, title
 and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
