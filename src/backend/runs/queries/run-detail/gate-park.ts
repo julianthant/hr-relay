@@ -10,7 +10,7 @@ import { CommandRequestSchema, ParkedWriteCheckTargetSchema, type CommandRequest
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { requireParkedWriteCheckTarget } from "../../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
-import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
+import { readStoredGateRecords, readStoredParkedWriteChecks, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { employeeIdFromLookupComparison, protectIdentityEvidencePacket } from "../../../../rules/separations/identity-evidence.js";
 import {
   retainedRunProtectedBindings,
@@ -900,8 +900,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
       } catch (error) { if (!(error instanceof WorkerControlRefusal)) throw error; }
     }
   }
-  // A retained run's prior check holds stored subject evidence, so the audit is never read for it.
-  const latest = !workflowAvailable ? undefined : repositories?.commandAudits.parkedWriteChecks(runId).findLast(({ request }) => request.type === "check-parked-write"
+  const latest = readStoredParkedWriteChecks(deps, authority, repositories?.commandAudits).findLast(({ request }) => request.type === "check-parked-write"
     && request.requestedBy === "local-operator" && request.source === "run-detail"
     && request.target.installationId === deps.authorityIdentity?.installationId && request.target.profileId === deps.authorityIdentity?.profileId
     && request.target.workflowId === authority.envelope.workflow && request.target.itemId === authority.envelope.itemId

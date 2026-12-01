@@ -102,3 +102,9 @@ export function readStoredLogSpans(deps: RunDetailQueryDeps, run: RunRecord, wor
 export function readStoredGateRecords(deps: RunDetailQueryDeps, run: RunRecord) {
   return readStoredRunWorkflow(deps, run).state === "registered" ? deps.authority.listGateResults(run.envelope.runId) : [];
 }
+
+/** A retained run's prior parked-write check holds stored subject evidence, so the audit is never read for it. */
+export function readStoredParkedWriteChecks<Check>(deps: RunDetailQueryDeps, run: RunRecord,
+  audits: { parkedWriteChecks(runId: string): readonly Check[] } | undefined): readonly Check[] {
+  return readStoredRunWorkflow(deps, run).state === "registered" ? audits?.parkedWriteChecks(run.envelope.runId) ?? [] : [];
+}

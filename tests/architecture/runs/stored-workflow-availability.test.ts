@@ -68,6 +68,11 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["projectNoteForOperator", []],
   ["listGateResults", [storedRunReader, timelineCompatibility, queueProjection, "src/backend/runs/queries/run-detail-types.ts", "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
   ["gateResults", gatePortWiring],
+  // Wiring passes the repository through or prunes it; point reads fetch one deterministic event by ID.
+  ["timelineEvents", ["src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
+    "src/backend/app/composition/dashboard/runtime-resources.ts", "src/backend/app/composition/dashboard/timeline.ts",
+    "src/backend/runs/queries/ocr-record-members.ts", "src/backend/runs/queries/run-detail/gate-park.ts", "src/backend/runs/queries/run-detail/ucpath-findings.ts"]],
+  ["parkedWriteChecks", [storedRunReader]],
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
 ]);
@@ -138,5 +143,21 @@ it("rejects raw stored payload reads from a dashboard composition reader", () =>
     'const gates = database.authority.gateResults.listByRun(runId);',
     'const records = readTimelineRecords(database.authority.timelineEvents, 0, runId);',
     'const log = projection.runLogSnapshot(runId);',
-  ].join("\n")), [`${reader}:1 uses gateResults`, `${reader}:2 uses readTimelineRecords`, `${reader}:3 uses runLogSnapshot`]);
+  ].join("\n")), [`${reader}:1 uses gateResults`, `${reader}:2 uses readTimelineRecords`, `${reader}:2 uses timelineEvents`,
+    `${reader}:3 uses runLogSnapshot`]);
+});
+
+it("rejects direct timeline pages and parked-write audit reads from a dashboard composition reader", () => {
+  const reader = "src/backend/app/composition/dashboard/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(reader, [
+    'const page = database.authority.timelineEvents.page({ runId, cursor: 0, limit: 50 });',
+    'const { timelineEvents: events } = database.authority;',
+    'const checks = database.authority.commandAudits.parkedWriteChecks(runId);',
+    'const audits = database.authority.commandAudits["parkedWriteChecks"](runId);',
+  ].join("\n")), [
+    `${reader}:1 uses timelineEvents`, `${reader}:2 uses timelineEvents`, `${reader}:3 uses parkedWriteChecks`, `${reader}:4 uses parkedWriteChecks`,
+  ]);
+  const query = "src/backend/runs/queries/run-detail/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(query, 'const checks = repositories.commandAudits.parkedWriteChecks(runId);'),
+    [`${query}:1 uses parkedWriteChecks`]);
 });

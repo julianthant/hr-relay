@@ -373,7 +373,7 @@ export function buildRunDetail(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
 
-  const timelineEvents: {
+  const timelineEntries: {
     at: string;
     label: string;
     state: "pending" | "active" | "done" | "failed" | "blocked" | "cancelled" | "skipped";
@@ -407,7 +407,7 @@ export function buildRunDetail(
       || record.payload.event.spanPath !== span.spanPath || record.payload.event.attempt !== span.attempt) {
       throw new LogIdentityRefusedError("task span has no exact native event identity");
     }
-    timelineEvents.push({
+    timelineEntries.push({
       native: nativeOf(record, nodeId),
       categoryKey: categoryOf(nodeId),
       at: span.startedAt ?? span.endedAt ?? authority.envelope.enqueuedAt,
@@ -426,12 +426,12 @@ export function buildRunDetail(
     if (omitUnownedReference(event.gate)) continue;
     const opened = event.t === "gate.opened";
     const gateNode = workflowAvailable ? event.gate : undefined;
-    timelineEvents.push({ at: event.ts, label: gateNode !== undefined ? `gate:${gateNode}` : opened ? "Gate opened" : "Gate resolved",
+    timelineEntries.push({ at: event.ts, label: gateNode !== undefined ? `gate:${gateNode}` : opened ? "Gate opened" : "Gate resolved",
       state: opened ? "blocked" : "done", notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
       native: nativeOf(record, gateNode), categoryKey: categoryOf(gateNode) });
   }
-  timelineEvents.sort((a, b) => a.native.order - b.native.order);
-  const timelineWire = timelineEvents.map(event => ({
+  timelineEntries.sort((a, b) => a.native.order - b.native.order);
+  const timelineWire = timelineEntries.map(event => ({
     noteId: deterministicUuid(`timeline:${runId}:${event.seed}`),
     sequence: event.native.order,
     native: event.native,
@@ -500,7 +500,7 @@ export function buildRunDetail(
     ...(childRetry === undefined ? {} : { childRetry }),
     ...(decision === undefined ? {} : { decision }),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
-    ...((authority.claimGeneration !== 0 && timelineEvents.length > 0) || authority.pause?.state !== "paused" ? {}
+    ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}
       : { heldBeforeStart: { queuedAt: authority.envelope.enqueuedAt, pausedAt: authority.pause.pausedAt } }),
     panelKind: panelKindOf(authority.envelope.shape, reviewAvailable),
     header: {
