@@ -11,7 +11,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
 import { assertRunStateTimelineCompatible, hasRunDescriptorDrift, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
-import { readStoredGateRecords, readStoredRunTitle, storedWorkflowView } from "../queries/stored-run-read.js";
+import { readStoredGateRecords, readStoredRunTitle, storedWorkflowView, UNAVAILABLE_NOTIFICATION_SUMMARY } from "../queries/stored-run-read.js";
 import { runStatePresentation, type StepPresentation } from "./run-state-presentation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -1278,12 +1278,13 @@ export class RunQueueProjection {
   }
 
 
-  #warningVerdict(status: QueueSurfaceWire["status"], receipt: ReceiptView | undefined): WarningVerdict {
+  #warningVerdict(status: QueueSurfaceWire["status"], receipt: ReceiptView | undefined, retired: boolean): WarningVerdict {
     if (!TERMINAL_QUEUE_STATUSES.has(status)) return { kind: "not-terminal", status };
     if (receipt === undefined) return { kind: "unread" };
     const first = receipt.value.warnings[0];
     if (first === undefined) return { kind: "none" };
-    return { kind: "present", count: receipt.value.warnings.length, first: first.summary };
+    // A retired workflow's warning prose can quote stored sample values.
+    return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
   }
 
   #warnings(
@@ -1680,8 +1681,8 @@ export class RunQueueProjection {
     const status = this.#status(authority, delegationWait, operatorWait);
     // Nonterminal rows read no receipt; terminal facts and warnings share one read.
     const receipt = this.#receipt(context, authority, status);
-    const warningVerdict = this.#warningVerdict(status, receipt);
     const descriptor = this.#deps.descriptors.resolve(queued.workflow);
+    const warningVerdict = this.#warningVerdict(status, receipt, descriptor === undefined);
     const reviewAvailable = this.#reviewAvailable(context, queued.runId);
     const recordMembers = this.#deps.authority.recordMembers?.(authority, children);
 

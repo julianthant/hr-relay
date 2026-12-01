@@ -18,10 +18,10 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.j
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { HASH_A, NOW, UUID_5 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
+import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
-import { runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { receiptWithWarningsOf, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 
 const dashboard = createDashboardPortTestWorld(() => vi.restoreAllMocks(), releaseAdmissionFixtures);
@@ -71,6 +71,8 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   const base = runRecordOf({ seed: 921, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
   const retired = withConfig(base, { ...base.input, raw: { emplId: INPUT_ID },
     parsed: { ...base.input.parsed, value: { mode: "search", crmCheck: true, emplId: INPUT_ID, keepNonHdh: false, includeCrmDates: false } } });
+  const endedBase = runRecordOf({ seed: 923, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
+  const ended = withConfig(endedBase, { ...endedBase.input, raw: { emplId: INPUT_ID } });
   const { runId, itemId, attempt, descriptorVersion, contractFingerprint } = retired.envelope;
   database.registerRunSearchDeclarations([{ workflow: RETIRED_WORKFLOW, version: descriptorVersion, contractFingerprint,
     subjectProjection: { nodeId: "searching", fieldPath: "selection.selected.name" } }]);
@@ -78,7 +80,8 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
     hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "", hdh: true };
   const value = SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [INPUT_ID] } });
   database.withAuthorityTransaction(repositories => {
-    for (const run of [registered, retired]) assert.equal(repositories.runs.enqueue(run).state, "inserted");
+    for (const run of [registered, retired, ended]) assert.equal(repositories.runs.enqueue(run).state, "inserted");
+    repositories.runStateFacts.admit(ended.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE });
     repositories.runStateFacts.admit(registered.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Registered fixture run", subtitle: null });
     repositories.runStateFacts.admit(runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE });
     repositories.runCheckpoints.insert(RunCheckpointRecordSchema.parse({ workflowId: RETIRED_WORKFLOW, itemId, runId, nodeId: "searching", attempt,
@@ -104,6 +107,13 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
   const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
   timeline.emit(runQueuedSpanEvent({ run: registered, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Registered fixture run" }));
   timeline.emit(runQueuedSpanEvent({ run: retired, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
+  timeline.emit(runQueuedSpanEvent({ run: ended, actorId: LOCAL_OPERATOR_ACTOR_ID, title: TITLE, subtitle: SUBTITLE }));
+  // A terminal retired run whose receipt warning quotes a stored dry-run sample.
+  assert.equal(testRunService(database, clock).transition({ commandId: uuidOf(939), runId: ended.envelope.runId, expectedVersion: ended.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } }).state, "applied");
+  database.authority.evidenceReceipts.insert({ ...receiptWithWarningsOf({ seed: 923, workflow: RETIRED_WORKFLOW, summaries: [`Sweepsentinel sample: emplId = ${INPUT_ID}`] }),
+    runId: ended.envelope.runId, traceId: ended.envelope.traceId, attempt: ended.envelope.attempt, descriptorFingerprint: ended.envelope.contractFingerprint,
+    configFingerprint: ended.envelope.configFingerprint, result: "cancelled" });
   for (const [bundleId, run] of [[REGISTERED_BUNDLE, registered], [RETIRED_BUNDLE, retired]] as const) {
     const bundle = { runId: run.envelope.runId, origin: { kind: "operator-request", requestedBy: "local-operator" }, capturedAt: NOW,
       configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint, redaction: { fields: [], warnings: [] }, attachments: [] };
@@ -111,7 +121,7 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
     database.authority.diagnosticBundles.insert({ ...stored, bundleId, createdAt: capturedAt, contentDigest: deriveDiagnosticContentDigest(bundle),
       retention: { kind: "pinned", reason: "fix" } });
   }
-  return { registered, retired };
+  return { registered, retired, ended };
 }
 
 /** A second retired run, admitted after the stream opened so the day sends it as a change. */
@@ -186,7 +196,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   const { database } = owner.selectedContext(token);
   const config = database.authority.runtimeConfig.get();
   assert.ok(config);
-  const { registered, retired } = seedMixedRuns(database, clock, config);
+  const { registered, retired, ended } = seedMixedRuns(database, clock, config);
   const retiredRunId = retired.envelope.runId;
   const origin = `http://127.0.0.1:${String(runtime.port)}`;
   const leaks: string[] = [];
@@ -304,4 +314,5 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     assert.equal(response.status, 200, `${where}: ${response.body.slice(0, 500)}`);
     assert.ok(response.body.includes(retiredRunId), `${where} serves the retired run`);
   }
+  assert.ok(served.get(`GET /api/v1/dashboard?day=${DAY}`)?.body.includes(ended.envelope.runId), "the dashboard serves the terminal retired run");
 });
