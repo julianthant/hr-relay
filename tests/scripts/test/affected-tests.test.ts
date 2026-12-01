@@ -118,6 +118,23 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(workflow, regenerated, 1)).toEqual({ core: false, shardCount: 1, shards: [[facts]] });
   });
 
+  it("ranks the predecessor-schema tests first when the actor-source or run-search schema changes", () => {
+    const predecessor = "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts";
+    const { root, write, commit } = fixture({ [predecessor]: 300, "tests/a.integration.test.ts": 300 });
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 1;");
+    write("src/other.ts", "export const value = 1;");
+    write("tests/a.integration.test.ts", 'import "../src/backend/storage/sqlite/run-state-facts.js"; import "../src/other.js";');
+    write(predecessor, "");
+    const base = commit();
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 2;");
+    const schema = commit();
+    write("src/other.ts", "export const value = 2;");
+    const other = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, schema, 1)).toEqual({ core: true, shardCount: 2, shards: [[predecessor]] });
+    expect(createAffectedTestsPlanner(root)(schema, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
+  });
+
   it("gives a test over the 300s target its own shard in task and full selection", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,
