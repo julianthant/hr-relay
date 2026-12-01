@@ -1,6 +1,6 @@
 import { execFileSync, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { constants, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -14,6 +14,7 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import type { TimelineEventRecord } from "../../src/models/events/timeline.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
+import { sanitizeDebugText } from "../../src/rules/redaction/redaction.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { bindG4LogPush, G4LogPushRequestSchema, G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 
@@ -243,6 +244,10 @@ async function serveG4(shape: Shape, workspace: string, logPush: boolean) {
     if (applicationDataWorkspace() !== workspace) throw new Error("read-lanes-g4-clone-binding-unproved");
     const { runSecureEnvironmentEntrypoint } = await import("../dev/secure-env-bootstrap.js");
     await runSecureEnvironmentEntrypoint(["cli", "dashboard", "--prod"]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    writeSync(process.stderr.fd, `G4 backend failed: ${sanitizeDebugText(message)}\n`);
+    throw error;
   } finally {
     histogram.disable();
     hook.deregister();

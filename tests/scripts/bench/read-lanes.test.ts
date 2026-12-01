@@ -55,6 +55,17 @@ it("binds the G4 log probe to the compiled dashboard's note producer and committ
   expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
 });
 
+it("binds both G4 log probe seams in compact output without semicolons", () => {
+  const loaded = [
+    "const{noteWriter,stopTimeline,diagnosticRetentionTimer}=composeDashboardTimeline({database,clock})",
+    "try{listener(notes)}catch(error){projection.backgroundReadFailed(error)}",
+  ].join("\n");
+  const instrumented = bindG4LogPush(loaded, "globalThis.probe");
+  expect(instrumented).toContain("globalThis.probe.registerLogPush(");
+  expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
+  expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
+});
+
 it("refuses overlap counts contributed by different clicks", () => {
   const outside = { start: 401, end: 901 };
   const split = { ...run, contention: [

@@ -15,8 +15,8 @@ export const G4LogPushRequestSchema = z.strictObject({
 export type G4LogPushRequest = z.infer<typeof G4LogPushRequestSchema>;
 
 export function bindG4LogPush(source: string, probe: string): string {
-  const timeline = /const\s*\{\s*noteWriter\s*,\s*stopTimeline\s*,\s*diagnosticRetentionTimer\s*\}\s*=\s*composeDashboardTimeline\([^;]+\);/u;
-  const publish = /try\s*\{\s*listener\(notes\);\s*\}/u;
+  const timeline = /\bconst\s*\{\s*noteWriter\s*,\s*stopTimeline\s*,\s*diagnosticRetentionTimer\s*\}\s*=\s*composeDashboardTimeline\s*\(\s*\{[^{}]*\}\s*\)(?:\s*;)?/u;
+  const publish = /\btry\s*\{\s*listener\s*\(\s*notes\s*\)\s*;?\s*\}/u;
   if (source.split(timeline).length !== 2 || source.split(publish).length !== 2) throw new Error("read-lanes-g4-log-push-seam-changed");
   return source.replace(timeline, found => `${found}
     ${probe}.registerLogPush(async ({ runId, batch, count }) => {
