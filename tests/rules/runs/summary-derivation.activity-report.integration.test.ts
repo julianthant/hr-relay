@@ -685,7 +685,7 @@ describe("the Activity report refuses rather than inventing a window", () => {
     const w = await world({ descriptors: REGISTRY, collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
     // Counts come from authority, so an unreadable authority source is what degrades them.
-    const workerMembers = w.authority.workerMembers;
+    const workerMembers = w.authority.workerMembers.bind(w.authority);
     w.authority.workerMembers = () => {
       throw new Error("pool unreadable");
     };

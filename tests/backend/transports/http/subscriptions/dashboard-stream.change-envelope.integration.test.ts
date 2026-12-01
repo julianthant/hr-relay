@@ -133,7 +133,9 @@ describe("dashboard stream change envelope", () => {
     assert.equal(snapshot.payload.snapshotCursor, snapshot.cursor);
     assert.equal(snapshot.position, w.projection.position());
 
-    claimRunOf(w, 2); // one projection batch: a row change and a whole-day snapshot
+    // The member's row folds from its run-state change; the worker card moves on the next worker-authority reconcile.
+    claimRunOf(w, 2);
+    w.projection.reconcileWorkerAuthority();
     const live = await drain(connection);
     assert.deepEqual(live.map(({ type }) => type), ["change", "snapshot"]);
     const change = changeOf(live[0]);

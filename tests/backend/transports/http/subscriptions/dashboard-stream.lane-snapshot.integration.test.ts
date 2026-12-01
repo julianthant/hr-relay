@@ -122,8 +122,11 @@ async function laneHarness(options: Readonly<{ maxPending?: number; status?: tru
   hubs.push(hub);
   /** Folds new timeline records and run-state facts into main, as its ingest loop would. */
   const fold = () => { main.ingestFromTimeline(); main.ingestAuthority(); };
-  /** One distinct publication from its own source. */
-  const publish = (identity: string) => inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
+  /** One distinct publication from its own source. Its authority rows move the change log, which main's observer folds. */
+  const publish = async (identity: string) => {
+    await inbox.publish(STORAGE_EVENT, { identity: identity.repeat(64), occurredAt: w.clock.now().toISOString() });
+    main.ingestAuthority();
+  };
   const status = {
     reads: statusReads,
     /** The observer reports a move: the hub reads the row again for every connection. */
@@ -260,12 +263,13 @@ describe("a stream snapshot read on the navigation lane", () => {
 
   it("replays a peer write the lane's day does not hold above the dispatch cursor", async () => {
     const { w, main, hub, reads, fold } = await laneHarness();
-    queuedEventOf(w, { seed: 1 }); fold();
+    queuedEventOf(w, { seed: 1 }); claimRunOf(w, 1); fold();
     const connecting = hub.connect({ day: DAY });
     const dispatched = cursorOf(main.cursor());
     const read = lastRead(reads);
     const reply = read.capture();
-    claimRunOf(w, 1); fold();
+    // A step of the running run moves its row and no count.
+    taskEventsOf(w, 1, "searching"); fold();
     assert.equal(reads.length, 1, "the write is a patch, not a new snapshot");
     read.answer(reply);
     const connection = await connecting;
@@ -300,11 +304,11 @@ describe("a stream snapshot read on the navigation lane", () => {
   });
 
   it("asks again when a publication is made while the read is pending, and hands it out in the snapshot alone", async () => {
-    const { main, hub, reads, publish } = await laneHarness();
+    const { main, hub, reads, changes, publish } = await laneHarness();
     const connecting = hub.connect({ day: DAY });
-    const position = main.position();
+    const changed = changes.length;
     await publish("a");
-    assert.equal(main.position(), position, "the publication is at the same timeline position");
+    assert.equal(changes.length, changed, "the publication changes no run");
     await answerAll(reads);
     assert.equal(reads.length, 2, "a day read under the publication may or may not hold it, so it is asked again");
     const connection = await connecting;
