@@ -161,7 +161,7 @@ export function createDashboardPoolTestWorld() {
       descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId) }, clock: harness.clock,
       ids: { uuid: nextCommandId }, planTtlMs: 600_000, configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId, plannedBy: "local-operator" });
     const workflowId = options.workflowId ?? WORKFLOW;
-    const submissions = workflowId === "work-study" ? [{ emplId: eid, effectiveDate: "2026-08-03" }]
+    const submissions = workflowId === "work-study" ? [{ emplId: eid, effectiveDate: "08/03/2026" }]
       : Array.from({ length: options.items ?? 1 }, (_, index) => ({ emplId: String(Number(eid) + index) }));
     const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "work-study" });
     assert.deepEqual(plan.refused, []);

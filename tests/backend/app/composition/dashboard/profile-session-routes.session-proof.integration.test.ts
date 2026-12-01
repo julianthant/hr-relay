@@ -70,7 +70,8 @@ it("starts a worker for a same-day unclaimed run after a dashboard restart", asy
     app = await start();
     assert.equal((await client.signInProfile(login)).state, "active");
     assert.equal(children.length, 0);
-    const plan = await client.submitStartPlan({ workflowId: "person-lookup", submissions: [{ emplId: "10873698" }], dryRun: true });
+    const plan = await client.submitStartPlan({ workflowId: "person-lookup", submissions: [{ emplId: "10873698" }],
+      dryRun: true, browserMode: "headless", captureBrowserScreenshots: false });
     assert.deepEqual(plan.refused, []);
     const accepted = await client.executeCommand({ commandId: crypto.randomUUID(), requestedAt: now, requestedBy: "local-operator", source: "run-start",
       family: "start", type: "start-run", target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
