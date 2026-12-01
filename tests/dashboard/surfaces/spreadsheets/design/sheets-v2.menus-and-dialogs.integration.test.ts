@@ -41,14 +41,14 @@ const type = (input: Element | null | undefined, value: string) => act(async () 
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-it('lists the row menu with Download first and no pin or tag items', async () => {
+it('lists the row menu with Pin or Unpin first and no tag items', async () => {
   await render();
   await openMenu('Roster.xlsx');
-  assert.deepEqual(items(), ['Download', 'Sync now', 'Change SharePoint link…', 'Clone', 'Rename', 'Delete']);
+  assert.deepEqual(items(), ['Unpin', 'Sync now', 'Change SharePoint link…', 'Clone', 'Rename', 'Delete']);
   await click(byText('[role="menuitem"]', 'Clone'));
   await click(byText('button', 'Cancel'));
   await openMenu('Keys.xlsx');
-  assert.deepEqual(items(), ['Download', 'Link to SharePoint…', 'Clone', 'Rename', 'Delete']);
+  assert.deepEqual(items(), ['Pin', 'Link to SharePoint…', 'Clone', 'Rename', 'Delete']);
 });
 
 it('shows each served sync state under the SharePoint link and offers Retry sync only after a failure', async () => {
