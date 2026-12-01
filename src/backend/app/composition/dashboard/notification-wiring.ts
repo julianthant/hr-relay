@@ -87,7 +87,7 @@ function createProjectionDependencies({ database, lifecycle, descriptors }: Noti
       return commands.get(id);
     };
     const revision = runEvidence() ?? (() => undefined);
-    return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source,
+    return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },
       notificationPublications: { latest: source },

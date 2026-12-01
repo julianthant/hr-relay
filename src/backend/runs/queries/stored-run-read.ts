@@ -1,4 +1,4 @@
-import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -15,6 +15,16 @@ export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descript
   const descriptor = resolve(workflowId);
   return descriptor === undefined ? { state: "unavailable" as const, label: UNAVAILABLE_WORKFLOW_LABEL, workflowId: UNAVAILABLE_WORKFLOW_ID }
     : { state: "registered" as const, descriptor, workflowId };
+}
+
+export const UNAVAILABLE_NOTIFICATION_SUMMARY = `${UNAVAILABLE_WORKFLOW_LABEL}. Open the run for details.`;
+
+/** A stored notification summary names its workflow, run and gate; a retired workflow's summary is served neutral. */
+export function readStoredNotificationSummary(summary: string, resolve: (id: string) => unknown, workflowId: string | undefined,
+  context: NotificationDisplayContext): string {
+  const retired = workflowId !== undefined && resolve(workflowId) === undefined
+    || (context.state === "available" || context.state === "workflow-only") && context.workflow === UNAVAILABLE_WORKFLOW_LABEL;
+  return retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : summary;
 }
 
 export function readStoredRunWorkflow(deps: Pick<RunDetailQueryDeps, "canonical" | "descriptors">, run: RunRecord) {
