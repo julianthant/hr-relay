@@ -13,7 +13,7 @@ vi.mock("../../../../src/backend/storage/admission/admission-identity.js", () =>
 vi.mock("../../../../src/backend/storage/sqlite/backup-inspection.js", () => ({ inspectVerifiedBackupCopyReadOnly: vi.fn() }));
 vi.mock("../../../../src/backend/storage/sqlite/backup-inspection-worker.js", async actual => ({
   ...await actual<typeof import("../../../../src/backend/storage/sqlite/backup-inspection-worker.js")>(),
-  buildBackupLogsOffThread: (_source: string, root: string) => Promise.resolve().then(() => {
+  buildBackupLogsOffThread: (_source: string, _live: string, root: string) => Promise.resolve().then(() => {
     for (const name of ["timeline.db", "dashboard.db"]) writeFileSync(join(root, name), name, { mode: 0o600 });
   }),
 }));

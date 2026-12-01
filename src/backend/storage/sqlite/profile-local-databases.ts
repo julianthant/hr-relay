@@ -892,6 +892,27 @@ export function applyProfileOnboardingLogs(statePath: string, root: string, muta
   finally { logs.close(); }
 }
 
+/**
+ * A backup's log files: consistent copies of the live ones, since `state.db` no longer holds notes, spans or debug rows.
+ * Reconciling against the backup's state snapshot proves their owner and leaves archived history to the restore.
+ */
+export function backupLogDatabases(statePath: string, liveRoot: string, destination: string): void {
+  for (const spec of [timeline, dashboard]) {
+    const live = join(liveRoot, spec.file);
+    if (!validateFile(live, false)) continue;
+    using source = openReadOnlyDatabase(live, 5000);
+    const target = join(destination, spec.file);
+    closeSync(openSync(target, "wx", 0o600));
+    source.prepare("VACUUM INTO ?").run(target);
+  }
+  const snapshot = createReadonlyAuthoritySnapshot(statePath);
+  try {
+    const logs = openLogDatabases(snapshot.path, destination);
+    try { logs.reconcile(); }
+    finally { logs.close(); }
+  } finally { snapshot.dispose(); }
+}
+
 export function restoreLogDatabases(statePath: string, root: string): void {
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {

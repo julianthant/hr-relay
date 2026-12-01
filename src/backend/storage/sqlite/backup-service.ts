@@ -632,7 +632,7 @@ export class AuthorityBackupService {
       const withLogs = expected.kind === "profile" && isCurrentAuthoritySchemaVersion(inspection.schemaVersion);
       if (withLogs) {
         mkdirSync(temporaryLogRoot, { mode: 0o700 });
-        try { await buildBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, this.#signal); }
+        try { await buildBackupLogsOffThread(temporaryBackupPath, this.#admission.stateRoot, temporaryLogRoot, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
         this.#admission.assertAuthorityBackupWrite(this.#directory);
