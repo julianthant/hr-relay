@@ -27,14 +27,16 @@ export interface StoredCommandWorkflows {
 }
 
 /** A stored command names workflows in its target and affected targets, directly or through a run or worker slot; any retired one withholds the command. */
-export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: Readonly<{ target: object }>, result?: Readonly<{ affectedTargets?: readonly object[] }>): boolean {
+export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: Readonly<{ target: object }>, result?: object): boolean {
   const workflowOf = (target: object): string | undefined => {
     if ("workflowId" in target && typeof target.workflowId === "string") return target.workflowId;
     if ("runId" in target && typeof target.runId === "string") return ports.runWorkflow(target.runId);
     if ("workerId" in target && typeof target.workerId === "string") return ports.workerWorkflow?.(target.workerId);
     return undefined;
   };
-  return [request.target, ...(result?.affectedTargets ?? [])].some(target => {
+  const affected: unknown = result !== undefined && "affectedTargets" in result ? result.affectedTargets : [];
+  const targets = [request.target, ...(Array.isArray(affected) ? affected : [])].filter((target): target is object => typeof target === "object" && target !== null);
+  return targets.some(target => {
     const workflow = workflowOf(target);
     return workflow !== undefined && ports.resolve(workflow) === undefined;
   });

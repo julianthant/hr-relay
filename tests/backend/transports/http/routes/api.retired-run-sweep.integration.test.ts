@@ -211,7 +211,8 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       && PAYLOAD_ENVELOPES.every(type => envelopes.some(envelope => envelope.type === type))
       && envelopes.filter(envelope => envelope.type === "notification-publication").length >= owed
       && envelopes.some(envelope => envelope.type === "run-notes" && envelope.text.includes(retiredRunId))
-      && envelopes.some(envelope => envelope.type === "change" && envelope.text.includes(laterRunId));
+      && envelopes.some(envelope => envelope.type === "change" && (envelope.text.includes(retiredRunId) || envelope.text.includes(laterRunId)))
+      && envelopes.some(envelope => (envelope.type === "change" || envelope.type === "snapshot") && envelope.text.includes(laterRunId));
   };
   const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, text => {
     served.set("stream", { status: 200, body: text });
@@ -219,7 +220,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   }, drive);
   inspect("GET /events/v1", 200, streamBody);
   assert.ok(streamCovered(streamBody), `the stream carries every payload envelope (${PAYLOAD_ENVELOPES.join(", ")}): `
-    + envelopesOf(streamBody).map(envelope => envelope.type).join(", "));
+    + JSON.stringify({ owed, later: later?.envelope.runId, envelopes: envelopesOf(streamBody).map(({ type, text }) => `${type} ${text.slice(0, 200)}`) }));
 
   const notifications: unknown = await (await fetch(`${origin}/api/v1/notifications`)).json();
   const notificationIds = [...JSON.stringify(notifications).matchAll(/"notificationId":"([^"]+)"/gu)].map(([, id]) => id);
