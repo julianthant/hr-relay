@@ -3,6 +3,7 @@ import { createRunExecutorTestWorld } from "../../../../support/helpers/backend/
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { Server } from "node:http";
 import { afterEach, describe, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
@@ -270,9 +271,8 @@ it("serves run routes and the stream panel through the composed navigation lane"
     inCapture.run(true, () => readCaptures(...args)));
   // Main's background composition fold reads authority on this thread by design; a fold reached from an HTTP request or a panel read is still guarded.
   const inRequest = new AsyncLocalStorage<boolean>();
-  const emit = Server.prototype.emit;
   vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event: string | symbol, ...args: unknown[]) {
-    const forward = () => Reflect.apply(emit, this, [event, ...args]) as boolean;
+    const forward = () => EventEmitter.prototype.emit.call(this, event, ...args);
     return event === "request" ? inRequest.run(true, forward) : forward();
   });
   const inBackgroundFold = new AsyncLocalStorage<boolean>();
@@ -324,13 +324,11 @@ it("serves run routes and the stream panel through the composed navigation lane"
   // Last: the refused fold degrades main's projection.
   guardHttp = true;
   const refusedBefore = refused;
-  const historyRead = vi.spyOn(itemHistory, "read").mockImplementationOnce(() => {
+  vi.spyOn(runDetails, "readRunAttemptHistoryBody").mockImplementationOnce(() => {
     main.ingestAuthority();
     throw new Error("request-triggered fold was not refused");
   });
-  const foldResponse = await fetch(`${path}/attempt-history?limit=1`);
-  await foldResponse.text();
-  historyRead.mockRestore();
+  await (await fetch(`${path}/attempt-history?limit=1`)).text();
   assert.equal(refused, refusedBefore + 1, "a fold reached from an HTTP request must still be refused");
 });
 
