@@ -1,4 +1,4 @@
-import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../../models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../../models/config/dashboard-workflow-sources.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { preflightRunnerTimeout } from "../../../models/preflight/preflight.js";
 import { AssistantActionManifestSchema } from "../../../models/profiles/assistant-permissions.js";

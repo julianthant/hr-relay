@@ -9,7 +9,7 @@ import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-
 import { ASSISTANT_WORKFLOW_FACTS_PATH, AssistantWorkflowFactsError, assistantWorkflowFacts, loadAssistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
 import { workflowsPlugin } from "../../../../../src/backend/assistant/plugins/workflows/index.js";
 import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/config/dashboard-workflow-sources.js";
 
 const served = () => {
   const sources = WorkflowSourcePolicySchema.parse(configuredSources);

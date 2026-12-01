@@ -11,7 +11,7 @@ import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivitySummary, ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, type WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
 import { readRunLogs, projectRunLogs } from "./run-wiring-adapter.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
 

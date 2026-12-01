@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../src/backend/assistant/plugins/workflows/facts.js";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 
 /** Writes (or with `check`, verifies) the hash-pinned facts for Assistant-visible workflows. */
 export function generateAssistantKnowledge(repoRoot: string, check: boolean): void {

@@ -15,9 +15,9 @@ import type { SessionsHarness } from "../surfaces/sessions/use-sessions.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import type { DashboardActionHandler } from "../surfaces/shared/actions/actions.js";
 import type { ActivityReportHook } from "../surfaces/activity/activity.js";
-import { WorkflowSourcePolicySchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../models/dashboard/workflow-source.js";
+import { WorkflowSourcePolicySchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
 
-export type { WorkflowSource, WorkflowSourcePolicy } from "../../models/dashboard/workflow-source.js";
+export type { WorkflowSource, WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
 
 export const WORKFLOW_SOURCES = Object.freeze(WorkflowSourcePolicySchema.parse(configuredSources));
 

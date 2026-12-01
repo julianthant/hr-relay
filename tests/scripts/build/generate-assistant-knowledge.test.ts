@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { it } from "vitest";
 import { generateAssistantKnowledge } from "../../../scripts/build/generate-assistant-knowledge.js";
 import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts, loadAssistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 
 const served = () => {
   const sources = WorkflowSourcePolicySchema.parse(configuredSources);

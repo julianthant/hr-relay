@@ -35,7 +35,7 @@ import workflowSources from "../../../config/dashboard-workflow-sources.json" wi
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";

@@ -7,7 +7,7 @@ import configuredWorkflowSources from "../../../../../config/dashboard-workflow-
 import { AssistantModelPreferenceSchema } from "../../../../models/config/assistant-model-preference.js";
 import { CommandRequestSchema } from "../../../../rules/commands/commands.js";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
-import { servesWorkflowRuns, WorkflowSourceSchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../../../models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourceSchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../../../models/config/dashboard-workflow-sources.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
 import { admitOcrExtraction } from "../../../../models/ocr/extraction.js";
 import { buildExtractionInstruction } from "../../../../models/ocr/instruction.js";

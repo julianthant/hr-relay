@@ -23,7 +23,7 @@ import { buildWorkflowCatalog, servedLaunchWorkflows } from "../surfaces/workflo
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
-import { servesWorkflowRuns } from "../../models/dashboard/workflow-source.js";
+import { servesWorkflowRuns } from "../../models/config/dashboard-workflow-sources.js";
 import { routeWithoutTakeovers } from "./navigation/url-state.js";
 import type { AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { resolveDateSelection, routeForStartedRun } from "./navigation/date-state-model.js";

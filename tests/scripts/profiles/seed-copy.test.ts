@@ -3,7 +3,7 @@ import { pacificDayStart, planCopySeed } from "../../../scripts/profiles/seed-co
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 
 const sources = WorkflowSourcePolicySchema.parse(workflowSources);

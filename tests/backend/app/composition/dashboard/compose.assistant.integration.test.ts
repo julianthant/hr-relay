@@ -9,7 +9,7 @@ import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assis
 import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantHistoryOperation } from '../../../../../src/models/dashboard/assistant.js';
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/dashboard/workflow-source.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/config/dashboard-workflow-sources.js";
 import { z } from "zod";
 import { DESCRIPTORS, workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
