@@ -308,9 +308,14 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     inspect(`POST /api/v1/exports/search ${format}`, response.status, body);
     assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
   }
-  for (const download of ["selected", ".csv"]) {
-    const where = `GET /api/v1/reports/activity/population${download === "selected" ? "/selected" : ".csv"}?${range}&snapshot=${populationToken}`;
-    assert.equal(served.get(where)?.status, 200, `${where} answers with the population snapshot: ${served.get(where)?.body.slice(0, 300) ?? "unrequested"}`);
+  // Sweep reads advance the authority generation, so the downloads take a population snapshot of their own.
+  const fresh = /"(ap1\.[^"]+)"/u.exec(await (await fetch(`${origin}/api/v1/reports/activity/population?${range}`)).text())?.[1] ?? "absent";
+  for (const download of ["/selected", ".csv"]) {
+    const where = `GET /api/v1/reports/activity/population${download}?${range}&snapshot=${fresh}`;
+    const response = await fetch(`${origin}${where.slice(4)}`);
+    const body = await response.text();
+    inspect(where, response.status, body);
+    assert.equal(response.status, 200, `${where} answers with the population snapshot: ${body.slice(0, 300)}`);
   }
   assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/manifest`)?.status, 200, "the registered run's bundle manifest is served");
   assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/manifest`)?.status, 404, "the retired run's bundle manifest is refused");
