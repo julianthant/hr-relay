@@ -61,6 +61,7 @@ const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
   openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts"],
   restoreLogDatabases: ["src/backend/storage/sqlite/offline-restore.ts", "src/backend/storage/sqlite/backup-inspection-worker.ts"],
+  applyProfileOnboardingLogs: ["src/backend/storage/sqlite/authority-database.ts"],
 };
 
 function assertQueuedDashboardDebugWrites(source: string) {

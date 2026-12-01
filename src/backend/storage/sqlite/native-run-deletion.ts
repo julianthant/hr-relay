@@ -7,7 +7,6 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { DeletedRunRecordSchema, type RunDeleteInput } from "../../../models/run/deleted-run.js";
 import { AUTHORITY_TABLE_REGISTRY } from "../../../models/config/authority.js";
-import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { artifactReferencesIn, deletionArtifactReferenceMatcher } from "./artifact-references.js";
 import { DiagnosticBundleSchema } from "../../../models/trust/diagnostic.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
@@ -16,7 +15,7 @@ import { type PredecessorRunRecord } from "../../../models/run/record.js";
 import { BUILD_ID_ENVELOPE_SCHEMA_VERSION, COMMAND_ROW_STATE_SCHEMA_VERSION, WORKER_CUSTODY_SCHEMA_VERSION } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorRunRecordFromRow, runRecordFromRow } from "./run-record-row.js";
-import { DEBUG_EVENTS_MIGRATION, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, predecessorTimelineEventFromRow, runEvidenceTable, timelineEventFromRow } from "./timeline-repository.js";
 import { commandFromRow, convertPredecessorCommandRowState } from "./command-record-row.js";
 import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessorCommandFromRow, predecessorCustodyRunRow } from "./worker-custody-predecessor.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -70,7 +69,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   // Migrations before 39 delete runs from stores whose timeline still holds debug rows.
   const readTimeline = schemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow;
   // Run evidence moved to its own table at the log cutover; a predecessor store still keeps it among its timeline rows.
-  const evidenceTable = schemaVersion < LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION ? "timeline_events" as const : "run_evidence" as const;
+  const evidenceTable = runEvidenceTable(database);
   const commandRow = (raw: unknown) => schemaVersion < COMMAND_ROW_STATE_SCHEMA_VERSION ? convertPredecessorCommandRowState("commands", raw) : raw;
   const readCommand = (raw: unknown) => (predecessorCustody ? predecessorCommandFromRow : commandFromRow)(commandRow(raw));
   const isHistory = (raw: unknown) => predecessorCustody && isPredecessorWorkerHistory(raw);

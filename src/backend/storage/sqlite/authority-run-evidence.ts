@@ -18,7 +18,7 @@ import { deletedRunFromRow } from "./deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorCommandFromRow, predecessorCustodyRunFromRow, predecessorCustodyRunRow, predecessorLifecycleRequest } from "./worker-custody-predecessor.js";
 import { predecessorRunRecordFromRow, requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
-import { timelineEventFromRow } from "./timeline-repository.js";
+import { runEvidenceTable, timelineEventFromRow } from "./timeline-repository.js";
 import { RecoveryActivitySchema, recoveryActivitySpanPath } from "../../../models/run/recovery-activity.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
@@ -49,12 +49,6 @@ export function authenticateStoredParkedWriteRecheck(
 export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
 // Notes are the timeline's high-volume stream; storage inspection never reads them, nor a predecessor store's debug rows.
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
-
-/** Run evidence's table: `run_evidence` from the log cutover on, the old `timeline_events` in a stopped predecessor store. */
-export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "timeline_events" {
-  return database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='run_evidence'").get() === undefined
-    ? "timeline_events" : "run_evidence";
-}
 
 /** How stored runs and commands are read; a stopped store below the custody schema reads both through the predecessor readers. */
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;

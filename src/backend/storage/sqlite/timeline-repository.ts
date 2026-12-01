@@ -102,6 +102,12 @@ export const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resol
 export const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
 const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
 /** A row of run evidence, as SQL over a timeline row's columns: the evidence kinds, and the run's own span end (one per attempt). */
+/** Run evidence's table: `run_evidence` from the log cutover on, the old `timeline_events` in a stopped predecessor store. */
+export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "timeline_events" {
+  return database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='run_evidence'").get() === undefined
+    ? "timeline_events" : "run_evidence";
+}
+
 export const RUN_EVIDENCE_SQL = `(kind IN (${RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",")})
   OR (kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind')='run'))`;
 
@@ -185,7 +191,7 @@ export function timelineEventColumns(record: TimelineEventRecord) {
 }
 
 /** Offline repair of a store below the log cutover, whose run evidence still lives among its timeline rows. */
-export function appendPredecessorTimelineEvent(database: DatabaseSync, input: TimelineAppend): void {
+export function appendPredecessorTimelineEvent(database: DatabaseSync, input: z.input<typeof TimelineAppendSchema>): void {
   const record = TimelineAppendSchema.parse(input);
   if (!isRunEvidence(record)) throw new Error("predecessor-timeline-append-not-evidence");
   database.prepare(`

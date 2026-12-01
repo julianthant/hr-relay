@@ -104,7 +104,7 @@ import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
-import { openDashboardLogReader, openLogDatabases } from "./profile-local-databases.js";
+import { applyProfileOnboardingLogs, openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
 import { createWorkbookLibraryRepository, hasOnlyInitialWorkbookType } from "./workbook-library-repository.js";
@@ -823,16 +823,12 @@ export class AuthorityDatabase implements Disposable {
     const path = join(admission.stateRoot, "state.db");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock,
       undefined, undefined, undefined, undefined, "profile-onboarding-debug");
-    // No log writer runs before the profile is ready, so its debug rows go straight to the log files once state is closed.
     const mutations: LogMutation[] = [];
     try {
       database.bindLogPublisher(mutation => { mutations.push(mutation); });
       write(database.authority.timelineEvents);
     } finally { database.close(); }
-    if (mutations.length === 0) return;
-    const logs = openLogDatabases(path, admission.stateRoot);
-    try { logs.apply(mutations); }
-    finally { logs.close(); }
+    applyProfileOnboardingLogs(path, admission.stateRoot, mutations);
   }
 
   static sourceDatabaseIdentity(source: AuthorityBackupExpectedSource): string {

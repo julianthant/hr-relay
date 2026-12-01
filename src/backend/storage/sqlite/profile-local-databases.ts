@@ -877,6 +877,14 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
   }
 }
 
+/** Profile onboarding logs before any log writer runs, so its rows go straight to the log files once state is closed. */
+export function applyProfileOnboardingLogs(statePath: string, root: string, mutations: readonly LogMutation[]): void {
+  if (mutations.length === 0) return;
+  const logs = openLogDatabases(statePath, root);
+  try { logs.apply(mutations); }
+  finally { logs.close(); }
+}
+
 export function restoreLogDatabases(statePath: string, root: string): void {
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {
