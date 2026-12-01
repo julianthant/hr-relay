@@ -446,7 +446,7 @@ describe("canonical run-record service", () => {
     if (outcome.state !== "deleted" || !("tombstones" in outcome)) throw new Error("tree delete refused");
     assert.deepEqual(outcome.tombstones.map((entry) => entry.runId),
       [...members.map((member) => member.envelope.runId), anchor.envelope.runId]);
-    const deletionOrder=["tombstone","delegation_dependencies","run_delegations","diagnostic_files","diagnostic_snapshots","run_receipts","run_results","run_failures","timeline_events","gate_results","run_checkpoints","dryrun_results","run_search","runs","cascade-complete"];
+    const deletionOrder=["tombstone","delegation_dependencies","run_delegations","diagnostic_files","diagnostic_snapshots","run_receipts","run_results","run_failures","run_state_facts","timeline_events","gate_results","run_checkpoints","dryrun_results","run_search","runs","cascade-complete"];
     assert.deepEqual(deleteSteps, [...members, anchor].flatMap(run=>deletionOrder.map(step=>({runId:run.envelope.runId,step}))));
     for (const tombstone of outcome.tombstones) {
       assert.deepEqual(database.authority.deletedRuns.get(tombstone.runId), tombstone);

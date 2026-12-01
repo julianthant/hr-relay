@@ -1,5 +1,6 @@
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
 import { WorkerControlRefusal, WorkerBrowserObservationSchema, type WorkerBrowserObservation } from "../../../models/run/worker-control.js";
+import { isOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 
 import { z } from "zod";
 import type {
@@ -758,15 +759,19 @@ export class WorkerSessionManager {
         await this.#resetLease(resource, signal);
         return result;
       } catch (leaseError) {
+        // After owner loss only cleanup and closure custody run; the same refusal leaves unchanged.
+        const ownerLost = isOwnerLost(leaseError);
         const failures: unknown[] = [leaseError];
         const failedSteps = ["operation"];
         if (diagnosticsActive) {
           resource.endDiagnostics?.();
-          try {
-            await withBrowserActionSession(resource.sessionId, () => this.#captureLeaseScreenshot(resource, { kind: "lease-end", outcome: "failed" }, configFingerprint, undefined, screenshotOwner?.sampleLabels));
-          } catch (captureError) {
-            failures.push(captureError);
-            failedSteps.push("selected browser screenshot");
+          if (!ownerLost) {
+            try {
+              await withBrowserActionSession(resource.sessionId, () => this.#captureLeaseScreenshot(resource, { kind: "lease-end", outcome: "failed" }, configFingerprint, undefined, screenshotOwner?.sampleLabels));
+            } catch (captureError) {
+              failures.push(captureError);
+              failedSteps.push("selected browser screenshot");
+            }
           }
         }
         let retainedResource: WorkerBrowserResource | undefined;
@@ -795,7 +800,7 @@ export class WorkerSessionManager {
           failure = new AggregateError(failures, `${need.system} ${summary}`, { cause: leaseError });
         }
         if (retainedResource === undefined) acquisitions?.set(need.system, { error: failure });
-        throw failure;
+        throw ownerLost ? leaseError : failure;
       }
     });
   }
