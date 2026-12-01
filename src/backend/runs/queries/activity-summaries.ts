@@ -7,6 +7,7 @@ import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import type { ActivityPopulationRun } from "../../../models/dashboard/activity-population.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
@@ -136,7 +137,9 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
           }
         }
         if (visitTopLevel !== undefined) {
-          const title = serveRunProjection(RunSubjectTitleSchema, run.displayName ?? evidence.titles.get(runId) ?? workflow, run, id => database.authority.runs.get(id));
+          const subject = run.displayName ?? evidence.titles.get(runId)
+            ?? (deps.descriptors.resolve(workflow) === undefined ? UNAVAILABLE_WORKFLOW_LABEL : workflow);
+          const title = serveRunProjection(RunSubjectTitleSchema, subject, run, id => database.authority.runs.get(id));
           visitTopLevel({ runId, workflowId: workflow, title, attempt, day: localDay, parentRunId, shape, status,
             terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,
             readback: receipt === undefined ? null : receipt.result === "verified-done" });

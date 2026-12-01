@@ -28,8 +28,6 @@ import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js"
 import { deriveRunStatus } from "../../../../src/rules/runs/run-status.js";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
-import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
-import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
@@ -198,8 +196,8 @@ describe("selected Analytics population", () => {
     const f = await fixture();
     const run = runRecordOf({ seed: 15, enqueuedAt: at, dryRun: true });
     f.database.authority.runs.enqueue(run);
-    const emitter = createTimelineEmitter({ repository: f.database.authority.timelineEvents, clock: f.clock });
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title" }));
+    f.database.authority.runStateFacts.admit(run.envelope.runId,
+      { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic admitted title", subtitle: null });
     f.publish();
     // Admit the fixture's writes before tracing the population's source queries.
     f.database.summaryWorkflows();
@@ -404,10 +402,17 @@ describe("selected Analytics population", () => {
     const f = await fixture();
     for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"]] as const) {
       const failure = failureRecordOf({ seed, code: "FIXTURE_FAILURE" });
-      f.add(seed, { workflow, lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
+      f.add(seed, { workflow, ...(workflow === "retired-workflow" ? { displayName: undefined } : {}),
+        lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
     }
     f.publish();
-    const report = createActivityPopulationService({ ...f.input, descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } }).read(range).report;
+    const service = createActivityPopulationService({ ...f.input,
+      descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } });
+    const { report, population, snapshot } = service.read(range);
+    expect(population.find(row => row.runId === uuidOf(20))?.title).toBe("Person 20");
+    expect(population.find(row => row.runId === uuidOf(21))?.title).toBe("Unavailable workflow");
+    const rows: string[][] = parse(service.exportSelected(range, snapshot.token).csv, { relax_column_count: true, skip_empty_lines: true });
+    expect(rows.find(row => row[0] === uuidOf(21))?.[2]).toBe("Unavailable workflow");
     expect(report.failures).toEqual(["person-lookup", "retired-workflow"].map((workflowId, index) => ({ workflowId,
       code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
       sample: [uuidOf(index + 20)], registration: workflowId === "person-lookup"
