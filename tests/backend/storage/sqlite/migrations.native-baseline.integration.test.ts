@@ -12,7 +12,7 @@ import { verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqli
 import { inspectAuthorityBackupReadOnly,upgradeStorage } from "../../../support/helpers/synthetic-storage-admission.js";
 
 describe("current stopped authority initialization", () => {
-  it.each([CURRENT_AUTHORITY_SCHEMA_VERSION + 1, CURRENT_AUTHORITY_SCHEMA_VERSION + 2, 54, 55, 56, 57])("refuses noncurrent schema %s before credentials or rewriting bytes", async version => {
+  it.each(Array.from({ length: 6 }, (_, index) => CURRENT_AUTHORITY_SCHEMA_VERSION + index + 1))("refuses noncurrent schema %s before credentials or rewriting bytes", async version => {
     const f = await storageRecoveryFixture(version);
     try {
       credentialTrap(f.root);

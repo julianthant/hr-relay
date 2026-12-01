@@ -6,6 +6,7 @@ import { readApprovedOcrRecordTask } from "../../../../src/backend/processing/oc
 import { createWorkbookLibraryAdapter } from "../../../../src/backend/processing/providers/workbook-library-adapter.js";
 import { createRunWorkbookService } from "../../../../src/backend/runs/workbooks.js";
 import { createWriteSequencer, type WriteSequencerAuthority } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import type { ExecutorSpanEvent } from "../../../../src/backend/logs/span-emitter.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
 import { createDeterministicContactPersistence } from "../../../../src/backend/systems/ucpath/driver/contact-fake.js";
@@ -47,7 +48,7 @@ const contact = approvedEmergencyContact(approved.record);
 const desired = contactEffect(contact);
 
 type FailurePoint = "pending" | "save-before" | "save-after" | "partial" | "primary-conflict" | "unreadable" | "mismatch" | "staged-readback" | "stale-readback" | "verifier" | "prepare" | "identity" | "drift" | "capture-before" | "capture-after" | "read" | "probe" | "capture-prepare" | "staged-page-drift" | "timeout" | "lost-page" | "unknown-response" | "foreign-eid" | "foreign-name" | "identity-before-click";
-async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" } = {}) {
+async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld>, options: { sequencerAuthority?: (database: WriteSequencerAuthority) => WriteSequencerAuthority; beforeSequencerSpanDelivery?: (event: ExecutorSpanEvent, database: WriteSequencerAuthority) => void; rows?: UcpathContactPageSnapshot["rows"]; failure?: FailurePoint; priorWrite?: "attempting" | "parked"; interrupt?: boolean; dryRun?: boolean; sourcePage?: number | null; onbaseUnavailable?: true; onbaseFiling?: "file" | "skip"; stepOmissions?: StepOmissions; reference?: "missing" | "name-mismatch" } = {}) {
   const browser = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { readContacts: readEmergencyContactsTask,
     stageContact: stageEmergencyContactTask, probeContact: probeEmergencyContactTask, verifyContact: verifyEmergencyContactTask, saveContact: saveEmergencyContactTask });
   const service = defineServiceStore("ocr", { readRecord: readApprovedOcrRecordTask });
@@ -140,7 +141,10 @@ async function memberFixture(world: ReturnType<typeof createRunExecutorTestWorld
     ],
   }] });
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores, authority: options.sequencerAuthority?.(database) ?? database,
-    sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
+    sessions: h.manager, emitter: { emit(event) {
+      options.beforeSequencerSpanDelivery?.(event, database);
+      h.deps.emitter.emit(event);
+    } }, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: h.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   const resolve = (id: string) => id === contactSaveMember.descriptor.id ? contactSaveMember.descriptor : id === "onbase" ? onbaseModule.descriptor : undefined;

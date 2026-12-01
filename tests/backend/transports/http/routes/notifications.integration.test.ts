@@ -15,7 +15,6 @@ import { NotificationCollectionTargetSchema } from "../../../../../src/models/no
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet, findProfileFixtureAdmission } from "../../../../support/helpers/admission-fixture.js";
 import { uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
-import { createRunDetailTestWorld } from "../../../../support/helpers/backend/run-detail-world.js";
 import { createRunQueueProjectionTestWorld } from "../../../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { WireErrorSchema } from "../../../../../src/models/dashboard/primitives.js";
@@ -75,7 +74,7 @@ it("serves notification reads and stream refreshes on a lane with the main read 
   const lanes = createComposedDashboardReadHost({ admission: profile, database, clock });
   try {
     const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => personLookupDescriptor },
-      runDetailDeps: createRunDetailTestWorld().depsOf(w), assertCurrent: () => undefined, notificationObserver: observer,
+      assertCurrent: () => undefined, notificationObserver: observer,
       notificationTarget: createHistoryNotificationTarget(database, lifecycle), readLanes: lanes });
     await inbox.publish({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "1".repeat(64) });
     const app: DashboardApp = new Hono();

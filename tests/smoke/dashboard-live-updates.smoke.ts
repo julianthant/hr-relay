@@ -322,18 +322,18 @@ type TopicView = "that run on the topic" | "another run on the topic";
 
 /** Envelopes a `run:<id>` connection receives after the event. Each row is read by the routes' own queries. */
 const TOPIC_BASELINE: Partial<Record<RunEvent, Record<TopicView, readonly string[]>>> = {
-  // The start replaces the whole day twice; each snapshot carries the panel.
+  // The claim log refreshes the subscribed panel; the authority commit refreshes the day.
   "run starting": {
-    "that run on the topic": ["snapshot[available]", "snapshot[available]"],
-    "another run on the topic": ["snapshot[available]", "snapshot[available]"],
+    "that run on the topic": ["change[available]", "snapshot[available]"],
+    "another run on the topic": ["snapshot[available]"],
   },
   "step finishing": {
-    "that run on the topic": ["change+day[available]"],
+    "that run on the topic": ["change[available]", "change+day[available]"],
     "another run on the topic": ["change+day[]"],
   },
   "gate parking": {
-    "that run on the topic": ["change+day[available]", "snapshot[available]"],
-    "another run on the topic": ["change+day[]", "snapshot[available]"],
+    "that run on the topic": ["change[available]", "snapshot[available]"],
+    "another run on the topic": ["snapshot[available]"],
   },
 };
 

@@ -1,3 +1,5 @@
+import type { TaskLogger } from "../../../workflow-kit/task.js";
+import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { z } from "zod";
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../models/run/record.js";
@@ -99,7 +101,7 @@ function assertChildBinding(parent: RunRecord, child: RunRecord, context: ChildR
 export function createDurableChildRunExecutor(dependencies: Readonly<{
   authority: DelegationAuthority;
   admission: DelegationAdmission;
-  beforeConfirmedWrite?(): Promise<void>;
+  readonly diagnostics?: Readonly<{ flush: () => Promise<void>; log: Pick<TaskLogger, "warn"> }>;
   resolveTarget(workflowId: string): AnyWorkflowDescriptor;
 }>): ChildRunExecutor {
   const { authority, admission } = dependencies;
@@ -119,9 +121,9 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
         const plan = planCanonicalDelegation(context, target, authority.evidenceSchemaHash?.bind(authority));
         return { context, target, plan };
       });
-      if (dependencies.beforeConfirmedWrite !== undefined) await dependencies.beforeConfirmedWrite();
       batch.signal.throwIfAborted();
       const admitted = admission.admitAndRelease(batch, planned.map(({ plan }) => plan));
+      if (dependencies.diagnostics !== undefined) await flushSettlementDiagnostics(dependencies.diagnostics.flush, dependencies.diagnostics.log);
       return authority.withAuthorityReadSnapshot(() => {
         const parent = requireRun(authority, batch.run.envelope.runId);
         const values: Record<string, unknown> = {};

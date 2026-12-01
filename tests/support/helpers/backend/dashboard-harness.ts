@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
+import { appendRunStateFact, type RunStateFact } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { inMemoryRunReaderFake, type CanonicalRunReader, type InMemoryRunReaderState } from "../canonical-run-reader.js";
 import { type RunSessionRecord } from "../../../../src/models/run/session.js";
@@ -19,7 +20,7 @@ import { type RunSessionRecord } from "../../../../src/models/run/session.js";
 import { z } from "zod";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { localDatePart, manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { ActorIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { RunLifecycleSchema, RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { WorkerPoolRecordSchema, type WorkerPoolRecord } from "../../../../src/models/run/worker-pool.js";
@@ -79,6 +80,7 @@ export type NotificationRecord = z.infer<typeof NotificationRecordSchema>;
 
 export interface AuthorityFake {
   queueParents: Parameters<typeof createRunQueueProjection>[0]["authority"]["queueParents"];
+  runStateFacts: Parameters<typeof createRunQueueProjection>[0]["authority"]["runStateFacts"];
   readonly records: Map<string, RunRecord>;
   readonly checkpoints: Map<string, RunCheckpointRecord>;
   getRun(runId: string): RunRecord | undefined;
@@ -121,7 +123,7 @@ export interface AuthorityFake {
   putWorkerPool(record: unknown): void;
 }
 
-export function authorityFake(): AuthorityFake {
+function authorityFake(runStateFacts: AuthorityFake["runStateFacts"]): AuthorityFake {
   const records = new Map<string, RunRecord>();
   const checkpoints = new Map<string, RunCheckpointRecord>();
   const failures = new Map<string, FailureRecord>();
@@ -136,6 +138,7 @@ export function authorityFake(): AuthorityFake {
     `${workflowId}\u0000${itemId}\u0000${nodeId}`;
   return {
     records,
+    runStateFacts,
     queueParents: envelopes => {
       const parents = new Set(envelopes.flatMap(envelope => envelope.parent === undefined ? [] : [envelope.parent.runId]));
       const facts = new Map<string, QueueParent | null>();
@@ -207,6 +210,7 @@ export async function makeWorld(input?: Readonly<{
   reader?: CanonicalRunReader;
   timeline?: TimelineRepository;
   collectRebuilds?: boolean;
+  runStateFacts?: AuthorityFake["runStateFacts"];
   profileFixture?: () => Promise<BoundProfileStorageFixture>;
   busyTimeoutMs?: number;
 
@@ -219,11 +223,11 @@ export async function makeWorld(input?: Readonly<{
   const fixture = await (input?.profileFixture ?? createBoundProfileFixture)(); held.fixture = fixture;
   const stateRoot = fixture.stateRoot;
   const clock = manualClock(AT);
-  const authority = authorityFake();
   const database = AuthorityDatabase.open({ path: fixture.path, busyTimeoutMs: input?.busyTimeoutMs ?? 500, migrationOwner: "history-dashboard-fixture" }, clock);
+  const authority = authorityFake(input?.runStateFacts ?? database.authority.runStateFacts);
   held.database = database;
   database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-  const synchronizeOwner = (runId: string, visiting = new Set<string>()): void => {
+  const synchronizeOwner = (runId: string, visiting = new Set<string>(), fact?: RunStateFact): void => {
     if(visiting.has(runId))throw new Error("fixture run ownership cycle");
     const run = authority.records.get(runId);
     if(run === undefined)throw new Error("fixture native timeline owner missing");
@@ -255,7 +259,12 @@ export async function makeWorld(input?: Readonly<{
         raw.prepare(`INSERT INTO runs(${columns.join(",")}) VALUES(${columns.map(()=>"?").join(",")})`).run(...Object.values(row));
       } else {
         const updated = columns.filter(key => key !== "id");
-        raw.prepare(`UPDATE runs SET ${updated.map(key => `${key}=?`).join(",")} WHERE id=?`).run(...updated.map(key => row[key as keyof typeof row]), runId);
+        const values = updated.map(key => row[key as keyof typeof row]);
+        raw.prepare(`UPDATE runs SET ${updated.map(key => `${key}=?`).join(",")} WHERE id=? AND (${updated.map(key => `${key} IS NOT ?`).join(" OR ")})`)
+          .run(...values, runId, ...values);
+      }
+      if (fact !== undefined && (fact.kind !== "admitted" || !raw.prepare("SELECT 1 FROM run_state_facts WHERE run_id=? AND kind='admitted'").get(runId))) {
+        appendRunStateFact(raw, runId, fact);
       }
       let publication = search.rebuild({ restart: true, limit: 500 }, database.getMeta().authorityGeneration, clock.now().toISOString());
       while (publication.state === "building") publication = search.rebuild({ restart: false, limit: 500 }, database.getMeta().authorityGeneration, clock.now().toISOString());
@@ -274,7 +283,10 @@ export async function makeWorld(input?: Readonly<{
   const timeline: TimelineRepository = Object.freeze({ ...database.authority.timelineEvents,
     append(input: Parameters<TimelineRepository["append"]>[0]) {
       const record = TimelineAppendSchema.parse(input);
-      if(record.scope.kind === "run")synchronizeOwner(record.scope.runId);
+      if (record.scope.kind === "run") {
+        const event = record.payload.kind === "span" ? record.payload.event : undefined;
+        synchronizeOwner(record.scope.runId, new Set(), event === undefined ? undefined : fixtureStateFact(event));
+      }
       return database.authority.timelineEvents.append(record);
     },
   });
@@ -317,6 +329,7 @@ export async function makeWorld(input?: Readonly<{
     emit: (event: unknown): void => {
       timelineWriter.emit(event);
       projection.ingestFromTimeline();
+      projection.ingestAuthority();
     },
   });
   let closeAttempted = false;
@@ -344,6 +357,15 @@ export async function makeWorld(input?: Readonly<{
     },
   };
   } catch (error) { held.primary = { error }; held.failure = retainAuthoritySourceClosure([error], { admission: held }); throw held.failure; }
+}
+
+export function fixtureStateFact(event: z.infer<typeof SpanEventWireSchema>): RunStateFact | undefined {
+  if (event.t === "run.queued") return { kind: "admitted", actorId: ActorIdSchema.parse(event.actorId), title: event.title ?? null, subtitle: event.subtitle ?? null };
+  if (event.t === "run.claimed") return { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: PositiveIntSchema.parse(event.attempt), at: IsoInstantSchema.parse(event.ts) };
+  if (event.t === "span.started" && event.kind === "task") return { kind: "step-started", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, name: event.name, at: IsoInstantSchema.parse(event.ts) };
+  if (event.t === "span.ended" && event.kind === "task") return { kind: "step-finished", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, outcome: event.outcome,
+    notRunReason: event.notRunReason ?? null, at: IsoInstantSchema.parse(event.ts) };
+  return undefined;
 }
 
 /* ── seeded rows ─────────────────────────────────────────────────────────── */

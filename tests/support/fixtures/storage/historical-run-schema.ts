@@ -75,6 +75,9 @@ export function withCurrentWorkbookLayout<T>(database: DatabaseSync, work: () =>
 }
 
 export function restoreSchema52RunWatches(database: DatabaseSync): void {
+  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
+    database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=53; PRAGMA user_version=53");
+  }
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 53);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_run_watches").get()?.count, 0);
   database.exec(`DROP TRIGGER assistant_run_watches_observe; DROP TABLE assistant_run_watches;
@@ -82,7 +85,8 @@ export function restoreSchema52RunWatches(database: DatabaseSync): void {
 }
 
 export function restoreSchema51AssistantAttachments(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === 53) restoreSchema52RunWatches(database);
+  const version = database.prepare("PRAGMA user_version").get()?.user_version;
+  if (version === 53 || version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema52RunWatches(database);
   const [create, ...objects] = ASSISTANT_ATTACHMENTS_MIGRATION.statements;
   assert.ok(create);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_attachments WHERE ordinal > 4").get()?.count, 0);
@@ -96,7 +100,7 @@ export function restoreSchema51AssistantAttachments(database: DatabaseSync): voi
 
 export function restoreSchema50AssistantExecution(database: DatabaseSync): void {
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
-  if (version === ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION || version === 53)
+  if (version === ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION || version === 53 || version === CURRENT_AUTHORITY_SCHEMA_VERSION)
     restoreSchema51AssistantAttachments(database);
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 51);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_chain_steps WHERE operation_json IS NOT NULL OR events_json<>'[]'").get()?.count, 0);

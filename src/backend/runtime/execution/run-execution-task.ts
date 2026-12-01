@@ -1,3 +1,4 @@
+import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -116,7 +117,7 @@ export function createTaskExecution(
 ) {
   const {
     deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, instant, getRun, pauseAtBoundary,
-    transitionTo, runningLifecycle, runSpanIdentity, drainBrowserActions, emit, labelOf,
+    transitionTo, retainTaskStep, taskStepPending, finishTaskStep, runningLifecycle, runSpanIdentity, drainBrowserActions, emit, labelOf,
   } = context;
   const {
     accounting, assertAccounting, canonicalInput, taskIndex, outputs, checkpointRecords,
@@ -527,19 +528,32 @@ export function createTaskExecution(
     try {
       const withTransaction = deps.authority.withAuthorityTransaction?.bind(deps.authority);
       if (withTransaction === undefined) throw new Error("generated-artifact-replay-requires-transaction");
-      if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
       const pending = withTransaction(repositories => pendingGeneratedUpdateIds(repositories, record, specs));
       if (pending.length === 0) return undefined;
+      if (record.runId === runId && record.attempt === envelope.attempt) {
+        const prefix = `${envelope.traceId}/${node.id}#${String(record.claimGeneration)}.`;
+        const prior = deps.authority.authority.runStateFacts.list(runId).findLast(({ fact }) =>
+          "execution" in fact && fact.attempt === record.attempt && fact.execution.startsWith(prefix));
+        if (prior?.fact.kind === "step-started") retainTaskStep({ fact: prior.fact });
+      }
+      await transitionTo(runningLifecycle(node.id));
+      pauseAtBoundary();
+      if (input.signal.aborted) throw abortReason(`run ${runId} was aborted during artifact replay`);
       const projector = deps.artifactProjector;
       if (projector === undefined) {
-        return await failNode(node, node.uses.id, new Error(
+        throw new Error(
           `node "${node.id}" replays a checkpoint with ${String(pending.length)} unacknowledged artifact `
           + "outbox rows, and this composition wires no artifact sink projector",
-        ));
+        );
       }
-      await projector.projectOutbox(pending);
+      await projector.projectOutbox(pending, () => finishTaskStep("done"));
+      if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     } catch (error) {
       if (error instanceof WorkerLogChannelError) throw error;
+      if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
+      if (input.signal.aborted) throw abortReason(`run ${runId} was aborted during artifact replay`);
+      pauseAtBoundary();
       return await failNode(node, node.uses.id, error);
     }
     return undefined;
@@ -610,37 +624,43 @@ export function createTaskExecution(
     const backoffMs = task.impl.retry?.backoffMs ?? 0;
     const need = task.impl.sessions[0];
     for (let taskAttempt = 1; taskAttempt <= attempts; taskAttempt += 1) {
-      await transitionTo(runningLifecycle(node.id));
       const spanPath = taskSpanPath(envelope.traceId, node.id, taskAttempt, claim.claimGeneration);
-      emit({
-        t: "span.started", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        name: labelOf(node),
-        ...(need === undefined ? {} : { system: need.system }),
+      const startedAt = instant(), name = labelOf(node);
+      await transitionTo(runningLifecycle(node.id), {
+        fact: { kind: "step-started", attempt: envelope.attempt, execution: spanPath, at: startedAt, name },
+        deliver: (outcome, at) => emit({
+          t: "span.ended", kind: "task", ts: at, ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
+          outcome,
+          ...(outcome !== "failed" ? {} : { diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
+            errorSummary: `task ${contract.id} failed; inspect its structured failure record` }),
+        }),
       });
+      deliverSettlementDiagnostic(() => emit({
+        t: "span.started", kind: "task", ts: startedAt,
+        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
+        name,
+        ...(need === undefined ? {} : { system: need.system }),
+      }), deps.log);
       const failureCauses: FailureEvidenceCause[] = [];
       try {
         const record = await invokeTask(node, task, scope, need, capabilityWiring, spanPath, failureCauses);
-        if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
-        if (refreshedRetained || refreshedMember || accounting?.plan.recompute.includes(String(node.id))) {
-          pauseAtBoundary();
-          if (deps.authority.withAuthorityTransaction === undefined) throw new Error("delegation-accounting-transaction-unavailable");
+        const value = JsonValueSchema.parse(record.output.value);
+        const refreshAccounting = refreshedRetained || refreshedMember || accounting?.plan.recompute.includes(String(node.id));
+        if (refreshAccounting || declaredProjections.length === 0) {
+          if (refreshAccounting) pauseAtBoundary();
+          if (deps.authority.withAuthorityTransaction === undefined) {
+            throw new Error(refreshAccounting ? "delegation-accounting-transaction-unavailable" : "checkpoint-completion-transaction-unavailable");
+          }
           deps.authority.withAuthorityTransaction(repositories => {
-            assertAccounting();
-            if (refreshedRetained) accounting?.assertRetained(record);
-            if (refreshedMember) memberRetry?.assertRetained(record.output);
+            if (refreshAccounting) {
+              assertAccounting();
+              if (refreshedRetained) accounting?.assertRetained(record);
+              if (refreshedMember) memberRetry?.assertRetained(record.output);
+            }
             repositories.runCheckpoints.insert(record);
             deps.publishCheckpoint?.(repositories, record);
+            finishTaskStep("done");
           });
-        } else if (declaredProjections.length === 0) {
-          if (deps.publishCheckpoint === undefined) deps.authority.authority.runCheckpoints.insert(record);
-          else {
-            if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-publication-transaction-unavailable");
-            deps.authority.withAuthorityTransaction(repositories => {
-              repositories.runCheckpoints.insert(record);
-              deps.publishCheckpoint?.(repositories, record);
-            });
-          }
         } else {
 
           const withTransaction = deps.authority.withAuthorityTransaction?.bind(deps.authority);
@@ -670,28 +690,18 @@ export function createTaskExecution(
 
           commitGeneratedCheckpoint({withTransaction, checkpoint:record, updates:outboxRows,
             ...(deps.publishCheckpoint === undefined ? {} : { publish: deps.publishCheckpoint })});
-          // A task cannot finish before every artifact outbox row is acknowledged.
-          await projector.projectOutbox(outboxRows.map((row) => String(row.outboxId)));
+          await projector.projectOutbox(outboxRows.map(row => row.outboxId), () => finishTaskStep("done"));
+          if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
         }
         checkpointRecords.set(String(node.id), record);
-        outputs[String(node.id)] = JsonValueSchema.parse(record.output.value);
-        emit({
-          t: "span.ended", kind: "task",
-          ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-          outcome: "done",
-        });
-        return undefined;
+        outputs[String(node.id)] = value;
       } catch (error) {
-        if (error instanceof WorkerLogChannelError) throw error;
+        if (!taskStepPending()) throw error;
         if (input.signal.aborted) {
-          emit({
-            t: "span.ended", kind: "task",
-            ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-            outcome: "cancelled",
-          });
           throw abortReason(`run ${runId} was aborted during ${contract.id}`);
         }
-        if (error instanceof RunAbandonedError || (refreshedRetained || refreshedMember) && error instanceof RunContinuationRefusedError) throw error;
+        if (error instanceof WorkerLogChannelError) throw error;
+        if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
         const loginFailure = browserLoginFailure(error);
         const nestedTaskError = taskErrorCause(error);
         const taskError = error instanceof TaskError ? error : nestedTaskError?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED"
@@ -699,17 +709,17 @@ export function createTaskExecution(
           : loginFailure !== undefined
           ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
           : wrapUnhandledTaskError(contract.id, error);
-        emit({
-          t: "span.ended", kind: "task",
-          ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-          outcome: "failed",
-          diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
-          errorSummary: `task ${contract.id} failed; inspect its structured failure record`,
-        });
         const retryable = shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts);
-        if (!retryable) return await failNode(node, contract.id, taskError, failureCauses);
+        if (!retryable) {
+          return await failNode(node, contract.id, taskError, failureCauses);
+        }
+        if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable", { cause: error });
+        deps.authority.withAuthorityTransaction(() => finishTaskStep("failed"));
         await waitForBackoff(backoffMs);
+        continue;
       }
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
+      return undefined;
     }
     throw new Error(`task ${contract.id} exhausted its retry loop without a terminal decision`);
   };
