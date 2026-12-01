@@ -16,7 +16,8 @@ import { probeAutomaticRestoreBrowsersClosed,probeRestoreProfileBrowsersClosed,p
 import { file, hash } from "../maintenance/existing-data-backup-files.js";
 import { restoreRetainedFilesDigest, assertRestoreRootMembership } from "../maintenance/automatic-restore-files.js";
 import { hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
-import { assertProfileRestoreDatabaseBinding, restoreLogDatabases } from "./profile-local-databases.js";
+import { restoreLogDatabases } from "./log-database-maintenance.js";
+import { assertProfileRestoreDatabaseBinding } from "./profile-local-databases.js";
 
 import { chmodSync,closeSync,copyFileSync,existsSync,fsyncSync,mkdirSync,openSync,renameSync,rmSync,rmdirSync,readdirSync,statSync } from "node:fs";
 import { basename,dirname,join,resolve } from "node:path";

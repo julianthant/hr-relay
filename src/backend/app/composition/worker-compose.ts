@@ -20,7 +20,7 @@ import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, WorkerLogEnableSchema, type W
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
 import { readFileSync as readBuildFile } from "node:fs";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../logs/emergency-faults.js";
-import { importLocalDebugLog } from "../../storage/events/local-debug-log.js";
+import { importBootDiagnostics } from "./worker-boot-log-import.js";
 import { z } from "zod";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
 import { ActorIdSchema, BrowserSystemIdSchema, CommandIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
@@ -616,16 +616,11 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         try {
           if (message.kind === "worker-log-enabled") {
             WorkerLogEnableSchema.parse(message);
-            const enabled = logChannel;
-            enabled?.attach(logMessage => {
+            logChannel?.attach(logMessage => {
               try { send(logMessage, undefined, undefined, error => { if (error !== null) fail(error); }); }
               catch (error) { fail(error); }
             });
-            // Boot diagnostics leave their files only once the parent's writer committed them; a worker without a writer keeps them.
-            if (enabled !== undefined) importLocalDebugLog(stateRoot, database.authority.timelineEvents, () => enabled.flush()).catch((error: unknown) => {
-              // A boot line written meanwhile keeps every file for the next import; its rows replay as exact retries.
-              if (!(error instanceof Error && error.message === "boot-log-import-concurrent-write")) fail(error);
-            });
+            importBootDiagnostics(stateRoot, database.authority.timelineEvents, logChannel, fail);
           } else if (message.kind.startsWith(WORKER_LOG_PREFIX)) {
             logChannel?.receive(message);
           } else opened.receive(message);

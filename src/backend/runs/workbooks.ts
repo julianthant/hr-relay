@@ -678,8 +678,7 @@ function resolveCrmReference(repositories: AuthorityRepositories, run: RunRecord
     retentionDate: localDatePart(new Date(capturedAt)), source: { kind: "native" }, payload: {
       kind: "workbook-reference-row-selected", runId: run.envelope.runId, workflow: run.envelope.workflow, attempt: data.sourceAttempt,
       traceId: run.envelope.traceId, gateId: CRM_DOCUMENT_ROW_CHOICE_GATE_ID, commandId: command.commandId,
-      referenceDigest: source.digest, checkpointDigest: data.checkpointDigest, key: command.target.key,
-      sheetId: candidate.row.worksheetId, rowId: candidate.row.rowId, at: capturedAt,
+      referenceDigest: source.digest, checkpointDigest: data.checkpointDigest, key: command.target.key, sheetId: candidate.row.worksheetId, rowId: candidate.row.rowId, at: capturedAt,
     } });
   if (appended.state === "logged") throw new Error("workbook-reference-row-selection-not-evidence");
   selections.set(command.target.key, { candidate, record: appended.record });

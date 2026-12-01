@@ -186,10 +186,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     catch { input.workerProcess?.faultSink?.(JSON.stringify({ code: "LOG_WRITER_FAILED", reason: "boot-log-unavailable" })); }
   } });
   const unbindLogPublisher = database.bindLogPublisher(logWriter.publish, "writer-thread");
-  const stopLogWriter = () => {
-    unbindLogPublisher();
-    return logWriter.close();
-  };
+  const stopLogWriter = () => { unbindLogPublisher(); return logWriter.close(); };
   startupCleanups.push(stopLogWriter);
   // Read lanes start while the writer reconciles the log files.
   const readLanes = (() => {

@@ -1,14 +1,14 @@
 import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, type TimelineAppend, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { assertSameClientDebugReport, DebugAppendRefusalSchema, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type DebugAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
-import { assertPredecessorLogParity, debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
+import { debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
 import { existingDatabaseLocation, readIntPragma } from "./authority-connection.js";
 import { requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
 import { fileModified, fileChanged, fileStatus, sameDirectory } from "../file-identity.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
 import { posixPrivatePathRejects, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
-import { backupReadOnlyDatabase, createReadonlyAuthoritySnapshot, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
+import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { closeSync, lstatSync, openSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -17,6 +17,7 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
+import { inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, reconcileHistory, reconcilePredecessor, rowKeySchema, type ArchiveLineage } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
@@ -283,8 +284,7 @@ export function assertLiveProfileDatabaseBinding(path: string, expected: Profile
   if (`${identity(after)}:${after.size}:${after.mtimeNs}` === proofWitness) proof?.slots.set(proofKey, proofWitness);
 }
 
-const bindingSchema = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() });
-const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
+export const bindingSchema = z.strictObject({ installation_id: z.uuid(), profile_id: z.uuid() });
 const pragmaInteger = (db: DatabaseSync, name: "application_id" | "user_version" | "synchronous" | "secure_delete") =>
   z.object({ [name]: z.number().int() }).parse(db.prepare(`PRAGMA ${name}`).get())[name];
 const journalMode = (db: DatabaseSync, set = false) => z.strictObject({ journal_mode: z.string() })
@@ -319,7 +319,7 @@ const timelineNoteIndex = `
 const activityTimingPredicate = (row: "event" | "NEW" | "OLD") =>
   `(${row}.kind='run.queued' OR (${row}.kind='span.ended' AND json_extract(${row}.payload_json,'$.payload.event.kind')='run'))`;
 
-const timeline = {
+export const timeline = {
   file: "timeline.db", table: "timeline_events", applicationId: 0x524c544c, read: timelineEventFromRow,
   migrations: [`
     CREATE TABLE timeline_events (${commonColumns},
@@ -363,7 +363,7 @@ const timeline = {
   `],
   bind: (record: TimelineEventRecord) => timelineEventColumns(record),
 };
-const dashboard = {
+export const dashboard = {
   file: "dashboard.db", table: "debug_events", applicationId: 0x524c444c, read: debugEventFromRow,
   migrations: [`
     CREATE TABLE debug_events (${commonColumns}, pinned INTEGER NOT NULL CHECK(pinned IN (0,1))) STRICT;
@@ -382,26 +382,13 @@ const dashboard = {
   },
 };
 
-function validateFile(path: string, required: boolean): boolean {
+export function validateFile(path: string, required: boolean): boolean {
   const stat = fileStatus(path, true);
   if (stat === undefined && !required) return false;
   if (!stat?.isFile() || BigInt(stat.nlink) !== 1n || privatePathRejects(path, stat, "owner")) {
     throw new Error("log-database-file-unsafe");
   }
   return true;
-}
-
-function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
-  db.exec(begin);
-  try {
-    const result = work();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    try { db.exec("ROLLBACK"); }
-    catch (rollback) { throw new AggregateError([error, rollback], "log-database-rollback-failed", { cause: rollback }); }
-    throw error;
-  }
 }
 
 function assertLogOwner(db: DatabaseSync, binding: z.infer<typeof bindingSchema>): void {
@@ -463,7 +450,6 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
   } catch (error) { db.close(); throw error; }
 }
 
-const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 const LogRevisionSchema = z.strictObject({ revision: z.number().int().nonnegative() });
 
 export function openTimelineLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
@@ -507,7 +493,7 @@ export function openDashboardLogReader(root: string, binding: ProfileDatabaseBin
   return reader;
 }
 
-function openSidecar(root: string, spec: typeof timeline | typeof dashboard, binding: z.infer<typeof bindingSchema>) {
+export function openSidecar(root: string, spec: typeof timeline | typeof dashboard, binding: z.infer<typeof bindingSchema>) {
   const path = join(root, spec.file);
   const present = validateFile(path, false);
   for (const suffix of ["-wal", "-shm", "-journal"]) validateFile(path + suffix, false);
@@ -575,15 +561,12 @@ function openSidecar(root: string, spec: typeof timeline | typeof dashboard, bin
   }
 }
 
-const LogStateSchema = z.strictObject({ cursor: z.number().int().nonnegative(), history: z.string() });
-const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().nonnegative() });
 const DataVersionSchema = z.object({ data_version: z.number().int() });
 const DebugBytesRowSchema = z.object({ bytes: z.number().int(), data_version: z.number().int() }).optional();
 const DebugBytesSchema = z.strictObject({ bytes: z.number().int().nonnegative() });
-const LiveRunSchema = z.strictObject({ id: z.string() });
 const DEBUG_BYTE_BUDGET = 250 * 1024 * 1024;
 
-type Sidecar = ReturnType<typeof openSidecar>;
+export type Sidecar = ReturnType<typeof openSidecar>;
 
 function unpinnedDebugBytes(db: DatabaseSync): number {
   db.exec(`CREATE TEMP TABLE IF NOT EXISTS debug_event_bytes(
@@ -617,48 +600,6 @@ function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{ state:
   return { state: "inserted", record: stored };
 }
 
-/** The predecessor's log rows, copied once into the log files and proved there before migration 57 drops them from `state.db`. */
-export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
-  const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
-  const archivePath = historyArchivePath(root);
-  let offset = 0;
-  if (fileStatus(archivePath, true) !== undefined) {
-    using archive = openReadOnlyDatabase(archivePath, 5000);
-    offset = LogPositionSchema.parse(archive.prepare("SELECT coalesce(max(cursor),0) AS cursor FROM timeline_events").get()).cursor;
-  }
-  const sidecars: Sidecar[] = [];
-  try {
-    sidecars.push(openSidecar(root, timeline, binding), openSidecar(root, dashboard, binding));
-    for (const sidecar of sidecars) {
-      const isTimeline = sidecar.table === "timeline_events";
-      const cursorOffset = isTimeline ? offset : 0;
-      const source = isTimeline ? "SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor"
-        : "SELECT * FROM main.debug_events ORDER BY cursor";
-      const sequence = LogPositionSchema.parse(state.prepare("SELECT coalesce((SELECT seq FROM main.sqlite_sequence WHERE name=?),0) AS cursor")
-        .get(sidecar.table)).cursor;
-      inTransaction(sidecar.db, "BEGIN IMMEDIATE", () => {
-        for (const raw of state.prepare(source).iterate()) {
-          const record = sidecar.read(raw);
-          const mirrored = sidecar.byId.get(record.eventId);
-          if (mirrored !== undefined) {
-            if (timelineAppendContent(sidecar.read(mirrored)) !== timelineAppendContent(record)) throw new Error("log-database-migration-mismatch");
-            continue;
-          }
-          const stored = TimelineEventRecordSchema.parse({ ...record, cursor: record.cursor + cursorOffset });
-          sidecar.append(stored, canonicalJsonStringify(stored));
-        }
-        sidecar.advance.run(sequence + cursorOffset);
-        if (isTimeline) sidecar.db.prepare("UPDATE log_position SET history_through=? WHERE id=1").run(offset);
-      });
-    }
-    const [timelineLog, dashboardLog] = sidecars;
-    if (timelineLog === undefined || dashboardLog === undefined) throw new Error("log-database-open-failed");
-    assertPredecessorLogParity(state, { timeline: timelineLog.db, dashboard: dashboardLog.db });
-  } finally {
-    for (const sidecar of sidecars) sidecar.db.close();
-  }
-}
-
 export function openLogDatabases(statePath: string, root: string, liveWriter = false) {
   if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
@@ -687,131 +628,13 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     // Archived history occupies the log's lowest cursors.
     const offset = archive === undefined ? 0
       : LogPositionSchema.parse(state.prepare("SELECT coalesce(max(cursor),0) AS cursor FROM history.timeline_events").get()).cursor;
+    const lineage: ArchiveLineage = { archive: archive !== undefined, archiveIdentity, offset };
     opened.push(openSidecar(root, timeline, binding));
     opened.push(openSidecar(root, dashboard, binding));
     const [timelineLog, dashboardLog] = opened;
     if (timelineLog === undefined || dashboardLog === undefined) throw new Error("log-database-open-failed");
     const runOwner = state.prepare("SELECT * FROM main.runs WHERE id=?");
-    const liveRuns = state.prepare("SELECT id FROM main.runs WHERE state<>'terminal'");
 
-    /** A predecessor store still holds its log rows: the files mirror them, archived history first. */
-    const reconcilePredecessor = (restoring: boolean) => inTransaction(state, "BEGIN", () => {
-      for (const entry of opened) {
-        const isTimeline = entry.table === "timeline_events";
-        const source = isTimeline && archive !== undefined ? "temp.timeline_events" : `main.${entry.table}`;
-        const predicate = isTimeline ? "kind<>'operation-confirmed'" : "1";
-        const sourceRow = state.prepare(`SELECT * FROM ${source} WHERE cursor=? AND ${predicate}`);
-        const history = isTimeline ? archiveIdentity : "";
-        inTransaction(entry.db, "BEGIN IMMEDIATE", () => {
-          const previous = LogStateSchema.parse(entry.position.get());
-          if (previous.history !== history || restoring) {
-            entry.clear.run();
-            entry.reset.run(history);
-          }
-          const stale: number[] = [];
-          for (const raw of entry.keys.iterate()) {
-            const { cursor, id, payload_json: payload } = rowKeySchema.parse(raw);
-            const row = sourceRow.get(cursor);
-            if (row === undefined) stale.push(cursor);
-            else if (row.id !== id || row.payload_json !== payload) throw new Error("log-database-source-mismatch");
-          }
-          for (const cursor of stale) entry.remove.run(cursor);
-          for (const row of state.prepare(`SELECT * FROM ${source} WHERE ${predicate} ORDER BY cursor`).iterate()) {
-            entry.append(entry.read(row), row.payload_json);
-          }
-          const sequence = LogPositionSchema.parse(state.prepare("SELECT coalesce((SELECT seq FROM main.sqlite_sequence WHERE name=?),0) AS cursor")
-            .get(entry.table)).cursor;
-          entry.advance.run(sequence + (isTimeline ? offset : 0));
-          if (isTimeline) entry.db.prepare("UPDATE log_position SET history_through=? WHERE id=1").run(offset);
-        });
-      }
-    });
-
-    /** Archived history occupies the lowest timeline cursors; a changed archive replaces them and moves native rows above it. */
-    const reconcileHistory = (restoring: boolean) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
-      const previous = LogStateSchema.parse(timelineLog.position.get());
-      if (previous.history === archiveIdentity && !restoring) return;
-      const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
-      const native = restoring ? [] : timelineLog.db.prepare("SELECT * FROM timeline_events WHERE cursor>? ORDER BY cursor").all(through).map(timelineEventFromRow);
-      timelineLog.clear.run();
-      let archived = 0;
-      if (archive !== undefined) {
-        for (const raw of state.prepare("SELECT * FROM history.timeline_events WHERE kind NOT IN ('operation-confirmed','debug') ORDER BY cursor").iterate()) {
-          const record = timelineEventFromRow(raw);
-          timelineLog.append(record, canonicalJsonStringify(record));
-          archived = record.cursor;
-        }
-      }
-      const first = native[0]?.cursor;
-      const shift = first !== undefined && first <= archived ? archived - first + 1 : 0;
-      let last = archived;
-      for (const record of native) {
-        const moved = TimelineEventRecordSchema.parse({ ...record, cursor: record.cursor + shift });
-        timelineLog.append(moved, canonicalJsonStringify(moved));
-        last = moved.cursor;
-      }
-      timelineLog.db.prepare("UPDATE log_position SET history=?,history_through=?,cursor=max(cursor+?,?) WHERE id=1")
-        .run(archiveIdentity, archived, shift, last);
-    }));
-
-    /** A run deleted before the writer handled its purge leaves a tombstone in state: its log rows go at the next reconcile. */
-    const purgeDeletedRuns = () => inTransaction(state, "BEGIN", () => {
-      const tombstone = state.prepare("SELECT 1 FROM main.deleted_runs WHERE run_id=?");
-      for (const sidecar of opened) {
-        const runIds = sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL`).all()
-          .map(row => z.object({ run_id: z.string() }).parse(row).run_id).filter(runId => tombstone.get(runId) !== undefined);
-        if (runIds.length > 0) inTransaction(sidecar.db, "BEGIN IMMEDIATE", () => { for (const runId of runIds) sidecar.removeRun.run(runId); });
-      }
-    });
-
-    const refreshLiveRuns = (db: DatabaseSync) => {
-      db.exec("CREATE TEMP TABLE IF NOT EXISTS live_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.live_runs");
-      const insert = db.prepare("INSERT INTO temp.live_runs(id) VALUES(?)");
-      for (const raw of liveRuns.iterate()) insert.run(LiveRunSchema.parse(raw).id);
-    };
-    const pruneTimeline = (before: string) => {
-      refreshLiveRuns(timelineLog.db);
-      const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
-      // Pair adjacent span boundaries at their native identity before deleting either side.
-      timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
-          SELECT cursor, CASE WHEN kind = 'span.ended'
-            THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
-            ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
-            END AS peer_expires
-          FROM (
-            SELECT cursor, kind, run_id, worker_id, workflow, payload_json,
-              retention_class = 'ordinary' AND retention_date < ?1 AS expires
-            FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed')
-          )
-          WINDOW span AS (PARTITION BY run_id, worker_id, workflow,
-            CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END,
-            json_extract(payload_json,'$.payload.event.pid'),
-            json_extract(payload_json,'$.payload.event.attempt'),
-            json_extract(payload_json,'$.payload.event.traceId'),
-            json_extract(payload_json,'$.payload.event.spanPath'),
-            json_extract(payload_json,'$.payload.event.workerId'),
-            json_extract(payload_json,'$.payload.event.claimGeneration')
-            ORDER BY cursor)
-        )
-        DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
-          AND kind <> 'gate.resolved'
-          AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))
-          AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
-    };
-    const pruneDebug = (before: string) => {
-      refreshLiveRuns(dashboardLog.db);
-      // An SSE start and its settle expire together, when the later of the two does.
-      dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
-          SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
-          FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
-            AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
-          WINDOW stream AS (PARTITION BY json_extract(payload_json,'$.scope'),
-            json_extract(payload_json,'$.payload.event.correlationId'))
-        )
-        DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
-          AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-          AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))`).run(before);
-    };
     const appendDebug = (record: DebugTimelineAppend): Readonly<{ state: "inserted" | "existing" }> | "budget-full" => {
       if (record.scope.kind === "run") {
         const row = runOwner.get(record.scope.runId);
@@ -836,9 +659,9 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
       reconcile: (restoring = false) => {
-        if (predecessor) return reconcilePredecessor(restoring);
-        reconcileHistory(restoring);
-        purgeDeletedRuns();
+        if (predecessor) return reconcilePredecessor(state, opened, lineage, restoring);
+        reconcileHistory(state, timelineLog, lineage, restoring);
+        purgeDeletedRuns(state, opened);
       },
       assertRunOwners: () => {
         for (const sidecar of opened) {
@@ -866,7 +689,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
                 const appended = appendNext(timelineLog, mutation.record);
                 if (appended.state === "inserted" && notes.length <= LOG_BATCH_SIZE && isLiveRunNote(appended.record)) notes.push(appended.record);
               } else if (mutation.kind === "prune") {
-                if (mutation.timelineBefore !== undefined) pruneTimeline(mutation.timelineBefore);
+                if (mutation.timelineBefore !== undefined) pruneTimeline(state, timelineLog, mutation.timelineBefore);
               } else for (const runId of mutation.runIds) timelineLog.removeRun.run(runId);
             }
           });
@@ -880,7 +703,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
                   if (!DebugAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined).success) throw error;
                 }
               } else if (mutation.kind === "prune") {
-                if (mutation.debugBefore !== undefined) pruneDebug(mutation.debugBefore);
+                if (mutation.debugBefore !== undefined) pruneDebug(state, dashboardLog, mutation.debugBefore);
               } else for (const runId of mutation.runIds) dashboardLog.removeRun.run(runId);
             }
           });
@@ -909,48 +732,3 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
   }
 }
 
-/** Profile onboarding logs before any log writer runs, so its rows go straight to the log files once state is closed. */
-export function applyProfileOnboardingLogs(statePath: string, root: string, mutations: readonly LogMutation[]): void {
-  if (mutations.length === 0) return;
-  const logs = openLogDatabases(statePath, root);
-  try { logs.apply(mutations); }
-  finally { logs.close(); }
-}
-
-/**
- * Step one of a backup's log files: consistent copies of the live ones, taken before the state snapshot, since `state.db` no
- * longer holds notes, spans or debug rows. Sealing them against that snapshot leaves archived history to the restore.
- */
-export async function copyLiveLogDatabases(liveRoot: string, destination: string): Promise<void> {
-  for (const spec of [timeline, dashboard]) {
-    const live = join(liveRoot, spec.file);
-    if (!validateFile(live, false)) continue;
-    const target = join(destination, spec.file);
-    closeSync(openSync(target, "wx", 0o600));
-    await backupReadOnlyDatabase(live, target, 5000);
-  }
-}
-
-/**
- * Step two, against the state snapshot taken after the copies: the writer appends only for runs state holds and run deletions
- * leave tombstones, so every copied run row has its run or a tombstone in the snapshot; any other row refuses the pair.
- */
-export function sealBackupLogDatabases(statePath: string, destination: string): void {
-  const snapshot = createReadonlyAuthoritySnapshot(statePath);
-  try {
-    const logs = openLogDatabases(snapshot.path, destination);
-    try {
-      logs.reconcile();
-      logs.assertRunOwners();
-    } finally { logs.close(); }
-  } finally { snapshot.dispose(); }
-}
-
-export function restoreLogDatabases(statePath: string, root: string): void {
-  const snapshot = createReadonlyAuthoritySnapshot(statePath);
-  try {
-    const logs = openLogDatabases(snapshot.path, root);
-    try { logs.reconcile(true); }
-    finally { logs.close(); }
-  } finally { snapshot.dispose(); }
-}

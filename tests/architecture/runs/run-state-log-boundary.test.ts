@@ -49,9 +49,9 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
 const logDatabaseAccess = /\b(?:openTimelineLogReader|openDashboardLogReader|openLogDatabases|readLaneLogSources|readLogFiles)\b|\b(?:timeline|dashboard)\.db\b|\blogs\.(?:timeline|dashboard)\(/u;
 const logDatabaseReaders = new Set([
   "backend/app/composition/dashboard/activity.ts",
-  "backend/app/composition/dashboard/dashboard-wiring.ts",
   "backend/app/composition/dashboard/run-detail.ts",
   "backend/app/composition/dashboard/timeline.ts",
+  "backend/app/composition/dashboard/timeline-log-views.ts",
   "backend/app/composition/explain-compose.ts",
   "backend/app/composition/profile-credential-inventory.ts",
   "backend/runs/queries/run-detail.ts",
@@ -59,6 +59,7 @@ const logDatabaseReaders = new Set([
   "backend/storage/maintenance/isolated-library-import.ts",
   "backend/storage/sqlite/authority-database.ts",
   "backend/storage/sqlite/backup-inspection.ts",
+  "backend/storage/sqlite/log-database-maintenance.ts",
   "backend/storage/sqlite/dashboard-background-read-worker.ts",
   "backend/storage/sqlite/dashboard-read-host.ts",
   "backend/storage/sqlite/profile-local-databases.ts",
@@ -106,6 +107,7 @@ it("does not route log mutations through the state authority", () => {
 // Writers of a table named like a log table that is not state.db: the log files, the history archive, and migration 39's predecessor step.
 const logTableWriters = new Map([
   ["backend/storage/sqlite/profile-local-databases.ts", "timeline.db and dashboard.db, owned by the log writer"],
+  ["backend/storage/sqlite/log-database-reconcile.ts", "the log files' reconcile and prune, run by the log writer"],
   ["backend/storage/sqlite/isolated-history-store.ts", "the history archive's own log"],
   ["backend/storage/sqlite/timeline-repository.ts", "migration 39 on a predecessor store"],
 ]);

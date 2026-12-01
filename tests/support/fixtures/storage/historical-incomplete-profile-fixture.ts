@@ -6,7 +6,7 @@ import { restoreEmptyPreMasterWorkbookFixture } from "../../helpers/workbooks/pr
 import { SavedWorkbookSchema, encodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { DatabaseSync } from "node:sqlite";
 import { inspectOpenDatabase } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
-import { restoreLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { restoreLogDatabases } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { SQLITE_MIGRATIONS, AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";

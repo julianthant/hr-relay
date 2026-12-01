@@ -12,7 +12,7 @@ import { createPrivateDirectory, fsyncPath } from "../private-path.js";
 import { isAuthorityInspectionIntegrityFailure } from "./authority-errors.js";
 import { inspectOpenDatabase, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupReadOnlyDatabase, readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
-import { copyLiveLogDatabases, sealBackupLogDatabases } from "./profile-local-databases.js";
+import { copyLiveLogDatabases, sealBackupLogDatabases } from "./log-database-maintenance.js";
 import { BackupCopyInspectionSchema } from "./recovery-contracts.js";
 
 const PROTOCOL = "relay.backup-inspection.v1";

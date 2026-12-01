@@ -13,7 +13,8 @@ import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/
 import * as backupInspectionWorker from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
 import { backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { copyLiveLogDatabases, openLogDatabases, sealBackupLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { copyLiveLogDatabases, sealBackupLogDatabases } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
+import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";

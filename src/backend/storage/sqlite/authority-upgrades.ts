@@ -38,7 +38,7 @@ import { AuthoritySchemaVersionError } from "./authority-errors.js";
 import { inspectNormalAuthority, inspectStoppedTransaction, authorityContentFingerprint, commitVerifiedUpgrade } from "./authority-inspection.js";
 import { assertTerminalEvidenceOwner, PREDECESSOR_CUSTODY_READERS } from "./authority-run-evidence.js";
 import { nativeTableKey } from "./authority-stored-rows.js";
-import { adoptPredecessorLogs } from "./profile-local-databases.js";
+import { adoptPredecessorLogs } from "./log-database-maintenance.js";
 import { dirname } from "node:path";
 
 const AuthorityRecordFingerprintRowSchema = z.strictObject({ id: z.string(), payload_json: z.string() });

@@ -37,6 +37,8 @@ const PRIVATE_SQLITE_ADAPTERS = [
   "src/backend/storage/sqlite/generated-artifacts.ts",
   "src/backend/storage/sqlite/imported-artifacts.ts",
   "src/backend/storage/sqlite/isolated-history-store.ts",
+  "src/backend/storage/sqlite/log-database-maintenance.ts",
+  "src/backend/storage/sqlite/log-database-reconcile.ts",
   "src/backend/storage/sqlite/native-run-deletion.ts",
   "src/backend/storage/sqlite/notification-publications.ts",
   "src/backend/storage/sqlite/pre-build-run-deletion.ts",
@@ -59,7 +61,7 @@ const PRIVATE_SQLITE_ADAPTERS = [
 const ADAPTER_PATH = "src/backend/storage/sqlite/authority-database.ts";
 const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime-resources.ts";
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
-  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts"],
+  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts", "src/backend/storage/sqlite/log-database-maintenance.ts"],
   restoreLogDatabases: ["src/backend/storage/sqlite/offline-restore.ts", "src/backend/storage/sqlite/backup-inspection-worker.ts"],
   applyProfileOnboardingLogs: ["src/backend/storage/sqlite/authority-database.ts"],
 };

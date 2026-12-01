@@ -76,7 +76,7 @@ import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeStorage } from "./storage.js";
 import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
-import { openTimelineLogReader } from "../../../storage/sqlite/profile-local-databases.js";
+import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
@@ -143,9 +143,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   let snapshotWorkers: () => readonly WorkerMemberView[] = () => [];
   const workerMembers = (): readonly WorkerMemberView[] => samples === undefined ? snapshotWorkers() : [...snapshotWorkers(), ...samples.views()];
   let startupPending: (workflowId: string) => boolean = () => false;
-  // state.db keeps only run evidence: the log presentation folds from the log files through background reads, from cursor 0 after each rebuild.
-  const logFold = { ...history.authority.timelineEvents, page: () => [], highWaterMark: () => 0 };
-  const projection = createOperatorProjection({ timeline: logFold, workerMembers, workerStartupPending: workflowId => startupPending(workflowId), stateRoot, clock, appVersion, descriptorSetHash: setHash, ledger, database: history, descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }, reader: servedReader, readLanes, samples });
+  const projection = createOperatorProjection({ timeline: foldOnlyTimeline(history.authority.timelineEvents), workerMembers, workerStartupPending: workflowId => startupPending(workflowId), stateRoot, clock, appVersion, descriptorSetHash: setHash, ledger, database: history, descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor }, reader: servedReader, readLanes, samples });
 
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = composeDashboardTimeline({ database, clock, loggingRepository, projection,
     startupCleanups, admission, readLanes, logs: logWriter, lifecycle, debugEvents });
@@ -207,17 +205,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     admission,
   });
   await artifactReader.ready;
-  // One read-only timeline.db connection for main-thread run detail, opened on first read because the writer thread creates the file.
-  let openedTimelineLog: ReturnType<typeof openTimelineLogReader> | undefined;
-  const timelineReader = () => openedTimelineLog ??= openTimelineLogReader(stateRoot, admission.profileBinding, 250);
-  const timelineLog = { ...history.authority.timelineEvents,
-    page: (...args: Parameters<ReturnType<typeof openTimelineLogReader>["page"]>) => timelineReader().page(...args),
-    highWaterMark: () => timelineReader().highWaterMark(),
-    withReadSnapshot: <T>(read: () => T): T => timelineReader().withReadSnapshot(read),
-  };
-  startupCleanups.push(requiredClosure(() => { openedTimelineLog?.close(); }));
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, timeline: timelineLog,
-    waitForLogBatch: logWriter.waitForPending,
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, waitForLogBatch: logWriter.waitForPending, timeline: openMainThreadTimelineLog(history.authority.timelineEvents, stateRoot, admission.profileBinding, close => startupCleanups.push(requiredClosure(close))),
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
 
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });

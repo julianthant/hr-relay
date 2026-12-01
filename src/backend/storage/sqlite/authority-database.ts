@@ -104,7 +104,8 @@ import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
-import { applyProfileOnboardingLogs, openDashboardLogReader } from "./profile-local-databases.js";
+import { applyProfileOnboardingLogs } from "./log-database-maintenance.js";
+import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
 import { createWorkbookLibraryRepository, hasOnlyInitialWorkbookType } from "./workbook-library-repository.js";
@@ -821,13 +822,9 @@ export class AuthorityDatabase implements Disposable {
   static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
     admission.assertProfileInitialization();
     const path = join(admission.stateRoot, "state.db");
-    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock,
-      undefined, undefined, undefined, undefined, "profile-onboarding-debug");
+    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock, undefined, undefined, undefined, undefined, "profile-onboarding-debug");
     const mutations: LogMutation[] = [];
-    try {
-      database.bindLogPublisher(mutation => { mutations.push(mutation); });
-      write(database.authority.timelineEvents);
-    } finally { database.close(); }
+    try { database.bindLogPublisher(mutation => { mutations.push(mutation); }); write(database.authority.timelineEvents); } finally { database.close(); }
     applyProfileOnboardingLogs(path, admission.stateRoot, mutations);
   }
 
@@ -1256,10 +1253,8 @@ export class AuthorityDatabase implements Disposable {
       deleted: readonly DeletedRunRecord[];
     }> | undefined;
     const identity = withDirectReaderAdmission(admission, () => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
-      const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(database.prepare(`
-        SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest
-        FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}
-      `).get());
+      const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(
+        database.prepare(`SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}`).get());
       if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
       // Confirmations survive ordinary retention. Compare their immutable content,
       // independently of mutable run versions and database-local delivery cursors.
@@ -2681,19 +2676,12 @@ export class AuthorityDatabase implements Disposable {
     return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
   }
 
+  /** Inside an authority transaction the log row waits for the commit; anywhere else it goes to the writer now. */
   #publishLogAfterCommit(mutation: LogMutation): void {
     const publish = this.#logPublisher;
-    if (publish !== undefined) this.afterAuthorityCommit(() => { publish(mutation); });
-  }
-
-  /** Inside an authority transaction the log row waits for the commit; anywhere else it goes to the writer now. */
-  #publishLog(mutation: LogMutation): void {
-    const publish = this.#logPublisher;
     if (publish === undefined) return;
-    if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); });
-    else publish(mutation);
+    if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); }); else publish(mutation);
   }
-
 
   canonicalPerson(runId: string) {
     return this.withAuthorityReadSnapshot(() => {
@@ -4405,8 +4393,7 @@ export class AuthorityDatabase implements Disposable {
         assertDebugAppend: () => {
           if (this.#debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
         },
-        publishLog: record => { this.#publishLog({ kind: "append", record }); },
-        publishPrune: pruning => { this.#publishLog({ kind: "prune", ...pruning }); },
+        publishLog: record => { this.#publishLogAfterCommit({ kind: "append", record }); }, publishPrune: pruning => { this.#publishLogAfterCommit({ kind: "prune", ...pruning }); },
       }),
       runStateFacts: {
         list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),
