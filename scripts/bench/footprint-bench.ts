@@ -320,8 +320,8 @@ async function serveClone(workspace: string) {
         `if (host === undefined && profile === runtimeProfile) return ${JSON.stringify(workspace)};\nhost ??= currentApplicationDataHostFacts();`) };
     }
     // Run the clone's normal quit backup inside its lifetime lock before deleting the clone.
-    const source = replace(loaded.source, /composeStorageCommand,\s*detachedShutdownBackup/u,
-      "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown");
+    const source = replace(loaded.source, /\bimport\s*\{\s*detachedShutdownBackup(?=\s*\})/u,
+      "import { backupRegisteredPeopleAtCleanShutdown");
     return { ...loaded, source: replace(source,
       /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u,
       "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };
