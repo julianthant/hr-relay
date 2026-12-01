@@ -256,7 +256,7 @@ afterEach(_afterEachFixture0);
     );
 
     // The world registers no workflow, so rows offer only the administrative controls of a retained unavailable run.
-    assert.equal(day.queueSurfaces.every(({ actions }) => actions.every(({ key }) => ["cancel", "rename", "delete"].includes(key))), true);
+    assert.equal(day.queueSurfaces.every(({ actions }) => actions.every(({ key }) => ["cancel", "cancel-tree", "rename", "delete"].includes(key))), true);
   });
 });
 
