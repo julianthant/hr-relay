@@ -190,10 +190,13 @@ export const QueueNotStartingWireSchema = z.union([
   }),
 ]);
 
+export const UNAVAILABLE_WORKFLOW_LABEL = "Unavailable workflow";
+
 const QueueBaseFields = {
   runId: RunIdSchema,
   itemId: ItemIdSchema,
   workflowId: WorkflowIdSchema,
+  workflowUnavailable: z.literal(true).optional(),
   traceId: TraceIdSchema,
   attempt: z.number().int().positive(),
   parent: QueueParentWireSchema.nullable(),

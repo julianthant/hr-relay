@@ -7,6 +7,7 @@ import { createRunQueueProjectionTestWorld } from "../../../support/helpers/back
 import { FICTIONAL_PERSON, seedPersonLookupPresentation } from "../../../support/fixtures/person-lookup-presentation.js";
 import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
+import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -50,6 +51,29 @@ it("keeps the served detail header equal to the resolved Queue title", async () 
     projection: w.projection, authority: w.authority, descriptors: { resolve: () => personLookupDescriptor } }, run.envelope.runId);
   assert.equal(detail.header.title, "Quillan, Petra A. · EID 10000001");
   assert.equal(detail.header.title, row()?.title);
+});
+
+it("serves a retained undeclared run with its name and only administrative actions", async () => {
+  const { buildRunDetail } = await import("../../../../src/backend/runs/queries/run-detail.js");
+  const descriptors = { resolve: (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined };
+  const w = await world({ descriptors });
+  const current = seedPersonLookupPresentation(w).run;
+  const retained = runRecordOf({ seed: 81, workflow: "retired-workflow", displayName: "Retained run name" });
+  w.authority.put(retained);
+  const day = w.projection.buildDashboardDayWire(DAY);
+  const retainedRow = day.queueSurfaces.find(row => row.runId === retained.envelope.runId);
+  assert.ok(retainedRow);
+  assert.equal(retainedRow.workflowUnavailable, true);
+  assert.deepEqual(retainedRow.displayName, { state: "present", value: "Retained run name" });
+  assert.deepEqual(retainedRow.actions.map(action => action.key), ["cancel", "rename"]);
+  assert.equal(retainedRow.pauseControl?.command, undefined);
+  assert.equal(day.queueSurfaces.find(row => row.runId === current.envelope.runId)?.title, "Quillan, Petra A. · EID 10000001");
+  assert.deepEqual(day.attemptHistory?.map(row => row.runId).toSorted(), [current.envelope.runId, retained.envelope.runId].toSorted());
+
+  const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
+    projection: w.projection, authority: w.authority, descriptors }, retained.envelope.runId);
+  assert.equal(detail.header.workflowUnavailable, true);
+  assert.equal(detail.header.title, "Retained run name");
 });
 
 it("does not use unverified or unrelated result names and EIDs", async () => {

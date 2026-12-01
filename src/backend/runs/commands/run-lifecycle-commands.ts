@@ -15,7 +15,7 @@ import { RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, resolveDescriptorOrReject, type RunCommand } from "./run-command-context.js";
+import { lifecycleRefusal, lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, requireStoredRunWorkflow, resolveDescriptorOrReject, type RunCommand } from "./run-command-context.js";
 
 export type RunBasicCommand = Extract<RunCommand, { type: "retry" | "cancel" | "bump" | "pause" | "resume" }>;
 
@@ -188,6 +188,9 @@ export function executeCancel(
     }
   };
   walk(current);
+  for (const { run } of targets) {
+    if (runClaim(run) !== undefined) requireStoredRunWorkflow(dependencies, request, run);
+  }
   refuseCancelOverUnresolvedWrite(repositories, request, targets, finishFencedWrite);
 
   const affectedTargets: TargetReference[] = [];
@@ -306,6 +309,7 @@ export function executeBump(
       + `${String(request.target.expectedVersion)}; refresh before bumping it`,
     );
   }
+  requireStoredRunWorkflow(dependencies, request, current);
   if (current.lifecycle.state !== "queued") {
     reject(
       request,

@@ -1,6 +1,6 @@
 import type { RunExistence } from "../../../models/config/authority.js";
 import type { NotificationRecord } from "../../../models/notifications/notifications.js";
-import { NotificationDisplayContextSchema, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
+import { NotificationDisplayContextSchema, UNAVAILABLE_WORKFLOW_LABEL, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { resolveResultTitle, resolveSubjectTitle, type SubjectCheckpointSource } from "../projections/run-subject-title.js";
@@ -71,7 +71,11 @@ function runDisplayContext(run: RunRecord, deps: DisplayDependencies): Notificat
 function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
   const { workflow, itemId } = run.envelope;
   const descriptor = deps.descriptor(workflow);
-  if (descriptor === undefined) return { state: "unavailable" };
+  if (descriptor === undefined) {
+    const subject = retainedRunProtectedBindings(run).length === 0 ? run.displayName : undefined;
+    return subject === undefined ? { state: "workflow-only", workflow: UNAVAILABLE_WORKFLOW_LABEL }
+      : { state: "available", workflow: UNAVAILABLE_WORKFLOW_LABEL, subject };
+  }
   const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;
   let state: ReturnType<typeof runStatePresentation> | undefined;
   const runState = () => state ??= runStatePresentation(run, deps.runStateFacts);

@@ -120,7 +120,8 @@ async function harness(options: Readonly<{ maxPending?: number; reader?: ReturnT
     runPanels: { read: (runId, signal) => reader.read(runId, signal),
       committedNotes: {
         subscribe(listener) { noteListener = listener; return () => { noteListener = undefined; }; },
-        project: (runId, records) => readCommittedRunNotes({ runReader: w.runReader }, runId, records),
+        project: (runId, records) => readCommittedRunNotes({ runReader: w.runReader,
+          descriptors: { resolve: id => id === "person-lookup" ? {} : undefined } }, runId, records),
       },
     },
     schedule: timers.schedule,
@@ -187,6 +188,35 @@ function rowOf(day: DashboardDayWire | undefined, runId: string) {
 }
 
 describe("dashboard stream run panel rows", () => {
+  it("delivers registered note fields and neutral retained notes on their own stream topics", async () => {
+    const { w, hub, reader, commitNotes } = await harness();
+    queuedEventOf(w, { seed: 1 });
+    queuedEventOf(w, { seed: 2, workflow: "retired-workflow" });
+    const registered = await hub.connect({ day: DAY, run: Q });
+    const retained = await hub.connect({ day: DAY, run: R });
+    for (const read of reader.reads) read.resolve(3);
+    await take(registered, 2);
+    await take(retained, 2);
+
+    const writer = createNoteTimelineWriter({ repository: w.timeline, clock: w.clock });
+    const message = "Synthetic employee status note";
+    const field = { key: "employmentStatus", classification: "sensitive-hr", transform: "allow", value: "Synthetic employment status" };
+    for (const [runId, seed, workflow] of [[Q, 1, "person-lookup"], [R, 2, "retired-workflow"]] as const) {
+      const traceId = traceOf(seed);
+      writer.emitNote({ workflow, address: { runId, traceId, attempt: 1, spanPath: traceId }, level: "step", message, fields: [field] });
+    }
+    const registeredNext = registered.next();
+    const retainedNext = retained.next();
+    commitNotes([Q, R].flatMap(runId => w.timeline.page({ runId }).filter(record => record.payload.kind === "note")));
+    const full = await settledWithin(registeredNext);
+    const neutral = await settledWithin(retainedNext);
+    assert.ok(typeof full === "object" && full.type === "run-notes");
+    assert.ok(typeof neutral === "object" && neutral.type === "run-notes");
+    assert.deepEqual(full.notes.map(({ message, fields }) => ({ message, fields })),
+      [{ message, fields: [{ key: field.key, kind: "text", value: field.value }] }]);
+    assert.deepEqual(neutral.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
+  });
+
   it("delivers a committed note past an unfinished panel read on the open run", async () => {
     const { w, hub, reader, commitNotes } = await harness();
     seedTwoRuns(w);

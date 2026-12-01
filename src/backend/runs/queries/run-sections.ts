@@ -10,7 +10,7 @@ import { SectionNameSchema } from "./run-read.js";
 import { requireTrustRun } from "../trust/run-reader.js";
 import { readRunCaptureSection } from "./run-captures.js";
 import { buildDataSection } from "./data.js";
-import { availableSections } from "./run-detail/availability.js";
+import { availableSections, runWorkflowAvailable } from "./run-detail/availability.js";
 import { buildGateParkSection } from "./run-detail/gate-park.js";
 import { buildLogsSection } from "./run-detail/logs.js";
 import { buildReceiptFailureSection } from "./run-detail/receipts-failures.js";
@@ -18,6 +18,7 @@ import type { RunNoteScanCache } from "./run-logs.js";
 import { buildOcrReviewSection } from "./ocr-review.js";
 import { buildRunWorkbookSection } from "../workbooks.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 
 export async function readRunSection(
   deps: RunDetailQueryDeps,
@@ -58,7 +59,10 @@ function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDet
       if (canonical === undefined) throw new SectionUnavailableError("Workbook reference authority is unavailable.");
       return { section, payload: canonical.database.withAuthorityReadSnapshot(() => {
         const run = requireTrustRun(deps.runReader, runId);
-        if (run.input.workbookReferences === undefined) throw new SectionUnavailableError("Workbook reference authority is unavailable.");
+        const registered = runWorkflowAvailable(deps, run);
+        if (!availableSections(registered, run).includes(section)) {
+          throw new SectionUnavailableError(registered ? "Workbook reference authority is unavailable." : UNAVAILABLE_WORKFLOW_LABEL);
+        }
         return buildRunWorkbookSection(canonical.database.authority, run,
           deps.operatorName === undefined ? undefined : decisionAnswerer(canonical.database.authority.commands, deps.operatorName));
       }) };
@@ -78,7 +82,7 @@ function projectSection(deps: RunDetailQueryDeps, runId: string, section: RunDet
     case "people":
     case "context-evidence": {
       const authority = requireTrustRun(deps.runReader, runId);
-      const served = availableSections(undefined, authority, deps.trust);
+      const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust);
       throw new SectionUnavailableError(
         `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,
       );

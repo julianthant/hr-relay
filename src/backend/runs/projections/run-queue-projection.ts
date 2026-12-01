@@ -32,6 +32,7 @@ import {
   QueueStatusSchema,
   QueueSurfaceWireSchema,
   TERMINAL_QUEUE_STATUSES,
+  UNAVAILABLE_WORKFLOW_LABEL,
   type DashboardDayWire,
   type QueueSurfaceWire,
   type QueueRecordMembers,
@@ -1499,7 +1500,7 @@ export class RunQueueProjection {
     const known = context.links.get(run.envelope.runId);
     if (known !== undefined) return known;
     const link: LinkedRunView = { runId: run.envelope.runId, partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))),
-      workflowId: run.envelope.workflow, label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? run.envelope.workflow,
+      workflowId: run.envelope.workflow, label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
       panelKind: panelKindOf(run.envelope.shape, this.#reviewAvailable(context, run.envelope.runId)), status: this.#status(run) };
     context.links.set(run.envelope.runId, link);
     return link;
@@ -1681,7 +1682,7 @@ export class RunQueueProjection {
     const pauseUnavailable = interruptTransition(authority, { kind: "pause" }).state === "refused";
     const pauseControl: NonNullable<QueueSurfaceWire["pauseControl"]> = { expectedVersion: authority.version,
       state: pauseUnavailable ? "unavailable" : pending === "pause-requested" ? "pause-pending" : pending === "paused" ? "paused" : "running",
-      ...(pauseUnavailable ? {} : { command: pending === "none" ? "pause" as const : "resume" as const }) };
+      ...(descriptor === undefined || pauseUnavailable ? {} : { command: pending === "none" ? "pause" as const : "resume" as const }) };
     const claim = runClaim(authority);
     const interrupt = claim === undefined ? undefined : stepInterruptOf(authority, this.#deps.authority.writeInFlight?.(queued.runId) === true);
     const notStarting = this.#notStarting(queued.workflow, status);
@@ -1690,6 +1691,7 @@ export class RunQueueProjection {
       runId: queued.runId,
       itemId: queued.itemId,
       workflowId: queued.workflow,
+      ...(descriptor === undefined ? { workflowUnavailable: true } : {}),
       traceId: queued.traceId,
       attempt: queued.attempt,
       parent: this.#parentWire(context, authority),
@@ -1745,7 +1747,9 @@ export class RunQueueProjection {
         ...(authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "failed" ? ["failure"] : []),
       ],
 
-      actions: queueRowActions(descriptor?.actions, {
+      actions: queueRowActions(descriptor === undefined
+        ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
+        : descriptor.actions, {
         pauseControl,
         interrupted: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "interrupted",
         status,

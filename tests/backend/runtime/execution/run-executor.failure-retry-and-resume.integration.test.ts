@@ -3,7 +3,8 @@ import { createDebugEventWriter } from "../../../../src/backend/logs/debug-event
 import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { WorkerControlRefusal } from "../../../../src/models/run/worker-control.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { directUcpathSearchFixtureTask, registryWithUcpathSearch, createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { DatabaseSync } from "node:sqlite";
@@ -106,6 +107,29 @@ describe("failure, retry, and resume", () => {
     assert.equal(outcome.state, "abandoned");
     assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
     assert.deepEqual(runDebugRecords(database), []);
+  });
+
+  it("abandons on the owner refusal when discarding the failure bundle also faults", async () => {
+    const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
+    const { database, clock } = harness.authority;
+    const bundles = { persisted: 0, discarded: 0 };
+    const diagnostics: NonNullable<Parameters<typeof executeClaimedRun>[0]["diagnostics"]> = {
+      captureForFailure: async (context) => DiagnosticBundleSchema.parse({ bundleId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", runId: RUN_ID,
+        origin: { kind: "failure", failureId: context.failure.failureId }, createdAt: clock.now().toISOString(), contentDigest: "a".repeat(64),
+        configFingerprint: context.configFingerprint, descriptorFingerprint: context.descriptorFingerprint,
+        redaction: { fields: [], warnings: [] }, attachments: [], retention: { kind: "pinned", reason: "write-recovery" } }),
+      persist: (bundle) => { bundles.persisted += 1; return bundle; },
+      discard: () => { bundles.discarded += 1; throw new Error("synthetic bundle discard fault"); },
+    };
+    // Failure admission's owner check refuses, converted exactly as the run service converts it.
+    const lifecycle = { ...harness.deps.lifecycle, terminalize: (): never => { throw ownerLostRefusal(new WorkerControlRefusal("worker-execution-lost")); } };
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+
+    const outcome = await executeClaimedRun({ ...harness.deps, lifecycle, diagnostics }, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "abandoned");
+    assert.equal(outcome.state === "abandoned" ? outcome.reason : undefined, "run lifecycle lost");
+    assert.deepEqual(bundles, { persisted: 0, discarded: 1 });
+    assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
   });
 
   it.each(["append", "mirror"] as const)("keeps the committed failure and its bundle and reports a failure event %s fault", async (fault) => {

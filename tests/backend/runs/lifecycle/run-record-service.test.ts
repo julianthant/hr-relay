@@ -34,7 +34,7 @@ import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixt
 import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { NOW as NOW_m2, foundationFixture as baseFoundationFixture_m2, failure as failure_m2, id as id_m2, terminalizeFixtureFailure } from "../../../support/helpers/database-foundation/fixtures.js";
-import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 import { AuthorityDatabase as AuthorityDatabase_m2 } from "../../../support/helpers/synthetic-storage-admission.js";
 
@@ -312,7 +312,8 @@ function kernel(f:Awaited<ReturnType<typeof fixture>>,fault?:"audit"|"mismatch",
   };
   const lifecycle=new RunRecordService({database:f.db,clock:capturedInstantClock(LATER),ids:sequentialIdFactory("b"),publishQueued:()=>{}});
   const instance=createCommandKernel({authority:f.db,lifecycle,clock:capturedInstantClock(LATER),ids:sequentialIdFactory(),appVersion:"1.0.0",
-    descriptors:{resolve:()=>undefined},configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
+    descriptors:{resolve:id=>id === f.run.envelope.workflow ? {...separationsDescriptor,id:f.run.envelope.workflow} : undefined},
+    configIdentity:{configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},
     intakeParser:UNWIRED_INTAKE_PARSER,intakeProjections:NO_INTAKE_PROJECTIONS,
     workerRuntime:{pool:unusedWorkerPool(unused)},
     writeResolution:{recheck:present ? prepare : unused,resolveAbsent:present ? unused : prepare}});

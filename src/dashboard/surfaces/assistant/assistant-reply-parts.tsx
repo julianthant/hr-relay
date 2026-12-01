@@ -3,7 +3,7 @@ import { Ban, Check, Circle, Hourglass, X } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { AssistantReply } from "../shell/assistant-thread.js";
-import { replyBlocks, SESSION_CHIP_STATE, type SessionStop } from "./assistant-reply-parts-model.js";
+import { replyBlocks, SESSION_CHIP_STATE, SESSION_STATUS_LABEL, type SessionStop } from "./assistant-reply-parts-model.js";
 import "./assistant-reply-parts.css";
 
 interface ReplyActions {
@@ -48,10 +48,11 @@ function SessionChip({ part, view, onStop }: { part: Extract<AssistantReplyPart,
   const id = useId();
   const state = view === undefined ? undefined : SESSION_CHIP_STATE[view.state];
   const { label, meta } = view ?? part;
+  const status = view !== undefined && view.meta === view.state ? SESSION_STATUS_LABEL[view.state] : meta;
   const stop = view?.stop;
   return <div className="reply-session" data-state={state}>
     {state === "running" || state === "stopping" ? <span className="reply-spinner" aria-hidden /> : null}
-    <span className="reply-session-copy" role="status"><span id={`${id}-label`}>{label}</span><small id={`${id}-meta`}>{meta}</small></span>
+    <span className="reply-session-copy" role="status"><span id={`${id}-label`}>{label}</span><small id={`${id}-meta`}>{status}</small></span>
     {stop ? <button type="button" className="reply-stop" aria-describedby={`${id}-label ${id}-meta`} onClick={() => onStop(stop)}>Stop</button> : null}
   </div>;
 }

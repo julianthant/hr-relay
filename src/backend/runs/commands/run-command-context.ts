@@ -1,8 +1,10 @@
 import type { RunExistence, RunRecordRefusal } from "../../../models/config/authority.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import type { RelatedRunChange, RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
@@ -14,15 +16,28 @@ export interface WorkflowDescriptorResolver {
 
 export type RunCommand = Extract<CommandRequest, { family: "run" }>;
 
-export function resolveDescriptorOrReject(
-  dependencies: CommandKernelDependencies,
-  request: CommandRequest,
-  workflowId: string,
-): AnyWorkflowDescriptor {
-  const descriptor = (request.family === "gate" ? dependencies.readableDescriptors ?? dependencies.descriptors : dependencies.descriptors).resolve(workflowId);
+function requireWorkflowDescriptor(resolver: WorkflowDescriptorResolver, request: CommandRequest, workflowId: string): AnyWorkflowDescriptor {
+  const descriptor = resolver.resolve(workflowId);
   if (descriptor === undefined) {
-    reject(request, "target-not-found", `workflow ${workflowId} is not registered; the command names an unknown target`);
+    reject(request, "target-not-found", `workflow ${workflowId} is not registered in this build`);
   }
+  return descriptor;
+}
+
+export function resolveDescriptorOrReject(dependencies: CommandKernelDependencies, request: CommandRequest, workflowId: string): AnyWorkflowDescriptor {
+  const resolver = request.family === "gate" ? dependencies.readableDescriptors ?? dependencies.descriptors : dependencies.descriptors;
+  return requireWorkflowDescriptor(resolver, request, workflowId);
+}
+
+export function requireStoredRunWorkflow(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
+  requireWorkflowDescriptor(dependencies.readableDescriptors ?? dependencies.descriptors, request, run.envelope.workflow);
+}
+
+export function requireOcrReviewDescriptor(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories,
+  request: CommandRequest, run: RunRecord): AnyWorkflowDescriptor {
+  const resolver = dependencies.readableDescriptors ?? dependencies.descriptors;
+  const descriptor = ocrReviewDescriptor(repositories, run, id => resolver.resolve(id));
+  if (descriptor === undefined) reject(request, "target-not-found", UNAVAILABLE_WORKFLOW_LABEL);
   return descriptor;
 }
 
