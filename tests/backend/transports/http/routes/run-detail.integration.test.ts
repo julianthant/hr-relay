@@ -356,13 +356,16 @@ it("serves run routes and the stream panel through the composed navigation lane"
   // No request-triggered fold was refused above; the one below degrades main, so it runs last.
   assert.notEqual(main.health().state, "degraded");
   guardHttp = true;
-  const refusedBefore = refused;
+  // Counted around the synchronous fold, so a concurrent background refusal cannot land in it.
+  let foldRefusals: number | undefined;
   vi.spyOn(runDetails, "readRunAttemptHistoryBody").mockImplementationOnce(() => {
+    const before = refused;
     main.rebuildFromAuthority();
+    foldRefusals = refused - before;
     throw new Error("request-triggered fold was not refused");
   });
   await (await fetch(`${path}/attempt-history?limit=1`)).text();
-  assert.equal(refused, refusedBefore + 1, "a fold reached from an HTTP request must still be refused");
+  assert.equal(foldRefusals, 1, "a fold reached from an HTTP request must still be refused");
 });
 
 describe("recorded operation display data", () => {
