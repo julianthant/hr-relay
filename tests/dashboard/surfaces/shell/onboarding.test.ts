@@ -503,6 +503,19 @@ for (const [clearedBy, clear] of [
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+it("shows a wrong-password answer beside the counted log out wait, and typing clears only the answer", async () => {
+  const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
+  const waiting = `${operatorFailureSentence("PROFILE_LOGOUT_BLOCKED")} Busy with 1 run.`;
+  const port = loginPort(async () => { throw new Error("not called"); });
+  const alerts = () => [...host.querySelectorAll("form p.form-error")].map(line => line.textContent);
+  try {
+    await act(async () => root.render(createElement(Onboarding, { step: "login", onStep() {}, onDashboard() {}, port, problem: waiting, signInProblem: "Wrong email or password" })));
+    assert.deepEqual(alerts(), [waiting, "Wrong email or password"]);
+    await typeInto(host, "email", "fixture@ucsd.edu");
+    assert.deepEqual(alerts(), [waiting, ""]);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 it("a failure that still applies stays visible while the operator types", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const unavailable = operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE");

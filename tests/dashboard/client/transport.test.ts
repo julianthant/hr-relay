@@ -259,7 +259,7 @@ describe("expected refusals", () => {
     await assert.rejects(transport.requestJson("/api/v1/preflight/rerun", { method: "POST", body: "{}" }));
     assert.deepEqual(failures, []);
   });
-  it("does not report a profile wait or the session read's stale answer, and reports their other failures", async () => {
+  it("does not report a profile wait, and reports the same routes' other failures and stale answers", async () => {
     const counts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
     const refused = (code: string, busyCounts?: typeof counts) => ({ state: "refused", code, ...(busyCounts === undefined ? {} : { busyCounts }) });
     for (const [method, path, status, body, reported] of [
@@ -267,7 +267,8 @@ describe("expected refusals", () => {
       ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_TRANSITION_BLOCKED"), 0],
       ["POST", "/api/v1/profile/logout", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
       ["POST", "/api/v1/profile/logout", 200, refused("PROFILE_LOGOUT_BLOCKED"), 0],
-      ["GET", "/api/v1/profile/state", 409, refused("PROFILE_SESSION_STALE"), 0],
+      ["GET", "/api/v1/profile/state", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
+      ["GET", "/api/v1/profile/state", 409, refused("PROFILE_SESSION_STALE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/read", 409, refused("PROFILE_SESSION_STALE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_AUTHORITY_UNAVAILABLE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/commit", 500, { state: "error", code: "INTERNAL_FAILURE", message: "failed", retryable: false }, 1],

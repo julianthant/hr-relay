@@ -181,6 +181,30 @@ it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
 
+it.each(["the page is gone", "a newer sign-in started"] as const)("sends no log out for a held read that settles after %s", async superseded => {
+  vi.useFakeTimers();
+  const blocked = { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, paths: string[] = [];
+  const deferred = Promise.withResolvers<Response>(), never = Promise.withResolvers<Response>();
+  let reads = 0;
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => {
+    const path = new URL(url).pathname; paths.push(path);
+    if (path.endsWith("/sign-in")) return never.promise;
+    return path.endsWith("/state") && ++reads === 2 ? deferred.promise : Response.json(blocked, { status: 409 });
+  } });
+  const host = document.createElement("div"), root = createRoot(host);
+  let session!: ReturnType<typeof usePublicProfileSession>, mounted = true;
+  function Probe() { session = usePublicProfileSession(client, true); return null; }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    assert.equal(reads, 2);
+    if (superseded === "the page is gone") { await act(async () => root.unmount()); mounted = false; }
+    else await act(async () => { void session.port.submit("login", { firstName: "", lastName: "", email: "fixture@ucsd.edu", password: "disposable-fixture-password" }).catch(() => undefined); });
+    await act(async () => { deferred.resolve(Response.json(blocked, { status: 409 })); await vi.advanceTimersByTimeAsync(0); });
+    assert.equal(paths.some(path => path.endsWith("/logout")), false);
+  } finally { if (mounted) await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
 it("never carries selected public-session authority into a replacement client", async () => {
   const response = Promise.withResolvers<Response>();
   const a = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async () => Response.json({ state: "active",

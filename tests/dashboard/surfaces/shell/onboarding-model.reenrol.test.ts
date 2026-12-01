@@ -180,3 +180,26 @@ it.each([...PROFILE_PENDING_WAITS["duo-cancel"]])("keeps a cancelled setup pendi
     assert.equal(commits, 1);
   } finally { await f.close(); vi.useRealTimers(); }
 });
+
+it("ends a waiting switch when a read says the draft is gone, and switches nothing afterwards", async () => {
+  vi.useFakeTimers();
+  let commits = 0, gone = true;
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => gone ? Response.json({ state: "refused", code: "PROFILE_SESSION_STALE" }, { status: 409 }) : Response.json(ready),
+    "/api/v1/profile/duo/reenrol/commit": () => { commits++; return Response.json(busy, { status: 409 }); },
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    await tick();
+    assert.equal(f.reenrol().port?.unavailable, true);
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch/u);
+    gone = false;
+    await tick(); await tick();
+    assert.equal(commits, 1);
+  } finally { await f.close(); vi.useRealTimers(); }
+});

@@ -284,7 +284,8 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
       reading = true;
       const request = generation.current;
       // A read that reports the log out held means the session is not revoked yet, so only asking again moves it on.
-      void client.readProfileSession().then(value => loggingOut && value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" ? client.logOutProfile() : value).then(value => {
+      // Only a poll that is still current asks: a newer sign-in or a disposed page sends nothing.
+      void client.readProfileSession().then(value => live.current && generation.current === request && loggingOut && value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" ? client.logOutProfile() : value).then(value => {
         if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
       }, () => {}).finally(() => { reading = false; });
     }, 1000);
@@ -462,6 +463,10 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
   useEffect(() => {
     if (operationId === undefined) return;
     let reading = false;
+    const endPending = (feedback?: string) => {
+      scope.pending = undefined;
+      setSwitchState(feedback === undefined ? undefined : { scope, switching: false, waiting: false, feedback });
+    };
     const poll = async () => {
       if (reading || scope.closing || !current()) return;
       reading = true;
@@ -471,10 +476,15 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
         if (scope.pending === "duo-cancel") { await finish("cancel").catch(() => {}); return; }
         const next = await client.readProfileDuoReenrol({ operationId });
         if (!current() || scope.revision !== revision) return;
-        if (next.profileId !== profileId) { setUnavailable(true); return; }
+        if (next.profileId !== profileId) { endPending(); setUnavailable(true); return; }
         setLoaded({ client, draft: next }); setUnavailable(false);
         if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
-      } catch (error) { if (current() && scope.revision === revision && !waitError(error)) setUnavailable(true); }
+      } catch (error) {
+        if (!current() || scope.revision !== revision || waitError(error)) return;
+        // A refusal that is not a wait is terminal: the draft is gone, so no switch or cancellation follows it.
+        if (error instanceof Error && "kind" in error && error.kind === "http") endPending(reenrolFailure(error));
+        setUnavailable(true);
+      }
       finally { reading = false; }
     };
     const timer = window.setInterval(() => { void poll(); }, 1000);

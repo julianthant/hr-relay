@@ -4,6 +4,7 @@ import { rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { request as httpRequest } from "node:http";
 import { it, vi } from "vitest";
 import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
@@ -519,7 +520,7 @@ it("keeps a log out repeated during the pre-revocation drain a typed wait withou
     const repeated = await logout();
     assert.deepEqual([repeated.status, await repeated.json()], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }]);
     const read = await fetch(`${origin}/api/v1/profile/state`, { headers });
-    assert.deepEqual([read.status, await read.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+    assert.deepEqual([read.status, await read.json()], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }]);
     assert.equal(faults(), before);
     gate.resolve(undefined);
     assert.deepEqual(PublicProfileStateSchema.parse(await (await first).json()), { state: "signed-out", signUpRequired: false });
@@ -573,10 +574,11 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     const counts = { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 };
     const logout = () => post("/api/v1/profile/logout", {}, credential);
     const switchPerson = () => post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" }, credential);
+    const readState = () => fetch(`${origin}/api/v1/profile/state`, { headers: { origin, "x-relay-session": credential } });
     // What the session sends for each request kind of the lifecycle.
     const requests: Readonly<Record<ProfileRequestKind, readonly (() => Promise<Response>)[]>> = {
       logout: [logout],
-      read: [() => fetch(`${origin}/api/v1/profile/state`, { headers: { origin, "x-relay-session": credential } })],
+      read: [readState],
       "sign-in": [switchPerson],
       duo: ["read", "commit", "cancel"].map(step => () => post(`/api/v1/profile/duo/reenrol/${step}`, { operationId: OPERATION }, credential)),
     };
@@ -595,16 +597,29 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       for (const kind of ["logout", "read", "sign-in", "duo"] as const) {
         const code = replies[kind];
         if (code === undefined) continue;
-        for (const ask of requests[kind]) await waits(`${state}: ${kind}`, ask, code, code === "PROFILE_SESSION_STALE" ? undefined : busyCounts, custody);
+        for (const ask of requests[kind]) await waits(`${state}: ${kind}`, ask, code, busyCounts, custody);
       }
     };
 
     // No log out pending: the busy mounted profile refuses a valid switch to another person.
     await waits("mounted: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
 
+    // A Duo call admitted before the log out whose body arrives after the drain starts meets the lifecycle again.
+    const answered = Promise.withResolvers<Response>();
+    const delayed = httpRequest(`${origin}/api/v1/profile/duo/reenrol/commit`, { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": credential } }, reply => {
+      const chunks: Buffer[] = [];
+      reply.on("data", (chunk: Buffer) => { chunks.push(chunk); });
+      reply.on("end", () => { answered.resolve(new Response(Buffer.concat(chunks).toString("utf8"), { status: reply.statusCode ?? 0 })); });
+    });
+    delayed.on("error", error => { answered.reject(error); });
+    delayed.flushHeaders();
+    assert.equal(PublicProfileStateSchema.parse(await (await readState()).json()).state, "active");
+
     draining = Promise.withResolvers<undefined>();
     const first = logout();
     await entered.promise;
+    await waits("logout-draining: duo body after the drain started", () => { delayed.end(JSON.stringify({ operationId: OPERATION })); return answered.promise; }, "PROFILE_TRANSITION_BLOCKED", counts);
     await cells("logout-draining", counts);
     const foreign = await post("/api/v1/profile/duo/reenrol/read", { operationId: OPERATION }, "relay-profile-session=foreign");
     assert.deepEqual([foreign.status, await foreign.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }], "a stale credential stays stale");

@@ -9,11 +9,6 @@ import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/
 /** Refusals that mean the profile is busy and the caller waits: expected answers, never faults or failure reports. */
 export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
 
-/** A reply the dashboard waits through: a busy wait, or the session read's stale answer while a log out drains. Neither is a fault or a failure report. */
-export function expectedProfileWait(method: string, route: string, code: string): boolean {
-  return PROFILE_WAIT_CODES.has(code) || code === "PROFILE_SESSION_STALE" && method.toUpperCase() === "GET" && route === "/api/v1/profile/state";
-}
-
 export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
 /**
  * Server side of the log out lifecycle, which an account switch and a Duo call meet too: the reply each request carrying the
@@ -22,7 +17,7 @@ export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
  */
 export const PROFILE_PENDING_REPLIES = Object.freeze({
   /** The drain is in flight and the session is not yet revoked. */
-  "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_SESSION_STALE", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+  "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
   /** The drain found counted work and kept its admission hold; the session is not revoked and the next log out proves idle again. */
   "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED" }),
   /** The session is revoked and its closure is being resumed; a repeated log out joins it and the read reports it as cancelling. */

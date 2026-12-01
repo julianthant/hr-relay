@@ -28,7 +28,6 @@ StartProfileOnboardingDuoRequestSchema,
 ProfileUsernameChangeRequestSchema,
 PROFILE_PENDING_REPLIES,
 PROFILE_WAIT_CODES,
-expectedProfileWait,
 type ProfilePendingState,
 type ProfileRequestKind,
 type PublicProfileState
@@ -110,7 +109,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"))).version;
   const debugEvents = { emit(input: unknown) {
     const failure = z.object({ code: z.string(), reason: z.string(), method: z.string().optional(), route: z.string().optional() }).parse(input);
-    if (expectedProfileWait(failure.method ?? "", failure.route ?? "", failure.code)) return;
+    if (PROFILE_WAIT_CODES.has(failure.code)) return;
     appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: failure.code, area: "profile-request",
       reason: failure.reason, error: new Error(failure.reason), now: clock.now() });
   } };
@@ -196,9 +195,9 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const waitThrough = (request: Request, ask: ProfileRequestKind): void => {
     const held = pendingState(request);
     if (held === undefined) return;
-    const replies: Partial<Record<ProfileRequestKind, "PROFILE_LOGOUT_BLOCKED" | "PROFILE_SESSION_STALE" | "PROFILE_TRANSITION_BLOCKED">> = PROFILE_PENDING_REPLIES[held.state];
+    const replies: Partial<Record<ProfileRequestKind, "PROFILE_LOGOUT_BLOCKED" | "PROFILE_TRANSITION_BLOCKED">> = PROFILE_PENDING_REPLIES[held.state];
     const code = replies[ask];
-    if (code !== undefined) throw new ProfileSessionRefusedError(code, { busyCounts: code === "PROFILE_SESSION_STALE" ? undefined : profileRuntime.busyCounts(held.profileId) });
+    if (code !== undefined) throw new ProfileSessionRefusedError(code, { busyCounts: profileRuntime.busyCounts(held.profileId) });
   };
   /** An expected wait returned as a value is still a 409. */
   const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;
@@ -587,8 +586,11 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const serveDuoReenrol = async (c: Context, respond: (token: string, body: unknown) => unknown) => {
     // The session's own Duo calls wait through a log out in flight; any other credential stays stale.
     waitThrough(c.req.raw, "duo");
-    const token = current(c.req.raw).token;
-    return c.json(await respond(token, await c.req.json()));
+    current(c.req.raw);
+    const body: unknown = await c.req.json();
+    // A log out can start while the body arrives, so the lifecycle and the session are checked again before the call runs.
+    waitThrough(c.req.raw, "duo");
+    return c.json(await respond(current(c.req.raw).token, body));
   };
   app.post("/api/v1/profile/duo/reenrol/begin", c => serveDuoReenrol(c, (token, body) => {
     z.strictObject({}).parse(body);
