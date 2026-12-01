@@ -9,6 +9,11 @@ import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/
 /** Refusals that mean the profile is busy and the caller waits: expected answers, never faults or failure reports. */
 export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
 
+/** A reply the dashboard waits through: a busy wait, or the session read's stale answer while a log out drains. Neither is a fault or a failure report. */
+export function expectedProfileWait(method: string, route: string, code: string): boolean {
+  return PROFILE_WAIT_CODES.has(code) || code === "PROFILE_SESSION_STALE" && method.toUpperCase() === "GET" && route === "/api/v1/profile/state";
+}
+
 export const ProfileLoginRequestSchema = z.strictObject({ email: z.string().min(1).max(254), password: z.string().min(1).max(1024) });
 export const ProfileSignUpRequestSchema = ProfileLoginRequestSchema.extend({
   firstName: z.string().min(1).max(64), lastName: z.string().min(1).max(64),

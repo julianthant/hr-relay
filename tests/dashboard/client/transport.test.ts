@@ -271,7 +271,6 @@ describe("expected refusals", () => {
       ["POST", "/api/v1/profile/duo/reenrol/read", 409, refused("PROFILE_SESSION_STALE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_AUTHORITY_UNAVAILABLE"), 1],
       ["POST", "/api/v1/profile/duo/reenrol/commit", 500, { state: "error", code: "INTERNAL_FAILURE", message: "failed", retryable: false }, 1],
-      ["POST", "/api/v1/runs", 409, refused("PROFILE_TRANSITION_BLOCKED"), 1],
     ] as const) {
       const failures: unknown[] = [];
       const transport = createDashboardTransport({ baseUrl: "http://relay.test", onFailure: failure => { failures.push(failure); }, fetchImpl: async () => Response.json(body, { status }) });

@@ -27,6 +27,7 @@ PublicProfileStateSchema,
 StartProfileOnboardingDuoRequestSchema,
 ProfileUsernameChangeRequestSchema,
 PROFILE_WAIT_CODES,
+expectedProfileWait,
 type PublicProfileState
 } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
@@ -105,7 +106,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const app = new Hono<{ Variables: { requestActorId: ReturnType<ReturnType<typeof createSoloRequestIdentityCheckpoint>["identify"]> } }>();
   const appVersion = PackageVersionSchema.parse(JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"))).version;
   const debugEvents = { emit(input: unknown) {
-    const failure = z.object({ code: z.string(), reason: z.string() }).parse(input);
+    const failure = z.object({ code: z.string(), reason: z.string(), method: z.string().optional(), route: z.string().optional() }).parse(input);
+    if (expectedProfileWait(failure.method ?? "", failure.route ?? "", failure.code)) return;
     appendEmergencyFault({ stateRoot: machine.stateRoot, build: appVersion, code: failure.code, area: "profile-request",
       reason: failure.reason, error: new Error(failure.reason), now: clock.now() });
   } };

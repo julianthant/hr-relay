@@ -1,7 +1,7 @@
 /** The ONE transport implementation (ref frontend-backend-integration ): nothing outside `src/dashboard/client/**` may call `fetch` or open an event stream.
  * The */
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
+import { expectedProfileWait, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcome, debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError,networkError,markDashboardErrorReported } from "./errors.js";
 import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
@@ -17,12 +17,10 @@ const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.fr
   "POST /api/v1/preflight/rerun": Object.freeze([429]),
 });
 
-/** A profile route's typed wait, or the session read's stale answer while a log out drains, is shown as state, not reported. */
+/** A profile wait is shown as state, not reported. */
 function profileWait(method: string, path: string, body: unknown): boolean {
-  if (!path.startsWith("/api/v1/profile/")) return false;
   const state = PublicProfileStateSchema.safeParse(body).data;
-  if (state?.state !== "refused") return false;
-  return PROFILE_WAIT_CODES.has(state.code) || state.code === "PROFILE_SESSION_STALE" && method.toUpperCase() === "GET" && path === "/api/v1/profile/state";
+  return state?.state === "refused" && expectedProfileWait(method, path, state.code);
 }
 
 export interface SseMessage {
