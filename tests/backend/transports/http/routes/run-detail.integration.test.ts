@@ -3,6 +3,7 @@ import { createRunExecutorTestWorld } from "../../../../support/helpers/backend/
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { Server } from "node:http";
 import { afterEach, describe, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import * as writeSafety from "../../../../../src/backend/app/composition/dashboard/write-safety.js";
@@ -267,18 +268,31 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const readCaptures = captures.readRunCaptureAvailability;
   vi.spyOn(captures, "readRunCaptureAvailability").mockImplementation((...args) =>
     inCapture.run(true, () => readCaptures(...args)));
-  // Main's own fold of run-state changes reads authority on this thread by design; only request reads are guarded.
-  const inFold = new AsyncLocalStorage<boolean>();
+  // Main's background composition fold reads authority on this thread by design; a fold reached from an HTTP request or a panel read is still guarded.
+  const inRequest = new AsyncLocalStorage<boolean>();
+  const emit = Server.prototype.emit;
+  vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event: string | symbol, ...args: unknown[]) {
+    const forward = () => Reflect.apply(emit, this, [event, ...args]) as boolean;
+    return event === "request" ? inRequest.run(true, forward) : forward();
+  });
+  const inBackgroundFold = new AsyncLocalStorage<boolean>();
   const main = detailDeps.projection;
   for (const fold of ["ingestAuthority", "rebuildFromAuthority", "reconcileWorkerAuthority"] as const) {
     const original = main[fold].bind(main);
-    vi.spyOn(main, fold).mockImplementation(() => { inFold.run(true, original); });
+    vi.spyOn(main, fold).mockImplementation(() => {
+      if (inRequest.getStore() === true || inPanel.getStore() === true) original();
+      else inBackgroundFold.run(true, original);
+    });
   }
   let guardHttp = true;
-  const refuse = () => { throw new Error("request-thread run read touched authority"); };
+  let refused = 0;
+  const refuse = () => {
+    refused++;
+    throw new Error("request-thread run read touched authority");
+  };
   const readSnapshot = database.withAuthorityReadSnapshot.bind(database);
   vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(read => {
-    if ((guardHttp || inPanel.getStore() === true) && inCapture.getStore() !== true && inFold.getStore() !== true) refuse();
+    if ((guardHttp || inPanel.getStore() === true) && inCapture.getStore() !== true && inBackgroundFold.getStore() !== true) refuse();
     return readSnapshot(read);
   });
   vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
@@ -307,6 +321,17 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(measured.panel.value.detail.runId, runId);
   assert.equal(measured.panel.value.logs.rows?.length, 201);
   assert.deepEqual(measured.panel.value.sections.map(section => section.section), ["workbook-writes"]);
+  // Last: the refused fold degrades main's projection.
+  guardHttp = true;
+  const refusedBefore = refused;
+  const historyRead = vi.spyOn(itemHistory, "read").mockImplementationOnce(() => {
+    main.ingestAuthority();
+    throw new Error("request-triggered fold was not refused");
+  });
+  const foldResponse = await fetch(`${path}/attempt-history?limit=1`);
+  await foldResponse.text();
+  historyRead.mockRestore();
+  assert.equal(refused, refusedBefore + 1, "a fold reached from an HTTP request must still be refused");
 });
 
 describe("recorded operation display data", () => {
