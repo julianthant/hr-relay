@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
-import { assertCopyInsideTmp, closeThenDelete, copyWorkspace, occupiedReservedPorts, rebindControlWorkspace, rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/configuration/duo-signing.js";
+import { assertCopyInsideTmp, closeThenDelete, copyDisposableProfile, copyWorkspace, occupiedReservedPorts, rebindControlWorkspace, rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -66,6 +67,29 @@ describe("prelogin rehearsal guards", () => {
       stderr.mockRestore(); stdout.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("marks both copy modes, preserving the tracker data needed for dashboard admission", () => {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "copy-marker-"));
+    try {
+      const source = join(root, "source"), bench = join(root, "bench"), rehearsal = join(root, "rehearsal");
+      const authorityFiles = ["credential-keys", "duo-credentials"].map(name => join(rebuildRuntimeIsolation.stateRoot, "machine", name, "fixture.json"));
+      for (const path of authorityFiles) {
+        mkdirSync(dirname(join(source, path)), { recursive: true });
+        writeFileSync(join(source, path), "fixture authority");
+      }
+      writeFileSync(join(source, "workspace-file"), "rehearsal data");
+      mkdirSync(bench);
+      copyDisposableProfile(source, bench, "tracker");
+      copyWorkspace(source, rehearsal);
+      for (const copy of [bench, rehearsal]) {
+        assert.ok(existsSync(join(copy, DISPOSABLE_PROFILE_CLONE_MARKER)));
+        for (const path of authorityFiles) assert.equal(readFileSync(join(copy, path), "utf8"), "fixture authority");
+      }
+      assert.equal(existsSync(join(source, DISPOSABLE_PROFILE_CLONE_MARKER)), false);
+      assert.equal(existsSync(join(bench, "workspace-file")), false);
+      assert.equal(readFileSync(join(rehearsal, "workspace-file"), "utf8"), "rehearsal data");
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("keeps the copy when its storage owners did not close", async () => {

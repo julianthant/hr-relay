@@ -201,6 +201,7 @@ export const ERROR_CATALOG = Object.freeze({
   DUO_CREDENTIAL_UNAVAILABLE: catalogEntry("Duo credentials could not be read or saved safely.", EmptyParametersSchema),
   DUO_READY_CREDENTIAL_REQUIRED: catalogEntry("Duo isn't set up. Set it up in Settings.", EmptyParametersSchema),
   DUO_SIGNING_SOURCE_REQUIRED: catalogEntry("Relay couldn't access Duo setup. Check Settings.", EmptyParametersSchema),
+  DUO_DISPOSABLE_PROFILE_CLONE: catalogEntry("This copied profile cannot sign in to Duo.", EmptyParametersSchema),
   CREDENTIAL_CONVERSION_COUNTER_UNPROVED: catalogEntry("The saved Duo credential has no safe counter. Keep this profile stopped.", EmptyParametersSchema),
   CREDENTIAL_CONVERSION_REQUIRED: catalogEntry("Restart Relay to finish converting this profile’s credentials, then log in.", EmptyParametersSchema),
   CREDENTIAL_CONVERSION_UNSUPPORTED: catalogEntry("Relay cannot convert these credentials. Keep the original installation.", EmptyParametersSchema),

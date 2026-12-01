@@ -4,10 +4,12 @@ import { createCipheriv,createDecipheriv,createHash,createHmac,randomBytes,rando
 import { lstatSync,readdirSync } from "node:fs";
 import { dirname,join } from "node:path";
 import { z } from "zod";
+import { nextSignCount } from "../../../../fast-duo/src/sign-count.js";
 import { DuoCredentialRecordSchema, DuoEnrollmentScopeSchema, DuoKeyChangeReceiptSchema, DuoKeyChangeSchema, DuoKeyNameSchema, DuoReenrolCommitIntentSchema, DuoStoredCredentialSchema, type DuoCredentialRecord, type DuoEnrollmentScope, type DuoKeyChange, type DuoReenrolCommitIntent, type DuoStoredCredential } from "../../../models/config/duo-credential-store.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { SignUpOperation } from "../../../models/profiles/profile.js";
 import { credentialHeadStateOf, credentialHeadTransition, type CredentialHeadInconsistency, type CredentialHeadRefusal, type CredentialOperationFile } from "../../../rules/storage/credential-head.js";
+import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { encodePrivate } from "../../../rules/validation/private-equal.js";
@@ -1101,8 +1103,8 @@ export function eraseCanonicalDraftCredentials(machine: RuntimeAdmission, profil
 }
 
 export function createCanonicalCredentials(admission: RuntimeAdmission,
-  options: Readonly<{ afterReplace?: (target: CanonicalCredentialKind | "head") => void }> = {}) {
-  return canonicalCredentialOwner(admission, options, () => admission.assertCredentialRead());
+  options: Readonly<{ afterReplace?: (target: CanonicalCredentialKind | "head") => void; clock?: Clock }> = {}) {
+  return canonicalCredentialOwner(admission, options, () => admission.assertCredentialRead(), options.clock ?? systemClock);
 }
 
 export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission) {
@@ -1123,7 +1125,8 @@ export function createStoppedProtectedSettingsStore(admission: RuntimeAdmission)
 }
 
 function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
-  options: Readonly<{ beforeReplace?: () => void; afterReplace?: (target: CanonicalCredentialKind | "head") => void }>, assertRead: () => void) {
+  options: Readonly<{ beforeReplace?: () => void; afterReplace?: (target: CanonicalCredentialKind | "head") => void }>, assertRead: () => void,
+  clock: Clock = systemClock) {
   const admission = requireRuntimeAdmission(admissionInput), canonical = canonicalPaths(admission);
   const { binding, directory, headPath, operationPath } = canonical, paths = canonical.records;
   const ancestry = new Map<string, DirectoryIdentity>();
@@ -1343,7 +1346,7 @@ function canonicalCredentialOwner(admissionInput: RuntimeAdmission,
     if (prior !== undefined && prior.publicKeySpki !== credential.publicKeySpki) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
     const existing = prior?.requests.find(request => request.requestId === requestId);
     if (existing !== undefined) throw new CanonicalCredentialError("CREDENTIAL_CONFLICT");
-    const count = (prior?.count ?? 0) + 1;
+    const count = nextSignCount(prior?.count ?? 0, clock.nowMs() / 1000);
     const lastUsedAt = at === undefined || prior?.lastUsedAt !== undefined && prior.lastUsedAt > at ? prior?.lastUsedAt : at;
     const counter = Counter.parse({ credentialId, publicKeySpki: credential.publicKeySpki, count, ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
       requests: [...(prior?.requests ?? []), { requestId, count }] });
