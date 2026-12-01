@@ -925,6 +925,10 @@ export const ERROR_CATALOG = Object.freeze({
     "The ChatGPT session expired. Sign in again.",
     EmptyParametersSchema,
   ),
+  CHATGPT_RENEWAL_REFUSED: catalogEntry(
+    "ChatGPT reconnect is not allowed on this copy.",
+    EmptyParametersSchema,
+  ),
   CHATGPT_PLAN_DISABLED: catalogEntry(
     "Your ChatGPT plan can't be used here.",
     EmptyParametersSchema,

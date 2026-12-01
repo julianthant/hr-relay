@@ -32,12 +32,12 @@ export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "run
     ...(statusLabel === undefined ? {} : { statusLabel }) });
 }
 
-export const LOG_TIMELINE_BAR: Readonly<Record<LogTimelineState, string>> = {
-  completed: "bg-ui-positive",
-  active: "bg-ui-info",
-  waiting: "bg-[repeating-linear-gradient(135deg,var(--ui-warning)_0_4px,var(--ui-table)_4px_8px)]",
-  failed: "bg-ui-danger",
-  pending: "border border-ui-stroke-control bg-ui-table",
-  skipped: "border border-dashed border-ui-stroke-control bg-ui-table",
-  cancelled: "border border-ui-stroke-control bg-ui-table",
+export const LOG_TIMELINE_STYLES: Readonly<Record<LogTimelineState, { label: string; color: string; bar: string }>> = {
+  completed: { label: "Completed", color: "text-ui-positive", bar: "bg-ui-positive" },
+  active: { label: "In progress", color: "text-ui-info", bar: "bg-ui-info" },
+  waiting: { label: "Waiting", color: "text-ui-warning", bar: "bg-[repeating-linear-gradient(45deg,var(--ui-warning)_0_4px,var(--ui-table)_4px_8px)]" },
+  failed: { label: "Failed", color: "text-ui-danger", bar: "bg-ui-danger" },
+  pending: { label: "Upcoming", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
+  skipped: { label: "Skipped", color: "text-ui-muted", bar: "border border-dashed border-ui-stroke-control bg-ui-table" },
+  cancelled: { label: "Cancelled", color: "text-ui-muted", bar: "border border-ui-stroke-control bg-ui-table" },
 };

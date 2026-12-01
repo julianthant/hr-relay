@@ -125,7 +125,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const reader = history === database ? lifecycle : new RunRecordService({ database: history, clock, ids,
     publishQueued: () => { throw new Error("isolated-history-read-only"); }, resolveDescriptor: descriptors.resolve });
   const ledger = createTransactionHistory(history.authority);
-  const runHistory = createRunHistoryService({ database, lifecycle, afterClear: () => { assertCurrent(); projection.rebuildFromTimeline(); } });
+  const runHistory = createRunHistoryService({ database, lifecycle, afterClear: () => { assertCurrent(); projection.rebuildFromAuthority(); projection.rebuildFromTimeline(); } });
   const confirmedHistoryCommand = (request: ClearRunHistoryRequest) => {
     if (request.target.profileId !== admission.profileBinding.profileId || request.target.epoch !== context.profileEpoch) {
       throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
@@ -323,7 +323,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const startPlans = samples?.guardStartPlans(nativeStartPlans) ?? nativeStartPlans;
 
   const notificationTarget = createHistoryNotificationTarget(history, reader);
-  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors, runDetailDeps, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
+  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
   const nativeDataQueries = composeDataQueries(runDetailDeps);
@@ -455,7 +455,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       return `${person.firstName} ${person.lastName}`;
     },
     appVersion, descriptorSetHash: setHash, backfillGaps: backfillGapNotifier,
-    notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors, runDetailDeps, notificationInbox, target: notifications.target }),
+    notificationPublications: composeNotificationPublications({ database, clock, lifecycle, descriptors, notificationInbox, target: notifications.target }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal),

@@ -356,11 +356,12 @@ describe("protected subject recovery publication", () => {
           assert.equal(JSON.stringify(rows).includes(SYNTHETIC_EID), false);
         }
         const world = await makeWorld({ profileFixture: profileFixtures.create, reader: sqliteRunReader(harness.database, harness.clock),
+          runStateFacts: harness.database.authority.runStateFacts,
           timeline: harness.database.authority.timelineEvents,
           descriptors: { resolve: workflow => [personLookupDescriptor, separationsDescriptor].find(descriptor => descriptor.id === workflow) } });
         try {
           world.clock.setWall(harness.clock.now());
-          world.projection.ingestFromTimeline();
+          world.projection.ingestAuthority();
           const day = world.projection.buildDashboardDayWire(localDatePart(harness.clock.now()));
           const row = day.queueSurfaces.find(row => row.runId === next.envelope.runId);
           assert.ok(row);
@@ -399,11 +400,12 @@ describe("protected subject recovery publication", () => {
       assert.deepEqual(harness.database.authority.timelineEvents.page({}), beforeTimeline);
       assert.equal(JSON.stringify(beforeTimeline).includes("synthetic-unmasked-subject-proof"), false);
       const world = await makeWorld({ profileFixture: profileFixtures.create, reader: sqliteRunReader(harness.database, harness.clock),
+          runStateFacts: harness.database.authority.runStateFacts,
         timeline: harness.database.authority.timelineEvents,
         descriptors: { resolve: workflow => workflow === personLookupDescriptor.id ? personLookupDescriptor : undefined } });
       try {
         world.clock.setWall(harness.clock.now());
-        world.projection.ingestFromTimeline();
+        world.projection.ingestAuthority();
         const rows = world.projection.buildDashboardDayWire(localDatePart(harness.clock.now())).queueSurfaces;
         assert.equal(rows.length, 1);
         assert.equal(rows[0].runId, terminal.envelope.runId);

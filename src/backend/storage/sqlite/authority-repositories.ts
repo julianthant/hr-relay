@@ -1,4 +1,6 @@
 import type { createWorkerSlotRepository } from "./worker-slots.js";
+import type { createRunStateFacts, RunAdmissionFact, RunStepFact } from "./run-state-facts.js";
+import type { RunClaimToken } from "../../../models/run/worker.js";
 import { z } from "zod";
 import type { RunRecordRefusal } from "../../../models/config/authority.js";
 import type { ActiveRuntimeConfigRecord, RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
@@ -457,6 +459,11 @@ export type AuthorityRepositories = Readonly<{
   assistantRunWatches: RunWatchStore;
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: TimelineRepository;
+  runStateFacts: ReturnType<typeof createRunStateFacts> & {
+    changes(after?: number): { position: number; runIds: readonly string[] | null };
+    admit(runId: string, fact: RunAdmissionFact): void;
+    step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
+  };
   runs: RunRepository;
   failures: FailureRepository;
   runResults: RunResultRepository;

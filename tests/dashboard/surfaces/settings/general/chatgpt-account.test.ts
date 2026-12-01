@@ -67,7 +67,7 @@ it("replaces Not connected with one status line and one Retry after a rejected s
   const click = async (label: string) => { const found = [...host!.querySelectorAll("button")].find(button => button.textContent === label); assert.ok(found); await act(async () => found.click()); };
   await click("Connect");
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
-  assert.equal(row.textContent, "ChatGPT" + "Sign-in unavailable. Try again later." + "Retry");
+  assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable" + "Retry");
   assert.equal(row.querySelectorAll('[role="alert"] svg').length, 0);
   await click("Retry");
   assert.equal(starts, 2);
@@ -75,7 +75,7 @@ it("replaces Not connected with one status line and one Retry after a rejected s
 
 it("shows one Retry and no Connect while a held signed-out account cannot be read", () => {
   const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "unavailable", message: "Account read failed", account: { state: "expired" } }) }));
-  assert.match(html, /Sign-in unavailable\. Try again later\./u);
+  assert.match(html, /ChatGPT unavailable/u);
   assert.match(html, />Retry</u);
   assert.doesNotMatch(html, /Not connected|Account read failed|>Connect<|<svg/u);
 });
@@ -118,32 +118,41 @@ it("recovers through Continue after an initial read failure without restarting a
 });
 
 
-it("offers Retry for an expired account whose check was refused and recovers it without a sign-in", async () => {
-  const account = ChatGptAccountStateSchema.parse({ state: "connected", name: "Renewed operator", email: "renewed@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
-  let checks = 0, starts = 0;
-  const unexpected = async (): Promise<never> => { starts++; throw new Error("unexpected account command"); };
-  const port = createServedChatGptAccountPort({ chatGptAccount: async () => chatGptStatusFixture({ state: "expired" }),
-    checkChatGptAccount: async () => chatGptStatusFixture(++checks === 1 ? { state: "expired" } : account),
-    startChatGptSignIn: unexpected, completeChatGptSignIn: unexpected, cancelChatGptSignIn: unexpected, signOutChatGpt: unexpected, testChatGptOcr: unexpected });
-  try {
+for (const [code, status, action] of [
+  ["CHATGPT_ACCOUNT_EXPIRED", "Session expired", "Reconnect"],
+  ["CHATGPT_RENEWAL_REFUSED", "Reconnect not allowed on this copy", "Disconnect"],
+  ["CHATGPT_AUTH_UNAVAILABLE", "ChatGPT unavailable", "Retry"],
+] as const)
+  it(`shows one status and only ${action} for ${code} on an expired account`, async () => {
+    const port = controlledPort({ state: "unavailable", code, message: ERROR_CATALOG[code].text, account: { state: "expired" } });
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
-    await vi.waitFor(() => { assert.equal(port.getResource().state, "failed"); });
-    await act(async () => {});
-    const retry = [...host.querySelectorAll("button")].find(node => node.textContent === "Retry"); assert.ok(retry);
-    await act(async () => retry.click());
-    await vi.waitFor(() => { assert.match(host?.textContent ?? "", /Renewed operator.*renewed@example\.com/u); });
-    assert.equal(checks, 2); assert.equal(starts, 0);
-  } finally { port.dispose(); }
-});
+    const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
+    assert.equal(row.textContent, "ChatGPT" + status + action);
+  });
 
-for (const snapshot of [{ state: "signed-out" }, { state: "expired" }] as const)
-  it(`shows the one not-connected row for a ${snapshot.state} account`, async () => {
+for (const [snapshot, status, action] of [[{ state: "signed-out" }, "Not connected", "Connect"], [{ state: "expired" }, "Session expired", "Reconnect"]] as const)
+  it(`shows the one ${status} row with ${action}`, async () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort(snapshot) })));
     const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
-    assert.equal(row.textContent, "ChatGPT" + "Not connected" + "Connect");
-    assert.deepEqual([...row.querySelectorAll("button")].map(button => button.textContent), ["Connect"]);
+    assert.equal(row.textContent, "ChatGPT" + status + action);
+  });
+
+for (const [action, expected] of [["signIn", ["sign-out", "start"]], ["signOut", ["sign-out"]]] as const)
+  it(`${action} on an expired account sends ${expected.join(" then ")}`, async () => {
+    const sent: string[] = [];
+    const unexpected = async (): Promise<never> => { throw new Error("unexpected account command"); };
+    const port = createServedChatGptAccountPort({ chatGptAccount: async () => chatGptStatusFixture({ state: "expired" }),
+      checkChatGptAccount: async () => chatGptStatusFixture({ state: "expired" }),
+      signOutChatGpt: async () => { sent.push("sign-out"); return { state: "signed-out", remoteRevocation: "not-needed" }; },
+      startChatGptSignIn: async () => { sent.push("start"); return { state: "refused", code: "CHATGPT_AUTH_BUSY", message: ERROR_CATALOG.CHATGPT_AUTH_BUSY.text }; },
+      completeChatGptSignIn: unexpected, cancelChatGptSignIn: unexpected, testChatGptOcr: unexpected }, { open: () => ({ navigate() {}, close() {} }) });
+    try {
+      await port.refresh();
+      await (action === "signIn" ? port.signIn({ usePlan: true }) : port.signOut());
+      assert.deepEqual(sent, expected);
+    } finally { port.dispose(); }
   });
 
 it("keeps OCR diagnostics out of the account panel", () => {

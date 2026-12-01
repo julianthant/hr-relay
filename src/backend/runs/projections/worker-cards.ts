@@ -7,7 +7,7 @@ import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import type { WorkerChildBrowserObservation } from "../../runtime/workers/worker-messages.js";
 import type { WorkerExitFact, WorkerMemberView } from "../../runtime/workers/worker-pool.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
-import type { RunFoldRecord } from "./run-queue-projection.js";
+import type { StepPresentation } from "./run-state-presentation.js";
 
 export type WorkerCardWire = z.infer<typeof WorkerCardWireSchema>;
 
@@ -32,17 +32,17 @@ export function stepInterruptOf(run: RunRecord, writeInFlight: boolean): StepInt
 
 type WorkerLastRun = NonNullable<WorkerCardWire["lastRun"]>;
 
-/** The run this worker last claimed: the run's own terminal facts, and its last task span on the claimed attempt (an open span wins). */
+/** The run this worker last claimed, with its last step on that attempt. An open step wins. */
 export function lastRunOf(input: Readonly<{
   claim: Readonly<{ runId: string; attempt: number }> | undefined;
   run: RunRecord | undefined;
-  spans: RunFoldRecord["taskSpans"] | undefined;
+  steps: readonly StepPresentation[];
   taskIdOf: (nodeId: string, spanPath: string) => string | undefined;
 }>): WorkerLastRun {
   if (input.claim === undefined) return { state: "unavailable", reason: "no-run-recorded" };
   const { run } = input;
   if (run?.envelope.runId !== input.claim.runId) return { state: "unavailable", reason: "run-unavailable" };
-  const claimed = (input.spans ?? []).filter(span => span.attempt === input.claim?.attempt && span.startedAt !== undefined);
+  const claimed = input.steps.filter(step => step.attempt === input.claim?.attempt && step.startedAt !== undefined);
   const span = claimed.findLast(candidate => candidate.endedAt === undefined) ?? claimed.at(-1);
   const nodeId = span === undefined ? undefined : nodeIdOfTaskSpanPath(span.spanPath);
   const taskId = span === undefined || nodeId === undefined ? undefined : input.taskIdOf(nodeId, span.spanPath);
@@ -78,7 +78,7 @@ export function workerCardOf(input: Readonly<{
   startupPending?: boolean;
   /** A copy's sample card, served beside the pool's members. */
   sample?: boolean;
-  /** Span events folded for this worker; a patch cursor, never a CAS token. */
+  /** Confirmed run facts reflected by the card. */
   foldRevision: number;
   resolveRun: (runId: string) => RunRecord | undefined;
   /** Systems whose live Duo lease this worker holds. */

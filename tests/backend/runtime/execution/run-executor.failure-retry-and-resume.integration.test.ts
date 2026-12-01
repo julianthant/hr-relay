@@ -12,7 +12,7 @@ import { setImmediate } from "node:timers";
 import { afterEach, describe, it } from "vitest";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import { RUN_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { happySessionHarness, healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
+import { happySessionHarness, healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, recordingLogger, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -108,8 +108,9 @@ describe("failure, retry, and resume", () => {
     assert.deepEqual(runDebugRecords(database), []);
   });
 
-  it.each(["append", "mirror"] as const)("keeps the committed failure and its bundle when the failure event %s faults, then raises the fault", async (fault) => {
+  it.each(["append", "mirror"] as const)("keeps the committed failure and its bundle and reports a failure event %s fault", async (fault) => {
     const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
+    const logger = recordingLogger();
     const { database, clock } = harness.authority;
     const timeline = database.authority.timelineEvents;
     const debugEvents = fault === "append"
@@ -131,7 +132,9 @@ describe("failure, retry, and resume", () => {
     };
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
 
-    await assert.rejects(executeClaimedRun({ ...harness.deps, debugEvents, diagnostics }, { ...claimed, signal: SIGNAL }), new RegExp(`debug-${fault}-fault`, "u"));
+    const outcome = await executeClaimedRun({ ...harness.deps, debugEvents, diagnostics, log: logger.log }, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "failed");
+    assert.ok(logger.entries().includes("warn:Settlement diagnostic delivery failed."));
     const run = database.authority.runs.get(RUN_ID);
     assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" && run.lifecycle.failureId !== undefined);
     assert.equal(database.authority.failures.get(run.lifecycle.failureId)?.diagnosticBundleId, bundleId);
