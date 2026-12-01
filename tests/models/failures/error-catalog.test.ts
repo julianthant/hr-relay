@@ -102,6 +102,8 @@ describe("error catalog", () => {
 
   it("registers the exact Settings integration codes and fixed messages", () => {
     const expected = {
+      PROFILE_DETAILS_CHANGE_UNKNOWN: "Save unconfirmed. Check the saved value. Leave it if right.",
+      SETTINGS_SAVE_UNCONFIRMED: "Save unconfirmed. Check the saved value. Leave it if right.",
       SETTINGS_INITIAL_READ_UNAVAILABLE: "Settings could not load. Reload the page.",
       SETTINGS_REFRESH_UNAVAILABLE: "Settings could not refresh. Your drafts are kept.",
       SETTINGS_DRAFT_INVALID: "Check the draft values. Nothing was sent.",

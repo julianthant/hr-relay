@@ -827,7 +827,7 @@ export const ERROR_CATALOG = Object.freeze({
     EmptyParametersSchema,
   ),
   PROFILE_DETAILS_CHANGE_UNKNOWN: catalogEntry(
-    "Your change may not have saved. Check it and retry if wrong.",
+    "Save unconfirmed. Check the saved value. Leave it if right.",
     EmptyParametersSchema,
   ),
   CHATGPT_CONNECT_FAILED: catalogEntry(
@@ -839,7 +839,7 @@ export const ERROR_CATALOG = Object.freeze({
     EmptyParametersSchema,
   ),
   SETTINGS_SAVE_UNCONFIRMED: catalogEntry(
-    "This change may not have saved. Check it and retry if wrong.",
+    "Save unconfirmed. Check the saved value. Leave it if right.",
     EmptyParametersSchema,
   ),
   PROFILE_LOGIN_CHANGE_UNKNOWN: catalogEntry(
