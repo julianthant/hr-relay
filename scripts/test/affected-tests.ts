@@ -20,10 +20,41 @@ const globalInputs = [
 const workflowExplorerTest = /^tests\/backend\/transports\/http\/routes\/explorer\.[^/]+\.integration\.test\.ts$/u;
 const workflowFacts = "src/backend/assistant/plugins/workflows/facts.json";
 const workflowFactsTest = "tests/backend/assistant/plugins/workflows/facts.integration.test.ts";
+// Predecessor-schema tests downgrade a current store, so they break on actor-source or run-search schema changes many imports away.
+const schemaSources = new Set([
+  "src/backend/storage/sqlite/migrations.ts",
+  "src/backend/storage/sqlite/run-search-index.ts",
+  "src/backend/storage/sqlite/run-state-facts.ts",
+  "src/models/config/authority-schema-versions.ts",
+]);
+const schemaPredecessorTests = [
+  "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
+  "tests/backend/storage/maintenance/upgrade.worker-custody-matrix.integration.test.ts",
+  "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts",
+  "tests/models/events/timeline.integration.test.ts",
+];
 const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
 
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
+
+// Queue and Run Detail projection tests read run state through shared harnesses; rank them first so the shard limit keeps them.
+const runStateSources = new Set([
+  "src/backend/runs/projections/run-queue-projection.ts",
+  "src/backend/runs/projections/run-state-presentation.ts",
+  "src/backend/storage/events/timeline-reader.ts",
+  "src/backend/storage/sqlite/run-state-facts.ts",
+  "src/backend/storage/sqlite/run-summaries.ts",
+  "src/backend/storage/sqlite/timeline-repository.ts",
+]);
+const runStateProjectionTests = [
+  "tests/backend/runs/projections/run-queue-projection.served-queue-state.integration.test.ts",
+  "tests/backend/runs/projections/run-queue-projection.the-queue-row-s-ordinal-class-links.integration.test.ts",
+  "tests/backend/runs/queries/ocr-record-members.integration.test.ts",
+  "tests/backend/runs/queries/queue-summaries.integration.test.ts",
+  "tests/backend/runs/queries/run-detail.checkpoint-read-bounds.integration.test.ts",
+  "tests/backend/runs/queries/run-detail.run-queue-projection.integration.test.ts",
+];
 
 export type AffectedTestsPlan = {
   core: boolean;
@@ -185,12 +216,18 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
         if (distance < (distances.get(file) ?? Infinity)) distances.set(file, distance);
       }
     }
+    if (changed.some(file => runStateSources.has(file))) {
+      for (const file of runStateProjectionTests) if (files.has(file)) distances.set(file, 0);
+    }
     // Explorer and committed-facts tests assert whole workflow definitions but import them many hops away; rank them first so the shard limit keeps them.
     if (changed.some(file => file.startsWith("src/workflows/"))) {
       for (const file of files.keys()) if (workflowExplorerTest.test(file) || file === workflowFactsTest) distances.set(file, 0);
     }
     // The facts test reads the committed file from disk, so no import edge selects it.
     if (changed.includes(workflowFacts) && files.has(workflowFactsTest)) distances.set(workflowFactsTest, 0);
+    if (changed.some(file => schemaSources.has(file))) {
+      for (const file of schemaPredecessorTests) if (files.has(file)) distances.set(file, 0);
+    }
     const global = changed.some(file => /^(?:package(?:-lock)?\.json|(?:vitest\.config|tsconfig)(?:\.[\w-]+)*\.[\w]+)$/u.test(file))
       || globalInputs.some(file => distances.has(file));
     const ordered = [...files.keys()].filter(file =>

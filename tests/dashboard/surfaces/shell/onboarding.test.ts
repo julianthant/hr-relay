@@ -38,6 +38,7 @@ it("explains an existing profile on duplicate sign-up and offers Log in", async 
     await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "This email already has a profile here. Log in to continue.");
     const login = [...host.querySelectorAll("a")].find(link => link.textContent === "Log in"); assert.ok(login);
+    assert.ok(!host.querySelector(".progress"));
     await act(async () => login.click());
     assert.equal(host.querySelector("h1")?.textContent, "Log in to Relay");
   } finally { await act(async () => root.unmount()); host.remove(); }
@@ -166,7 +167,7 @@ it("a late Finish result cannot navigate a replacement draft", async () => {
 });
 
 
-it("returning to Details requires confirmed draft cancellation", async () => {
+it("leaving a draft requires confirmed cancellation", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const method = { state: "idle" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
   const onboarding = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001",
@@ -178,7 +179,7 @@ it("returning to Details requires confirmed draft cancellation", async () => {
     async cancel() { cancelled++; return allow ? { state: "signed-out" } : { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }; } };
   const transitions: OnboardingStep[] = [];
   const props = { port, step: "duo" as const, onStep(step: OnboardingStep) { transitions.push(step); }, onDashboard() { throw new Error("early dashboard"); } };
-  const details = () => { const buttons = host.querySelectorAll<HTMLButtonElement>("ol button"); assert.equal(buttons.length, 4); return buttons[0]; };
+  const details = () => { const button = [...host.querySelectorAll<HTMLButtonElement>("footer button")].find(button => button.textContent === "Cancel sign-up"); assert.ok(button); return button; };
   try {
     await act(async () => root.render(createElement(Onboarding, props)));
     await act(async () => details().click());
@@ -189,7 +190,7 @@ it("returning to Details requires confirmed draft cancellation", async () => {
     allow = true;
     await act(async () => details().click());
     await act(async () => confirm().click());
-    assert.equal(cancelled, 2); assert.deepEqual(transitions, ["signup"]);
+    assert.equal(cancelled, 2); assert.deepEqual(transitions, ["login"]);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -338,7 +339,6 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     await act(async () => button(document.querySelector('[role="dialog"]')!, "Cancel sign-up").click());
     assert.equal(cancellations, 1); assert.equal(cancel.disabled, true);
     await act(async () => cancel.click());
-    await act(async () => host.querySelector<HTMLButtonElement>("ol button")!.click());
     assert.equal(cancellations, 1);
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "No reply from Relay. Reload the page to check.");
     const reopen = button(host.querySelector("footer")!, "Reopen"); assert.equal(reopen.disabled, true);

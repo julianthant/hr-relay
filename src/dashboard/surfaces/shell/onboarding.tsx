@@ -166,10 +166,6 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
   return <div className="hub-onboarding">
     <a tabIndex={0} href="#onboarding-main" className="skip">Skip to content</a><div className="brand"><AppLockup /></div>
     <main id="onboarding-main" tabIndex={-1}><div className="auth-layout">
-      {step !== "login" && <ol className="progress" aria-label="Profile setup progress">{(["signup", "ucpath", "duo", "ready"] as const).map((item, index) => {
-        const current = step === "signup" ? (ucpath ? 1 : 0) : step === "duo" ? 2 : 3;
-        return <li key={item} aria-current={item === step ? "step" : undefined} data-complete={index < current}><button tabIndex={0} className="step-link" type="button" disabled={item === "ucpath" && !signup || item === "duo" && !detailsDone || item === "ready" && !keyAdded} onClick={() => item === "ucpath" ? advance() : item === "signup" && signup ? setUcpath(false) : navigate(item)}><span className="progress-marker" aria-hidden="true">{index < current ? <Check className="icon" /> : index + 1}</span>{["Your details", "UCPath login", "Duo setup", "Ready"][index]}</button></li>;
-      })}</ol>}
       <div className="stack"><header className="heading"><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{description}</p></header>
         {(step === "login" || signup) ? <><form ref={form} className="auth-form" noValidate onSubmit={async event => {
           event.preventDefault();
