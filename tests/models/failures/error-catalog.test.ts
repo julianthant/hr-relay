@@ -4,6 +4,7 @@ import { describe, it } from "vitest";
 import {
   ERROR_CATALOG,
   ErrorCatalogCodeSchema,
+  type ErrorCatalogParameters,
   catalogCodeForThrown,
   createErrorCatalogFailure,
   formatErrorCatalogFailure,
@@ -31,7 +32,9 @@ describe("error catalog", () => {
       if (seenPrefixes.has(prefix)) continue;
       seenPrefixes.add(prefix);
 
-      const parameters = code === "BOUNDARY_VALIDATION_FAILED" ? { source: "http-response" as const } : {};
+      const parameters: ErrorCatalogParameters<typeof code> = code === "BOUNDARY_VALIDATION_FAILED"
+        ? { source: "http-response" }
+        : {};
       const failure = createErrorCatalogFailure(code, parameters);
       assert.deepEqual(failure, { code, parameters }, code);
 
