@@ -7,6 +7,7 @@ import { z } from "zod";
 import { createCanonicalCredentials, eraseCanonicalDraftCredentials, CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { DuoCredentialRecordSchema } from "../../../../src/models/config/duo-credential-store.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -81,17 +82,23 @@ it("preserves a callback's exact domain failure after releasing the actual globa
   } finally { await f.close(); }
 });
 
-it("burns duplicate Duo requests and advances only a fresh request without replacing the record", async () => {
+it("floors Duo reservations at Unix seconds and burns duplicate requests without replacing the record", async () => {
   const f = await createBoundProfileFixture();
   try {
-    const store = createCanonicalCredentials(f.admission), current = store.readRecord("duo"), next = credential();
+    const wallSecond = 1_800_000_000;
+    const clock = manualClock(new Date(wallSecond * 1000 + 999));
+    const store = createCanonicalCredentials(f.admission, { clock }), current = store.readRecord("duo"), next = credential();
     const prior = current === undefined ? { credentials: [] } : DuoCredentialRecordSchema.parse(current.value);
     const published = store.replaceRecord("duo", current?.revision ?? null, { credentials: [...prior.credentials, next] });
     const first = store.reserveDuoCounter(next.credentialId, "first request");
-    assert.equal(first.count, 1);
+    assert.equal(first.count, wallSecond);
     assert.throws(() => store.reserveDuoCounter(next.credentialId, "first request"), { code: "CREDENTIAL_CONFLICT" });
-    const second = createCanonicalCredentials(f.admission).reserveDuoCounter(next.credentialId, "fresh request");
-    assert.equal(second.count, 2); assert.ok(second.revision > first.revision);
+    clock.advanceWall(-10_000);
+    const reopened = createCanonicalCredentials(f.admission, { clock });
+    const second = reopened.reserveDuoCounter(next.credentialId, "fresh request");
+    assert.equal(second.count, wallSecond + 1); assert.ok(second.revision > first.revision);
+    clock.advanceWall(30_000);
+    assert.equal(reopened.reserveDuoCounter(next.credentialId, "later request").count, wallSecond + 20);
     assert.deepEqual(store.readRecord("duo"), published);
   } finally { await f.close(); }
 });

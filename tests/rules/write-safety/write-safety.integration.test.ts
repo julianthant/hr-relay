@@ -314,19 +314,20 @@ afterEach(cleanup);
     h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
     h.world.probeThrowsAfterRecord = new Error("PRIMARY_PROBE_TASK_FAILURE");
 
+    // A failed-span delivery failure is diagnostic only; the failed step fact is already persisted.
+    let diagnosticFailures = 0;
     await assert.rejects(
-      h.execute(contextFor(run, claim)),
+      h.execute({ ...contextFor(run, claim), onDiagnosticDeliveryFailure: () => { diagnosticFailures += 1; } }),
       (error: unknown) => {
         assert.ok(error instanceof WriteSafetyAuthorityError);
-        assert.ok(error.cause instanceof AggregateError);
-        assert.equal(error.cause.cause, h.world.probeThrowsAfterRecord);
-        assert.deepEqual(
-          error.cause.errors.map((entry: unknown) => entry instanceof Error ? entry.message : String(entry)),
-          ["PRIMARY_PROBE_TASK_FAILURE", "injected failed-task-span writer failure"],
-        );
+        assert.equal(error.cause, h.world.probeThrowsAfterRecord);
         return true;
       },
     );
+    assert.equal(diagnosticFailures, 1);
+    assert.ok(h.world.events.includes("emitter-throw:failed-task-span"));
+    assert.deepEqual(h.database.authority.runStateFacts.list(run.envelope.runId).flatMap(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution.includes("/probe#") ? [fact.outcome] : []), ["failed"]);
 
     assert.equal(intentByKey(h.database), undefined);
     assert.ok(!h.world.events.some((event) => event.startsWith("commit-click")));

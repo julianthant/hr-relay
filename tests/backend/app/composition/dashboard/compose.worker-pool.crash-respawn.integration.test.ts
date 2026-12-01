@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-registry.js";
+import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
+import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
+import { LogSample } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { QUEUE_NOT_STARTING_NO_WORKER } from "../../../../../src/models/dashboard/projection.js";
 import { FingerprintSchema } from "../../../../../src/rules/identity/ids.js";
 import { createDashboardPoolTestWorld, type ControlHarness } from "../../../../support/helpers/backend/dashboard-pool-world.js";
+
+vi.mock("../../../../../src/dashboard/state/run-wiring-adapter.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../../src/dashboard/state/run-wiring-adapter.js")>(),
+  useRunWiring: () => ({ state: "loading" }),
+}));
 
 const { WORKFLOW, WORKER_1, openControlHarness, settleMicrotasks, view, dashboardLaunch, launchCommands, planWorkers, envelope, memberTarget, cleanup } = createDashboardPoolTestWorld();
 afterEach(cleanup);
@@ -29,25 +40,34 @@ async function stopMember(h: ControlHarness, reason: "operator" | "shutdown") {
 }
 
 describe("a crashed pool member is respawned once", () => {
-  it("keeps a queued run blocked with its worker setup refusal until an explicit start", async () => {
+  it.each([
+    { code: "DUO_READY_CREDENTIAL_REQUIRED", summary: "Duo isn't set up. Set it up in Settings." },
+    { code: "DUO_DISPOSABLE_PROFILE_CLONE", summary: "This copied profile cannot sign in to Duo." },
+  ] as const)("keeps a queued run blocked with $code in Queue and Logs until an explicit start", async ({ code, summary }) => {
     const h = await openControlHarness({ ready: false });
     assert.equal((await launchCommands(h).submit(dashboardLaunch(h).request)).state, "applied");
     await settleMicrotasks();
     const child = h.children[0];
     assert.ok(child);
-    child.emit({ kind: "worker-setup-refused", code: "DUO_READY_CREDENTIAL_REQUIRED" });
+    child.emit({ kind: "worker-setup-refused", code });
     child.exit(1, null);
     await settleMicrotasks();
 
     const exit = view(h).exit;
     assert.equal(exit?.outcome, "setup-refused");
-    assert.equal(exit.failureCode, "DUO_READY_CREDENTIAL_REQUIRED");
+    assert.equal(exit.failureCode, code);
     assert.equal(h.children.length, 1);
     const [run] = h.database.authority.runs.listByWorkflow(WORKFLOW);
     assert.ok(run);
     assert.equal(run.lifecycle.state, "queued");
-    assert.deepEqual(queueRow(h, run.envelope.runId)?.notStarting,
-      { code: "DUO_READY_CREDENTIAL_REQUIRED", summary: "Duo isn't set up. Set it up in Settings." });
+    const row = queueRow(h, run.envelope.runId);
+    assert.ok(row);
+    assert.deepEqual(row.notStarting, { code, summary });
+    const log = renderToStaticMarkup(createElement(DashboardClientProvider, {
+      client: createDashboardClient({ baseUrl: "http://127.0.0.1" }),
+      children: createElement(TooltipProvider, null, createElement(LogSample, { selection: { row, workflowLabel: "Person Lookup" } })),
+    }));
+    assert.ok(log.includes(summary.replaceAll("'", "&#x27;")));
 
     const retry = h.kernel.executeWorkerPool({ ...envelope(h), type: "retry-worker", target: memberTarget(h) });
     await settleMicrotasks();

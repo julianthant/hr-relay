@@ -8,23 +8,24 @@ const actualEntry: unknown = Entry;
 if (process.env.RELAY_TEST_KEYCHAIN === undefined || !process.env.NODE_OPTIONS?.includes("credential-keychain-process-preload.mjs")
   || actualEntry !== FakeKeyringEntry) throw new Error("duo-worker-fake-keychain-required");
 
-const [portText, workspace, profileId, credentialId, requestId, mode] = process.argv.slice(2);
+const [portText, workspace, profileId, credentialId, requestId, mode, at] = process.argv.slice(2);
 const port = Number(portText);
-if (process.argv.slice(2).length !== 6 || !Number.isInteger(port) || port < 1 || port > 65535 || !workspace
+if (process.argv.slice(2).length !== 7 || !Number.isInteger(port) || port < 1 || port > 65535 || !workspace
   || !profileId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(profileId)
-  || !credentialId || !requestId || !["close", "crash", "crash-head"].includes(mode ?? "")) throw new Error("duo-worker-arguments-invalid");
+  || !credentialId || !requestId || !at || !["close", "crash", "crash-head"].includes(mode ?? "")) throw new Error("duo-worker-arguments-invalid");
 if (!process.connected || process.send === undefined || process.disconnect === undefined) throw new Error("duo-worker-inherited-ipc-required");
 
 const { WorkerRuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
 const { acquireSharedRuntimeAdmission } = await import("../../../src/backend/storage/admission/admission.js");
 const { createCanonicalCredentials } = await import("../../../src/backend/storage/configuration/canonical-credential-store.js");
+const { capturedInstantClock } = await import("../../../src/rules/time/clock.js");
 const disconnected = new AbortController();
 const lifetime = await WorkerRuntimeLifetimeLock.receive(port, () => disconnected.abort(new Error("duo-worker-parent-disconnected")));
 disconnected.signal.throwIfAborted();
 const machine = acquireSharedRuntimeAdmission(workspace, lifetime), admission = machine.admitProfile(profileId);
 const disconnect = process.disconnect.bind(process);
 try {
-  const owner = createCanonicalCredentials(admission);
+  const owner = createCanonicalCredentials(admission, { clock: capturedInstantClock(at) });
   if (mode === "crash-head") {
     const rename = fs.renameSync, head = join(machine.stateRoot, "machine", "credential-keys", `${profileId}.json`);
     fs.renameSync = (source, target) => { rename(source, target); if (String(target) === head) process.exit(97); };
