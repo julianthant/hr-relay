@@ -77,12 +77,17 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
   // The run-read lane pages notes through its admitted log reader; composition hands that reader on.
-  ["timeline()", ["src/backend/runs/queries/run-detail.ts", runDetailComposition, "src/backend/app/composition/dashboard/activity.ts"]],
+  ["timeline()", ["src/backend/runs/queries/run-detail.ts", runDetailComposition, "src/backend/app/composition/dashboard/activity.ts",
+    "src/backend/app/composition/dashboard/write-safety.ts"]],
 ]);
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
 // A composition owner hands a port to a reader as an object member or call argument; these few read a port's own facts.
 const compositionReaders = new Map<string, readonly string[]>([
-  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts"]], // Retention prunes the log; it serves nothing.
+  ["timelineEvents", ["src/backend/app/composition/dashboard/timeline.ts", // Retention prunes the log; it serves nothing.
+    // Wiring overlays the evidence repository with the log files' pages: the Queue fold and main-thread run detail.
+    "src/backend/app/composition/dashboard/dashboard-wiring.ts"]],
+  // Write safety hands the main-thread timeline.db reader on to run detail.
+  ["timeline()", ["src/backend/app/composition/dashboard/write-safety.ts"]],
 ]);
 const activityComposition = "src/backend/app/composition/dashboard/activity.ts";
 const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys(), ...payloadOwners.keys()].map(name => name.replace("()", "")).join("|")})\\b`, "u");
