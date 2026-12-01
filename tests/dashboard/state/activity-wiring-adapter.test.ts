@@ -17,7 +17,7 @@ import { createDashboardClient, type DashboardClient } from "../../../src/dashbo
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { keptActivityRanges, noteRunData, type RunDataRevision } from "../../../src/dashboard/state/run-data-changes.js";
 import { KEPT_DAYS_LIMIT, keptDayFrame, useDashboardDay } from "../../../src/dashboard/state/use-dashboard-day.js";
-import { UNAVAILABLE_WORKFLOW_LABEL, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, UNAVAILABLE_WORKFLOW_LABEL, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_RUN_DETAILS } from "../../support/fixtures/dashboard/fixture-day.js";
 import { createActivityReportFixtures } from "../../support/helpers/dashboard/activity-report-fixtures.js";
@@ -304,10 +304,10 @@ it("opens registered and retained Logs from the same report and labels the retai
   const client = clientOf(selected);
   const fixtureRow = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.doneRun);
   assert.ok(fixtureRow);
-  const rows = selected.population.map(run => ({ ...fixtureRow, runId: run.runId, workflowId: run.workflowId,
-    ...(run.workflowId === retired ? { workflowUnavailable: true as const } : {}) }));
+  const rows = selected.population.map(run => QueueSurfaceWireSchema.parse({ ...fixtureRow, runId: run.runId, workflowId: run.workflowId,
+    ...(run.workflowId === retired ? { workflowUnavailable: true } : {}) }));
   client.dashboardDay = vi.fn(async () => ({ ...FIXTURE_DAY_WIRE, queueSurfaces: rows }));
-  client.runDetail = vi.fn(async runId => {
+  client.runDetail = vi.fn<ActivityClient["runDetail"]>(async runId => {
     const row = rows.find(row => row.runId === runId);
     assert.ok(row);
     const detail = FIXTURE_RUN_DETAILS[FIXTURE_IDS.doneRun];
@@ -315,7 +315,7 @@ it("opens registered and retained Logs from the same report and labels the retai
       captures: undefined, header: { ...detail.header, runId, attempt: row.attempt, traceId: row.traceId,
         workflowId: row.workflowId, workflowUnavailable: row.workflowUnavailable } });
   });
-  client.runSection = vi.fn(async runId => RunDetailSectionResponseSchema.parse({ section: "logs",
+  client.runSection = vi.fn<ActivityClient["runSection"]>(async runId => RunDetailSectionResponseSchema.parse({ section: "logs",
     payload: { runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } } }));
   const policy = { fixture: "served" as const };
   const signal = new AbortController().signal;

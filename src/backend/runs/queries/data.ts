@@ -235,7 +235,7 @@ function buildContextDataPayload(deps: RunDetailQueryDeps, runId: string): Conte
       runId, state: "unavailable", reason: "descriptor-unavailable", entries: [], observations: [],
     });
   }
-  const observations = runDataObservationsForRun(deps, run, runId, descriptor);
+  const observations = runDataObservationsForRun(deps, run, runId);
   const database = canonical?.database;
   if (database === undefined || exactDescriptor === undefined) {
     return ContextDataSectionSchema.parse({

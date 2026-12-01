@@ -292,8 +292,9 @@ export function runDataObservationsForRun(
   deps: RunDetailQueryDeps,
   authority: RunRecord,
   runId: string,
-  descriptor: RunDetailDescriptorView,
 ): readonly z.infer<typeof ObservedLogRowWireSchema>[] {
+  const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
+  if (descriptor === undefined) return [];
   const row = deps.projection.runFold(runId);
   const historical = hasRunDescriptorDrift(authority, descriptor);
   const observed: RunLogScanEntry[] = [];
