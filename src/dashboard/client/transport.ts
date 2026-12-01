@@ -1,7 +1,7 @@
 /** The ONE transport implementation (ref frontend-backend-integration ): nothing outside `src/dashboard/client/**` may call `fetch` or open an event stream.
  * The */
 import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
-import { PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
+import { PROFILE_WAIT_CODES, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcome, debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError,networkError,markDashboardErrorReported } from "./errors.js";
 import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
@@ -17,11 +17,12 @@ const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.fr
   "POST /api/v1/preflight/rerun": Object.freeze([429]),
 });
 
-/** The Duo switch polls its commit while the profile is busy; only that typed busy refusal is expected. */
-function duoSwitchBusy(method: string, path: string, status: number, body: unknown): boolean {
-  if (status !== 409 || method.toUpperCase() !== "POST" || path !== "/api/v1/profile/duo/reenrol/commit") return false;
+/** A profile route's typed wait, or the session read's stale answer while a log out drains, is shown as state, not reported. */
+function profileWait(method: string, path: string, body: unknown): boolean {
+  if (!path.startsWith("/api/v1/profile/")) return false;
   const state = PublicProfileStateSchema.safeParse(body).data;
-  return state?.state === "refused" && state.code === "PROFILE_DUO_REENROL_BUSY";
+  if (state?.state !== "refused") return false;
+  return PROFILE_WAIT_CODES.has(state.code) || state.code === "PROFILE_SESSION_STALE" && method.toUpperCase() === "GET" && path === "/api/v1/profile/state";
 }
 
 export interface SseMessage {
@@ -173,7 +174,7 @@ export function createDashboardTransport(input: Readonly<{
   const reportFailure = (path: string, body: unknown, status = 200, method = "GET", reason?: string): void => {
     if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
     if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
-    if (duoSwitchBusy(method, path, status, body)) return;
+    if (profileWait(method, path.split("?")[0] ?? path, body)) return;
     const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
     for (const failure of debugFailureOutcomes(body, status, readRoute)) input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
   };

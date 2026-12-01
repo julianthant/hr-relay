@@ -7,6 +7,8 @@ import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/r
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import { AuthorityWriterBusyError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
+import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -177,4 +179,50 @@ it("leaves the session signed in when closing a re-enrolment for logout cannot p
     try { started.f.machine.release(); } catch { /* stop may already hold the admission */ }
     rmSync(started.f.root, { recursive: true, force: true });
   }
+});
+
+it("serves a writer-lock commit refusal as the typed busy wait without a fault, while an unexpected failure still records one", async () => {
+  let database: AuthorityDatabase | undefined;
+  const compose = storageCompose.composeProfileRuntime;
+  using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
+    const profile = compose(input);
+    return { ...profile, selectedContext(token) { const context = profile.selectedContext(token); database = context.database; return context; } };
+  });
+  const started = await boot();
+  try {
+    const { post, credential } = await signedIn(started.base);
+    const begun = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/begin", {}, credential)).json());
+    const startedKey = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/start", { operationId: begun.operationId, method: "key" }, credential)).json());
+    const confirmed = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/confirm", {
+      operationId: begun.operationId, method: "key", attemptId: startedKey.methods.key.attemptId, operatorConfirmed: true }, credential)).json());
+    assert.equal(confirmed.step, "ready");
+    assert.ok(database);
+    const faults = () => {
+      const log = readLocalDebugLog(started.f.machine.stateRoot);
+      return log.state === "absent" ? 0 : log.records.filter(record => JSON.stringify(record).includes("\"profile-request\"")).length;
+    };
+    const transaction = database.withAuthorityTransaction.bind(database);
+    for (const [failure, expected] of [
+      [new AuthorityWriterBusyError({ cause: new Error("database is locked") }), "busy"],
+      [new Error("synthetic-fence-failure"), "fault"],
+    ] as const) {
+      const before = faults();
+      let thrown = false;
+      const spy = vi.spyOn(database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
+        if (!thrown) { thrown = true; throw failure; }
+        return transaction(...args);
+      });
+      try {
+        const response = await post("/api/v1/profile/duo/reenrol/commit", { operationId: begun.operationId }, credential);
+        const body = PublicProfileStateSchema.parse(await response.json());
+        if (expected === "busy") {
+          assert.deepEqual([response.status, body], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }]);
+          assert.equal(faults(), before);
+        } else {
+          assert.equal(body.state, "error");
+          assert.ok(faults() > before);
+        }
+      } finally { spy.mockRestore(); }
+    }
+  } finally { await started.stop(); }
 });

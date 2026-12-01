@@ -26,6 +26,7 @@ ProfileSignUpRequestSchema,
 PublicProfileStateSchema,
 StartProfileOnboardingDuoRequestSchema,
 ProfileUsernameChangeRequestSchema,
+PROFILE_WAIT_CODES,
 type PublicProfileState
 } from "../../../../models/profiles/public-profile.js";
 import { systemClock } from "../../../../rules/time/clock.js";
@@ -181,7 +182,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const publicFailure = (error: Error) => {
     const custodyUnproved = retainPublicFailureCustody(error, retainedCustodyFailures);
     const mapped = failureStatus(error);
-    const causes = mapped.status === 500 || error.cause !== undefined || mapped.body.code === "CREDENTIAL_CONVERSION_REQUIRED" ? serializeTokenedErrorCauses(error) : [];
+    // A busy wait is an expected answer, so it writes no fault even when it carries a cause.
+    const causes = error instanceof ProfileSessionRefusedError && PROFILE_WAIT_CODES.has(error.code) ? [] : mapped.status === 500 || error.cause !== undefined || mapped.body.code === "CREDENTIAL_CONVERSION_REQUIRED" ? serializeTokenedErrorCauses(error) : [];
     for (const cause of causes) {
       const diagnostic = new Error(cause.name);
       diagnostic.name = cause.name;
@@ -475,8 +477,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const endSession = async (c: Context, deleting: boolean) => {
     const deletion = deleting ? DeleteProfileAccountRequestSchema.parse(await c.req.json()) : undefined;
     if (transitioning && !deleting && selection !== undefined && carries(c.req.raw, selection.sessionId)) {
-      const busyCounts = profileRuntime.busyCounts(selection.profileId);
-      if (busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts });
+      // A log out repeated while the first one drains waits on it; the caller keeps polling until the first one settles.
+      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.busyCounts(selection.profileId) });
     }
     const active = selection === undefined ? undefined : current(c.req.raw);
     if (active === undefined && (pending === undefined || !carries(c.req.raw, pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");

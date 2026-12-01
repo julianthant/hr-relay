@@ -1233,7 +1233,7 @@ export function composeProfileRuntime(input: Readonly<{
         });
       } catch (error) {
         // A held writer lock refuses before the proof runs, so nothing changed and the switch can retry.
-        if (error instanceof AuthorityWriterBusyError) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { cause: error });
+        if (error instanceof AuthorityWriterBusyError) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY");
         throw error;
       }
     } },
