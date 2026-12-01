@@ -12,7 +12,7 @@ import { createPrivateDirectory, fsyncPath } from "../private-path.js";
 import { isAuthorityInspectionIntegrityFailure } from "./authority-errors.js";
 import { inspectOpenDatabase, type BackupCopyInspection } from "./backup-inspection.js";
 import { backupReadOnlyDatabase, readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
-import { backupLogDatabases } from "./profile-local-databases.js";
+import { copyLiveLogDatabases, sealBackupLogDatabases } from "./profile-local-databases.js";
 import { BackupCopyInspectionSchema } from "./recovery-contracts.js";
 
 const PROTOCOL = "relay.backup-inspection.v1";
@@ -23,7 +23,10 @@ const InspectionRequestSchema = z.strictObject({ protocol: z.literal(PROTOCOL), 
   busyTimeoutMs: z.number().int().nonnegative() });
 const CopyRequestSchema = z.strictObject({ protocol: z.literal(COPY_PROTOCOL), source: z.string().min(1), destination: z.string().min(1),
   busyTimeoutMs: z.number().int().positive() });
-const LogBackupRequestSchema = z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), source: z.string().min(1), live: z.string().min(1), destination: z.string().min(1) });
+const LogBackupRequestSchema = z.discriminatedUnion("step", [
+  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("copy"), live: z.string().min(1), destination: z.string().min(1) }),
+  z.strictObject({ protocol: z.literal(LOG_BACKUP_PROTOCOL), step: z.literal("seal"), source: z.string().min(1), destination: z.string().min(1) }),
+]);
 const FailedReplySchema = z.strictObject({ kind: z.literal("failed"), name: z.string(), message: z.string(), code: z.string().optional() });
 const InspectionReplySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("inspected"), inspection: BackupCopyInspectionSchema }),
@@ -145,8 +148,18 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
   });
 }
 
-export async function buildBackupLogsOffThread(source: string, live: string, destination: string, signal?: AbortSignal): Promise<void> {
-  const request = LogBackupRequestSchema.parse({ protocol: LOG_BACKUP_PROTOCOL, source, live, destination });
+/** Copies the live log files; taken before the backup's state snapshot. */
+export function copyLiveLogsOffThread(live: string, destination: string, signal?: AbortSignal): Promise<void> {
+  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination }, signal);
+}
+
+/** Reconciles the copied log files with the later state snapshot and refuses a pair it cannot prove. */
+export function sealBackupLogsOffThread(source: string, destination: string, signal?: AbortSignal): Promise<void> {
+  return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "seal", source, destination }, signal);
+}
+
+async function runLogBackup(input: z.input<typeof LogBackupRequestSchema>, signal: AbortSignal | undefined): Promise<void> {
+  const request = LogBackupRequestSchema.parse(input);
   await runOnWorkerThread<undefined>(request, signal, message => {
     const reply = CopyReplySchema.safeParse(message);
     if (!reply.success) return { error: new Error("log-backup-reply-invalid"), invalid: true };
@@ -207,7 +220,9 @@ export function answerInspectionRequest(data: unknown): WorkerReply | Promise<Wo
   if (protocol.data.protocol === LOG_BACKUP_PROTOCOL) {
     const request = LogBackupRequestSchema.safeParse(data);
     if (!request.success) return { kind: "failed", name: "Error", message: "log-backup-request-invalid" };
-    return backupLogDatabases(request.data.source, request.data.live, request.data.destination)
+    const step = request.data;
+    return (step.step === "copy" ? copyLiveLogDatabases(step.live, step.destination)
+      : Promise.resolve().then(() => sealBackupLogDatabases(step.source, step.destination)))
       .then((): WorkerReply => ({ kind: "copied" }), failedReply);
   }
   return undefined;

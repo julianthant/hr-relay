@@ -31,7 +31,7 @@ import { AuthorityUpgradeRecordSchema, type AuthorityUpgradeRecord } from "../..
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type Clock, systemClock } from "../../../rules/time/clock.js";
 import { inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
-import { backupThreadIdle, buildBackupLogsOffThread, inspectAuthorityBackupOffThread } from "./backup-inspection-worker.js";
+import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { isCurrentAuthoritySchemaVersion } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
@@ -605,6 +605,15 @@ export class AuthorityBackupService {
     let result: StoppedAuthorityBackupManifest | undefined;
     let primary: { error: unknown } | undefined;
     try {
+      // The log files are copied before the state snapshot, so the seal below can prove every copied run row against it.
+      const withLogs = expected.kind === "profile" && isCurrentAuthoritySchemaVersion(this.#source.getMeta().schemaVersion);
+      if (withLogs) {
+        mkdirSync(temporaryLogRoot, { mode: 0o700 });
+        try { await copyLiveLogsOffThread(this.#admission.stateRoot, temporaryLogRoot, this.#signal); }
+        finally { await backupThreadIdle(); }
+        this.#signal?.throwIfAborted();
+        this.#admission.assertAuthorityBackupWrite(this.#directory);
+      }
       await this.#source.onlineBackupTo(temporaryBackupPath);
       this.#admission.assertAuthorityBackupWrite(this.#directory);
       const inspectedDigest = await sha256File(temporaryBackupPath);
@@ -629,10 +638,9 @@ export class AuthorityBackupService {
       const backupFileName = `${stem}${backupSuffix(this.#purpose)}.sqlite`;
       const finalBackupPath = join(this.#directory, backupFileName);
       let logFiles: z.input<typeof AuthorityBackupManifestSchema>["logFiles"];
-      const withLogs = expected.kind === "profile" && isCurrentAuthoritySchemaVersion(inspection.schemaVersion);
+      if (withLogs !== (expected.kind === "profile" && isCurrentAuthoritySchemaVersion(inspection.schemaVersion))) throw new Error("authority-backup-source-schema-mismatch");
       if (withLogs) {
-        mkdirSync(temporaryLogRoot, { mode: 0o700 });
-        try { await buildBackupLogsOffThread(temporaryBackupPath, this.#admission.stateRoot, temporaryLogRoot, this.#signal); }
+        try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
         this.#admission.assertAuthorityBackupWrite(this.#directory);

@@ -12,7 +12,16 @@ import { manualClock } from "../../../../src/rules/time/clock.js";
 import { inspectAuthorityBackupReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import * as backupInspectionWorker from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
-import { backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupService, backupLogPaths, verifyBackupManifestAtPath, verifyBackupManifestOffThread } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { copyLiveLogDatabases, openLogDatabases, sealBackupLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { upgradeProfileAtStartup, upgradeReadyProfileStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
@@ -179,5 +188,77 @@ describe("DB-only authority backups", () => {
     assert.deepEqual(readFileSync(world.authorityPath),bytes);
     assert.equal(existsSync(`${world.authorityPath}-wal`),false);
     assert.equal(existsSync(`${world.authorityPath}-shm`),false);
+  });
+});
+
+/** A queued run with a queued span and a step note, written to the live timeline.db the way the log writer would. */
+function runWithLogRows(world: Awaited<ReturnType<typeof openCurrentWorld>>, seed: number) {
+  const run = runRecordOf({ seed, enqueuedAt: NOW });
+  world.database.authority.runs.enqueue(run);
+  const timeline = world.database.authority.timelineEvents;
+  const captured = captureLogs(world.database);
+  createTimelineEmitter({ repository: timeline, clock: CLOCK }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Backup order" }));
+  const { runId, attempt, traceId } = run.envelope;
+  createNoteTimelineWriter({ repository: timeline, clock: CLOCK }).emitNote({ workflow: "person-lookup",
+    address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: `Step of run ${String(seed)}` });
+  captured.unbind();
+  const logs = openLogDatabases(world.authorityPath, world.stateRoot);
+  try { logs.reconcile(); logs.apply(captured.mutations); } finally { logs.close(); }
+  const cancelled = runService(world).transition({ commandId: randomUUID(), runId, expectedVersion: run.version,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: NOW } });
+  assert.equal(cancelled.state, "applied", JSON.stringify(cancelled));
+  if (cancelled.state !== "applied") throw new Error("cancel refused");
+  return cancelled.run;
+}
+const runService = (world: Awaited<ReturnType<typeof openCurrentWorld>>) => new RunRecordService({ database: world.database, clock: CLOCK,
+  ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("unexpected queue publication"); } });
+const countRows = (path: string, sql: string, ...params: string[]) => {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return Number(db.prepare(sql).get(...params)?.count); } finally { db.close(); }
+};
+
+describe("backup log copy and state snapshot order", () => {
+  it("accepts a run admitted and purges a run deleted between the log copy and the state snapshot", async () => {
+    const world = await openCurrentWorld();
+    world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const doomed = runWithLogRows(world, 701), doomedId = doomed.envelope.runId;
+    const admitted = runRecordOf({ seed: 702, enqueuedAt: NOW });
+    const liveTimeline = join(world.stateRoot, "timeline.db");
+    assert.ok(countRows(liveTimeline, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId) > 0);
+    const original = world.database.onlineBackupTo.bind(world.database);
+    let interleaved = false;
+    vi.spyOn(world.database, "onlineBackupTo").mockImplementation(async destination => {
+      interleaved = true;
+      const outcome = runService(world).delete({ runId: doomedId, commandId: randomUUID(), expectedVersion: doomed.version });
+      assert.equal(outcome.state, "deleted", JSON.stringify(outcome));
+      assert.equal(world.database.authority.runs.enqueue(admitted).state, "inserted");
+      return original(destination);
+    });
+    const { manifest } = await takeBackup(world);
+    assert.ok(interleaved);
+    const backupPath = join(world.backupDirectory, manifest.backupFileName);
+    assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", doomedId), 0);
+    assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", doomedId), 1);
+    assert.equal(countRows(backupPath, "SELECT count(*) AS count FROM runs WHERE id=?", admitted.envelope.runId), 1);
+    const [timelineCopy] = backupLogPaths(backupPath);
+    assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", doomedId), 0);
+    assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE run_id=?", admitted.envelope.runId), 0);
+  });
+
+  it("refuses a log copy holding a run the state snapshot neither holds nor tombstones", async () => {
+    const world = await openCurrentWorld();
+    world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const run = runWithLogRows(world, 703);
+    const logDir = join(world.stateRoot, "unproved-logs");
+    mkdirSync(logDir, { mode: 0o700 });
+    await copyLiveLogDatabases(world.stateRoot, logDir);
+    const statePath = join(world.stateRoot, "unproved-state.sqlite");
+    await world.database.onlineBackupTo(statePath);
+    const state = new DatabaseSync(statePath, { enableForeignKeyConstraints: false });
+    try {
+      for (const { name } of state.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='runs'").all()) state.exec(`DROP TRIGGER "${String(name)}"`);
+      state.prepare("DELETE FROM runs WHERE id=?").run(run.envelope.runId);
+    } finally { state.close(); }
+    assert.throws(() => sealBackupLogDatabases(statePath, logDir), /backup-log-boundary-unproved/u);
   });
 });

@@ -840,6 +840,13 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
         reconcileHistory(restoring);
         purgeDeletedRuns();
       },
+      assertRunOwners: () => {
+        for (const sidecar of opened) {
+          for (const row of sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL`).iterate()) {
+            if (runOwner.get(z.object({ run_id: z.string() }).parse(row).run_id) === undefined) throw new Error("backup-log-boundary-unproved");
+          }
+        }
+      },
       apply: (mutations: readonly LogMutation[]) => {
         if (predecessor) throw new Error("log-database-predecessor-state");
         const notes: TimelineEventRecord[] = [];
@@ -911,10 +918,10 @@ export function applyProfileOnboardingLogs(statePath: string, root: string, muta
 }
 
 /**
- * A backup's log files: consistent copies of the live ones, since `state.db` no longer holds notes, spans or debug rows.
- * Reconciling against the backup's state snapshot proves their owner and leaves archived history to the restore.
+ * Step one of a backup's log files: consistent copies of the live ones, taken before the state snapshot, since `state.db` no
+ * longer holds notes, spans or debug rows. Sealing them against that snapshot leaves archived history to the restore.
  */
-export async function backupLogDatabases(statePath: string, liveRoot: string, destination: string): Promise<void> {
+export async function copyLiveLogDatabases(liveRoot: string, destination: string): Promise<void> {
   for (const spec of [timeline, dashboard]) {
     const live = join(liveRoot, spec.file);
     if (!validateFile(live, false)) continue;
@@ -922,11 +929,20 @@ export async function backupLogDatabases(statePath: string, liveRoot: string, de
     closeSync(openSync(target, "wx", 0o600));
     await backupReadOnlyDatabase(live, target, 5000);
   }
+}
+
+/**
+ * Step two, against the state snapshot taken after the copies: the writer appends only for runs state holds and run deletions
+ * leave tombstones, so every copied run row has its run or a tombstone in the snapshot; any other row refuses the pair.
+ */
+export function sealBackupLogDatabases(statePath: string, destination: string): void {
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {
     const logs = openLogDatabases(snapshot.path, destination);
-    try { logs.reconcile(); }
-    finally { logs.close(); }
+    try {
+      logs.reconcile();
+      logs.assertRunOwners();
+    } finally { logs.close(); }
   } finally { snapshot.dispose(); }
 }
 
