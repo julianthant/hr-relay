@@ -244,16 +244,20 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
     .some(name => AuthorityBackupManifestSchema.parse(JSON.parse(readFileSync(join(backups, name), "utf8"))).schemaVersion === version));
   const after = read(s.path);
   const { workflow_workbook_selections: selections, assistant_conversations: conversations, assistant_messages: messages, assistant_attachments: attachments,
-    assistant_proposals: proposals, assistant_proposal_rows: proposalRows, assistant_session_claims: sessionClaims, ...kept } = after.kept;
+    assistant_proposals: proposals, assistant_proposal_rows: proposalRows, assistant_session_claims: sessionClaims, run_evidence: evidence, ...kept } = after.kept;
   assert.deepEqual([selections, conversations, messages, attachments, proposals, proposalRows, sessionClaims], [[], [], [], [], [], [], []]);
   // Schema 29 drops the empty grant table.
-  const { assistant_grants: grants, ...keptBefore } = before.kept;
+  // Schema 57 drops `debug_events` from state.db and keeps the run evidence as `run_evidence`; timeline rows of other kinds moved to the log files.
+  const { assistant_grants: grants, debug_events: debugBefore, ...keptBefore } = before.kept;
   assert.deepEqual(grants, []);
-  assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], debug_events: [], assistant_applied_edits: [],
+  assert.ok(Array.isArray(debugBefore));
+  assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], assistant_applied_edits: [],
     assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
-  // Schema 54 admits each kept run from its queued timeline event.
+  assert.ok(evidence !== undefined && evidence.length > 0, "the kept run's evidence moved into run_evidence");
+  assert.equal(after.count("SELECT count(*) AS count FROM sqlite_schema WHERE name IN ('timeline_events','debug_events')"), 0);
+  // Schema 54 admits each kept run from its queued evidence row.
   assert.deepEqual(after.rows("SELECT run_id FROM run_state_facts WHERE kind='admitted' ORDER BY run_id"),
-    after.rows("SELECT run_id FROM timeline_events WHERE kind='run.queued' ORDER BY run_id"));
+    after.rows("SELECT run_id FROM run_evidence WHERE kind='run.queued' ORDER BY run_id"));
   assert.deepEqual(after.upgrades.slice(0, before.upgrades.length), before.upgrades);
   assert.ok(after.upgrades.length > before.upgrades.length);
   assert.deepEqual(after.triggers, s.freshTriggers, "the upgraded trigger definitions match a fresh current authority");
@@ -270,7 +274,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
     assert.equal(after.count("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", runId), 1, runId);
   }
   // On 20 and 21 the pre-build deletion clears history like the operator's Clear history: notifications and journals keep naming the tombstones.
-  const runOwned = ["run_delegations", "delegation_dependencies", "run_results", "run_receipts", "run_failures", "timeline_events", ...version >= 22 ? ["notifications"] : []];
+  const runOwned = ["run_delegations", "delegation_dependencies", "run_results", "run_receipts", "run_failures", "run_evidence", ...version >= 22 ? ["notifications"] : []];
   for (const table of runOwned) {
     assert.ok(after.everyRow().filter(row => row.table === table).every(row => s.closure.every(runId => !row.json.includes(runId))), table);
   }
