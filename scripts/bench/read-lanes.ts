@@ -647,7 +647,7 @@ async function removeProfileClone(clone: string, lockPort: number) {
 async function cloneProfile(workspace: string, target: string, lockPort: number) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");

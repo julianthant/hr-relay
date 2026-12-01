@@ -9,7 +9,7 @@ it.each(["staging", "development"])("initializes %s without probing a legacy pro
   vi.resetModules();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-profile-fixture-")));
   try {
-    const { prepareApplicationDataWorkspace } = await import("../../../../src/backend/app/composition/storage-compose.js");
+    const { prepareApplicationDataWorkspace } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
     const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
     const source = join(root, "legacy"), target = join(root, "isolated");
     // Any attempt to look up the old checkout's .tracker below this file fails with ENOTDIR.

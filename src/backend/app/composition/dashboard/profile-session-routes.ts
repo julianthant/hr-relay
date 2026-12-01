@@ -38,7 +38,7 @@ import { serializeTokenedErrorCauses } from "../../../../models/failures/error-o
 import { ProfileRuntimeStartFailedError,ProfileSessionRefusedError } from "../../../profiles/profile-errors.js";
 import { type ActiveProfileSession } from "../../../profiles/profile-session.js";
 import { copySigninFixtureBrowser, createProfileOnboardingDuoProvider } from "../../../runtime/browser/onboarding-duo-provider.js";
-import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
+import { ProfileBrowserRootRefusalError,requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
 import { PROFILE_ONBOARDING_BROWSER_DIRECTORY } from "../../../storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../storage/browser-roots.js";
 import { createProfileVerifiers } from "../../../storage/configuration/verifier-store.js";
@@ -53,10 +53,10 @@ import { operatorMutationIngressGuard } from "../../../transports/http/routes/op
 import { openStaticBundle,staticBundleHandler } from "../../../transports/http/static-bundle.js";
 import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../transports/http/frontend-owner.js";
-import { ProfileBrowserRootRefusalError } from "../../../storage/admission/admission-identity.js";
 import { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
-import { RuntimeCustodyUncertainError,composeProfileRuntime } from "../storage-compose.js";
+import { composeProfileRuntime } from "../storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type DashboardRuntime } from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";
 import { composeApplicationStop,retainPublicFailureCustody } from "./shutdown-custody.js";

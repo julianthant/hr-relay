@@ -17,7 +17,7 @@ import { assertDashboardBuildCurrent } from "../composition/dashboard/build-iden
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
 import { registerDashboardStopSignal } from "../composition/runtime-composition.js";
 import { FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,removePendingShutdownBackup,writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
-import { AutomaticPersonRepairRefusedError,RegisteredPersonUpgradeRefusedError,RuntimeCustodyUncertainError } from "../composition/storage-compose.js";
+import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace,rebuildRuntimeIsolation,runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
@@ -208,7 +208,7 @@ async function runAdmittedEnvironmentBootstrap(
   if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
     const { sweepLeakedReadonlyAuthorityCopies } = await import("../../storage/sqlite/readonly-authority-snapshot.js");
     sweepLeakedReadonlyAuthorityCopies();
-    const { prepareApplicationDataWorkspace } = await import("../composition/storage-compose.js");
+    const { prepareApplicationDataWorkspace } = await import("../composition/startup-person-stores.js");
     try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay))); }
     catch (error) {
       if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError) throw error;
@@ -216,7 +216,7 @@ async function runAdmittedEnvironmentBootstrap(
     }
   }
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    const { initializeRegisteredPersonStores } = await import("../composition/storage-compose.js");
+    const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
     await initializeRegisteredPersonStores(workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
     const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },

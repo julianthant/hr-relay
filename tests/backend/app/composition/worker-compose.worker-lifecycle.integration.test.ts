@@ -1,7 +1,7 @@
 
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
 import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { createWorkerCompositionTestWorld } from "../../../support/helpers/backend/worker-composition-world.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
