@@ -246,6 +246,67 @@ it("refuses unfiltered diagnostics for a deleted run while its sidecar purge is 
   } finally { await dispose(); }
 });
 
+it("purges a deleted run's log rows at restart when the writer never received its purge", async () => {
+  const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    database.authority.runs.enqueue(QUEUED_RUN);
+    const runId = RunIdSchema.parse(QUEUED_RUN.envelope.runId);
+    const workflow = WorkflowIdSchema.parse(QUEUED_RUN.envelope.workflow);
+    const now = clock.now().toISOString();
+    const terminal = database.authority.runs.transition({ runId, expectedVersion: QUEUED_RUN.version, now,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } });
+    assert.equal(terminal.state, "applied");
+    const pending: LogMutation[] = [];
+    database.bindLogPublisher(mutation => { pending.push(mutation); });
+    const { traceId, attempt } = QUEUED_RUN.envelope;
+    createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({ workflow,
+      address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Crashbefore purge" });
+    createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" })
+      .emit({ category: "worker", phase: "failed", correlationId: "crash-before-purge" }, { kind: "run", runId }, workflow);
+    const logs = openLogDatabases(path, stateRoot);
+    try { logs.reconcile(); logs.apply(pending.splice(0)); } finally { logs.close(); }
+    using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
+    using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+    const rows = () => [timeline.prepare("SELECT count(*) AS n FROM timeline_events WHERE run_id=?").get(runId)?.n,
+      timeline.prepare("SELECT count(*) AS n FROM timeline_notes_fts WHERE timeline_notes_fts MATCH 'crashbefore'").get()?.n,
+      dashboard.prepare("SELECT count(*) AS n FROM debug_events WHERE run_id=?").get(runId)?.n];
+    assert.deepEqual(rows(), [1, 1, 1]);
+
+    database.authority.commands.insert({ commandId: UUID_7, requestedAt: now, requestedBy: "local-operator", source: "queue",
+      family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
+    database.authority.runs.delete({ runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [runId], now });
+    // The process stops before the writer handles the purge: the message is lost with it.
+    assert.deepEqual(pending.splice(0), [{ kind: "purge-runs", runIds: [runId] }]);
+    assert.deepEqual(rows(), [1, 1, 1]);
+    const restarted = openLogDatabases(path, stateRoot);
+    try { restarted.reconcile(); } finally { restarted.close(); }
+    assert.deepEqual(rows(), [0, 0, 0]);
+  } finally { await dispose(); }
+});
+
+it("returns an exact log retry and refuses a different row under the same event id", async () => {
+  const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    const pending: LogMutation[] = [];
+    database.bindLogPublisher(mutation => { pending.push(mutation); });
+    createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({ workflow: "person-lookup",
+      address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message: "Retried note" });
+    const [appended] = pending;
+    assert.ok(appended?.kind === "append");
+    const logs = openLogDatabases(path, stateRoot);
+    try {
+      logs.reconcile();
+      logs.apply([appended]);
+      logs.apply([appended]);
+      using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
+      assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
+      const changed = { ...appended, record: { ...appended.record, recordedAt: "2099-01-01T00:00:00.000Z" } };
+      assert.throws(() => logs.apply([changed]), /timeline-event-identity-conflict/u);
+      assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
+    } finally { logs.close(); }
+  } finally { await dispose(); }
+});
+
 it("refuses a foreign version-one timeline without migrating it or switching journal mode", async () => {
   const { path, stateRoot, dispose } = await openAuthorityHarness();
   try {

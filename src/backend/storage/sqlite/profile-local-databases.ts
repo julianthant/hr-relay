@@ -601,10 +601,14 @@ function unpinnedDebugBytes(db: DatabaseSync): number {
   return bytes;
 }
 
-/** Appends a record at the next log cursor; a record already present by event id is returned as it stands. */
+/** Appends a record at the next log cursor; an exact retry of a stored event id returns it, a different one refuses. */
 function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> {
   const existing = sidecar.byId.get(record.eventId);
-  if (existing !== undefined) return { state: "existing", record: sidecar.read(existing) };
+  if (existing !== undefined) {
+    const stored = sidecar.read(existing);
+    if (timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("timeline-event-identity-conflict");
+    return { state: "existing", record: stored };
+  }
   const { cursor } = LogStateSchema.parse(sidecar.position.get());
   const stored = TimelineEventRecordSchema.parse({ ...record, cursor: cursor + 1 });
   const payload = canonicalJsonStringify(stored);
@@ -750,6 +754,16 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
         .run(archiveIdentity, archived, shift, last);
     }));
 
+    /** A run deleted before the writer handled its purge leaves a tombstone in state: its log rows go at the next reconcile. */
+    const purgeDeletedRuns = () => inTransaction(state, "BEGIN", () => {
+      const tombstone = state.prepare("SELECT 1 FROM main.deleted_runs WHERE run_id=?");
+      for (const sidecar of opened) {
+        const runIds = sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL`).all()
+          .map(row => z.object({ run_id: z.string() }).parse(row).run_id).filter(runId => tombstone.get(runId) !== undefined);
+        if (runIds.length > 0) inTransaction(sidecar.db, "BEGIN IMMEDIATE", () => { for (const runId of runIds) sidecar.removeRun.run(runId); });
+      }
+    });
+
     const refreshLiveRuns = (db: DatabaseSync) => {
       db.exec("CREATE TEMP TABLE IF NOT EXISTS live_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.live_runs");
       const insert = db.prepare("INSERT INTO temp.live_runs(id) VALUES(?)");
@@ -821,7 +835,11 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: (restoring = false) => predecessor ? reconcilePredecessor(restoring) : reconcileHistory(restoring),
+      reconcile: (restoring = false) => {
+        if (predecessor) return reconcilePredecessor(restoring);
+        reconcileHistory(restoring);
+        purgeDeletedRuns();
+      },
       apply: (mutations: readonly LogMutation[]) => {
         if (predecessor) throw new Error("log-database-predecessor-state");
         const notes: TimelineEventRecord[] = [];
