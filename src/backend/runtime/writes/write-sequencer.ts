@@ -851,6 +851,10 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
   type StepOutcome = "done" | "failed" | "cancelled";
   type BufferedTaskLog = Readonly<{ level: keyof TaskLogger; message: string; fields?: Readonly<Record<string, string | number | boolean>> }>;
 
+  function isLostRefusal(error: unknown): boolean {
+    return error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost";
+  }
+
   function reportDiagnosticFailure(context: WriteSequencerContext): void {
     try {
       if (context.onDiagnosticDeliveryFailure !== undefined) context.onDiagnosticDeliveryFailure();
@@ -1138,6 +1142,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       finish(interrupted ? "cancelled" : "failed");
       return taskFailure;
     } catch (spanFailure) {
+      // A lost claim cannot record its closing fact; the original lost refusal already says so.
+      if (isLostRefusal(taskFailure) && isLostRefusal(spanFailure)) return taskFailure;
       return aggregateSecondaryFailure(
         taskFailure,
         spanFailure,

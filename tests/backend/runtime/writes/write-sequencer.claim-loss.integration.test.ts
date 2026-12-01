@@ -81,4 +81,24 @@ describe("write fence claim admission", () => {
     assert.equal(intentByKey(h.database), undefined);
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
   });
+
+  it("keeps the fence's lost refusal when the claim is released during the diagnostic flush", async () => {
+    let release: (() => void) | undefined;
+    const h = await harness({ flushDiagnostics: async () => { release?.(); release = undefined; } });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    release = () => {
+      const current = h.database.authority.runs.get(run.envelope.runId);
+      assert.ok(current);
+      assert.equal(h.database.authority.runs.requeue({ runId: run.envelope.runId,
+        expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
+    };
+
+    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof RunLifecycleRefusedError
+      && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost");
+    assert.equal(release, undefined);
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+    assert.equal(intentByKey(h.database), undefined);
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+  });
 });
