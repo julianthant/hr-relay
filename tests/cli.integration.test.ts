@@ -97,6 +97,7 @@ function createScratchRepoRoot(backendPort: number = rebuildRuntimeIsolation.bac
     cpSync(join(REPO_ROOT, file), join(root, file));
   }
   cpSync(join(REPO_ROOT, "src"), join(root, "src"), { recursive: true });
+  cpSync(join(REPO_ROOT, "fast-duo", "src"), join(root, "fast-duo", "src"), { recursive: true });
   const isolationPath = join(root, "src", "backend", "app", "config", "runtime-isolation.ts");
   const isolationSource = readFileSync(isolationPath, "utf8");
   assert.ok(isolationSource.includes(`backendPort: ${String(rebuildRuntimeIsolation.backendPort)}`));
