@@ -669,7 +669,7 @@ it_m0("verifies real cascade tombstones after a lost delete reply and explicit e
     }
     const terminal = h.database.authority.runs.get(parentId); assert_m0.ok(terminal);
     const request = world.runCommand("delete", parentId, terminal.version);
-    const history = createItemAttemptHistoryQuery({ database: h.database, reader: sqliteRunReader(h.database, h.clock) });
+    const history = createItemAttemptHistoryQuery({ database: h.database, reader: sqliteRunReader(h.database, h.clock), descriptors: { resolve: () => ({}) } });
     const bodies: string[] = [];
     const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
       if (url.endsWith("/commands")) {

@@ -4,16 +4,17 @@ import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/f
 import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../models/run/worker-control.js";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
+import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { WorkerActivitySchema, WorkerDirectiveSchema } from "../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
-import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
+import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "./stored-run-read.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../storage/sqlite/dashboard-read-host.js";
 import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
-import { availableSections } from "./run-detail/availability.js";
+import { availableSections, runWorkflowAvailable } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
@@ -63,8 +64,7 @@ import { requireTrustRun } from "../trust/run-reader.js";
 import { buildRunLogsWhole, createRunNoteScanCache, projectCommittedRunNotes, searchRunStepNotes, type RunNoteScanCache } from "./run-logs.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { buildRunSection, readRunSection } from "./run-sections.js";
-import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
-import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
+import { ItemAttemptHistoryRequestSchema, type ItemAttemptHistoryRequest, type ItemAttemptHistoryResponse } from "../../../models/dashboard/item-attempt-history.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
@@ -297,9 +297,11 @@ export function buildRunDetail(
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
-  const descriptorView = deps.descriptors.resolve(authority.envelope.workflow);
+  const workflowAvailable = runWorkflowAvailable(deps, authority);
+  const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
-  const readCheckpoints = () => retainedCheckpoints ??= deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId);
+  const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
+    ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId) : [];
   let latestByNode: Map<string, RunCheckpointRecord> | undefined;
   const checkpoints: SubjectCheckpointSource = {
     latestCheckpoint: (_workflowId, _itemId, nodeId) => {
@@ -327,10 +329,10 @@ export function buildRunDetail(
   const skipTimeline = row !== undefined && row.taskSpans.length === 0 && row.openGates.length === 0 && row.resolvedGates.length === 0;
   const nativeRecords = skipTimeline
     ? []
-    : readTimelineRecords(deps.timeline, 0, runId).records;
+    : readStoredRunTimeline(deps, authority);
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
-      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: id => deps.authority.listGateResults(id) },
+      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority) },
     }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
     if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
       const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
@@ -371,7 +373,7 @@ export function buildRunDetail(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
 
-  const timelineEvents: {
+  const timelineEntries: {
     at: string;
     label: string;
     state: "pending" | "active" | "done" | "failed" | "blocked" | "cancelled" | "skipped";
@@ -405,7 +407,7 @@ export function buildRunDetail(
       || record.payload.event.spanPath !== span.spanPath || record.payload.event.attempt !== span.attempt) {
       throw new LogIdentityRefusedError("task span has no exact native event identity");
     }
-    timelineEvents.push({
+    timelineEntries.push({
       native: nativeOf(record, nodeId),
       categoryKey: categoryOf(nodeId),
       at: span.startedAt ?? span.endedAt ?? authority.envelope.enqueuedAt,
@@ -422,12 +424,14 @@ export function buildRunDetail(
     const event = record.payload.event;
     if (event.t !== "gate.opened" && event.t !== "gate.resolved") continue;
     if (omitUnownedReference(event.gate)) continue;
-    timelineEvents.push({ at: event.ts, label: `gate:${event.gate}`, state: event.t === "gate.opened" ? "blocked" : "done",
-      notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
-      native: nativeOf(record, event.gate), categoryKey: categoryOf(event.gate) });
+    const opened = event.t === "gate.opened";
+    const gateNode = workflowAvailable ? event.gate : undefined;
+    timelineEntries.push({ at: event.ts, label: gateNode !== undefined ? `gate:${gateNode}` : opened ? "Gate opened" : "Gate resolved",
+      state: opened ? "blocked" : "done", notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
+      native: nativeOf(record, gateNode), categoryKey: categoryOf(gateNode) });
   }
-  timelineEvents.sort((a, b) => a.native.order - b.native.order);
-  const timelineWire = timelineEvents.map(event => ({
+  timelineEntries.sort((a, b) => a.native.order - b.native.order);
+  const timelineWire = timelineEntries.map(event => ({
     noteId: deterministicUuid(`timeline:${runId}:${event.seed}`),
     sequence: event.native.order,
     native: event.native,
@@ -472,18 +476,20 @@ export function buildRunDetail(
       outcome: requestedBy === "parent" ? "This run was cancelled when its parent was stopped."
         : requestedBy === "operator" ? "You cancelled this run." : "This run was cancelled." };
   }
-  const review = canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
+  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
     const ocr = authority.envelope.workflow === "ocr" ? authority : hostedOcrRun(canonical.database.authority, authority);
-    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr);
+    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr,
+      id => canonical.descriptors.resolve(id));
   });
   const reviewAvailable = review !== undefined;
-  const childRetry = canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
+  const childRetry = descriptorView === undefined || canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
       workflowId => canonical.descriptors.resolve(workflowId)) || aggregateMemberRetryAvailable(canonical.database.authority, canonical.reader, authority,
       workflowId => canonical.descriptors.resolve(workflowId))) ? undefined : {
     key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: authority.version,
     intent: "neutral", icon: "retry", placement: ["banner"],
   };
   const surface = deps.projection.queueSurface(runId);
+  const admission = deps.projection.admission(authority);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
   return serveRunProjection(RunDetailWireSchema, {
@@ -494,7 +500,7 @@ export function buildRunDetail(
     ...(childRetry === undefined ? {} : { childRetry }),
     ...(decision === undefined ? {} : { decision }),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
-    ...((authority.claimGeneration !== 0 && timelineEvents.length > 0) || authority.pause?.state !== "paused" ? {}
+    ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}
       : { heldBeforeStart: { queuedAt: authority.envelope.enqueuedAt, pausedAt: authority.pause.pausedAt } }),
     panelKind: panelKindOf(authority.envelope.shape, reviewAvailable),
     header: {
@@ -502,8 +508,8 @@ export function buildRunDetail(
       ...(authority.envelope.parent === undefined ? {} : { parentRunId: authority.envelope.parent.runId }),
       ...(authority.envelope.retryOf === undefined ? {} : { retryOf: authority.envelope.retryOf }),
       traceId: authority.envelope.traceId,
-      workflowId: authority.envelope.workflow,
-      ...(row === undefined ? {} : { actorId: row.queued.actorId }),
+      ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
+      ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
       title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
         ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
@@ -512,7 +518,7 @@ export function buildRunDetail(
           { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId },
           checkpoints,
         )
-        ?? row?.queued.title ?? authority.envelope.runId,
+        ?? admission?.title ?? authority.envelope.runId,
       status,
       attempt: authority.envelope.attempt,
     },
@@ -550,7 +556,7 @@ export function buildRunDetail(
     ...(captures === undefined ? {} : { captures }),
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
-    availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
+    availableSections: availableSections(workflowAvailable, authority, deps.trust, captures, reviewAvailable),
   }, authority, id => deps.authority.getRun(id));
 }
 
@@ -595,6 +601,7 @@ const RunReadRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: SectionNameSchema, cursor: z.string().optional() }),
   z.strictObject({ kind: z.literal("panel"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
   z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),
+  z.strictObject({ kind: z.literal("attempt-history"), runId: RunIdSchema, request: ItemAttemptHistoryRequestSchema }),
 ]);
 const messageRefusals = [TargetNotFoundError, SectionUnavailableError, LogIdentityRefusedError,
   ProjectionDegradedError, DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError] as const;
@@ -615,7 +622,7 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema>>
+type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema> | ItemAttemptHistoryResponse>
   | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
       logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
 
@@ -663,8 +670,9 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         const { deps, noteScanCache } = resources;
         if (request.kind === "log-search") {
           const run = requireTrustRun(deps.runReader, request.runId);
-          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, request.query, timeline), run);
+          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, readStoredRunWorkflow(deps, run), request.query, timeline), run);
         }
+        if (request.kind === "attempt-history") return attemptHistoryOf(deps).read(request.runId, request.request);
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
         if (request.kind === "section") {
@@ -711,7 +719,8 @@ async function requestRunRead(
     binding.facts = key;
     binding.revision++;
   }
-  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search" : "run-detail";
+  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search"
+    : request.kind === "attempt-history" ? "run-attempt-history" : "run-detail";
   const response = await binding.lanes.read(binding.definition, RunReadRequestSchema.parse(request), {
     ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
   });
@@ -752,10 +761,16 @@ export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string
 
 export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: string, request: ItemAttemptHistoryRequest,
   signal?: AbortSignal, tab?: string): string | Promise<string> {
-  const lanes = runReadBindings.get(deps)?.lanes;
-  if (lanes !== undefined) return readItemAttemptHistoryBody(lanes, runId, request, readOptions("run-attempt-history", signal, tab));
+  if (runReadBindings.has(deps)) {
+    return requestRunRead(deps, { kind: "attempt-history", runId: RunIdSchema.parse(runId), request }, signal, tab)
+      .then(body => body ?? JSON.stringify(attemptHistoryOf(deps).read(runId, request)));
+  }
+  return JSON.stringify(attemptHistoryOf(deps).read(runId, request));
+}
+
+function attemptHistoryOf(deps: RunDetailQueryDeps) {
   if (deps.itemAttemptHistory === undefined) throw new SectionUnavailableError("same-item attempt history is not composed");
-  return JSON.stringify(deps.itemAttemptHistory.read(runId, request));
+  return deps.itemAttemptHistory;
 }
 
 function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: RunDetailWire) {
@@ -767,8 +782,9 @@ const LanePanelSchema = z.strictObject({
   detail: RunDetailWireSchema, logs: NotePageSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
 });
 
-export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
-  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes, id => {
+export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader" | "canonical" | "descriptors">, runId: string, notes: readonly TimelineEventRecord[]) {
+  const run = requireTrustRun(deps.runReader, runId);
+  return projectCommittedRunNotes(run, readStoredRunWorkflow(deps, run), notes, id => {
     const parent = deps.runReader?.read(id);
     return parent?.state === "present" ? parent.run : undefined;
   });

@@ -3,16 +3,20 @@ import { commandAttemptView } from '../../app/commands/command-outcome.js';
 import { AssistantModelPreferenceCommandRequestSchema, CommandRequestSchema } from '../../../rules/commands/commands.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
 import { systemClock } from '../../../rules/time/clock.js';
+import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import { ChatGptAccountContext, useChatGptAccount } from '../settings/general/chatgpt-account-model.js';
 import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { AssistantQueries } from '../../client/index.js';
-import type { AssistantDataTarget, AssistantRunWatchEvent, AssistantM1RespondEnvelope, AssistantReceipt, AssistantStageResult } from '../../../models/dashboard/assistant.js';
+import { readWithDeadline } from '../../client/read-deadline.js';
+import type { AssistantDataTarget, AssistantRunWatchEvent, AssistantM1ConversationWire, AssistantM1RespondEnvelope, AssistantReceipt, AssistantSessionView, AssistantStageResult,
+  AssistantTurnOperation } from '../../../models/dashboard/assistant.js';
+import { TERMINAL_QUEUE_STATUSES } from '../../../models/dashboard/projection.js';
 import { ASSISTANT_EFFORT_LABELS, AssistantModelPreferenceSchema, assistantModelLabel, type AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema, type AssistantModelCatalog, type AssistantModelPreferenceView } from '../../../models/dashboard/assistant.js';
-import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
+import { ASSISTANT_UNKNOWN_NOTICE, assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
 import { replyText, type SessionStop } from './assistant-reply-parts-model.js';
 import { composeCommandRequest } from '../../app/commands/command-dispatch.js';
-import { ASSISTANT_UNSAVED_REPLY, type AssistantHistory } from './assistant-history-model.js';
+import { ASSISTANT_UNSAVED_REPLY, restoredState, type AssistantHistory } from './assistant-history-model.js';
 import { ERROR_CATALOG, createErrorCatalogFailure, formatErrorCatalogFailure } from '../../../models/failures/error-catalog.js';
 import type { useToasts } from "../../ds/ui.js";
 
@@ -24,9 +28,13 @@ type Binding = Readonly<{ authority: unknown; subjectRef?: string;
 }>;
 const ACCOUNT_NOT_CONNECTED = 'Connect ChatGPT to use the assistant.';
 const ACCOUNT_READ_FAILED = 'Relay could not check your ChatGPT account.';
+const SESSION_POLL_MS = 500;
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
 
 type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>['result'];
+class AssistantTurnDeliveryUnknown extends Error {
+  constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
+}
 /** A served reply keeps its parts; no reply is one refusal line. */
 export function presentResult(result: AssistantM1Result, requestId: number): AssistantMessage {
   const id = `assistant-${requestId}`;
@@ -46,6 +54,7 @@ export interface AssistantControllerHistory {
   refresh(): Promise<void>;
   /** The stored outcome of one sent turn, read back from the server. */
   outcome(messageId: string): Promise<AssistantMessage | undefined>;
+  observe?(view: AssistantM1ConversationWire): boolean;
   unsaved(): void;
 }
 export function createAssistantController(client: AssistantQueries, initialBinding: Binding, history?: AssistantControllerHistory) {
@@ -53,7 +62,12 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   let outstanding: { requestId: number; prompt: string; abort: AbortController; binding: Binding } | undefined;
   let retired = false;
   let chainPreview: string | undefined;
+  let lastQueueView: AssistantM1ConversationWire | undefined;
+  const pendingNavigation = new Set<string>();
+  type Enqueue = Extract<AssistantTurnOperation, { operation: 'enqueue' }>;
+  let unresolvedEnqueue: Enqueue | undefined;
   let conversationId = history?.conversationId ?? crypto.randomUUID();
+  let sessionRead = 0, acceptedSessionRead = 0;
   const listeners = new Set<() => void>();
   function publish(next: AssistantState) { if (retired) return; state = next; history?.retain(state); for (const listener of listeners) listener(); }
   const withoutChainPreview = () => chainPreview === undefined ? state : { ...state, messages: state.messages.filter(message => message.id !== chainPreview) };
@@ -65,11 +79,31 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     outstanding?.abort.abort(); outstanding = undefined;
   }
   /** Session chips carry the served status and Stop; a failed re-read keeps the last views. */
-  async function refreshSessions() {
-    if (history === undefined) return;
-    try { await history.refresh(); } catch { return; }
-    const restored = history.read();
-    if (restored !== undefined) publish({ ...state, sessions: restored.sessions ?? [] });
+  async function refreshSessions(signal?: AbortSignal): Promise<readonly AssistantSessionView[] | undefined> {
+    if (retired || history === undefined) return;
+    const owner = binding, id = conversationId, request = ++sessionRead;
+    let sessions: readonly AssistantSessionView[];
+    try {
+      if (signal === undefined) {
+        await history.refresh();
+        sessions = history.read()?.sessions ?? [];
+      } else {
+        const read = client.assistantConversation?.bind(client);
+        if (read === undefined) return;
+        const view = await readWithDeadline(current => read(id, current), 'DASHBOARD_READ_FAILED', undefined, signal);
+        if (view.id !== id) return;
+        sessions = view.sessions;
+      }
+    } catch { return; }
+    if (retired || signal?.aborted || owner !== binding || id !== conversationId || request < acceptedSessionRead) return;
+    acceptedSessionRead = request;
+    const previous = new Map(state.sessions?.map(session => [session.runId, session]));
+    const next = sessions.map(session => {
+      const held = previous.get(session.runId);
+      return held !== undefined && held.rowRevision > session.rowRevision ? held : session;
+    });
+    if (canonicalJsonStringify(state.sessions ?? []) !== canonicalJsonStringify(next)) publish({ ...state, sessions: next });
+    return next;
   }
   async function refreshProgress(signal: AbortSignal, current: () => boolean) {
     if (client.assistantConversation === undefined) return;
@@ -84,6 +118,76 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       }];
       publish({ ...next, messages, sessions: view.sessions });
     } catch { /* progress remains at the last served snapshot */ }
+  }
+  async function refreshQueue(signal: AbortSignal, owner = binding): Promise<AssistantM1ConversationWire | undefined> {
+    if (retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
+    const view = await client.assistantConversation(conversationId, signal);
+    if (retired || signal.aborted || owner !== binding || view.turnQueue === undefined || !history.observe(view)) return undefined;
+    if (outstanding !== undefined) return view;
+    if (lastQueueView?.revision !== view.revision || lastQueueView.turnQueue?.revision !== view.turnQueue.revision
+      || JSON.stringify(lastQueueView.chain) !== JSON.stringify(view.chain) || JSON.stringify(lastQueueView.sessions) !== JSON.stringify(view.sessions)) {
+      const restored = restoredState(view);
+      if (restored !== undefined) {
+        const chain = view.chain;
+        const messages = chain === undefined ? restored.messages : [...restored.messages, { id: `chain-${chain.id}`, role: 'assistant' as const, text: replyText(chain.parts), parts: chain.parts }];
+        publish({ ...restored, messages, draft: state.draft, turn: state.turn });
+      }
+      lastQueueView = view;
+    }
+    for (const message of view.messages) {
+      const record = message.payload.recording;
+      if (record.kind !== 'reply' || !pendingNavigation.delete(record.acceptedMessageId)) continue;
+      if (record.navigation !== undefined) owner.onNavigation?.(record.navigation, conversationId);
+      const edit = message.payload.parts.find(part => 'editId' in part && part.editId !== undefined);
+      if (edit && 'editId' in edit && edit.editId !== undefined) owner.toast?.({ tone: 'success', title: 'Edit applied', key: edit.editId });
+    }
+    for (const message of view.messages) if (message.delivery === 'refused' || message.delivery === 'delivery-unknown') {
+      if (pendingNavigation.delete(message.id) && message.code === 'ASSISTANT_VALUE_NEEDS_SOURCE') owner.toast?.({ tone: 'danger', title: 'Value needs a source' });
+    }
+    return view;
+  }
+  async function changeQueued(operation: AssistantTurnOperation): Promise<void> {
+    if (retired || client.assistantChangeTurn === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
+    const owner = binding, signal = new AbortController().signal;
+    let result;
+    try { result = await client.assistantChangeTurn(operation, signal); }
+    catch {
+      const readback = await refreshQueue(signal, owner).catch(() => { throw new AssistantTurnDeliveryUnknown(); });
+      if (readback !== undefined) {
+        const id = operation.operation === 'enqueue' ? operation.request.messageId : operation.messageId;
+        const saved = readback.messages.find(row => row.id === id), queued = readback.turnQueue?.items.find(row => row.messageId === id);
+        if (operation.operation === 'enqueue' && (saved !== undefined || queued !== undefined)
+          || operation.operation === 'edit' && queued?.message === operation.message
+          || operation.operation === 'stop' && saved?.code === 'ASSISTANT_CANCELLED'
+          || operation.operation === 'remove' && saved === undefined && queued === undefined) return;
+      }
+      throw new AssistantTurnDeliveryUnknown();
+    }
+    try { await refreshQueue(signal, owner); } catch { /* The mutation already settled. The next poll refreshes the transcript. */ }
+    if (result.state === 'refused') throw new Error(ASSISTANT_FAILURES[result.code]);
+  }
+  async function enqueue(prompt: string, approvalMode: NonNullable<Enqueue['request']['approvalMode']>, attachments: string[]) {
+    if (state.turnQueue === undefined || history === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+    const { subjectRef } = binding;
+    const previous = unresolvedEnqueue?.request;
+    const operation = previous?.message === prompt && previous.approvalMode === approvalMode && previous.subjectRef === subjectRef
+      && JSON.stringify(previous.attachments ?? []) === JSON.stringify(attachments) ? unresolvedEnqueue : undefined;
+    const submitted: Enqueue = operation ?? { operation: 'enqueue', expectedQueueRevision: state.turnQueue.revision, request: {
+      conversationId, expectedRevision: lastQueueView?.revision ?? history.revision(), messageId: crypto.randomUUID(), message: prompt, approvalMode,
+      ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
+    } };
+    const id = submitted.request.messageId;
+    unresolvedEnqueue = submitted;
+    if (operation === undefined) pendingNavigation.add(id);
+    try { await changeQueued(submitted); unresolvedEnqueue = undefined; }
+    catch (error) {
+      if (!(error instanceof AssistantTurnDeliveryUnknown)) { clearEnqueue(id); }
+      throw error;
+    }
+  }
+  function clearEnqueue(id: string): void {
+    unresolvedEnqueue = undefined;
+    pendingNavigation.delete(id);
   }
   const preferenceText = (view: AssistantModelPreferenceView) => `Assistant model: ${assistantModelLabel(view.preference.slug)} (${ASSISTANT_EFFORT_LABELS[view.preference.effort]}).`;
   /** Saves a model and effort through the shared executor; the same path for the chat command and the pickers. */
@@ -198,10 +302,21 @@ export function createAssistantController(client: AssistantQueries, initialBindi
     snapshot: () => state,
     subscribe(listener: () => void) { if (retired) return () => {}; listeners.add(listener); return () => { listeners.delete(listener); }; },
     abort,
+    refreshQueue,
+    enqueue,
+    editQueued(messageId: string, message: string) {
+      return changeQueued({ operation: 'edit', conversationId, messageId, message, expectedQueueRevision: state.turnQueue?.revision ?? 0 });
+    },
+    removeQueued(messageId: string) {
+      return changeQueued({ operation: 'remove', conversationId, messageId, expectedQueueRevision: state.turnQueue?.revision ?? 0 })
+        .then(() => { pendingNavigation.delete(messageId); });
+    },
+    stopTurn(messageId: string) { return changeQueued({ operation: 'stop', conversationId, messageId }); },
     restoreProgress(signal: AbortSignal) {
       const owner = binding;
       return refreshProgress(signal, () => !retired && binding === owner && outstanding === undefined);
     },
+    refreshSessions,
     retire() {
       if (retired) return;
       abort();
@@ -260,7 +375,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
       if (retired) return;
       if (action.type === 'settle' || action.type === 'fail' || action.type === 'uncertain') return;
       if (action.type === 'new-chat') conversationId = crypto.randomUUID();
-      if (action.type === 'edit' || action.type === 'new-chat' || action.type === 'cancel') abort();
+      if (action.type === 'new-chat' || action.type === 'cancel') abort();
       const previous = state;
       publish(assistantReducer(state, action.type === 'send' ? { ...action, messageId: action.messageId ?? crypto.randomUUID() } : action));
       if (state !== previous && state.turn.state === 'waiting' && (action.type === 'send' || action.type === 'retry')) void respond(state.turn);
@@ -288,7 +403,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     let current = controllers.get(chatId);
     if (!current) { current = createAssistantController(sessions.client, { authority: undefined }, history === undefined || !history.has(chatId) ? undefined : { conversationId: chatId, read: () => history.read(chatId), retain: state => { history.retain(chatId, state); },
       revision: () => history.revision(chatId), receipt: receipt => { history.receipt(receipt); }, local: text => history.local(chatId, text), outcome: messageId => history.outcome(chatId, messageId),
-      refresh: () => history.refresh(chatId), unsaved: () => { history.unsaved(); } }); controllers.set(chatId, current); }
+      refresh: () => history.refresh(chatId), observe: history.observe, unsaved: () => { history.unsaved(); } }); controllers.set(chatId, current); }
     return current;
   }, [controllers, sessions, chatId, history]);
   useLayoutEffect(() => {
@@ -296,7 +411,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   }, [controller, controllers, bindingAuthority, subjectRef, commands, accountPort, preferenceChanged, toast, onNavigation]);
   useEffect(() => () => { if (controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' }); else controller.abort(); }, [controller]);
   useEffect(() => {
-    if (history === undefined || !controller.snapshot().restored) return;
+    if (history === undefined || !controller.snapshot().restored || controller.snapshot().turnQueue !== undefined) return;
     const request = new AbortController();
     void controller.restoreProgress(request.signal);
     return () => request.abort();
@@ -309,6 +424,42 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     return () => { stop(); clearInterval(timer); };
   }, [history, toast]);
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
+  const sessionIds = state.messages.flatMap(message => message.parts?.flatMap(part => part.kind === 'session' ? [part.runId] : []) ?? []).join(',');
+  useEffect(() => {
+    if (history === undefined || client.assistantConversation === undefined || sessionIds === '') return;
+    const runIds = new Set(sessionIds.split(','));
+    const shown = controller.snapshot().sessions?.filter(view => runIds.has(view.runId));
+    if (shown?.length === runIds.size && shown.every(view => TERMINAL_QUEUE_STATUSES.has(view.state))) return;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined, incompleteReads = 0;
+    const update = async () => {
+      const views = await controller.refreshSessions(request.signal);
+      if (request.signal.aborted) return;
+      const sessions = views?.filter(view => runIds.has(view.runId));
+      const live = sessions?.some(view => !TERMINAL_QUEUE_STATUSES.has(view.state));
+      // A projection can briefly omit a changing row; a removed run must not keep a historical chat polling.
+      if (views === undefined || live === true || (sessions?.length ?? 0) < runIds.size && incompleteReads++ < 2) {
+        timer = setTimeout(() => { void update(); }, SESSION_POLL_MS);
+      }
+    };
+    void update();
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [client, controller, history, sessionIds]);
+  const servedQueue = state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
+  const queueBusy = state.turnQueue?.activeId != null || (state.turnQueue?.items.length ?? 0) > 0;
+  useEffect(() => {
+    if (!readModels || !servedQueue) return;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = () => {
+      const scheduleNext = () => {
+        if (!request.signal.aborted) timer = setTimeout(tick, queueBusy ? 500 : 2000);
+      };
+      void controller.refreshQueue(request.signal).then(scheduleNext, scheduleNext);
+    };
+    tick();
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [controller, queueBusy, readModels, servedQueue]);
   const resource = accountPort.mode === 'live' ? accountPort.getResource?.() : undefined;
   // An unreadable usage meter is not a sign-in failure; a turn that gets no reply is the failure signal.
   const usageUnread = resource !== undefined && 'code' in resource && resource.code === 'CHATGPT_USAGE_UNAVAILABLE';
@@ -329,6 +480,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
     if (!readChecking() || action.type !== 'send' && action.type !== 'retry') controller.action(action);
   };
   return { state, canCompose: accountAvailable, models, chooseModel: (preference: AssistantModelPreference) => readChecking() ? Promise.resolve() : controller.choose(preference), authorityKey: bindingAuthority, forgetSession: (id: string) => { controllers.get(id)?.retire(); controllers.delete(id); }, onAction, stageAttachment: controller.stage, stop: controller.stop,
+    queue: servedQueue ? { enqueue: controller.enqueue, editQueued: controller.editQueued, removeQueued: controller.removeQueued, stopTurn: controller.stopTurn } : undefined,
     accountAvailable,
     accountAction: (checking || account.state === 'loading' ? undefined : accountReadFailed ? 'retry' : account.state === 'connected' || account.state === 'unavailable' || account.state === 'signing-in' ? 'settings' : 'sign-in'),
     accountRetry: () => { void accountPort.refresh?.(); },

@@ -1,6 +1,6 @@
 name: Full
 
-run-name: ${{ format('Full run {0}', github.sha) }}
+run-name: ${{ format('Full workflow for {0}', github.sha) }}
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
             const { start, reason } = await decideFullRun({ github, context, now: Date.now() });
             core.info(reason);
             core.setOutput('start', String(start));
-            await core.summary.addRaw(`${start ? 'Starting the full run' : 'No full run'} for ${context.sha}: ${reason}`).write();
+            await core.summary.addHeading(start ? 'Starting the full run' : 'Full run not started', 2).addRaw(reason).write();
       # scripts/ci/full-run.ts finds started full runs by this step's name.
       - name: Start the full run
         if: steps.decide.outputs.start == 'true'
@@ -93,5 +93,5 @@ jobs:
           for result in "$CHECKS" "$COVERAGE" "$CODEQL" "$DEPENDENCIES"; do
             if [ "$result" != success ]; then verdict=failed; fi
           done
-          printf 'Full run %s %s: checks %s, coverage %s, codeql %s, dependencies %s\n' "$GITHUB_SHA" "$verdict" "$CHECKS" "$COVERAGE" "$CODEQL" "$DEPENDENCIES" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          printf '## Full run %s\n\nCommit %s. Checks %s, coverage %s, CodeQL %s, dependencies %s.\n' "$verdict" "$GITHUB_SHA" "$CHECKS" "$COVERAGE" "$CODEQL" "$DEPENDENCIES" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
           test "$verdict" = passed

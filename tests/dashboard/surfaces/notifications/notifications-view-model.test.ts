@@ -65,12 +65,12 @@ describe("frontend notification state", () => {
 });
 
 describe("local command notices", () => {
-  const recovery: NotificationItem = { id: "command:k", kind: "command", priority: true, title: "Result unconfirmed", subject: "", workflow: "", detail: "Review the original request to recover its result.",
-    tone: "warning", age: "Just now", read: false, action: "Review", destination: { kind: "local-recovery", key: "k" } };
-  it("keep their Review route when the served inbox is loading or unavailable", () => {
+  const recovery: NotificationItem = { id: "command:k", kind: "command", priority: true, title: "Result unconfirmed", subject: "", workflow: "", detail: "1 run",
+    tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } };
+  it("stay listed when the served inbox is loading or unavailable", () => {
     for (const inbox of [{ state: "loading" }, { state: "unavailable", reason: "offline" }] as const) {
       const merged = ready(withCommandNotices(inbox, [recovery]));
-      assert.deepEqual(notificationView(merged, "all").shown.map(item => [item.id, item.action]), [["command:k", "Review"]]);
+      assert.deepEqual(notificationView(merged, "all").shown.map(item => [item.id, item.action]), [["command:k", ""]]);
     }
   });
   it("leave a non-ready inbox alone when there is no notice", () => {

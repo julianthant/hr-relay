@@ -28,6 +28,7 @@ import type { AssistantChainRepository } from "../storage/sqlite/assistant-chain
 import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantAttachmentRefusal, attachmentPdfPageCount } from "./attachments.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type AssistantProposalDraft, type AssistantToolContext, type AssistantProposalTool } from "./plugins/plugin.js";
+import { workflowWords } from "./workflow-selection.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
 import { activeProposalConflict, duplicateReason, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard, type ProposalDuplicate } from "./proposal-guard.js";
@@ -193,7 +194,6 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
   return { attachments: attached.map(file => file.id), operatorText };
 }
 
-const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const workflowRequest = /^(?:(?<decline>do not |don't ))?(?:file (?:these(?: (?:pdfs|forms|documents))? |this |them )?as|use|start|run) (?:the )?/u;
 const onbaseRequest = /^(?:(?<skip>skip|(?:do not|don't) file(?: to)?|(?:no|without)(?=\s+on\s*base$))(?:\s+(?<skippedTarget>on\s*base|it))?|file(?: to)?\s+(?<filedTarget>on\s*base|it))$/u;
 const filingMention = /\b(?:file|filing|on\s*base|skip|don't|not)\b/u;
@@ -491,7 +491,8 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const batch = ports.pdfBatch?.(context.conversationId);
       const choices = batch === undefined ? undefined : pdfStartChoices(batch.operatorText, ports.workflowChoices());
       if (choices?.onbaseFiling === "unresolved") return prompt(onbaseQuestion, dryRun);
-      const descriptor = startable(workflow, dryRun), title = `Start ${descriptor.label}`;
+      const selected = batch === undefined ? context.selectWorkflow?.(workflow) ?? workflow : workflow;
+      const descriptor = startable(selected, dryRun), title = `Start ${descriptor.label}`;
       if (choices !== undefined && choices.workflowId !== descriptor.id) return prompt(workflowQuestion, dryRun);
       if (PDF_START_WORKFLOWS.has(descriptor.id) && ports.pdfBatch !== undefined) {
         if (batch === undefined) return prompt("Attach the PDFs to start Emergency Contact.", dryRun);

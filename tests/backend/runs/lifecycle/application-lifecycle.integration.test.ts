@@ -287,3 +287,19 @@ it("withdraws every pending pause and ends the quit when the operator resumes al
   await vi.advanceTimersByTimeAsync(200);
   assert.equal(quits(), 0);
 });
+
+it("withholds Pause all and quit while an active run's workflow is missing from this build", async () => {
+  const f = await settingsFixture(); cleanups.push(f.close);
+  const current = f.create({ matchKey: "current" });
+  const retired = f.create({ matchKey: "retired", workflow: "retired-workflow" });
+  const lifecycle = (registered: (workflowId: string) => boolean) => {
+    const read = createApplicationLifecycle({ database: f.database, workflowRegistered: registered, requestQuit() {}, onFailure: error => { throw error; } });
+    cleanups.push(read.dispose);
+    return read.snapshot();
+  };
+  const mixed = lifecycle(workflowId => workflowId === "person-lookup");
+  assert.equal(mixed.quitUnavailable, true);
+  assert.deepEqual(new Map(mixed.targets.map(target => [target.runId, target.pauseUnavailable])),
+    new Map([[current.envelope.runId, false], [retired.envelope.runId, true]]));
+  assert.equal(lifecycle(() => true).quitUnavailable, undefined);
+});

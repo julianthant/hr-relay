@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import type { DashboardDayWire, QueueBusinessOutcome, QueueMemberSelection } from "../../models/dashboard/projection.js";
+import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import { filterQueueSurfaces, lookupBatchId, queueItemKey, type QueueSortKey, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { QueueHandlers, QueueViewState } from "../surfaces/queue/queue.js";
@@ -48,7 +49,8 @@ export function useQueueWiring(input: Readonly<{
     const candidates = metadata === undefined && batches.size === 0 ? [...visible, ...allRows.filter(surface => !visibleIds.has(surface.runId))] : allRows;
     const roots = metadata === undefined ? candidates.filter(surface => visibleIds.has(surface.runId) || inBatch(surface))
       : candidates.filter(surface => items.has(queueItemKey(surface)) || inBatch(surface));
-    const included = new Set(roots.filter(surface => surface.workflowId === activeWorkflowId).map(surface => String(surface.runId)));
+    const included = new Set(roots.filter(surface => surface.workflowId === activeWorkflowId
+      || surface.workflowUnavailable === true && isQueueTopLevel(surface)).map(surface => String(surface.runId)));
     let changed = true;
     while (changed) {
       changed = false;

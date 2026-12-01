@@ -680,6 +680,16 @@ export function claimEventOf(world: DashboardWorld, seed: number, workerId = "pe
   });
 }
 
+/** A worker claim as the store makes it: the run row moves to running with its claimed fact; the span feeds Logs. */
+export function claimRunOf(world: DashboardWorld, seed: number, workerId = "person-lookup-worker-1"): void {
+  const run = world.authority.getRun(uuidOf(seed));
+  if (run?.lifecycle.state !== "queued") throw new Error("claim fixture run is not queued");
+  const at = world.clock.now().toISOString();
+  world.authority.put(RunRecordSchema.parse({ ...run, lifecycle: { state: "running", workerId, claimedAt: at, heartbeatAt: at },
+    claimGeneration: run.claimGeneration + 1, version: run.version + 1, updatedAt: at }));
+  claimEventOf(world, seed, workerId);
+}
+
 
 export function declareProjectionWorker(authority: AuthorityFake, workerId: string, ordinal: number): void {
   authority.putWorkerSlot({ workerId, workflow: "person-lookup", ordinal, poolIndex: ordinal, paused: false,

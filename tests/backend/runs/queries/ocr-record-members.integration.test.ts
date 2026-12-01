@@ -97,7 +97,7 @@ for (const visibility of ["inline", "linked", "hidden-unless-failed"] as const) 
   it(`retains authored ${visibility} visibility for a record-bound native lookup`, async () => {
     const f = await world.fixture({ record: true, release: true, lookupNames: ["Example, Avery"], pauseAtLookup: true, ocr: lookupVisibilityModule(visibility) });
     const presentation = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority, f.canonical.lifecycle,
-      f.run.envelope.runId, id => f.resolve(id)?.label ?? id));
+      f.run.envelope.runId, f.resolve));
     assert.ok(presentation);
     assert.equal(presentation.members.length, visibility === "inline" ? 1 : 0);
     const group = f.database.authority.dependencies.groups(f.run.envelope.runId).find(({ group }) => group.invocation.nodeId === "lookup-identities");
@@ -119,7 +119,7 @@ it("binds three records to two native queued lookups and retains their shared fa
   assert.equal(source.seed.records.length, 3);
   assert.equal(source.bindings.length, 3);
   const presentation = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority, f.canonical.lifecycle,
-    f.run.envelope.runId, id => f.resolve(id)?.label ?? id));
+    f.run.envelope.runId, f.resolve));
   assert.ok(presentation);
   assert.equal(presentation.members.length, 3);
   assert.ok(presentation.members.every(member => member.kind === "record" && member.statusLabel === "Looking up"));
@@ -159,7 +159,7 @@ it("binds three records to two native queued lookups and retains their shared fa
   const failure = execution.outcomes.find(outcome => outcome.state === "failed"); assert.ok(failure?.state === "failed");
   assert.equal(f.database.authority.failures.get(failure.failureId)?.code, "PERSON_LOOKUP_UCPATH_SEARCH_FAILED");
   const failedMembers = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority, f.canonical.lifecycle,
-    f.run.envelope.runId, id => f.resolve(id)?.label ?? id))?.members ?? [];
+    f.run.envelope.runId, f.resolve))?.members ?? [];
   const failedRows = failedMembers.filter(member => member.status === "failed");
   assert.equal(failedRows.length, 2);
   assert.ok(failedRows.every(member => member.target.section === "logs" && member.target.runId === child.envelope.runId), "failed members open the failed lookup child's log");
@@ -204,7 +204,7 @@ it("keeps unidentified records without inventing a lookup child or changing nati
   assert.deepEqual(manifest.children, []);
   assert.ok(source.seed.records.every(record => record.lookup.state === "unavailable"));
   const presentation = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority, f.canonical.lifecycle,
-    f.run.envelope.runId, id => f.resolve(id)?.label ?? id));
+    f.run.envelope.runId, f.resolve));
   assert.ok(presentation);
   assert.equal(presentation.members.length, 3);
   assert.ok(presentation.members.every(member => member.kind === "record" && member.statusLabel === "Needs lookup"
@@ -221,7 +221,8 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   const generation = database.getMeta().authorityGeneration;
   projection.onChange(change => database.withAuthorityTransaction(() => { publications.push(change.kind); }));
   projection.ingestFromTimeline();
-  assert.deepEqual(publications, ["snapshot"]);
+  // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
+  assert.deepEqual(publications, ["runs"]);
   assert.equal(database.getMeta().authorityGeneration, generation);
   const wire = projection.buildDashboardDayWire(clock.todayLocal());
   const parentRow = wire.queueSurfaces.find(row => row.runId === f.parentRun.envelope.runId);
@@ -344,7 +345,7 @@ it("shows verified shared identities while another native lookup is still queued
   assert.equal(next.outcome.state, "done");
   assert.equal(f.database.authority.ocrReviews.latest(f.run.envelope.runId), undefined);
   const presentation = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority, f.canonical.lifecycle,
-    f.run.envelope.runId, id => f.resolve(id)?.label ?? id));
+    f.run.envelope.runId, f.resolve));
   assert.ok(presentation);
   assert.deepEqual(presentation.members.map(member => member.statusLabel), ["Verified", "Looking up", "Verified"]);
   assert.equal(presentation.members[0]?.title, `Example, Avery · EID ${EXECUTOR_EID}`);
@@ -377,7 +378,7 @@ it("binds I-9 signer records to their own native group and keeps its history cov
   assert.equal(source.bindings.length, 2);
   assert.ok(source.bindings.every(binding => binding.currentChildRunId === child.child.envelope.runId));
   const presentation = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority, f.canonical.lifecycle,
-    f.run.envelope.runId, id => f.resolve(id)?.label ?? id));
+    f.run.envelope.runId, f.resolve));
   assert.ok(presentation);
   assert.deepEqual(presentation.members.map(member => member.statusLabel), ["Looking up", "Looking up"]);
   assert.ok(presentation.runIds.includes(child.child.envelope.runId));
@@ -411,7 +412,7 @@ it("keeps current records and reused retry history during a partially readmitted
       f.database.authority.failures.listByRun(run.envelope.runId).map(failure => ({ node: failure.nodeId, summary: failure.summary }))) }));
   assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record",1)).state,"applied");
   const reviewed = f.database.withAuthorityReadSnapshot(() => readOcrQueueMembers(f.database.authority,f.canonical.lifecycle,
-    f.run.envelope.runId,id => f.resolve(id)?.label ?? id)); assert.ok(reviewed);
+    f.run.envelope.runId,f.resolve)); assert.ok(reviewed);
   assert.equal(reviewed.members[0]?.title,"Example, Avery · EID 10800000");
   const before = f.database.withAuthorityReadSnapshot(() => readOcrRecordBindings(f.database.authority,f.run.envelope.runId)); assert.ok(before);
   assert.equal(before.seed.records.length,1);
@@ -441,7 +442,7 @@ it("keeps current records and reused retry history during a partially readmitted
     assert.deepEqual(current.seed.records.map(record => record.recordId),expectedRecords);
     assert.deepEqual(current.bindings[0]?.record,before.bindings[0]?.record);
     assert.deepEqual(current.bindings[0]?.childRunIds,before.bindings[0]?.childRunIds);
-    const rows = readOcrQueueMembers(f.database.authority,f.canonical.lifecycle,f.run.envelope.runId,id => f.resolve(id)?.label ?? id); assert.ok(rows);
+    const rows = readOcrQueueMembers(f.database.authority,f.canonical.lifecycle,f.run.envelope.runId,f.resolve); assert.ok(rows);
     assert.deepEqual(rows.members.map(row => row.kind === "record" ? row.record.recordId : row.kind),current.seed.records.map(record => record.recordId));
     assert.ok(rows.runIds.includes(lookup.envelope.runId));
     assert.deepEqual([...rows.runIds].sort(),f.database.authority.runs.listChildren(f.run.envelope.runId).map(run => run.envelope.runId).sort());
@@ -455,7 +456,7 @@ it("keeps current records and reused retry history during a partially readmitted
       if (read.state !== "present" || id !== f.run.envelope.runId) return read;
       const { delegationRefresh: _refresh,...run } = read.run;
       return { ...read,run };
-    } },f.run.envelope.runId,id => f.resolve(id)?.label ?? id),/OCR_REVIEW_REFUSED/u);
+    } },f.run.envelope.runId,f.resolve),/OCR_REVIEW_REFUSED/u);
     assert.throws(() => readOcrRecordBindings({ ...f.database.authority, dependencies: { ...f.database.authority.dependencies,
       groups: (id,selection) => f.database.authority.dependencies.groups(id,selection).map(entry => entry.group.invocation.nodeId !== "lookup-identities" ? entry : {
         ...entry,group: { ...entry.group,invocation: { ...entry.group.invocation,children: entry.group.invocation.children.map((child,index) => index !== 0 ? child : { ...child,sourceRecordIds: [] }) } },
@@ -519,7 +520,7 @@ it("reads a completed host's member links from the retained approval field", asy
         }) } }));
     } },
   }, f.canonical.lifecycle, host, [f.run], f.resolve);
-  const expected = readOcrQueueMembers(repositories, f.canonical.lifecycle, f.run.envelope.runId, id => f.resolve(id)?.label ?? id);
+  const expected = readOcrQueueMembers(repositories, f.canonical.lifecycle, f.run.envelope.runId, f.resolve);
   assert.ok(expected?.members.some(member => member.kind === "record"));
   assert.deepEqual(read({ approvedSnapshot: null }), expected);
   assert.throws(() => read({}));

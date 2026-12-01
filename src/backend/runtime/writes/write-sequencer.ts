@@ -44,6 +44,7 @@ import {
 } from "../../../rules/identity/ids.js";
 import type { ActorId, BrowserSystemId, Fingerprint, TaskId } from "../../../rules/identity/ids.js";
 import { runClaim, RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
+import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repeatProofDigest } from "../../../models/run/rerun.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -242,7 +243,7 @@ export interface WriteSequencerHooks {
   afterSequencedStep?(step: SequencedWriteCommitStep): void;
 }
 
-import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
 
 export interface WriteSequencerDependencies {
   readonly flushDiagnostics?: () => Promise<void>;
@@ -1042,9 +1043,11 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     const spanPath = transactionTaskSpanPath(context, role);
     const at = instant();
     const identity = { attempt: envelope.attempt, execution: spanPath, at };
-    deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
-      ? { kind: "step-started", ...identity, name: role }
-      : { kind: "step-finished", ...identity, outcome, notRunReason: null });
+    try {
+      deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
+        ? { kind: "step-started", ...identity, name: role }
+        : { kind: "step-finished", ...identity, outcome, notRunReason: null });
+    } catch (error) { throw ownerLostRefusal(error); }
     return ExecutorSpanEventSchema.parse({
       t: outcome === undefined ? "span.started" : "span.ended",
       kind: "task",
@@ -1122,6 +1125,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     taskFailure: unknown,
     finish: (outcome: StepOutcome) => void,
   ): unknown {
+    rethrowIfOwnerLost(taskFailure);
     try {
       const current = role === "verify" ? undefined : deps.authority.authority.runs.get(context.run.envelope.runId);
       const interrupted = current !== undefined
@@ -1129,6 +1133,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       finish(interrupted ? "cancelled" : "failed");
       return taskFailure;
     } catch (spanFailure) {
+      // The closing fact's owner check saw the claim lost: that refusal passes on unchanged.
+      if (isOwnerLost(spanFailure)) return spanFailure;
       return aggregateSecondaryFailure(
         taskFailure,
         spanFailure,
@@ -1178,6 +1184,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     try {
       verdict = await runLiveProbe(context, commitContract, commitInput, role);
     } catch (error) {
+      rethrowIfOwnerLost(error);
       throw new WriteSafetyAuthorityError(
         `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
           + "refusing to fence or click because the target state is unknown",
@@ -2207,6 +2214,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         });
         const recordCommitFinish = startTaskStep(context, "commit");
         let fencedRecord: WriteIntentRecord;
+        const lost: { refusal?: RunLifecycleRefusedError } = {};
         try {
           // A failed log channel may still settle authority, but cannot admit a new external click.
           if (deps.flushDiagnostics !== undefined) await deps.flushDiagnostics();
@@ -2221,6 +2229,11 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
             const result = refenceExpectedVersion === undefined
               ? writeIntents.fenceAttempt(fence)
               : writeIntents.refenceRetryable({ ...fence, expectedVersion: refenceExpectedVersion });
+            if (result.state === "refused" && result.refusal.reason === "lost") {
+              // A lost owner fenced nothing: unwind as the owner check's refusal, so the transaction does no commit-side work.
+              lost.refusal = new RunLifecycleRefusedError(result);
+              throw new WorkerControlRefusal("worker-execution-lost");
+            }
             assertProbeFresh();
             return result;
           });
@@ -2233,6 +2246,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           }
           fencedRecord = resolution.intent;
         } catch (error) {
+          if (lost.refusal !== undefined) throw lost.refusal;
           throw preserveTaskFailure(context, "commit", error, outcome => {
             const end = recordCommitFinish(outcome);
             try { deps.emitter.emit(end); } catch { reportDiagnosticFailure(context); }
@@ -2420,6 +2434,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         },
       );
     } catch (error) {
+      // Before the fence nothing is retained, so a lost owner leaves; after it, recovery keeps its path.
+      if (retainedIntent === undefined) rethrowIfOwnerLost(error);
       if (error instanceof PostFenceWriteFailure) {
         return parkAfterFence(context, error, error, deliverCommitEnd);
       }
@@ -2584,6 +2600,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       try {
         verdict = await runLiveProbe(context, commitContract, commitInput);
       } catch (error) {
+        rethrowIfOwnerLost(error);
         throw new WriteSafetyAuthorityError(
           `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
             + "the preview refuses because the real run could not prove a safe target state",
@@ -2699,6 +2716,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           if (proof.kind !== "subject-match") throw new Error("person subject produced a non-subject proof");
           subject = { state: "match", evidence: proof.expected };
         } catch (error) {
+          rethrowIfOwnerLost(error);
           throw new Error(
             `dry-run subject observation for "${node.id}" did not match; the real write would refuse to fence: `
             + `${error instanceof Error ? error.message : "non-Error"}`,

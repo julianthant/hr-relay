@@ -22,8 +22,7 @@ import {
   dsText,
 } from "../../ds/ui.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
-import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
-import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
+import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import {
   FooterActions,
@@ -425,6 +424,7 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
     </td>
     <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone)}>
       <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
+      {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
     </td>
   </tr>;
 }
@@ -680,7 +680,9 @@ function QueueAttemptSelector({ title, surface, item, selectedRunId, onSelect }:
     <DropdownMenuContent side="top" aria-label={`Attempts for ${title}`} className="w-56 max-w-[calc(100vw-16px)]" onClick={event => event.stopPropagation()}>
       <DropdownMenuRadioGroup value={selectedRunId ?? String(surface.runId)} onValueChange={id => { onSelect(id); setOpen(false); }}>
         {[...attempts].reverse().map(attempt => <DropdownMenuRadioItem key={attempt.runId} value={String(attempt.runId)}>
-          <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span><StatusBadge status={dsStatusOf(attempt.status)} presentation="queue" />
+          <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span>
+          {attempt.workflowUnavailable === true && <span className="truncate">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+          <StatusBadge status={dsStatusOf(attempt.status)} presentation="queue" />
         </DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
@@ -798,9 +800,9 @@ export function QueueRow({
                   title={titleTooltip ?? title}
                 />
                 {/* Name workflow ownership only when the surface mixes workflows. */}
-                {surface.workflowId !== state.panelWorkflowId && (
+                {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
                   <span className={rowChip("neutral", cn(dsText.caps, "tracking-[var(--ds-tracking-caps)]"))}>
-                    {workflowLabel}
+                    {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
                   </span>
                 )}
               </div>

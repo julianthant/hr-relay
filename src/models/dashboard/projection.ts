@@ -190,10 +190,15 @@ export const QueueNotStartingWireSchema = z.union([
   }),
 ]);
 
+export const UNAVAILABLE_WORKFLOW_LABEL = "Unavailable workflow";
+/** Served in place of a workflow ID this build lacks; actions and de-duplication key on run ID, never on it. */
+export const UNAVAILABLE_WORKFLOW_ID = WorkflowIdSchema.parse("unavailable-workflow");
+
 const QueueBaseFields = {
   runId: RunIdSchema,
   itemId: ItemIdSchema,
   workflowId: WorkflowIdSchema,
+  workflowUnavailable: z.literal(true).optional(),
   traceId: TraceIdSchema,
   attempt: z.number().int().positive(),
   parent: QueueParentWireSchema.nullable(),

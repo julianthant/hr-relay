@@ -57,7 +57,7 @@ const TABLE = {
 
 const pin = (sheet = SHEET) => then(loaded, click(`Pin ${sheet}`));
 const tagMenu = (sheet = SHEET) => then(loaded, click(`Add a tag to ${sheet}`));
-type Row = "pin" | "sync" | "link" | "clone" | "rename" | "tags" | "delete" | "download" | "versions" | "version-new" | "version-rename" | "version-delete";
+type Row = "pin" | "sync" | "link" | "clone" | "rename" | "tags" | "delete" | "versions" | "version-new" | "version-rename" | "version-delete";
 const ROW = {
   pin: scene("A spreadsheet pinned with its row pin", { play: pin(), story: { ready: 'ul[aria-label="Pinned"] >> text="Onboarding list.xlsx"' } }),
   sync: scene("Sync now chosen from a row's menu", { play: menu("Sync now", "Department roster.xlsx"), story: { ready: 'text="Synced Department roster.xlsx"' } }),
@@ -66,7 +66,6 @@ const ROW = {
   rename: act("Rename", 'role=dialog'),
   tags: scene("A row's tag menu", { play: tagMenu(), story: { ready: 'role=menu' } }),
   delete: act("Delete", 'role=dialog'),
-  download: scene("A spreadsheet downloaded", { play: menu("Download"), story: { ready: `ul[aria-label="Spreadsheets"]` } }),
   versions: scene("A spreadsheet's versions", { play: then(loaded, click(/^Versions of Department roster/)), story: { ready: 'role=dialog' } }),
   "version-new": scene("A new version's name and source", { play: then(loaded, click(/^Versions of Department roster/), click("New version")), story: { ready: 'role=dialog' } }),
   "version-rename": scene("A version's new name", { play: then(loaded, click(/^Versions of Department roster/), click("Rename Original")), story: { ready: 'role=dialog' } }),
@@ -85,7 +84,7 @@ const OUTCOME = {
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   "version-used": scene("A version put in use", { play: done(loaded, click(/^Versions of Department roster/), click(/Version 2|v2/, "radio"), click("Use version"), click("Use version")), story: { ready: 'ul[aria-label="Pinned"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Couldn\'t save the change/' } }),
-  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/The library change is not yet confirmed/' } }),
+  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Library change not confirmed/' } }),
   "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: "text=/Couldn't sync Hiring tracker.xlsx/" } }),
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text="Synced Hiring tracker.xlsx"' } }),
 } satisfies Record<Outcome, Story>;
@@ -137,13 +136,12 @@ const KNOWN_BREAKS = {
     "outcome/cloned": ["named-and-focusable"],
    "outcome/deleted": ["named-and-focusable"],
    "outcome/linked": ["named-and-focusable"],
-   "outcome/pending": ["named-and-focusable", "word-limits"],
+   "outcome/pending": ["named-and-focusable"],
    "outcome/refused": ["named-and-focusable"],
    "outcome/renamed": ["named-and-focusable"],
    "outcome/version-used": ["named-and-focusable"],
    "outcome/sync-failed": ["named-and-focusable"],
    "outcome/tagged": ["named-and-focusable"],
-     "row/download": ["named-and-focusable"],
     "row/pin": ["named-and-focusable"],
      "row/sync": ["named-and-focusable"],
      "row/tags": ["named-and-focusable"],

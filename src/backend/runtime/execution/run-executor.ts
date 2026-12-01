@@ -35,7 +35,7 @@ import { ExecutorSpanEventSchema, runSpanPath } from "../../logs/span-emitter.js
 import { runWorkbookReferenceTypeIds } from "../../../models/dashboard/workbooks.js";
 import type { RunPreviewStep } from "../../../models/run/result.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
-import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied, RunLifecycleRefusedError, type RunMutationOutcome } from "../../runs/lifecycle/run-record-service.js";
 import type { ClaimedRunInput, RunExecutionContext, RunExecutionState, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
 import { RunAbandonedError, RunCancellationRequestedError, RunControlAbortError, RunExecutionOutcomeSchema, RunPauseRequestedError, RunTerminalAdmissionLostError, type RunExecutionOutcome } from "./run-execution-outcome.js";
 import { prepareRunPlan } from "./run-execution-plan.js";
@@ -127,14 +127,16 @@ export async function executeClaimedRun(
 
   const recordSteps: RunExecutionContext["recordSteps"] = (...facts) => {
     const repository = deps.authority.authority.runStateFacts;
-    if (facts.length < 2) {
-      for (const fact of facts) repository.step(runId, claim, fact);
-      return;
-    }
-    if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
-    deps.authority.withAuthorityTransaction(repositories => {
-      for (const fact of facts) repositories.runStateFacts.step(runId, claim, fact);
-    });
+    try {
+      if (facts.length < 2) {
+        for (const fact of facts) repository.step(runId, claim, fact);
+        return;
+      }
+      if (deps.authority.withAuthorityTransaction === undefined) throw new Error("run-step-transaction-unavailable");
+      deps.authority.withAuthorityTransaction(repositories => {
+        for (const fact of facts) repositories.runStateFacts.step(runId, claim, fact);
+      });
+    } catch (error) { throw ownerLostRefusal(error); }
   };
 
   let activeTaskStep: Parameters<RunExecutionContext["transitionTo"]>[1];
@@ -297,7 +299,11 @@ export async function executeClaimedRun(
     return RunExecutionOutcomeSchema.parse({ state: "failed", runId, failureId: bound.failureId });
     } catch (error) {
       if (!disposed && prepared !== undefined && capture !== undefined) {
-        try { capture.discard(prepared); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup }); }
+        try { capture.discard(prepared); } catch (cleanup) {
+          // The capture service keeps the undiscarded bundle; a lost owner's refusal still goes on unchanged.
+          if (confirmedOwnerLoss(error)) throw error;
+          throw new AggregateError([error, cleanup], "diagnostic-failure-settlement-disposal-failed", { cause: cleanup });
+        }
       }
       throw error;
     } finally {
@@ -426,6 +432,9 @@ export async function executeClaimedRun(
       await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return result;
     };
+    const abandoned = (reason: string) => ({ state: "handled" as const, outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason }) });
+    // A lost owner abandons on its refusal: no cancellation or run reread, no settlement.
+    if (confirmedOwnerLoss(error)) return abandoned(error.message);
     let failure = error;
     // An aborted run settles a requested pause or cancellation from durable state; any other abort abandons.
     if ((input.signal.aborted || taskStepPending()) && (failure instanceof RunAbandonedError || failure instanceof WorkerLogChannelError)
@@ -454,7 +463,7 @@ export async function executeClaimedRun(
     }
     // A command can commit cancellation between a boundary read and terminal admission.
     // Settle it here, after any enclosing evidence transaction has unwound.
-    if (failure instanceof RunLifecycleRefusedError) {
+    if (failure instanceof RunLifecycleRefusedError && !confirmedOwnerLoss(failure)) {
       try { checkCancellation(); } catch (cancellation) { failure = cancellation; }
     }
     if (failure instanceof RunCancellationRequestedError) {
@@ -465,11 +474,11 @@ export async function executeClaimedRun(
         }, descriptor)));
       } catch (cancellation) { failure = cancellation; }
     }
-    if (failure instanceof RunAbandonedError || (failure instanceof RunLifecycleRefusedError
-      && failure.outcome.state === "refused" && failure.outcome.refusal.reason === "lost")) {
-      if (failure === error && input.signal.aborted && taskStepPending() && failure instanceof RunAbandonedError
+    if (isOwnerLost(failure)) return abandoned(failure.message);
+    if (failure instanceof RunAbandonedError) {
+      if (failure === error && input.signal.aborted && taskStepPending()
         && !(failure instanceof RunPauseRequestedError || failure instanceof RunCancellationRequestedError)) await settleControl(() => undefined);
-      return { state: "handled", outcome: RunExecutionOutcomeSchema.parse({ state: "abandoned", runId, reason: failure.message }) };
+      return abandoned(failure.message);
     }
     return { state: "unhandled", failure };
   };
@@ -493,4 +502,9 @@ export async function executeClaimedRun(
     }
     throw failure;
   }
+}
+
+/** Terminal admission also refuses a stale version while this worker still holds the claim, so only other lost refusals prove owner loss. */
+function confirmedOwnerLoss(error: unknown): error is RunLifecycleRefusedError {
+  return isOwnerLost(error) && !(error instanceof RunTerminalAdmissionLostError);
 }

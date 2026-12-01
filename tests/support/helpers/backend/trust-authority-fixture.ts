@@ -43,7 +43,7 @@ export async function trustWorld(profileFixture: () => Promise<BoundProfileStora
       latestCheckpoint: (workflow, item, node) => database.authority.runCheckpoints.latest(workflow, item, node),
       getWriteIntent: id => database.authority.writeIntents.get(id),
       listGateResults: id => database.authority.gateResults.listByRun(id) },
-    descriptors: { resolve: () => undefined }, trust: receipts };
+    descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined }, trust: receipts };
   const create = (seed: number) => {
     const template = RunRecordSchema.parse(personLookupQueuedRun({ runId: uuidOf(seed) }));
     const outcome = service.create({ commandId: uuidOf(seed), code: personLookupDescriptor.code,
