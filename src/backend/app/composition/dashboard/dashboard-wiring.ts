@@ -218,7 +218,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
 
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
+  const readableDescriptors = { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor };
   const applicationLifecycle = createApplicationLifecycle({ database,
+    workflowRegistered: workflowId => readableDescriptors.resolve(workflowId) !== undefined,
     requestQuit: input.requestApplicationQuit ?? resolveQuit,
     ...(input.updateHost === undefined ? {} : { updateHost: input.updateHost }),
     onFailure: reportSupervisorFault,
@@ -231,7 +233,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const nativeKernel = createCommandKernel({
     commandNotices: notificationInbox,
     ensureReceipt: runId => trustReads.trust.ensureReceipt(runId),
-    readableDescriptors: { resolve: workflowId => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor },
+    readableDescriptors,
     workbookRows: createRunWorkbookService({ database, clock,
       resolveDescriptor: workflowId => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor }),
     applicationQuitAvailable: true,
@@ -333,11 +335,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     edits: { apply: (context, work) => composedAssistant.applyEdit(context, work),
       notification: notificationId => database.authority.notifications.get(notificationId), workbooks: () => workbookLibrary } });
   database.bindAssistantEpoch(() => context.profileEpoch);
-  const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent, workflowLabel: workflowId => {
-    const descriptor = descriptors.resolve(workflowId);
-    if (descriptor === undefined) throw new Error(`assistant-activity-workflow-missing:${workflowId}`);
-    return descriptor.label;
-  } });
+  const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent,
+    workflowLabel: workflowId => readableDescriptors.resolve(workflowId)?.label });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: () => workbookLibrary, executeEditCommand: command => commands.execute(command),
     chainStore: database.authority.assistantChains,
     watchStore: database.authority.assistantRunWatches,

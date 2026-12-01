@@ -10,7 +10,7 @@ import {
 } from "../../rules/identity/ids.js";
 import { WorkflowCodeSchema } from "../workflow/presentation.js";
 import { DashboardWireVersionSchema } from "./primitives.js";
-import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "./projection.js";
+import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_LABEL } from "./projection.js";
 import { displayStatusProseLabelOf } from "./status-vocabulary.js";
 import { ActivityVolumeSchema, chooseActivityVolumeGranularity } from "./activity-volume.js";
 
@@ -121,6 +121,10 @@ export const ActivityWorkflowRegistrationSchema = z.discriminatedUnion("state", 
   }),
   z.strictObject({ state: z.literal("unregistered"), reason: z.string().min(1) }),
 ]);
+
+export function activityWorkflowLabel(registration: z.infer<typeof ActivityWorkflowRegistrationSchema> | undefined): string {
+  return registration?.state === "registered" ? registration.label : UNAVAILABLE_WORKFLOW_LABEL;
+}
 
 /** The `done` runs, split by what their evidence receipt says, from the same source the queue row's `△ N` chip reads, so the table and the chip cannot disagree. */
 export const ActivityCompletionSchema = z.strictObject({

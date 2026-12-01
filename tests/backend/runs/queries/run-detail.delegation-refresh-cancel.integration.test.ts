@@ -41,11 +41,11 @@ it("keeps the receipt of a reopened parent cancelled while its refresh waits", a
   const waiting = f.database.authority.runs.get(parent.envelope.runId);
   assert.ok(waiting?.delegationRefresh?.phase === "waiting");
   const trust = createReceiptService({ database: f.database, runReader: f.execution.lifecycle, descriptors: modules.modules.map(module => module.descriptor) });
-  assert.equal(availableSections(undefined, waiting, trust).includes("receipt"), false);
+  assert.equal(availableSections(true, waiting, trust).includes("receipt"), false);
   assert.equal(f.execution.kernel.execute(command("cancel", waiting)).state, "applied");
   const cancelled = f.database.authority.runs.get(parent.envelope.runId);
   assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
   assert.equal(cancelled.delegationRefresh?.phase, "waiting");
   assert.ok(f.database.authority.runResults.get(cancelled.envelope.runId));
-  assert.equal(availableSections(undefined, cancelled, trust).includes("receipt"), true);
+  assert.equal(availableSections(true, cancelled, trust).includes("receipt"), true);
 });

@@ -1,5 +1,11 @@
 import { recordHistoricalRecover } from "../../support/helpers/backend/record-historical-recover.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
+import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
+import { createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/run-detail.js";
+import { composeQueueSummaries } from "../../../src/backend/app/composition/dashboard/queue-summaries.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { readRunPanel, readRunSection } from "../../../src/backend/runs/queries/run-detail.js";
+import { SectionUnavailableError } from "../../../src/backend/runs/commands/refusals.js";
 import { readRunCheckpoint, continuationEvidenceDigest, validateRunContinuation } from "../../../src/backend/storage/sqlite/run-continuation.js";
 import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
 import { readDelegationEvidence } from "../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -43,6 +49,47 @@ function foreignNative(record: TimelineEventRecord, runId: string) {
   return TimelineEventRecordSchema.parse({ ...record, scope: { kind: "run", runId },
     payload: { kind: "span", event: { ...record.payload.event, runId } } });
 }
+
+it("withholds pending choices and retained row values from both workbook section reads", async () => {
+  const f = await fixture(), parked = f.park(f.start());
+  const reader = testRunService(f.database, f.clock);
+  let registered = true;
+  const descriptors = { resolve: (id: string) => registered && id === descriptor.id ? descriptor : undefined };
+  const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock,
+    reader: { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
+      summaries: { ...composeQueueSummaries(f.database), activity: () => assert.fail("unexpected Activity read") } },
+    appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), descriptors,
+    ledger: createTransactionHistory(f.database.authority) });
+  const native = createOperatorRunDetail({ database: f.database, stateRoot: f.stateRoot, projection, runReader: reader,
+    canonical: { database: f.database, reader, descriptors } });
+  const deps = { ...native, descriptors: { resolve: (id: string) => registered ? native.descriptors.resolve(id) : undefined } };
+  const runId = parked.envelope.runId;
+  const readPanel = () => readRunPanel(deps, runId, new AbortController().signal);
+  const readSection = () => readRunSection(deps, runId, "workbook-writes");
+
+  for (const state of ["available", "resolved"] as const) {
+    registered = true;
+    const direct = await readSection();
+    assert.ok(direct.section === "workbook-writes");
+    assert.equal(direct.payload.referenceChoices?.[0]?.resolution.state, state);
+    const panel = await readPanel();
+    assert.ok(panel.state === "available");
+    assert.deepEqual(panel.sections.find(section => section.section === "workbook-writes"), direct);
+    assert.ok(JSON.stringify(direct).includes(f.key));
+
+    registered = false;
+    const retained = await readPanel();
+    assert.ok(retained.state === "available");
+    assert.equal(retained.detail.availableSections.includes("workbook-writes"), false);
+    assert.equal(retained.sections.some(section => section.section === "workbook-writes"), false);
+    assert.equal(retained.detail.header.title, panel.detail.header.title);
+    assert.doesNotMatch(JSON.stringify({ timeline: retained.detail.timeline, logs: retained.logs, sections: retained.sections }),
+      /Fixture Hire|hire@example\.test|resolve-workbook-reference-row/u);
+    await assert.rejects(readSection, SectionUnavailableError);
+    registered = true;
+    if (state === "available") assert.equal(f.kernel.execute(f.choice(parked)).state, "applied");
+  }
+});
 
 describe("Onboarding captured roster admission and row choice", () => {
   it("chooses one of two complete sources with the same row identity and never repeats that choice as a write", async () => {
