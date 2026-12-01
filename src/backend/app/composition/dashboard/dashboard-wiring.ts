@@ -210,13 +210,13 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   // One read-only timeline.db connection for main-thread run detail, opened on first read because the writer thread creates the file.
   let openedTimelineLog: ReturnType<typeof openTimelineLogReader> | undefined;
   const timelineReader = () => openedTimelineLog ??= openTimelineLogReader(stateRoot, admission.profileBinding, 250);
-  const timelineLog: Pick<ReturnType<typeof openTimelineLogReader>, "page" | "highWaterMark" | "withReadSnapshot"> = {
-    page: (...args) => timelineReader().page(...args),
+  const timelineLog = { ...history.authority.timelineEvents,
+    page: (...args: Parameters<ReturnType<typeof openTimelineLogReader>["page"]>) => timelineReader().page(...args),
     highWaterMark: () => timelineReader().highWaterMark(),
-    withReadSnapshot: read => timelineReader().withReadSnapshot(read),
+    withReadSnapshot: <T>(read: () => T): T => timelineReader().withReadSnapshot(read),
   };
   startupCleanups.push(requiredClosure(() => { openedTimelineLog?.close(); }));
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, timelineLog,
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, timeline: timelineLog,
     waitForLogBatch: logWriter.waitForPending,
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
 
