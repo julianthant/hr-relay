@@ -76,10 +76,9 @@ describe("disposable profile startup", () => {
     vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", applicationDataWorkspace(undefined, "development"));
     vi.resetModules();
     try {
-      await assert.rejects(import("../../../../src/backend/app/config/runtime-isolation.js"), {
-        message: "disposable-profile-workspace-refused",
-        cause: { message: "disposable-profile-overlaps-installed-profile" },
-      });
+      await assert.rejects(import("../../../../src/backend/app/config/runtime-isolation.js"), (error: unknown) =>
+        error instanceof Error && error.message === "disposable-profile-workspace-refused"
+        && error.cause instanceof Error && error.cause.message === "disposable-profile-overlaps-installed-profile");
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();
