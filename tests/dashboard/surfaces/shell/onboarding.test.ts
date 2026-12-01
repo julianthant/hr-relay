@@ -167,7 +167,7 @@ it("a late Finish result cannot navigate a replacement draft", async () => {
 });
 
 
-it("returning to Details requires confirmed draft cancellation", async () => {
+it("leaving a draft requires confirmed cancellation", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const method = { state: "idle" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
   const onboarding = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001",
@@ -190,7 +190,7 @@ it("returning to Details requires confirmed draft cancellation", async () => {
     allow = true;
     await act(async () => details().click());
     await act(async () => confirm().click());
-    assert.equal(cancelled, 2); assert.deepEqual(transitions, ["signup"]);
+    assert.equal(cancelled, 2); assert.deepEqual(transitions, ["login"]);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
