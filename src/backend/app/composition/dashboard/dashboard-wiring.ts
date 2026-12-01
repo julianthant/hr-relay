@@ -538,7 +538,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     intake,
     ocr: ocrSources,
     intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database),
+    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
         assertCurrent();

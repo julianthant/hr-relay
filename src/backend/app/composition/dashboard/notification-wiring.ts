@@ -45,6 +45,7 @@ export function createHistoryNotificationTarget(history: AuthorityDatabase, read
   return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get, descriptors,
     host: run => history.withAuthorityReadSnapshot(() => ocrHostRun(history.authority, run)),
     command: commandId => history.authority.commands.readForNotice(commandId),
+    workerWorkflow: workerId => history.authority.workerSlots.get(workerId)?.workflow,
     bulk: bulkCommandId => { const acceptance = history.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: history.authority.commands.listBulkChildren(bulkCommandId) }; } });
 }
 

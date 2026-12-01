@@ -20,6 +20,26 @@ export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descript
     : { state: "registered" as const, descriptor, workflowId };
 }
 
+export interface StoredCommandWorkflows {
+  resolve(workflowId: string): unknown;
+  runWorkflow(runId: string): string | undefined;
+  workerWorkflow?(workerId: string): string | undefined;
+}
+
+/** A stored command names workflows in its target and affected targets, directly or through a run or worker slot; any retired one withholds the command. */
+export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: Readonly<{ target: object }>, result?: Readonly<{ affectedTargets?: readonly object[] }>): boolean {
+  const workflowOf = (target: object): string | undefined => {
+    if ("workflowId" in target && typeof target.workflowId === "string") return target.workflowId;
+    if ("runId" in target && typeof target.runId === "string") return ports.runWorkflow(target.runId);
+    if ("workerId" in target && typeof target.workerId === "string") return ports.workerWorkflow?.(target.workerId);
+    return undefined;
+  };
+  return [request.target, ...(result?.affectedTargets ?? [])].some(target => {
+    const workflow = workflowOf(target);
+    return workflow !== undefined && ports.resolve(workflow) === undefined;
+  });
+}
+
 export const UNAVAILABLE_NOTIFICATION_SUMMARY = `${UNAVAILABLE_WORKFLOW_LABEL}. Open the run for details.`;
 
 /** A stored notification summary names its workflow, run and gate; a retired workflow's summary is served neutral. */

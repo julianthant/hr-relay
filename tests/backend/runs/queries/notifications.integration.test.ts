@@ -91,6 +91,25 @@ describe("command destinations", () => {
       .toMatchObject({ kind: "command-result", request: { target: { gateId: "retired-gate-sentinel" } } });
   });
 
+  it("refuses a worker command whose target, affected targets or worker slot names a retired workflow", () => {
+    const pool = CommandRequestSchema.parse({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser",
+      type: "plan-worker-count", target: { workflowId: "retired-pool-sentinel", expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
+    const browser = CommandRequestSchema.parse({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser",
+      type: "refresh-browser", target: { workerId: "retired-pool-sentinel-worker-1", lifetimeId: UUID_2, expectedVersion: 1, browserSessionId: UUID_8 } });
+    const result = CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "worker-pool", workflowId: "retired-pool-sentinel" }] });
+    const settled = notice("command-refused");
+    const rejected = CommandResultSchema.parse({ state: "rejected", commandId, code: "invalid-state", message: "refused" });
+    const registeredOnly = { resolve: (id: string) => id === "retired-pool-sentinel" ? undefined : {} };
+    const target = (request: typeof pool, served: typeof result, workerWorkflow?: (id: string) => string | undefined) => createNotificationTargetQuery({ ...base,
+      descriptors: registeredOnly, ...(workerWorkflow === undefined ? {} : { workerWorkflow }),
+      get: () => settled, command: () => ({ request, state: "refused", result: served }) })(settled.notificationId, settled.actorId);
+    expect([target(pool, rejected), target(browser, result), target(browser, rejected, () => "retired-pool-sentinel")])
+      .toEqual(Array.from({ length: 3 }, () => ({ kind: "refused", reason: "target-unavailable" })));
+    expect(target(browser, rejected, () => "person-lookup")).toMatchObject({ kind: "command-result" });
+    expect(createNotificationTargetQuery({ ...base, get: () => settled, command: () => ({ request: pool, state: "refused", result }) })(settled.notificationId, settled.actorId))
+      .toMatchObject({ kind: "command-result" });
+  });
+
   it("serves write-resolution commands in public form that the HTTP resolver maps back to the retained command", () => {
     const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown", message: "Fixture unknown",
       authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Fixture unknown") });
