@@ -256,7 +256,18 @@ afterEach(_afterEachFixture0);
     );
 
     // The world registers no workflow, so rows offer only the administrative controls of a retained unavailable run.
-    assert.equal(day.queueSurfaces.every(({ actions }) => actions.every(({ key }) => ["cancel", "cancel-tree", "rename", "delete"].includes(key))), true);
+    const controls = Object.fromEntries(day.queueSurfaces.map(({ runId, actions }) => [runId, actions.map(({ key }) => key)]));
+    assert.deepEqual(controls, {
+      [uuidOf(1)]: ["cancel", "rename"],
+      [uuidOf(2)]: ["rename"],
+      [uuidOf(3)]: ["rename", "delete"],
+      [uuidOf(4)]: ["rename", "delete"],
+      [uuidOf(5)]: ["cancel", "rename"],
+      [uuidOf(6)]: ["cancel-tree", "rename"],
+      [uuidOf(7)]: ["cancel"],
+      [uuidOf(8)]: [],
+      [uuidOf(9)]: ["cancel", "rename"],
+    });
   });
 });
 
