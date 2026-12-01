@@ -139,15 +139,20 @@ export const ProfileFirstRunCheckSchema = z.discriminatedUnion("state", [
 });
 export type ProfileFirstRunCheck = z.infer<typeof ProfileFirstRunCheckSchema>;
 
+const busyCount = z.int().nonnegative();
+const ProfileBusyCountsSchema = z.strictObject({ runs: busyCount, writes: busyCount, duo: busyCount, artifacts: busyCount, children: busyCount, commands: busyCount })
+  .refine(counts => Object.values(counts).some(count => count > 0), "profile-busy-counts-empty");
+export type ProfileBusyCounts = z.infer<typeof ProfileBusyCountsSchema>;
+
 export const PublicProfileStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("signed-out"), signUpRequired: z.boolean().optional(),
     resumable: z.literal(true).optional(), logoutIncomplete: z.literal(true).optional() }),
-  z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional() }),
+  z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
   z.strictObject({ state: z.literal("active"), profileId: ProfileIdSchema, duoState: ProfileRegistryRowSchema.shape.duoState, epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), firstRunCheck: ProfileFirstRunCheckSchema.optional(),
     account: ProfileAccountSchema.optional() }),
-  z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid() }),
+  z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional() }),
   ProfileOnboardingStateSchema,
-  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional() }),
+  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
 ]).superRefine((value, context) => {
   if (value.state !== "active" || value.firstRunCheck === undefined) return;
   if (value.firstRunCheck.state === "unavailable" || value.firstRunCheck.profileId !== value.profileId || value.firstRunCheck.epoch !== value.epoch) {

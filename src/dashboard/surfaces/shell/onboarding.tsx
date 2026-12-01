@@ -4,7 +4,7 @@ import type { PublicProfileState } from "../../../models/profiles/public-profile
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from "react";
 import { Check, CircleDashed, CircleHelp, PanelTop, PanelTopClose, TriangleAlert, KeyRound, LoaderCircle, X } from "lucide-react";
-import { duoMethodLabels, duoSummary, signInSentence, useDuoBrowser, useWaitStage, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
+import { duoMethodLabels, duoSummary, profileFailureSentence, signInSentence, useDuoBrowser, useWaitStage, type OnboardingDetails, type OnboardingErrors, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
 import "./onboarding.css";
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, SecretField } from "../../ds/ui.js";
 import { AppLockup } from "./app-lockup.js";
@@ -192,7 +192,7 @@ export function Onboarding({ step, onStep, onDashboard, port, authenticated = fa
             }
             if (result.state === "cancelling" || result.state === "refused" && result.code === "PROFILE_LOGOUT_BLOCKED") return;
             if (signup || result.state !== "active") {
-              setLoginError(signInSentence(result.state === "refused" || result.state === "error" ? result.code : "PROFILE_LOGOUT_BLOCKED"));
+              setLoginError(result.state === "refused" || result.state === "error" ? profileFailureSentence(result) : operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
               if (!signup) { setForms(current => ({ ...current, login: { ...current.login, password: "" } })); focusPassword.current = true; }
               return;
             }

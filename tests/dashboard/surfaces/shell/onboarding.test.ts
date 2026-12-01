@@ -542,6 +542,16 @@ it("classifies served session states into failures that still apply and the answ
   assert.deepEqual(signInProblems({ state: "signed-out", signUpRequired: false }, false), { problem: undefined, signInProblem: undefined });
 });
 
+it("uses the served counts in logout and account-switch refusals", () => {
+  const busyCounts = { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 };
+  assert.deepEqual(signInProblems({ state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts }, false), {
+    problem: `${operatorFailureSentence("PROFILE_LOGOUT_BLOCKED")} Busy with 1 run, 2 artifacts.`, signInProblem: undefined,
+  });
+  assert.deepEqual(signInProblems({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts }, false), {
+    problem: undefined, signInProblem: `${operatorFailureSentence("PROFILE_TRANSITION_BLOCKED")} Busy with 1 run, 2 artifacts.`,
+  });
+});
+
 const idleMethod = { state: "idle" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
 const duoDraft = (key: typeof idleMethod | (Omit<typeof idleMethod, "state"> & { state: "pending" | "complete"; attemptId?: string }), browser: { state: "open" | "opening" | "reopening"; generation: number } = { state: "open", generation: 1 }) => ({
   browser, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002",

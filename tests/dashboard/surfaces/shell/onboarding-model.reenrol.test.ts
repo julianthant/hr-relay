@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { z } from "zod";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
@@ -12,9 +12,11 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const operationId = "00000000-0000-4000-8000-000000000001", profileId = "00000000-0000-4000-8000-000000000003";
 const idle = { state: "idle", ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
 const draft = DuoReenrolStateSchema.parse({ state: "duo-reenrol", operationId, profileId, step: "duo", methods: { key: idle }, browser: { state: "open", generation: 0 } });
+const ready = DuoReenrolStateSchema.parse({ ...draft, step: "ready", methods: { key: { ...idle, state: "complete", operatorConfirmed: true, ceremonyObserved: true } } });
 const active = PublicProfileStateSchema.parse({ state: "active", profileId, epoch: 2, duoState: "ready" });
+const busy = { state: "refused", code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 } };
 
-async function fixture(routes: Record<string, () => Response>) {
+async function fixture(routes: Record<string, () => Response | Promise<Response>>) {
   const calls: { path: string; body: unknown }[] = [];
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(url).pathname;
@@ -77,4 +79,45 @@ it("cancels through the served route and closes the window", async () => {
     await act(() => f.reenrol().port!.cancel());
     assert.equal(f.reenrol().port, undefined);
   } finally { await f.close(); }
+});
+
+it.each(["settles", "cancels", "loses the commit reply"] as const)("retries only an explicitly requested busy switch until it %s", async outcome => {
+  vi.useFakeTimers();
+  let current = ready, commits = 0;
+  let delayedRead: Promise<Response> | undefined;
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => delayedRead ?? Response.json(current),
+    "/api/v1/profile/duo/reenrol/commit": () => {
+      if (++commits === 1) return Response.json(busy, { status: 409 });
+      if (outcome === "loses the commit reply") throw new Error("synthetic lost reply");
+      return Response.json(active);
+    },
+    "/api/v1/profile/duo/reenrol/cancel": () => Response.json(active),
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    await tick();
+    assert.equal(commits, 0);
+    await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+    current = draft;
+    await tick();
+    assert.equal(commits, 1);
+    current = ready;
+    if (outcome === "cancels") {
+      const read = Promise.withResolvers<Response>();
+      delayedRead = read.promise;
+      await tick();
+      await act(() => f.reenrol().port!.cancel());
+      await act(async () => { read.resolve(Response.json(ready)); });
+    }
+    await tick(); await tick();
+    assert.equal(commits, outcome === "cancels" ? 1 : 2);
+    if (outcome === "loses the commit reply") {
+      assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /may not have finished/u);
+    } else assert.equal(f.reenrol().port, undefined);
+  } finally { await f.close(); vi.useRealTimers(); }
 });

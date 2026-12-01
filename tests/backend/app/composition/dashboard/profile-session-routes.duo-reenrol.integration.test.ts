@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
+import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture as fixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
 
@@ -87,6 +89,16 @@ it("refuses every Duo re-enrolment route without the session credential or the m
     const confirmed = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/confirm", {
       operationId: fresh.operationId, method: "key", attemptId: startedKey.methods.key.attemptId, operatorConfirmed: true }, credential)).json());
     assert.deepEqual([confirmed.methods.key.state, confirmed.step], ["complete", "ready"]);
+    const observe = AuthorityDatabase.prototype.readProfileResourceCustody;
+    const custody = vi.spyOn(AuthorityDatabase.prototype, "readProfileResourceCustody").mockImplementation(function (this: AuthorityDatabase) {
+      return { ...observe.call(this), runs: [QUEUED_RUN] };
+    });
+    try {
+      const refusal = await post("/api/v1/profile/duo/reenrol/commit", { operationId: fresh.operationId }, credential);
+      assert.equal(refusal.status, 409);
+      assert.deepEqual(await refusal.json(), { state: "refused", code: "PROFILE_DUO_REENROL_BUSY",
+        busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } });
+    } finally { custody.mockRestore(); }
     const committed = PublicProfileStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/commit", { operationId: fresh.operationId }, credential)).json());
     assert.equal(committed.state, "active", JSON.stringify(committed));
     if (committed.state !== "active") throw new Error("committed re-enrolment required");

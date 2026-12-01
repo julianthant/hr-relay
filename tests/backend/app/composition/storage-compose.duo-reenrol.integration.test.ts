@@ -74,8 +74,10 @@ function assertCommittable(f: Staged) {
 
 it("lets runs start while setup is open, refuses commit while one is unsettled, and commits the idle profile", async () => {
   const f = await stagedRuntime();
+  f.runtime.beginSupervisorConstruction(f.active.token);
+  f.runtime.bindSupervisor(f.active.token, { snapshot: () => [idleWorker], stopAll: async () => [] });
   f.startRun();
-  await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" });
+  await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } });
   assertCommittable(f);
   for (const run of f.context.database.readProfileResourceCustody().runs) {
     requireLifecycleApplied(f.lifecycle.transition({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
@@ -86,17 +88,18 @@ it("lets runs start while setup is open, refuses commit while one is unsettled, 
   assert.equal(f.runtime.selectedContext(f.active.token), f.context);
 });
 
-const live: WorkerMemberView = { member: { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 },
+const idleWorker: WorkerMemberView = { member: { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 },
   lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 0, state: "running", directive: "run", pid: 4242,
   startedAt: AT, activity: { state: "idle" }, browsers: [], exit: undefined, held: undefined };
 
-it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker child or a command is live", async () => {
+it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker holds a run or a command is live", async () => {
   for (const hold of ["child", "command"] as const) {
     const f = await stagedRuntime();
     let liveHold = true;
     if (hold === "child") {
       f.runtime.beginSupervisorConstruction(f.active.token);
-      f.runtime.bindSupervisor(f.active.token, { snapshot: () => liveHold ? [live] : [], stopAll: async () => [] });
+      const claimed: WorkerMemberView = { ...idleWorker, activity: { state: "waiting", runId: QUEUED_RUN.envelope.runId, waiting: "closing" } };
+      f.runtime.bindSupervisor(f.active.token, { snapshot: () => [liveHold ? claimed : idleWorker], stopAll: async () => [] });
     } else {
       const command: ProfileCommandActivity = { hasUnquiescedWork: () => liveHold, requestCancellation() {}, awaitCancellation: () => Promise.resolve() };
       f.runtime.registerCommandActivity(f.active.token, command);

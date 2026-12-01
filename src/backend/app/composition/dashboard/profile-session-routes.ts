@@ -190,9 +190,10 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         area: "profile-request", reason: cause.token ?? "profile-request-cause", now: clock.now() });
     }
     if (error instanceof ProfileSessionRefusedError) return { status: 409 as const,
-      body: PublicProfileStateSchema.parse({ state: "refused", code: error.code }) };
+      body: PublicProfileStateSchema.parse({ state: "refused", code: error.code, busyCounts: error.busyCounts }) };
+    const busyCounts = error instanceof RuntimeCustodyUncertainError && error.cause instanceof ProfileSessionRefusedError ? error.cause.busyCounts : undefined;
     return { status: mapped.status, body: PublicProfileStateSchema.parse({ state: "error",
-      code: custodyUnproved ? "RUNTIME_CUSTODY_UNCERTAIN" : mapped.body.code }) };
+      code: custodyUnproved ? "RUNTIME_CUSTODY_UNCERTAIN" : mapped.body.code, busyCounts }) };
   };
   app.onError((error, c) => { const failure = publicFailure(error); return c.json(failure.body, failure.status); });
   let frontendOwned = false;
@@ -223,7 +224,10 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (selection === undefined && onboardingSelection !== undefined && carries(c.req.raw, onboardingSelection.sessionId, "draft")) {
       return c.json(profileRuntime.session.readOnboarding(onboardingSelection.token, onboardingSelection.operationId));
     }
-    if (selection === undefined && pending !== undefined && carries(c.req.raw, pending.sessionId)) return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId }));
+    if (selection === undefined && pending !== undefined && carries(c.req.raw, pending.sessionId)) {
+      const busyCounts = profileRuntime.busyCounts(pending.profileId);
+      return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts }));
+    }
     const resumeState = (registry: ReturnType<typeof machine.readProfileRegistry>) =>
       verifiedResumeBinding(c.req.raw, registry) === undefined ? {} : { resumable: true };
     if (selection === undefined) {
@@ -303,14 +307,18 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     return activeState(result.profileId, result.epoch);
   };
   const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding): Promise<PublicProfileState> => {
-    if (transitioning || pending !== undefined) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+    if (transitioning || pending !== undefined) {
+      const incumbent = selection ?? pending;
+      const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.busyCounts(incumbent.profileId) : undefined;
+      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
+    }
     if (selection !== undefined) {
       const mounted = selection;
       if (mode === "signin") {
         const fields = ProfileLoginRequestSchema.parse(await request.json());
         if (selection !== mounted || transitioning) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-        const result = profileRuntime.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token);
-        if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED" };
+        const result = profileRuntime.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
+        if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
       } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const { token, profileId, epoch } = selection;
       profileRuntime.assertCurrent(token);
@@ -332,13 +340,13 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         return continuation.resume();
       })();
       if (result.state === "signed-out") return result;
-      if (result.state === "cancelling" && result.operationId !== undefined) return { state: "cancelling" as const, operationId: result.operationId };
+      if (result.state === "cancelling" && result.operationId !== undefined) return { state: "cancelling" as const, operationId: result.operationId, busyCounts: result.busyCounts };
       if (result.state === PROFILE_ONBOARDING_STATE) {
         onboardingSelection = { sessionId: randomUUID(), token: result.token, operationId: result.operationId, profileId: result.profileId };
         const { token: _token, ...state } = result;
         return ProfileOnboardingStateSchema.parse(state);
       }
-      if (result.state !== "active") return { state: "refused" as const, code: result.code };
+      if (result.state !== "active") return { state: "refused" as const, code: result.code, busyCounts: result.busyCounts };
       return await mountActive(result);
     } finally { transitioning = false; }
   };
@@ -355,14 +363,17 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   const admitProfile = async (mode: "signup" | "signin" | "resume", request: Request) => {
     const activated = await (mode === "resume" ? resume(request) : activate(request, mode));
-    const result = PublicProfileStateSchema.parse(activated.state === "refused" ? { state: activated.state, code: activated.code } : activated);
+    const result = PublicProfileStateSchema.parse(activated);
     if (result.state === "active" && (selection?.profileId !== result.profileId || selection.epoch !== result.epoch)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     return { result, session: result.state === "active" ? selection : undefined };
   };
   app.post("/api/v1/profile/sign-in", async c => {
     const operation = pending;
     if (operation !== undefined) {
-      if (transitioning || operation.deleting || !carries(c.req.raw, operation.sessionId)) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+      const authorized = carries(c.req.raw, operation.sessionId);
+      if (transitioning || operation.deleting || !authorized) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", {
+        busyCounts: authorized ? profileRuntime.busyCounts(operation.profileId) : undefined,
+      });
       const fields = ProfileLoginRequestSchema.parse(await c.req.json());
       if (transitioning || pending !== operation) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       profileRuntime.session.confirmPendingLogoutLogin({ ...fields, at: clock.now().toISOString() }, operation);
@@ -463,6 +474,10 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   });
   const endSession = async (c: Context, deleting: boolean) => {
     const deletion = deleting ? DeleteProfileAccountRequestSchema.parse(await c.req.json()) : undefined;
+    if (transitioning && !deleting && selection !== undefined && carries(c.req.raw, selection.sessionId)) {
+      const busyCounts = profileRuntime.busyCounts(selection.profileId);
+      if (busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts });
+    }
     const active = selection === undefined ? undefined : current(c.req.raw);
     if (active === undefined && (pending === undefined || !carries(c.req.raw, pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     if (transitioning) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
@@ -480,7 +495,9 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         await profileRuntime.session.closeDuoReenrol(active.profileId);
         await active.runtime.drainForLogout();
         const result = profileRuntime.session.logOut(active.token, { at: clock.now().toISOString() });
-        if (result.state !== "cancelling" || result.operationId === undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+        if (result.state !== "cancelling" || result.operationId === undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", {
+          busyCounts: result.state === "signed-out" ? undefined : result.busyCounts,
+        });
         pending = { sessionId: active.sessionId, operationId: result.operationId, profileId: active.profileId, epoch: active.epoch, runtime: active.runtime, deleting };
         selection = undefined;
       }
@@ -489,8 +506,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       await operation.runtime.detach();
       await profileRuntime.awaitClosurePreparation(operation.profileId);
       const result = profileRuntime.session.resumeLogout(operation.operationId);
-      if (result.state !== "signed-out") return c.json(PublicProfileStateSchema.parse(result.state === "refused"
-        ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }));
+      if (result.state !== "signed-out") return c.json(PublicProfileStateSchema.parse({ busyCounts: result.busyCounts, ...(result.state === "refused"
+        ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }) }));
       if (operation.deleting) profileRuntime.session.deleteLoggedOutAccount(operation.operationId);
       pending = undefined;
 
