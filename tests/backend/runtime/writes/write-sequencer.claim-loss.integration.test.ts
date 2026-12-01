@@ -6,6 +6,10 @@ import { RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { UUID_6 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 
+// Reads fall through to the frozen base; only the named members are replaced.
+const overlay = <T extends object>(base: T, members: Readonly<Record<string, unknown>>): T =>
+  Object.create(base, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }]))) as T;
+
 const { harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);
 
@@ -167,24 +171,24 @@ describe("write fence claim admission", () => {
     const secondary: string[] = [];
     let fenced = false;
     const h = await harness({ authority: database => {
-      const authority = Object.create(database.authority, {
-        runs: { value: Object.create(database.authority.runs, { get: { value: (runId: string) => {
+      const authority = overlay(database.authority, {
+        runs: overlay(database.authority.runs, { get: (runId: string) => {
           if (fenced) secondary.push("run-reread");
           return database.authority.runs.get(runId);
-        } } }) },
-        runStateFacts: { value: Object.create(database.authority.runStateFacts, { step: { value: (...args: Parameters<typeof database.authority.runStateFacts.step>) => {
+        } }),
+        runStateFacts: overlay(database.authority.runStateFacts, { step: (...args: Parameters<typeof database.authority.runStateFacts.step>) => {
           const [, , fact] = args;
           if (fact.kind === "step-finished" && fact.execution.includes("/commit")) {
             secondary.push("closing-fact");
             throw new Error("synthetic closing-fact failure");
           }
           database.authority.runStateFacts.step(...args);
-        } } }) },
-      }) as typeof database.authority;
+        } }),
+      });
       const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories =>
-        work(Object.create(repositories, { writeIntents: { value: Object.create(repositories.writeIntents, {
-          fenceAttempt: { value: () => { fenced = true; return fenceRefusal; } },
-        }) } }) as typeof repositories));
+        work(overlay(repositories, { writeIntents: overlay(repositories.writeIntents, {
+          fenceAttempt: () => { fenced = true; return fenceRefusal; },
+        }) })));
       return new Proxy(database, { get: (target, key) => {
         if (key === "authority") return authority;
         if (key === "withAuthorityTransaction") return withAuthorityTransaction;
