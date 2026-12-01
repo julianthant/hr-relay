@@ -179,8 +179,11 @@ function compareFenceRows(
   database: FenceSource, witnesses: readonly WitnessTable[], current: FenceSummary,
   rows: FenceIndex["orderedRows"], changed?: string,
 ): void {
-  for (const [index, { name, key, columns, rowCount }] of witnesses.entries()) {
-    const refusal = changed ?? `restore-would-weaken-write-evidence:${name}`;
+  const isEvidence = (table: FenceTable) => table === "run_evidence" || table === "timeline_events";
+  for (const [index, { name: witness, key, columns, rowCount }] of witnesses.entries()) {
+    const refusal = changed ?? `restore-would-weaken-write-evidence:${witness}`;
+    // Across the log cutover the same evidence rows live in `run_evidence` or a predecessor's `timeline_events`, matched by cursor.
+    const name = isEvidence(witness) ? current.tables.find(isEvidence) ?? witness : witness;
     if (changed !== undefined) {
       const count = database.prepare(`SELECT count(*) AS n FROM ${name}${fenceTableSelection(name)}`).get()?.n;
       if (count !== rowCount) throw new Error(refusal);
