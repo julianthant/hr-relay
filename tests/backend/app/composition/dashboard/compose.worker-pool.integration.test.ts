@@ -162,6 +162,34 @@ describe("the composed worker pool through the kernel", () => {
     assert.equal(view(h).state, "running");
   });
 
+  it("starts a worker when Resume releases a held run after its idle process exited", async () => {
+    const h = await openControlHarness();
+    assert.equal((await launchCommands(h).submit(dashboardLaunch(h).request)).state, "applied");
+    await settleMicrotasks();
+    const first = h.children[0]; assert.ok(first);
+    const claimed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
+    assert.ok(claimed.state === "claimed");
+    const runId = claimed.run.envelope.runId;
+    first.emit({ kind: "worker-activity", activity: { state: "busy", runId } });
+    assert.equal((await h.kernel.executeWorkerPool({ ...envelope(h), type: "pause-worker", target: memberTarget(h) })).state, "applied");
+    const held = h.lifecycle.acknowledgePause({ commandId: envelope(h).commandId, runId,
+      claim: { workerId: WORKER_1, claimGeneration: claimed.run.claimGeneration } });
+    assert.equal(held.state, "applied");
+    first.emit({ kind: "worker-activity", activity: { state: "paused" } });
+    h.clock.advanceMonotonic(300_000);
+    const deadline = h.scheduler.pending().find(timer => timer.deadlineMonotonicMs === 300_000);
+    assert.ok(deadline);
+    deadline.fire();
+    await settleMicrotasks();
+    assert.equal(view(h).state, "exited");
+    assert.equal(h.children.length, 1);
+
+    assert.equal((await h.kernel.executeWorkerPool({ ...envelope(h), type: "resume-worker", target: memberTarget(h) })).state, "applied");
+    assert.equal(h.children.length, 2);
+    const resumed = h.database.authority.runs.claimNext({ workflow: WORKFLOW, workerId: WORKER_1, now: h.clock.now().toISOString() });
+    assert.ok(resumed.state === "claimed" && resumed.run.envelope.runId === runId);
+  });
+
   it("resets a member by stopping it over IPC into a fresh process, and Retry restarts only an exited member", async () => {
     const h = await openControlHarness();
     await planWorkers(h, 1); await settleMicrotasks();

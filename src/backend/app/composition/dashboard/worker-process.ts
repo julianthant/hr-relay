@@ -218,10 +218,15 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     },
     async direct(workerId, directive) {
       const view = viewOf(workerId);
-      if (view?.state !== "running") return;
-      // The slot already holds the directive; a lost message only delays the card's activity.
-      try { await (directive === "pause" ? pool.pause(targetOf(view)) : pool.resume(targetOf(view))); }
-      catch (error) { input.onFault(fault(error), { workerId }); }
+      try {
+        if (view?.state === "running") {
+          // The slot already holds the directive; the message ends the running child's wait.
+          await (directive === "pause" ? pool.pause(targetOf(view)) : pool.resume(targetOf(view)));
+        } else if (directive === "run") {
+          const slot = input.database.authority.workerSlots.get(workerId);
+          if (slot !== undefined && queuedWork(slot.workflow)) await ensureRunning(slot.workflow);
+        }
+      } catch (error) { input.onFault(fault(error), { workerId }); }
     },
     async browser(target, type) {
       await pool.request(target, { type, browserSessionId: BrowserSessionIdSchema.parse(target.browserSessionId) }, WORKER_REQUEST_DEADLINE_MS);
