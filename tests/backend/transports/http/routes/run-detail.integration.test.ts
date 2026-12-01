@@ -32,7 +32,7 @@ import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/pre
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
-import { failureRecordOf, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { failureRecordOf, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { onboardingModule, personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase as SyntheticAuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
@@ -418,5 +418,29 @@ describe("run detail HTTP parameters", () => {
       assert.equal(response.status, 400, invalid);
       assert.equal((await json(response)).code, "SCHEMA_INVALID");
     }
+  });
+
+  it("serves a retired workflow's attempt history and next cursor without the stored workflow ID", async () => {
+    const h = await harness();
+    const itemId = uuidOf(9880);
+    const firstBase = runRecordOf({ seed: 881, attempt: 1, workflow: "retired-workflow" });
+    const first = RunRecordSchema.parse({ ...firstBase, envelope: { ...firstBase.envelope, itemId } });
+    const secondBase = runRecordOf({ seed: 882, attempt: 2, workflow: "retired-workflow" });
+    const second = RunRecordSchema.parse({ ...secondBase, envelope: { ...secondBase.envelope, itemId, retryOf: first.envelope.runId } });
+    for (const run of [first, second]) h.database.authority.runs.enqueue(run);
+    const path = `/api/v1/runs/${first.envelope.runId}/attempt-history?limit=1`;
+    const body = await (await h.app.request(path)).text();
+    const history = ItemAttemptHistoryResponseSchema.parse(JSON.parse(body));
+    assert.ok(history.state === "available");
+    assert.deepEqual([history.item.workflowId, ...history.page.entries.map(entry => entry.workflowId)], ["unavailable-workflow", "unavailable-workflow"]);
+    assert.match(body, /"selected":\{[^}]*"workflowId":"unavailable-workflow"/u);
+    assert.ok(history.page.nextCursor);
+    const cursor: unknown = JSON.parse(Buffer.from(history.page.nextCursor, "base64url").toString("utf8"));
+    assert.ok(typeof cursor === "object" && cursor !== null && !("workflowId" in cursor));
+    const nextBody = await (await h.app.request(`${path}&cursor=${encodeURIComponent(history.page.nextCursor)}`)).text();
+    const next = ItemAttemptHistoryResponseSchema.parse(JSON.parse(nextBody));
+    assert.ok(next.state === "available");
+    assert.deepEqual(next.page.entries.map(entry => [entry.runId, entry.workflowId]), [[second.envelope.runId, "unavailable-workflow"]]);
+    assert.doesNotMatch(body + JSON.stringify(cursor) + nextBody, /retired-workflow/u);
   });
 });

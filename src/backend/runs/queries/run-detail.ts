@@ -64,8 +64,7 @@ import { requireTrustRun } from "../trust/run-reader.js";
 import { buildRunLogsWhole, createRunNoteScanCache, projectCommittedRunNotes, searchRunStepNotes, type RunNoteScanCache } from "./run-logs.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import { buildRunSection, readRunSection } from "./run-sections.js";
-import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
-import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
+import { ItemAttemptHistoryRequestSchema, type ItemAttemptHistoryRequest, type ItemAttemptHistoryResponse } from "../../../models/dashboard/item-attempt-history.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
@@ -602,6 +601,7 @@ const RunReadRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: SectionNameSchema, cursor: z.string().optional() }),
   z.strictObject({ kind: z.literal("panel"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
   z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),
+  z.strictObject({ kind: z.literal("attempt-history"), runId: RunIdSchema, request: ItemAttemptHistoryRequestSchema }),
 ]);
 const messageRefusals = [TargetNotFoundError, SectionUnavailableError, LogIdentityRefusedError,
   ProjectionDegradedError, DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError] as const;
@@ -622,7 +622,7 @@ type LaneReply = z.infer<typeof LaneReplySchema>;
 
 export class MissingLaneReceipt extends Error {}
 
-type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema>>
+type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema> | ItemAttemptHistoryResponse>
   | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
       logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
 
@@ -672,6 +672,7 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
           const run = requireTrustRun(deps.runReader, request.runId);
           return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, readStoredRunWorkflow(deps, run), request.query, timeline), run);
         }
+        if (request.kind === "attempt-history") return attemptHistoryOf(deps).read(request.runId, request.request);
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
         if (request.kind === "section") {
@@ -718,7 +719,8 @@ async function requestRunRead(
     binding.facts = key;
     binding.revision++;
   }
-  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search" : "run-detail";
+  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search"
+    : request.kind === "attempt-history" ? "run-attempt-history" : "run-detail";
   const response = await binding.lanes.read(binding.definition, RunReadRequestSchema.parse(request), {
     ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
   });
@@ -759,10 +761,16 @@ export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string
 
 export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: string, request: ItemAttemptHistoryRequest,
   signal?: AbortSignal, tab?: string): string | Promise<string> {
-  const lanes = runReadBindings.get(deps)?.lanes;
-  if (lanes !== undefined) return readItemAttemptHistoryBody(lanes, runId, request, readOptions("run-attempt-history", signal, tab));
+  if (runReadBindings.has(deps)) {
+    return requestRunRead(deps, { kind: "attempt-history", runId: RunIdSchema.parse(runId), request }, signal, tab)
+      .then(body => body ?? JSON.stringify(attemptHistoryOf(deps).read(runId, request)));
+  }
+  return JSON.stringify(attemptHistoryOf(deps).read(runId, request));
+}
+
+function attemptHistoryOf(deps: RunDetailQueryDeps) {
   if (deps.itemAttemptHistory === undefined) throw new SectionUnavailableError("same-item attempt history is not composed");
-  return JSON.stringify(deps.itemAttemptHistory.read(runId, request));
+  return deps.itemAttemptHistory;
 }
 
 function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: RunDetailWire) {
