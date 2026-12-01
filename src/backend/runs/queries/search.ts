@@ -57,6 +57,8 @@ export interface CrossDateSearchQueryDeps {
   readonly descriptors: {
     resolve(workflowId: string): CrossDateSearchDescriptorView | undefined;
   };
+  /** Every workflow `descriptors` resolves; a stored row of any other workflow is never matched by its workflow ID or subject. */
+  readonly registeredWorkflows?: readonly string[];
   readonly authority: {
     readSnapshot<Result>(read: (snapshot: CrossDateSearchAuthoritySnapshot) => Result): Result;
   };
@@ -451,6 +453,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
         const sourceQuery = {
           q: query.q,
           scope: query.scope,
+          ...(deps.registeredWorkflows === undefined ? {} : { registeredWorkflows: deps.registeredWorkflows }),
           facets: { ...facets, ...(day === undefined ? {} : {
             day: { startsAt: pacificMidnight(day), endsBefore: pacificMidnight(nextCalendarDay(day)) },
           }) },
@@ -580,13 +583,14 @@ export function createAuthorityCrossDateSearchService(input: {
   clock: Pick<Clock, "now">;
   cursorSigningKey: Uint8Array;
   descriptors: { resolve(id: string): AnyWorkflowDescriptor | undefined };
+  registeredWorkflows?: readonly string[];
   queuedTitle: (runId: string) => string | undefined;
   /** Only for an export whose lane proves all its source tables unchanged between pages. */
   exportPageSize?: number;
 }): CrossDateSearchQueryService {
-  const { database, sourceIdentity, clock, cursorSigningKey, descriptors, queuedTitle, exportPageSize } = input;
+  const { database, sourceIdentity, clock, cursorSigningKey, descriptors, registeredWorkflows, queuedTitle, exportPageSize } = input;
   let exportGeneration: number | undefined;
-  return createCrossDateSearchService({ clock, cursorSigningKey, descriptors, sourceIdentity,
+  return createCrossDateSearchService({ clock, cursorSigningKey, descriptors, sourceIdentity, ...(registeredWorkflows === undefined ? {} : { registeredWorkflows }),
     authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: exportPageSize === undefined ? database.getMeta().authorityGeneration
         : exportGeneration ??= database.getMeta().authorityGeneration,
