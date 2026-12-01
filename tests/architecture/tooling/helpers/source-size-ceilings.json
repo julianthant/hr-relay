@@ -197,7 +197,7 @@
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 46,
     "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 85,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
-    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 204,
+    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 205,
     "src/backend/transports/http/subscriptions/dashboard-stream.ts#DashboardStreamHub": 46
   }
 }

@@ -476,11 +476,12 @@ The `source-size-ceilings` guard checks physical lines in TypeScript files under
 and `tests/`. The general limit is 800 lines, with 400 for backend composition files and dashboard
 `.tsx` files under `app/` and `surfaces/`, and 1,500 for the named failure and migration catalogs.
 Functions under `src/` and `scripts/` have 200 lines, including nested code. Classes have 35 methods,
-including private methods, accessors and constructors. An oversized item must match its frozen
-baseline entry exactly. Lower the entry when an item shrinks and remove it when the item meets the
-budget or is deleted. CI fetches `origin/development` for architecture shards and rejects increases
-to existing entries or to any of the three baseline totals. Reduce size by moving a job behind its
-own module interface or deleting lines.
+including private methods, accessors, constructors and fields initialized with functions. An
+oversized item must match its frozen baseline entry exactly. Lower the entry when an item shrinks
+and remove it when the item meets the budget or is deleted. Architecture shards for development
+fetch `origin/development` and reject increases to existing entries or to any baseline total.
+Staging and production check their own checkout and baseline. Reduce size by moving a job behind
+its own module interface or deleting lines.
 
 ### 5.1 Required source scanners
 

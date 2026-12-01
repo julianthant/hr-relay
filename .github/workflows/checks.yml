@@ -217,9 +217,15 @@ jobs:
       matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
     steps:
       - uses: actions/checkout@v7
-      - name: Fetch development for architecture baselines
+      - name: Select the source-size baseline
         if: matrix.suite == 'architecture'
-        run: git fetch --no-tags --depth=1 origin +refs/heads/development:refs/remotes/origin/development
+        env:
+          BASE: ${{ github.base_ref || (inputs.kind == 'release' && 'main' || 'development') }}
+        run: |
+          printf 'RELAY_SIZE_CEILINGS_BASE=%s\n' "$BASE" >> "$GITHUB_ENV"
+          if [ "$BASE" = development ]; then
+            git fetch --no-tags --depth=1 origin +refs/heads/development:refs/remotes/origin/development
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version

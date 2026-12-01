@@ -52,7 +52,17 @@ function isMethod(node: ts.Node): node is Method {
     ts.isSetAccessorDeclaration(node) || ts.isConstructorDeclaration(node);
 }
 
-function methodName(node: Method, source: ts.SourceFile): string {
+function isCallableField(node: ts.Node): node is ts.PropertyDeclaration {
+  if (!ts.isPropertyDeclaration(node)) return false;
+  let value = node.initializer;
+  while (value && (ts.isParenthesizedExpression(value) || ts.isAsExpression(value) ||
+    ts.isTypeAssertionExpression(value) || ts.isSatisfiesExpression(value) || ts.isNonNullExpression(value))) {
+    value = value.expression;
+  }
+  return value !== undefined && (ts.isArrowFunction(value) || ts.isFunctionExpression(value));
+}
+
+function methodName(node: Method | ts.PropertyDeclaration, source: ts.SourceFile): string {
   if (ts.isConstructorDeclaration(node)) return "constructor";
   const prefix = ts.isGetAccessorDeclaration(node) ? "get " : ts.isSetAccessorDeclaration(node) ? "set " : "";
   const qualifier = node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword) ? "static " : "";
@@ -89,7 +99,8 @@ function measureSizes(sources: Iterable<readonly [string, string]>): Measurement
     function visit(node: ts.Node, scope: string): void {
       if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
         scope = qualify(scope, declarationName(node, source));
-        const methods = new Set(node.members.filter(isMethod).map(member => methodName(member, source)));
+        const methods = new Set(node.members.filter(member => isMethod(member) || isCallableField(member))
+          .map(member => methodName(member, source)));
         measured.classes.set(scope, methods.size);
       } else if ((isMethod(node) || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
         ts.isArrowFunction(node)) && node.body) {
@@ -195,6 +206,14 @@ function developmentBaseline(): Baseline {
   return oversizedBaseline(measureSizes(sourceAt(commit)));
 }
 
+function auditTargetRatchet(
+  baseline: Baseline,
+  target = "development",
+  readDevelopmentBaseline = developmentBaseline,
+): string[] {
+  return target === "development" ? auditRatchet(baseline, readDevelopmentBaseline()) : [];
+}
+
 function checkoutSizes(): Measurements {
   return measureSizes(gitVisibleFiles(ROOTS).filter(isSourceFile).map(path => [path, readFileSync(path, "utf8")]));
 }
@@ -207,9 +226,12 @@ function fixture(lines: number, functionLines = 200, methods = 35): string {
 }
 
 describe("source-size ceilings", () => {
-  it("keeps the repository within its budgets and development ceilings", () => {
+  it("keeps the checkout within its budgets and checks ceilings for development", () => {
     const baseline = baselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, "utf8")));
-    const violations = [...auditSizes(checkoutSizes(), baseline), ...auditRatchet(baseline, developmentBaseline())];
+    const violations = [
+      ...auditSizes(checkoutSizes(), baseline),
+      ...auditTargetRatchet(baseline, process.env.RELAY_SIZE_CEILINGS_BASE),
+    ];
     assert.deepEqual(violations, [], violations.join("\n"));
   });
 
@@ -227,6 +249,17 @@ describe("source-size ceilings", () => {
 
   it("admits the exact file, function and method budgets", () => {
     assert.deepEqual(auditSizes(measureSizes([[FILE, fixture(800, 197)]]), emptyBaseline()), []);
+  });
+
+  it.each([
+    "handler = () => 0;",
+    "#handler = function () { return 0; };",
+    "static handler = (() => 0) satisfies () => number;",
+  ])("counts a callable class field as a method (%s)", (field) => {
+    const source = fixture(800, 197).replace("  method30() {}", `  data = 0;\n  method30() {} ${field}`);
+    assert.deepEqual(auditSizes(measureSizes([[FILE, source]]), emptyBaseline()), [
+      `${FILE}#Counter: 36 methods exceeds the budget of 35 methods. ${REMEDY}`,
+    ]);
   });
 
   it("applies the file budgets for composition, views and the named catalogs", () => {
@@ -276,6 +309,25 @@ describe("source-size ceilings", () => {
     const head = { ...base, files: { [FILE]: 811, "src/other.ts": 819 } };
     assert.deepEqual(auditRatchet(head, base), [
       `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
+    ]);
+  });
+
+  it("enforces development ceilings for task pushes and development PRs", () => {
+    const base = { ...emptyBaseline(), files: { [FILE]: 801 } };
+    const head = { ...emptyBaseline(), files: { [FILE]: 802 } };
+    for (const target of [undefined, "development"]) {
+      assert.deepEqual(auditTargetRatchet(head, target, () => base), [
+        `${FILE}: baseline sets 802 lines, above the development ceiling of 801 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 802 lines exceeds the development ceiling of 801 lines. ${REMEDY}`,
+      ]);
+    }
+  });
+
+  it.each(["staging", "main"])("keeps checkout budgets without importing development ceilings on %s", (target) => {
+    const baseline = { ...emptyBaseline(), files: { [FILE]: 802 } };
+    assert.deepEqual(auditTargetRatchet(baseline, target, () => assert.fail("Release runs must not read development")), []);
+    assert.deepEqual(auditSizes(measureSizes([[FILE, fixture(803, 197)]]), baseline), [
+      `${FILE}: measured 803 lines, frozen ceiling 802 lines. ${REMEDY}`,
     ]);
   });
 
