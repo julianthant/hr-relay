@@ -4,10 +4,8 @@ import { useViewState } from '../../../app/navigation/view-route-model.js';
 import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName } from './sheets-v2-writes.js';
 import { EmptyState, FailureNotice, PageHeading, SearchInput, dsIcon, useToasts } from '../../../ds/ui.js';
 import { useSpreadsheetWiringAdapter, type LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
-import { decodeEditableWorkbook } from '../../../../models/dashboard/workbooks.js';
 import type { WorkbookLibraryAction, WorkbookLibraryEntry } from '../../../../models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { saveSpreadsheetDownload, spreadsheetDownload } from '../spreadsheet-chat-registration-model.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { fieldsOf, newestFirst, operatorTags, sheetOf, tableOf, tagsOf, useImportDraft, workflowTags } from './sheets-v2-model.js';
 import { SheetDialog, type DialogKind } from './sheets-v2-dialogs.js';
@@ -57,16 +55,10 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     syncing.current.add(id);
     return settled(adapter.changeLibrary(entry, edit), done, failed).finally(() => { if (!adapter.snapshot().pendingLibraries.includes(id)) syncing.current.delete(id); });
   };
-  const download = async (id: string) => {
-    const sheet = get(id);
-    try { if (sheet) saveSpreadsheetDownload(await spreadsheetDownload(decodeEditableWorkbook((await adapter.readNamedVersion(id, sheet.currentVersionId)).workbook))); }
-    catch { toast({ tone: 'danger', key: 'sheets-download', title: "Couldn't download the spreadsheet" }); }
-  };
   const menu = (id: string, action: MenuAction) => {
     const sheet = get(id);
     if (!sheet) return;
     if (action === 'sync') void change(id, { kind: 'sync' }, `Synced ${sheet.name}`, `Couldn't sync ${sheet.name}`);
-    else if (action === 'download') void download(id);
     else if (action === 'pin') void change(id, { kind: sheet.pinned ? 'unpin' : 'pin' });
     else setDialog({ kind: action, id });
   };

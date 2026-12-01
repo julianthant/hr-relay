@@ -90,10 +90,3 @@ export function spreadsheetChatRegistrationPort(adapter: Adapter): SpreadsheetCh
   if (!port) { port = createSpreadsheetChatRegistrationPort(adapter); ports.set(adapter, port); }
   return port;
 }
-
-export function saveSpreadsheetDownload(file: { name: string; blob: Blob }): void {
-  const url = URL.createObjectURL(file.blob), link = document.createElement('a');
-  link.href = url; link.download = file.name;
-  document.body.append(link); link.click(); link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
