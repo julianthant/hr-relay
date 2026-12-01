@@ -427,6 +427,8 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
   55: () => undefined, // Assistant turn queues and replies live in the person database.
   // The archive's timeline stays its log; the evidence that decides run state is copied beside it, as in the person database.
   56: archive => {
+    // An archive built since the cutover already holds its evidence, whatever schema its source backup had.
+    if (archive.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='run_evidence'").get() !== undefined) return;
     const columns = archive.prepare("SELECT * FROM timeline_events LIMIT 0").columns().map(column => Column.parse(column.name));
     createHistoryTable(archive, "run_evidence", columns);
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
