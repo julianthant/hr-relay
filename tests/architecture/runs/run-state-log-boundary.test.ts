@@ -44,3 +44,10 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   assert.ok(queuedTitle);
   assert.doesNotMatch(queuedTitle.getText(search), timelineAccess);
 });
+
+it("does not route log mutations through the state authority", () => {
+  const state = source("backend/storage/sqlite/authority-database.ts");
+  assert.doesNotMatch(state.text, /#authorityWrite\(\s*["'](?:timeline_events|debug_events)["']/u);
+  assert.doesNotMatch(state.text,
+    /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:main\.)?(?:timeline_events|debug_events)\b/iu);
+});

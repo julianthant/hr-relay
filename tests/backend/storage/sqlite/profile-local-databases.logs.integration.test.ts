@@ -6,15 +6,92 @@ import { it } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { MirrorLogRecordSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { createTimelineRepository } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { openConfirmedRetentionDatabase } from "../../../support/helpers/storage/confirmed-retention-fixtures.js";
 import { currentAtomicWriteFixture } from "../../../support/helpers/timeline-write-fixture.js";
 import { ATOMIC_WRITE_COMMIT, UUID_7, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+
+it("opens a fresh state database without either log table or its schema objects", async () => {
+  const { path, dispose } = await openAuthorityHarness();
+  try {
+    using state = new DatabaseSync(path, { readOnly: true });
+    assert.deepEqual(state.prepare(`SELECT type, name FROM sqlite_schema
+      WHERE tbl_name IN ('timeline_events','debug_events') ORDER BY type, name`).all(), []);
+  } finally { await dispose(); }
+});
+
+async function stoppedMirroredLogs() {
+  const fixture = await storageRecoveryFixture(7);
+  try {
+    {
+      using state = new DatabaseSync(fixture.path);
+      for (const migration of SQLITE_MIGRATIONS) {
+        if (migration.version > 7 && migration.version <= 54) {
+          for (const statement of migration.statements) state.exec(statement);
+        }
+      }
+      state.exec("UPDATE database_states SET schema_version=54; PRAGMA user_version=54");
+      const repository = createTimelineRepository({ database: state, read: work => work(),
+        mutate: work => work().result, assertOwner: () => {} });
+      createNoteTimelineWriter({ repository, clock: fixture.clock }).emitNote({
+        workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" },
+        level: "step", message: "Retained before the log cutover",
+      });
+      createDebugEventWriter({ repository, clock: fixture.clock, build: "test" }).emit({
+        category: "worker", phase: "settled", correlationId: "log-cutover",
+      });
+    }
+    const logs = openLogDatabases(fixture.path, fixture.root);
+    try { logs.reconcile(); }
+    finally { logs.close(); }
+    return fixture;
+  } catch (error) {
+    await fixture.dispose();
+    throw error;
+  }
+}
+
+it("removes both predecessor log tables after verifying the copied rows", async () => {
+  const fixture = await stoppedMirroredLogs();
+  try {
+    const report = await fixture.run();
+    assert.equal(report.state, "upgraded");
+    assert.equal(report.fromSchemaVersion, 54);
+    using state = new DatabaseSync(fixture.path, { readOnly: true });
+    assert.deepEqual(state.prepare(`SELECT name FROM sqlite_schema
+      WHERE tbl_name IN ('timeline_events','debug_events')`).all(), []);
+    using timeline = new DatabaseSync(join(fixture.root, "timeline.db"), { readOnly: true });
+    using dashboard = new DatabaseSync(join(fixture.root, "dashboard.db"), { readOnly: true });
+    assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_notes_fts WHERE timeline_notes_fts MATCH 'cutover'").get()?.n, 1);
+    assert.equal(dashboard.prepare("SELECT count(*) AS n FROM debug_events").get()?.n, 1);
+  } finally { await fixture.dispose(); }
+});
+
+it.each(["missing timeline row", "diverged debug row"])("refuses the stopped upgrade on a %s and leaves both state tables in place", async mismatch => {
+  const fixture = await stoppedMirroredLogs();
+  try {
+    if (mismatch === "missing timeline row") {
+      using timeline = new DatabaseSync(join(fixture.root, "timeline.db"));
+      timeline.exec("DELETE FROM timeline_events");
+    } else {
+      using dashboard = new DatabaseSync(join(fixture.root, "dashboard.db"));
+      dashboard.exec(`UPDATE debug_events SET payload_json=json_set(payload_json,'$.payload.event.correlationId','different-event')`);
+    }
+    await assert.rejects(fixture.run(), /log-database.*mismatch/u);
+    using state = new DatabaseSync(fixture.path, { readOnly: true });
+    assert.equal(state.prepare("PRAGMA user_version").get()?.user_version, 54);
+    assert.equal(state.prepare("SELECT count(*) AS n FROM timeline_events").get()?.n, 1);
+    assert.equal(state.prepare("SELECT count(*) AS n FROM debug_events").get()?.n, 1);
+  } finally { await fixture.dispose(); }
+});
 
 it("opens independently versioned log files and copies the retained log rows with their state cursors", async () => {
   const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();

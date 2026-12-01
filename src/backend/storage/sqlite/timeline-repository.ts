@@ -1,9 +1,11 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { SpanEventWireSchema } from "../../../models/events/types.js";
+import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { changeLogTriggers } from "./authority-change-log.js";
+import { readIntPragma } from "./authority-connection.js";
 import type { LogMutation } from "../events/log-mutations.js";
 import { TimelineAppendSchema, TimelineDiagnosticBudgetError, TimelineEventRecordSchema, TimelinePageRequestSchema,
   timelineAppendContent, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
@@ -108,6 +110,81 @@ export function debugEventFromRow(raw: unknown): TimelineEventRecord {
     throw new Error("debug-event-column-mismatch");
   }
   return record;
+}
+
+export function assertPredecessorLogParity(state: DatabaseSync, logs: Readonly<{
+  timeline: DatabaseSync;
+  dashboard: DatabaseSync;
+  timelineOffset: number;
+}>): void {
+  const checks = [
+    { table: "timeline_events", source: state.prepare("SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor"),
+      target: logs.timeline, offset: logs.timelineOffset, read: timelineEventFromRow },
+    { table: "debug_events", source: state.prepare("SELECT * FROM main.debug_events ORDER BY cursor"),
+      target: logs.dashboard, offset: 0, read: debugEventFromRow },
+  ];
+  for (const { table, source, target, offset, read } of checks) {
+    const mirrored = target.prepare(`SELECT * FROM ${table} WHERE cursor>? ORDER BY cursor`).iterate(offset);
+    try {
+      for (const raw of source.iterate()) {
+        const original = read(raw);
+        const copy = mirrored.next();
+        if (copy.done || canonicalJsonStringify(read(copy.value))
+          !== canonicalJsonStringify({ ...original, cursor: original.cursor + offset })) {
+          throw new Error(`log-database-migration-mismatch: ${table}`);
+        }
+      }
+      if (!mirrored.next().done) throw new Error(`log-database-migration-mismatch: ${table}`);
+    } finally { mirrored.return?.(); }
+  }
+}
+
+export const RUN_EVIDENCE_SPAN_KINDS = ["gate.opened", "gate.resolved", "transaction.fenced"] as const;
+export const RUN_EVIDENCE_KINDS = [
+  "operation-confirmed", "recovery-activity-started", "recovery-activity-ended", "checkpoint-recorded",
+  "checkpoint-replayed", "write-parked", "workbook-write-recorded", "workbook-reference-row-selected",
+  ...RUN_EVIDENCE_SPAN_KINDS,
+] as const;
+const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
+const RunEvidenceSpanKindSchema = z.enum(RUN_EVIDENCE_SPAN_KINDS);
+const RunEvidenceSpanPayloadSchema = z.strictObject({
+  kind: RunEvidenceSpanKindSchema, evidence: SpanEventWireSchema,
+}).refine(payload => payload.kind === payload.evidence.t);
+const RunEvidenceSpanRecordSchema = z.strictObject({ ...TimelineEventRecordSchema.shape, payload: RunEvidenceSpanPayloadSchema });
+
+export function stateEvidenceTable(database: DatabaseSync) {
+  return readIntPragma(database, "user_version") >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION
+    ? "run_evidence" as const : "timeline_events" as const;
+}
+
+export function readStateEvidence(database: DatabaseSync, eventId: string): TimelineEventRecord | undefined {
+  const table = stateEvidenceTable(database);
+  const row = database.prepare(`SELECT * FROM ${table} WHERE id=?`).get(eventId);
+  return row === undefined ? undefined : (table === "run_evidence" ? runEvidenceFromRow : timelineEventFromRow)(row);
+}
+
+export function isRunEvidence(record: z.infer<typeof TimelineAppendSchema>): boolean {
+  const { payload } = record;
+  return RunEvidenceKindSchema.safeParse(payload.kind === "span" ? payload.event.t : payload.kind).success;
+}
+
+export function runEvidenceFromRow(raw: unknown): TimelineEventRecord {
+  const row = RowSchema.parse(raw);
+  const kind = RunEvidenceKindSchema.parse(row.kind);
+  if (!RunEvidenceSpanKindSchema.safeParse(kind).success) return timelineEventFromRow(row);
+  const record = RunEvidenceSpanRecordSchema.parse(JSON.parse(row.payload_json));
+  return timelineEventFromRow({ ...row, payload_json: canonicalJsonStringify({ ...record,
+    payload: { kind: "span", event: record.payload.evidence } }) });
+}
+
+export function runEvidenceColumns(record: TimelineEventRecord) {
+  const columns = timelineEventColumns(record);
+  RunEvidenceKindSchema.parse(columns.kind);
+  if (record.payload.kind === "span") {
+    columns.payload_json = canonicalJsonStringify({ ...record,
+      payload: { kind: record.payload.event.t, evidence: record.payload.event } });
+  }
+  return columns;
 }
 
 /** Migration 39 moves debug entries out of the timeline into their own table; the change log does not capture it. */

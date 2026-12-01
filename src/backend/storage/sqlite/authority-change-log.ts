@@ -30,7 +30,7 @@ function jsonText<T extends z.ZodType>(schema: T) {
 /** One stored change entry, strictly parsed: a NULL key is a column that held no text, which emits nothing. */
 export const ChangeEntrySchema = z.strictObject({
   seq: z.number().int().positive(),
-  table_name: z.union([AuthorityTableNameSchema.exclude(["database_states", "debug_events"]), z.literal(RUN_REFERENCES_TABLE)]),
+  table_name: z.union([AuthorityTableNameSchema.exclude(["database_states"]), z.literal(RUN_REFERENCES_TABLE)]),
   row_key: jsonText(z.array(z.union([z.string(), z.number()])).min(1)),
   op: z.enum(["insert", "update", "delete"]),
   keys_json: jsonText(z.array(DependencyKeySchema.nullable())),
@@ -51,7 +51,7 @@ export function singletonChangeKeys(before: SingletonImage, after: SingletonImag
 }
 
 /** The columns of each table's primary key at the current schema, in the order a change entry's `row_key` lists them. */
-export function currentRowKey(table: AuthorityTableName): readonly string[] {
+export function currentRowKey(table: AuthorityTableName | "timeline_events" | "debug_events"): readonly string[] {
   switch (table) {
     case "deleted_runs": case "run_search": return ["run_id"];
     case "worker_pools": return ["workflow"];
@@ -61,7 +61,7 @@ export function currentRowKey(table: AuthorityTableName): readonly string[] {
     case "workbook_payloads": return ["digest"];
     case "auth_leases": return ["credential_key"];
     case "assistant_session_claims": return ["action_id"];
-    case "timeline_events": case "debug_events": case "run_state_facts": return ["cursor"];
+    case "timeline_events": case "debug_events": case "run_state_facts": case "run_evidence": return ["cursor"];
     default: return ["id"];
   }
 }
@@ -84,12 +84,8 @@ const requestFamilies = (json: (image: Image) => string, path: string) => (image
 const all = (...parts: readonly ((image: Image) => string[])[]) => (image: Image): string[] => parts.flatMap(part => part(image));
 const none = (): string[] => [];
 
-/**
- * Tables that carry capture triggers. `database_states` has none: readers compare the singleton with the image they last
- * validated. `debug_events` has none: a debug write is no change to any reader, and its rows are validated when read.
- */
-export type CapturedTable = Exclude<AuthorityTableName, "database_states" | "debug_events">;
-const isCapturedTable = (table: AuthorityTableName): table is CapturedTable => table !== "database_states" && table !== "debug_events";
+/** The singleton is compared with the last validated image directly. */
+export type CapturedTable = Exclude<AuthorityTableName, "database_states"> | "timeline_events";
 
 /**
  * The keys each table's images emit, as SQL over `OLD` or `NEW`. Runs named inside JSON are not listed here: they reach
@@ -139,6 +135,7 @@ const TABLE_KEYS = deepFreeze<Record<CapturedTable, (image: Image) => string[]>>
   notification_states: none,
   artifacts: none,
   timeline_events: columns({ run: "run_id", intent: "operation_id" }),
+  run_evidence: columns({ run: "run_id", intent: "operation_id" }),
   diagnostic_snapshots: columns({ run: "run_id", snapshot: "id" }),
   diagnostic_files: columns({ snapshot: "snapshot_id" }),
   dryrun_results: columns({ run: "run_id" }),
@@ -165,7 +162,7 @@ export const RUN_REFERENCE_SOURCES = deepFreeze({
 export type RunReferenceSource = keyof typeof RUN_REFERENCE_SOURCES;
 export const RunReferenceSourceSchema = z.enum(["commands", "command_audits", "write_intents", "workbook_operations"]);
 
-const rowKey = (table: AuthorityTableName, image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
+const rowKey = (table: AuthorityTableName | "timeline_events", image: string) => `json_array(${currentRowKey(table).map(column => `${image}.${column}`).join(",")})`;
 
 /** The run ids one image of a source row references, as a SELECT of `value`; invalid JSON references nothing and is refused by row validation. */
 export function runReferenceSelect(table: RunReferenceSource, image: string): string {
@@ -175,7 +172,7 @@ export function runReferenceSelect(table: RunReferenceSource, image: string): st
 
 /** A source row's own `source:` key, in the text form `run_references` entries carry: its table and its row key as JSON text. */
 const sourceKey = (table: RunReferenceSource, image: string) => `'source:'||json_array('${table}',${rowKey(table, image)}||'')`;
-const isRunReferenceSource = (table: AuthorityTableName): table is RunReferenceSource => RunReferenceSourceSchema.safeParse(table).success;
+const isRunReferenceSource = (table: AuthorityTableName | "timeline_events"): table is RunReferenceSource => RunReferenceSourceSchema.safeParse(table).success;
 
 /**
  * The references the source rows of `table` imply, as `SELECT run_id,table_name,row_key`; `where` narrows the source rows
@@ -244,7 +241,7 @@ function runReferenceCaptureTriggers(): string[] {
 
 const SOURCES = RunReferenceSourceSchema.options;
 /** Authority tables created after migration 31. */
-const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts"]);
+const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts", "run_evidence"]);
 
 /**
  * Migration 31. Adds the change log and the run references with their backfill, the capture and reference triggers, and
@@ -272,7 +269,8 @@ export const CHANGE_LOG_MIGRATION = deepFreeze({ version: CHANGE_LOG_SCHEMA_VERS
   "CREATE INDEX workbook_library_snapshots_workbook_idx ON workbook_library_snapshots(workbook_id,id)",
   "CREATE INDEX commands_request_family_idx ON commands(json_extract(request_json,'$.family'))",
   "CREATE INDEX run_search_build_idx ON run_search(json_extract(metadata_json,'$.buildGeneration'),run_id)",
-  ...AuthorityTableNameSchema.options.flatMap(table => !isCapturedTable(table) || TABLES_AFTER_CHANGE_LOG.has(table) ? [] : changeLogTriggers(table)),
+  ...AuthorityTableNameSchema.options.flatMap(table => table === "database_states" || TABLES_AFTER_CHANGE_LOG.has(table)
+    ? [] : [...changeLogTriggers(table), ...(table === "artifacts" ? changeLogTriggers("timeline_events") : [])]),
   ...runReferenceCaptureTriggers(),
   ...SOURCES.flatMap(runReferenceTriggers),
 ] });

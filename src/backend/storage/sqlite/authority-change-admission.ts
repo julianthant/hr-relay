@@ -52,7 +52,7 @@ function tableDependents(database: DatabaseSync, table: AuthorityTableName, key:
     case "assistant_chain_steps": return byColumn(table, { chain: "chain_id", proposal: "proposal_id", "session-claim": "session_claim_id" })(database, key);
     case "assistant_messages": return byColumn(table, { watch: "id" })(database, key);
     case "assistant_run_watches": return byColumn(table, { conversation: "conversation_id", watch: "id" })(database, key);
-    case "run_results": case "run_receipts": case "timeline_events": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
+    case "run_results": case "run_receipts": case "run_evidence": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
     default: return [];
   }
 }

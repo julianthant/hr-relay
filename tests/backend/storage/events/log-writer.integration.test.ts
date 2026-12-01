@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { it } from "vitest";
 import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
@@ -28,7 +29,7 @@ function ssePair() {
   }));
 }
 
-it("accepts BFF debug events while state is locked and drains exact rows in emission order", async () => {
+it("commits BFF debug events in emission order while the state write lock is held", async () => {
   const { database, path, stateRoot, dispose } = await openAuthorityHarness();
   const faults: Error[] = [];
   const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
@@ -39,18 +40,19 @@ it("accepts BFF debug events while state is locked and drains exact rows in emis
     assert.throws(() => database.authority.timelineEvents.append(events[0]), /debug-log-writer-thread-required/u);
     using peer = new DatabaseSync(path);
     peer.exec("BEGIN IMMEDIATE");
-    const committed = events.map(event => writer.appendDebug(event));
-    assert.deepEqual(database.authority.timelineEvents.debugPage({}), []);
-    peer.exec("ROLLBACK");
-
-    await writer.close();
-    assert.deepEqual(await Promise.all(committed), ["inserted", "inserted"]);
+    try {
+      const committed = events.map(event => writer.appendDebug(event));
+      const [results] = await Promise.race([
+        Promise.all([Promise.all(committed), writer.flush()]),
+        delay(2000, undefined, { ref: false }).then(() => { throw new Error("debug commit waited for the state write lock"); }),
+      ]);
+      assert.deepEqual(results, ["inserted", "inserted"]);
+    } finally { peer.exec("ROLLBACK"); }
     const rows = database.authority.timelineEvents.debugPage({});
     assert.deepEqual(rows.map(({ cursor: _cursor, ...event }) => event), events);
     using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
-    using state = new DatabaseSync(path, { readOnly: true });
-    const payloads = "SELECT payload_json FROM debug_events ORDER BY cursor";
-    assert.deepEqual(dashboard.prepare(payloads).all(), state.prepare(payloads).all());
+    assert.deepEqual(dashboard.prepare("SELECT id FROM debug_events ORDER BY cursor").all().map(row => row.id),
+      events.map(event => event.eventId));
     assert.deepEqual(faults, []);
   } finally {
     try { await writer.close(); } finally { await dispose(); }
