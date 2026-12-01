@@ -1069,6 +1069,7 @@ export function composeProfileRuntime(input: Readonly<{
   type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
   type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
     | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> }
+    | { state: "busy"; commandId: string }
     | { state: "failed"; error: unknown });
   type Supervisor = ProfileWorkerPool;
   type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: Supervisor };
@@ -1221,6 +1222,8 @@ export function composeProfileRuntime(input: Readonly<{
     ...(input.onboardingDuo === undefined ? {} : { onboardingDuo: input.onboardingDuo }),
     idleFence: { withIdleProfile: (profileId, body) => {
       const entry = resources.get(profileId)?.ordinary;
+      // A log out still draining this profile is a wait, not a lost session.
+      if (entry?.logoutDrain?.state === "pending" || entry?.logoutDrain?.state === "busy") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts: busyCounts(profileId) });
       if (entry === undefined || entry.state !== "open" || entry.preparation !== undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       const owned = initializeOwners(profileId, entry.admission), context = owned.context, activity = owned.activity;
       if (context === undefined || activity === undefined) throw new RuntimeCustodyUncertainError([new Error("profile-resource-custody-unavailable")]);
@@ -1361,6 +1364,21 @@ export function composeProfileRuntime(input: Readonly<{
       }
     } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
   };
+  /** Proves the held drain idle, or records it busy with its admission hold kept and refuses with its counts. */
+  const settleLogoutDrain = (entry: Owned, profileId: string, epoch: number, commandId: string): void => {
+    entry.admission.assertProfileRuntime();
+    const current = machine.readProfileRegistry();
+    if (current.sessionGeneration !== epoch || current.activeProfileId !== profileId) throw new Error("profile-logout-drain-owner-changed");
+    const heldAdmission = entry.context!.database.authority.runs.admission();
+    if (heldAdmission.state !== "draining" || heldAdmission.commandId !== commandId) throw new Error("profile-logout-admission-changed");
+    const counts = entry.activity!.busyCounts(profileId);
+    if (counts !== undefined) {
+      // The session stays usable while its admission hold keeps new work out; the next log out proves idle again.
+      entry.logoutDrain = { state: "busy", epoch, commandId }; entry.state = "open";
+      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
+    }
+    entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.readProfileResourceCustody() }; entry.state = "closing";
+  };
   return Object.freeze({ session, beginClose, busyCounts,
     async drainForLogout(token: string): Promise<void> {
       const available = session.prepareCurrentStorage(token);
@@ -1372,6 +1390,8 @@ export function composeProfileRuntime(input: Readonly<{
         if (held.logoutDrain.epoch !== selected.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         if (held.logoutDrain.state === "failed") throw held.logoutDrain.error;
         if (held.logoutDrain.state === "pending") await held.logoutDrain.completion;
+        // A busy drain keeps its admission hold; only the idle proof runs again.
+        if (held.logoutDrain.state === "busy") settleLogoutDrain(initializeOwners(profileId, held.admission), profileId, selected.epoch, held.logoutDrain.commandId);
         return;
       }
       assertCurrent(token);
@@ -1391,15 +1411,9 @@ export function composeProfileRuntime(input: Readonly<{
         await lifetime.awaitOwnedChildrenClosed();
         await entry.context!.account.signOut();
         await entry.context!.account.close();
-        entry.admission.assertProfileRuntime();
-        const current = machine.readProfileRegistry();
-        if (current.sessionGeneration !== epoch || current.activeProfileId !== profileId) throw new Error("profile-logout-drain-owner-changed");
-        const heldAdmission = entry.context!.database.authority.runs.admission();
-        if (heldAdmission.state !== "draining" || heldAdmission.commandId !== commandId) throw new Error("profile-logout-admission-changed");
-        const counts = entry.activity!.busyCounts(profileId);
-        if (counts !== undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
-        entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.readProfileResourceCustody() };
+        settleLogoutDrain(entry, profileId, epoch, commandId);
       })().catch((error: unknown) => {
+        if (entry.logoutDrain?.state === "busy") throw error;
         if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); entry.admission.retainSourceClosure(error); }
         const failure = error instanceof RuntimeCustodyUncertainError ? error : new RuntimeCustodyUncertainError([error]);
         entry.logoutDrain = { state: "failed", epoch, error: failure };

@@ -562,6 +562,10 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       result: profileRuntime.session.changeDuoKey(token, request.change) }));
   });
   const serveDuoReenrol = async (c: Context, respond: (token: string, body: unknown) => unknown) => {
+    // The session's own Duo calls wait through a log out or switch in flight; any other credential stays stale.
+    if (transitioning && loopback(c.req.raw) && [selection, pending].some(held => held !== undefined && carries(c.req.raw, held.sessionId))) {
+      throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+    }
     const token = current(c.req.raw).token;
     return c.json(await respond(token, await c.req.json()));
   };
