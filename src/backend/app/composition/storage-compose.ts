@@ -59,7 +59,7 @@ import { reclaimStartupArtifactStages } from "../../storage/artifacts/content-ad
 import { takeCanonicalCredentialStartupStageRepairs } from "../../storage/configuration/canonical-credential-store.js";
 import { reconcileStartupAuthorityStages } from "../../storage/sqlite/backup-service.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { AuthorityFormatUnsupportedError } from "../../storage/sqlite/authority-errors.js";
+import { AuthorityFormatUnsupportedError, AuthorityWriterBusyError } from "../../storage/sqlite/authority-errors.js";
 import { doctorAuthorityStorage, OfflineAuthorityRestoreService, summarizeSpanAuthorityReconciliation } from "../../storage/sqlite/index.js";
 
 import { resumeAutomaticAuthorityRestore } from "../../storage/sqlite/offline-restore.js";
@@ -1226,10 +1226,16 @@ export function composeProfileRuntime(input: Readonly<{
       if (context === undefined || activity === undefined) throw new RuntimeCustodyUncertainError([new Error("profile-resource-custody-unavailable")]);
       // The proof and body's hold share one write transaction, so no claim, enqueue or lease commits between them. The swap runs
       // after this commits, synchronously and under the hold, which every session, context and guarded transaction refuses.
-      return context.database.withAuthorityTransaction(() => {
-        activity.assertDuoSwitchIdle(profileId);
-        return body();
-      });
+      try {
+        return context.database.withAuthorityTransaction(() => {
+          activity.assertDuoSwitchIdle(profileId);
+          return body();
+        });
+      } catch (error) {
+        // A held writer lock refuses before the proof runs, so nothing changed and the switch can retry.
+        if (error instanceof AuthorityWriterBusyError) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { cause: error });
+        throw error;
+      }
     } },
     credentialsFor: (admission, purpose) => {
       const profileId = admission.profileBinding.profileId, entry = resources.get(profileId) ?? {};

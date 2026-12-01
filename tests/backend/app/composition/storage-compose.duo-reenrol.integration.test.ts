@@ -12,6 +12,7 @@ import { requireLifecycleApplied, RunRecordService } from "../../../../src/backe
 import type { WorkerMemberView } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { DuoReenrolOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
@@ -124,6 +125,24 @@ it("refuses commit with PROFILE_DUO_REENROL_BUSY for an open write intent, a hel
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" }, Object.keys(facts)[0]);
     spy.mockRestore();
     assertCommittable(f);
+  }
+});
+
+it("refuses commit with the retryable PROFILE_DUO_REENROL_BUSY while another writer holds the lock at either idle check, then commits", async () => {
+  for (const check of [1, 2]) {
+    const f = await stagedRuntime();
+    const transaction = f.context.database.withAuthorityTransaction.bind(f.context.database);
+    let calls = 0;
+    const spy = vi.spyOn(f.context.database, "withAuthorityTransaction").mockImplementation(((...args: Parameters<typeof transaction>) => {
+      if (++calls === check) throw new AuthorityWriterBusyError({ cause: new Error("database is locked") });
+      return transaction(...args);
+    }) as typeof transaction);
+    await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: undefined }, `check ${String(check)}`);
+    assertCommittable(f);
+    assert.equal(f.runtime.session.duoReenrolCommitHeld(f.active.profileId), false);
+    assert.deepEqual(await f.commit(), { state: "active", token: f.active.token, epoch: f.active.epoch, profileId: f.active.profileId });
+    spy.mockRestore();
+    assert.notEqual(f.duo().identity, f.before.identity);
   }
 });
 
