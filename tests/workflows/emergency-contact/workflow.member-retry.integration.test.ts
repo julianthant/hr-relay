@@ -129,8 +129,7 @@ function assertAccounting(f: Fixture, expectedIds: readonly string[], previousGe
 }
 
 for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable readable receipts and fresh accounting`, async () => {
-  const f = fixture;
-  const logs = captureLogs(f.database);
+  const f = fixture, logs = captureLogs(fixture.database);
   f.control.failAccounting = parentFailure;
   await f.canonical.execute(f.parentRun, signal());
   const original = f.current(); assert.ok(original.completion);
@@ -698,9 +697,8 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     transactionDepth += 1;
     try { return transaction(work); } finally { transactionDepth -= 1; }
   };
-  const claimed: string[] = [];
+  const claimed: string[] = [], logs = captureLogs(f.database);
   const debugEvents = createDebugEventWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, build: "test" });
-  const logs = captureLogs(f.database);
   let report: Awaited<ReturnType<typeof runWorkerLoop>>;
   try {
     report = await runWorkerLoop({ ...f.harness.deps, debugEvents, ...(diagnostics === undefined ? {} : { diagnostics }), workflowId: f.root.descriptor.id, workerId: owner.workerId, lifecycle,

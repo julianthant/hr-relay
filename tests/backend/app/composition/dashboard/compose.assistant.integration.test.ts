@@ -7,8 +7,7 @@ import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/work
 import type { WorkbookLibraryChangeSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantHistoryOperation } from '../../../../../src/models/dashboard/assistant.js';
-import * as logWriters from "../../../../../src/backend/storage/events/log-writer.js";
-import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { composeWithLogWriter, type DebugRecords } from "../../../../support/helpers/backend/http-route-logs.js";
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
 import { z } from "zod";
@@ -145,9 +144,8 @@ type ServedAssistantFixture = {
   originalFetch: typeof fetch;
   origin: string;
   post: (path: string, value: unknown) => Promise<unknown>;
-  /** Waits for the composed log writer, then reads the debug rows it committed to dashboard.db. */
   flushLogs: () => Promise<void>;
-  debugRecords: () => ReturnType<ReturnType<typeof openDashboardLogReader>["page"]>;
+  debugRecords: DebugRecords;
 };
 function readFixtureAuthority<T>(context: ServedAssistantFixture["context"], read: (database: ReturnType<typeof openReadOnlyDatabase>) => T): T {
   const path = join(context.admission.stateRoot, "state.db");
@@ -206,18 +204,10 @@ async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Pr
     const context = runtime.selectedContext(active.token);
     const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
     beforeDashboard?.(context, clock);
-    const writerFactory = vi.spyOn(logWriters, "startLogWriter");
-    const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
+    const { composed: dashboard, flushLogs, debugRecords } = await composeWithLogWriter(f, () => composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
       clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
-      ...(workerProcess === undefined ? {} : { workerProcess }) });
+      ...(workerProcess === undefined ? {} : { workerProcess }) }));
     owner.dashboard = dashboard;
-    const writerResult = writerFactory.mock.results[0]; writerFactory.mockRestore();
-    assert.ok(writerResult?.type === "return", "composed log writer started");
-    const flushLogs = () => writerResult.value.flush();
-    const debugRecords = () => {
-      const reader = openDashboardLogReader(f.stateRoot, f.admission.profileBinding, 500);
-      try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); }
-    };
     const origin = `http://127.0.0.1:${String(dashboard.port)}`;
     const post = async (path: string, value: unknown): Promise<unknown> => {
       const response = await originalFetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(value) });
@@ -406,21 +396,16 @@ it('serves preference CAS and replay', async () => {
       const selected = CommandResultSchema.parse(await post('commands', command));
       assert.equal(selected.state, 'applied');
       const changed = AssistantModelPreferenceViewSchema.parse(await (await originalFetch(`${origin}/api/v1/assistant/model-preference`)).json());
-      assert.equal(changed.revision, view.revision + 1);
-      assert.deepEqual(changed.preference, command.payload);
-      await flushLogs();
-      const beforeReplay = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
+      assert.equal(changed.revision, view.revision + 1); assert.deepEqual(changed.preference, command.payload);
+      await flushLogs(); const beforeReplay = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
       assert.equal(CommandResultSchema.parse(await post('commands', command)).state, 'already-applied');
-      await flushLogs();
-      assertOnlyLoopStallWrites(context.database, beforeReplay, debugRecords);
+      await flushLogs(); assertOnlyLoopStallWrites(context.database, beforeReplay, debugRecords);
       const beforeForeign = transport.calls.length, beforeForeignFault = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
       const foreign = { ...command, commandId: randomUUID(), target: { ...command.target, profileId: randomUUID(), expectedRevision: changed.revision } };
       assert.notEqual(CommandResultSchema.parse(await post('commands', foreign)).state, 'applied');
       assert.equal(transport.calls.length, beforeForeign);
-      await flushLogs();
-      assertHttpFaultOnly({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords }, beforeForeignFault, 1);
-      assert.equal(context.database.authority.commands.get(foreign.commandId), undefined);
-      assert.equal(context.database.authority.commandAudits.findByCommand(foreign.commandId), undefined);
+      await flushLogs(); assertHttpFaultOnly({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords }, beforeForeignFault, 1);
+      assert.equal(context.database.authority.commands.get(foreign.commandId), undefined); assert.equal(context.database.authority.commandAudits.findByCommand(foreign.commandId), undefined);
 
   });
 });

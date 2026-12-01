@@ -3,8 +3,7 @@ import { createWorkerCommandResultQuery } from "../../../../src/backend/runs/que
 import { createPreflightReportService } from "../../../../src/backend/runtime/preflight/report-service.js";
 import { AUTHORITY_DERIVED_TABLES } from "../../../../src/models/config/authority.js";
 import type { TimelineAppend } from "../../../../src/models/events/timeline.js";
-import { captureLogs } from "../storage/captured-logs.js";
-import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { debugRecords, openHarnessLogs, type DebugRecords } from "./http-route-logs.js";
 import { resolveWriteCommandTarget } from "../../../../src/backend/runs/commands/write-command-target.js";
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
@@ -249,13 +248,7 @@ export async function harness(options: {
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "bff-flow-test" },
     clock,
   );
-  // Routes read run logs from timeline.db, as the dashboard's run-detail lane does, so published rows reach the log files too.
-  const logFiles = openLogDatabases(join(stateRoot, "state.db"), stateRoot);
-  const logs = captureLogs(database, mutation => { logFiles.apply([mutation]); });
-  capturedDebug.set(database, logs.debug);
-  const { installationId, profileId } = database.getMeta();
-  if (installationId === undefined || profileId === undefined) throw new Error("harness-profile-unbound");
-  const timelineLog = openTimelineLogReader(stateRoot, { installationId, profileId }, 1000);
+  const { timelineLog, close: closeLogs } = openHarnessLogs(database, stateRoot);
   database.withAuthorityTransaction(repositories => {
     seedInitialSettingsRuntimeConfig(database, clock);
     repositories.configSnapshots.insert(CONFIG_SNAPSHOT);
@@ -278,9 +271,7 @@ export async function harness(options: {
     const readiness = await Promise.allSettled([artifacts.ready, artifactReader.ready]);
     const failures = readiness.filter(result => result.status === "rejected").map((result): unknown => result.reason);
     if (failures.length > 0) throw new AggregateError(failures, "artifact initialization failed");
-    logs.unbind();
-    timelineLog.close();
-    logFiles.close();
+    closeLogs();
     database.close();
     await profile.close();
   });
@@ -580,15 +571,7 @@ export const ASSISTANT_HISTORY_TABLES = Object.freeze(["assistant_conversations"
 export interface HistoryWrites { readonly tables: readonly string[]; readonly writes: number }
 const NO_HISTORY_WRITES: HistoryWrites = { tables: [], writes: 0 };
 
-/** Debug events the harness's database published; a world with its own log writer passes `debug` to read its dashboard log instead. */
-type DebugRecords = () => readonly TimelineAppend[];
-const capturedDebug = new WeakMap<object, DebugRecords>();
-function debugRecords(h: Readonly<{ database: object; debug?: DebugRecords }>): readonly TimelineAppend[] {
-  const read = h.debug ?? capturedDebug.get(h.database);
-  if (read === undefined) throw new Error("fixture debug source missing");
-  return read();
-}
-
+// A world with its own log writer passes `debug` to read its dashboard log instead of the harness database's published rows.
 export function faultAuthoritySnapshot(h: Pick<Harness, "database" | "stateRoot"> & Readonly<{ debug?: DebugRecords }>, history: HistoryWrites = NO_HISTORY_WRITES) {
   const raw = new DatabaseSync(join(h.stateRoot, "state.db"), { readOnly: true });
   try {
