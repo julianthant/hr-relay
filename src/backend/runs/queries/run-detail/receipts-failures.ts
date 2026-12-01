@@ -3,7 +3,7 @@ import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../model
 import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
-import { readStoredRunTimeline } from "../stored-run-read.js";
+import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { FailureRetryWireSchema, projectFailureDisplay } from "../../../../models/dashboard/failure-display.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
@@ -36,7 +36,7 @@ import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
-import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -109,16 +109,16 @@ export function buildReceiptFailureSection(
     ...(failure.nodeId === undefined ? {} : { nodeId: failure.nodeId }),
   } };
   const recovery = failureRecovery(deps, authority, failure);
-  const value = FailureDetailWireSchema.parse({ ...native,
+  const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
     ...recovery, ...failureDetailWire(
       runId,
       failure,
       trust,
       retainedRunProtectedBindings(authority).length > 0,
       deps.captures,
-    ), ...(registered ? {} : { workflowId: UNAVAILABLE_WORKFLOW_ID }), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
+    ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
     retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
-  });
+  }), readStoredRunWorkflow(deps, authority)));
   return RunDetailSectionResponseSchema.parse({
     section: "failure",
     payload: { state: "available", value: { ...value, decision: failureDecision(value) } },

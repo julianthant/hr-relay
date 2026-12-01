@@ -2,6 +2,8 @@ import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type NotificationD
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { FailureDetailWire } from "../../../models/dashboard/run-detail.js";
+import { projectFailureDisplay } from "../../../models/dashboard/failure-display.js";
 import { LogIdentityRefusedError } from "../commands/refusals.js";
 import { isLiveRunNote } from "../../storage/events/log-mutations.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
@@ -107,4 +109,16 @@ export function readStoredGateRecords(deps: RunDetailQueryDeps, run: RunRecord) 
 export function readStoredParkedWriteChecks<Check>(deps: RunDetailQueryDeps, run: RunRecord,
   audits: { parkedWriteChecks(runId: string): readonly Check[] } | undefined): readonly Check[] {
   return readStoredRunWorkflow(deps, run).state === "registered" ? audits?.parkedWriteChecks(run.envelope.runId) ?? [] : [];
+}
+
+const UNAVAILABLE_FAILURE_PROSE = `${UNAVAILABLE_WORKFLOW_LABEL}. Stored failure details are not shown for this historical run.`;
+
+/** A retired run's stored failure names its subject, page and cause; only the code and its fixed display are served. */
+export function readStoredFailureEvidence(failure: FailureDetailWire, workflow: StoredRunWorkflow): FailureDetailWire {
+  if (workflow.state === "registered") return failure;
+  const { page: _page, action: _action, nodeId: _nodeId, taskId: _taskId, ...rest } = failure;
+  return { ...rest, workflowId: UNAVAILABLE_WORKFLOW_ID, summary: UNAVAILABLE_FAILURE_PROSE, display: projectFailureDisplay(failure),
+    subject: { state: "absent", reason: UNAVAILABLE_FAILURE_PROSE },
+    causeChain: [{ code: failure.code, summary: UNAVAILABLE_FAILURE_PROSE, role: "primary", transient: failure.transient }],
+    remediation: [{ kind: "no-safe-action", message: UNAVAILABLE_FAILURE_PROSE }] };
 }

@@ -482,3 +482,33 @@ it("shows only neutral note metadata for an undeclared workflow in the Logs pane
   assert.deepEqual(unavailable.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
   assert.doesNotMatch(JSON.stringify(unavailable.rows), /Synthetic employee status note|Synthetic research department/u);
 });
+
+it("serves a retired run's failure without its stored subject, page or cause prose beside a registered one", async () => {
+  const w = await world({ descriptors: queueDescriptors });
+  const at = w.clock.now().toISOString();
+  const failed = (seed: number, workflow: string, sentinel: string, digest: string) => {
+    const failure = FailureRecordSchema.parse({ ...failureRecordOf({ seed, code: "UNEXPECTED_PAGE_STATE", workflow }),
+      occurredAt: at, summary: `${sentinel} summary`, nodeId: "searching", taskId: "ucpath/search-person-org",
+      causeChain: [{ code: "UNEXPECTED_PAGE_STATE", summary: `${sentinel} cause`, role: "primary", transient: false }],
+      remediation: [{ kind: "operator-action", message: `${sentinel} remediation` }],
+      subject: { observed: { kind: "name", digest } }, page: { titleRedacted: `${sentinel} page` } });
+    queuedEventOf(w, { seed, workflow, lifecycle: { state: "terminal", outcome: "failed", failureId: failure.failureId, endedAt: at } });
+    w.authority.failures.set(failure.failureId, failure);
+    return failure;
+  };
+  const registered = failed(83, "person-lookup", "registered-sentinel", "cd".repeat(32));
+  const retired = failed(84, "retired-workflow", "retired-sentinel", "ef".repeat(32));
+  const deps: RunDetailQueryDeps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
+    projection: w.projection, authority: w.authority, descriptors: queueDescriptors,
+    trust: { getFailure: id => w.authority.getFailure(id), countFailuresByFingerprint: () => 1,
+      ensureReceipt: () => { throw new Error("a failure read must not derive a receipt"); } } };
+  const served = (runId: string) => JSON.stringify(buildRunSection(deps, runId, "failure"));
+  const registeredBody = served(registered.runId);
+  assert.match(registeredBody, /registered-sentinel cause/u);
+  assert.match(registeredBody, /registered-sentinel remediation/u);
+  assert.match(registeredBody, /registered-sentinel page/u);
+  assert.match(registeredBody, /cdcdcd/u);
+  const retiredBody = served(retired.runId);
+  assert.match(retiredBody, /unavailable-workflow|Unavailable workflow/u);
+  assert.doesNotMatch(retiredBody, /retired-sentinel|retired-workflow|efefef|ucpath\/search-person-org/u);
+});
