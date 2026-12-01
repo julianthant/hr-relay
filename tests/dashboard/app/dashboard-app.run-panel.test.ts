@@ -72,6 +72,42 @@ it('keeps Queue, run detail and attempt history usable with a retained undeclare
   assert.ok(detail?.textContent?.includes(earlierName));
 });
 
+it('mounts read-only retained Logs for an undeclared workflow and reaches them from Skip to run logs', async () => {
+  const served = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.runningRun);
+  assert(served?.parent === null);
+  const workflowId = 'retired-workflow';
+  const retained = { ...served, workflowId };
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE,
+    queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row => row.runId === retained.runId ? retained : row),
+    workflowCounts: [...FIXTURE_DAY_WIRE.workflowCounts, { workflowId, count: 1, statusCounts: [{ status: retained.status, count: 1 }] }] });
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: 'http://fixture.test', fetchImpl: async (url, init) => app.request(url, init) });
+  const titles: string[] = [];
+  const client: DashboardClient = { ...transport,
+    runDetail: async (runId, signal) => {
+      const detail = await transport.runDetail(runId, signal);
+      if (runId !== retained.runId) return detail;
+      titles.push(detail.header.title);
+      return { ...detail, captures: { state: 'absent', reason: 'not-captured' }, header: { ...detail.header, workflowId, workflowUnavailable: true } };
+    },
+    subscribeDay: input => { input.onDay(day); input.onState({ state: 'live' }); return { select() {}, close() {} }; } };
+  window.history.replaceState(null, '', `/?day=${day.day}&run=${retained.runId}&section=logs`);
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: servedLogsComposition }) })));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+
+  const logs = host.querySelector<HTMLElement>('[aria-label="Selected run logs"]');
+  assert(logs, host.querySelector('.dashboard-log-column')?.textContent ?? '');
+  assert.ok(logs.textContent?.includes('Unavailable workflow'));
+  assert.equal(titles.length > 0, true, 'the served detail was read');
+  assert.equal(logs.querySelector('h2')?.textContent, titles.at(-1));
+  assert.ok(!logs.textContent?.includes("These logs don't match this run."));
+  const skip = [...document.querySelectorAll('a')].find(link => link.textContent?.trim() === 'Skip to run logs');
+  assert(skip);
+  await act(async () => { skip.click(); });
+  assert.equal(document.activeElement, logs);
+});
+
 it('shows the day-loading failure for a selected run instead of calling the run absent', async () => {
   const run = FIXTURE_DAY_WIRE.queueSurfaces[0];
   assert(run);
