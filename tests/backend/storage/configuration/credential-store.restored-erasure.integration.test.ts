@@ -52,7 +52,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       } finally { database.close(); }
       const manifest = backup.manifests[0]; assert.ok(manifest);
       const manifestPath = join(backupDirectory, `${manifest.backupFileName}.manifest.json`);
-      const owner = createCanonicalCredentials(f.admission), duo = owner.readRecord("duo"); assert.ok(duo);
+      const owner = createCanonicalCredentials(f.admission, { clock }), duo = owner.readRecord("duo"); assert.ok(duo);
       const credential = DuoCredentialRecordSchema.parse(duo.value).credentials.find(row => row.state === "ready"); assert.ok(credential);
       const reservationId = randomUUID(), reserved = owner.reserveDuoCounter(credential.credentialId, reservationId);
       const request = ProtectedSettingsApplyInputSchema.parse({ commandId: randomUUID(), writeId: randomUUID(), commandFingerprint: "d".repeat(64),
@@ -115,7 +115,7 @@ for (const copy of ["none", "encrypted-stage", "missing-owner", "membership-muta
       assert.equal(fresh.read().entries.ucpathPassword?.value, "synthetic-post-backup-protected-value");
       assert.equal(fresh.ownsCommandId(request.commandId), true); assert.equal(fresh.acceptedAt(request.commandId), request.updatedAt);
       assert.deepEqual(fresh.verifyReplay(request), applied); assert.deepEqual(fresh.apply(request), applied); unchanged(canonicalBefore);
-      const current = createCanonicalCredentials(f.admission);
+      const current = createCanonicalCredentials(f.admission, { clock });
       assert.throws(() => current.reserveDuoCounter(credential.credentialId, reservationId), { code: "CREDENTIAL_CONFLICT" }); unchanged(canonicalBefore);
       const next = current.reserveDuoCounter(credential.credentialId, randomUUID());
       assert.equal(next.count, reserved.count + 1); assert.equal(next.revision, reserved.revision + 1);
