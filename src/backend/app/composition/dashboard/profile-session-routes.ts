@@ -350,6 +350,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         const fields = ProfileLoginRequestSchema.parse(login);
         const result = profileRuntime.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
         if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
+        // A held log out keeps the session until it settles, so the proved owner waits, from any tab and whenever its body arrived.
+        if (profileRuntime.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.busyCounts(mounted.profileId) };
       } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const { token, profileId, epoch } = selection;
       profileRuntime.assertCurrent(token);
@@ -529,7 +531,13 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     try {
       if (active !== undefined) {
         // Abandon an open re-enrolment before revocation. An unproved close throws and leaves the session in place.
-        await profileRuntime.session.closeDuoReenrol(active.profileId);
+        // A switch draining the same draft in another tab makes the log out wait, so the dashboard asks it again.
+        await profileRuntime.session.closeDuoReenrol(active.profileId).catch((error: unknown) => {
+          if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
+            throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.busyCounts(active.profileId) });
+          }
+          throw error;
+        });
         await active.runtime.drainForLogout();
         const result = profileRuntime.session.logOut(active.token, { at: clock.now().toISOString() });
         if (result.state !== "cancelling" || result.operationId === undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", {

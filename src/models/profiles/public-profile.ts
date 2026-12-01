@@ -19,7 +19,7 @@ export const PROFILE_PENDING_REPLIES = Object.freeze({
   /** The drain is in flight and the session is not yet revoked. */
   "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
   /** The drain found counted work and kept its admission hold; the session is not revoked and the next log out proves idle again. */
-  "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED" }),
+  "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED" }),
   /** The session is revoked and its closure is being resumed; a repeated log out joins it and the read reports it as cancelling. */
   "logout-resuming": Object.freeze({ "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
 } as const satisfies Record<string, Partial<Record<ProfileRequestKind, string>>>);
