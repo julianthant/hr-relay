@@ -13,6 +13,7 @@ import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend
 import { RunPanelSchema } from "../../../../src/models/dashboard/subscription.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { queuedEventOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
 import { trustWorld } from "../../../support/helpers/backend/trust-authority-fixture.js";
 
 const profileFixtures = createProfileFixtureSet();
@@ -34,32 +35,35 @@ function depsOf(current: DashboardWorld): RunDetailQueryDeps {
 
 describe("the run panel read", () => {
   it("is the detail, every log page joined into one, and the routes' own values", async () => {
-    const current = await world();
-    queuedEventOf(current, { seed: 1 });
-    const notes = createNoteTimelineWriter({ repository: current.timeline, clock: current.clock, pid: 4242 });
-    for (let index = 0; index < 201; index += 1) {
-      notes.emitNote({
-        workflow: "person-lookup",
-        address: { runId: uuidOf(1), attempt: 1, traceId: "pl-100001-0001", spanPath: "pl-100001-0001" },
-        level: "step",
-        message: `note ${String(index)}`,
-      });
-    }
-    const deps = depsOf(current);
+    const current = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
+    try {
+      queuedEventOf(current, { seed: 1 });
+      const notes = createNoteTimelineWriter({ repository: current.timeline, clock: current.clock, pid: 4242 });
+      for (let index = 0; index < 201; index += 1) {
+        notes.emitNote({
+          workflow: "person-lookup",
+          address: { runId: uuidOf(1), attempt: 1, traceId: "pl-100001-0001", spanPath: "pl-100001-0001" },
+          level: "step",
+          message: `note ${String(index)}`,
+        });
+      }
+      current.projection.ingestFromTimeline();
+      const deps = depsOf(current);
 
-    const panel = RunPanelSchema.parse(await readRunPanel(deps, uuidOf(1), new AbortController().signal));
-    if (panel.state !== "available") assert.fail("expected an available panel");
-    assert.deepEqual(panel.detail, await readRunDetail(deps, uuidOf(1)));
-    assert.deepEqual(panel.logs.nextCursor, { state: "absent", reason: "end-of-page" });
-    assert.equal(panel.logs.rows?.length, 201);
+      const panel = RunPanelSchema.parse(await readRunPanel(deps, uuidOf(1), new AbortController().signal));
+      if (panel.state !== "available") assert.fail("expected an available panel");
+      assert.deepEqual(panel.detail, await readRunDetail(deps, uuidOf(1)));
+      assert.deepEqual(panel.logs.nextCursor, { state: "absent", reason: "end-of-page" });
+      assert.equal(panel.logs.rows?.length, 201);
 
-    const first = await readRunSection(deps, uuidOf(1), "logs");
-    if (first.section !== "logs" || first.payload.nextCursor.state !== "present") assert.fail("expected a paged log");
-    const second = await readRunSection(deps, uuidOf(1), "logs", first.payload.nextCursor.value);
-    if (second.section !== "logs") assert.fail("expected the second log page");
-    assert.deepEqual(panel.logs.rows, [...first.payload.rows ?? [], ...second.payload.rows ?? []], "the same rows the pages serve, in order");
-    assert.deepEqual(panel.logs.notes, [...first.payload.notes, ...second.payload.notes]);
-    assert.deepEqual(panel.sections, [], "a queued run offers none of the panel's sections");
+      const first = await readRunSection(deps, uuidOf(1), "logs");
+      if (first.section !== "logs" || first.payload.nextCursor.state !== "present") assert.fail("expected a paged log");
+      const second = await readRunSection(deps, uuidOf(1), "logs", first.payload.nextCursor.value);
+      if (second.section !== "logs") assert.fail("expected the second log page");
+      assert.deepEqual(panel.logs.rows, [...first.payload.rows ?? [], ...second.payload.rows ?? []], "the same rows the pages serve, in order");
+      assert.deepEqual(panel.logs.notes, [...first.payload.notes, ...second.payload.notes]);
+      assert.deepEqual(panel.sections, [], "a queued run offers none of the panel's sections");
+    } finally { await current.dispose(); }
   });
 
   it("drops a pruned observation from a warm Logs panel when another run advances the timeline", async () => {

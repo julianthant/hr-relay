@@ -401,7 +401,7 @@ afterEach(_afterEachFixture0);
   it("pins a page horizon while a second connection appends", async () => {
     const path = (await profileFixture()).path;
     using database = initialize(path);
-    using other = new DatabaseSync(path);
+    using other = new DatabaseSync(path, { enableForeignKeyConstraints: false });
     const history = repository(database);
     const a = inserted(history.append(event())).record;
     const through = history.highWaterMark();

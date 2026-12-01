@@ -255,7 +255,10 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.ok(storedReceipt);
   const itemHistory = detailDeps.itemAttemptHistory;
   assert.ok(itemHistory);
-  detailDeps.projection.ingestFromTimeline();
+  const logHead = openTimelineLogReader(admission.stateRoot, admission.profileBinding, 500);
+  try {
+    await vi.waitFor(() => { assert.equal(detailDeps.projection.logPosition(), logHead.highWaterMark()); }, { timeout: 15_000 });
+  } finally { logHead.close(); }
   const firstLogs = await readRunSection(detailDeps, runId, "logs");
   assert.ok(firstLogs.section === "logs" && firstLogs.payload.nextCursor.state === "present");
   const cursor = firstLogs.payload.nextCursor.value;
