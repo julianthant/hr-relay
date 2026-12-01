@@ -1,6 +1,7 @@
 import { operatorValueSpans } from "./references.js";
 
 type Workflow = Readonly<{ id: string; label: string }>;
+// The catalog supplies workflow names; these two also share colloquial UCPath requests.
 const lookup = "person-lookup", ucpath = "ucpath-check";
 export const workflowWords = (value: string) => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const names = ({ id, label }: Workflow) => [workflowWords(id), workflowWords(label)];

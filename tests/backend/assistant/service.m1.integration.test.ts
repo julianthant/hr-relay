@@ -417,6 +417,41 @@ for (const [mode, allowed] of [["full-access", true], ["ask", true], ["full-acce
       } else assert.equal(owner.plans.length + owner.claims.all().length + owner.submitted.length, 0);
     } finally { await w.close(); }
   });
+
+it("starts Separations dry runs from a singular request and a follow-up in the same chat", async () => {
+  const w = await world(); try {
+    const owner = sessionAuthorizationFixture({ fullAccess: true, at: w.account.clock.now().toISOString(), current: () => ({ profileId: w.storage.profileId(), epoch: w.storage.epoch() }) });
+    w.offerSessions(owner.authorization);
+    const chat = w.create();
+    const first = "Start a separation dry run for 4502";
+    for (const [request, entry] of [[first, "4502"], ["Do the same for 4503", "4503"]] as const) {
+      w.script.push(body => {
+        if (entry === "4503") assert.ok(JSON.stringify(body.input).includes(first));
+        return call("start_session", { workflow: "separations", entries: [entry] });
+      }, message("Started."));
+      const reply = answered(await w.send({ ...w.request(chat, request), approvalMode: "full-access" }));
+      assert.equal(reply.parts.at(-1)?.kind, "session");
+    }
+    assert.equal(owner.submitted.length, 2);
+    assert.deepEqual(owner.plans.map(({ workflowId, dryRun }) => ({ workflowId, dryRun })), [
+      { workflowId: "separations", dryRun: true }, { workflowId: "separations", dryRun: true },
+    ]);
+  } finally { await w.close(); }
+});
+
+it("proposes a separation from a singular request and starts it on yes", async () => {
+  const w = await world(); try {
+    const chat = w.create();
+    w.script.push(call("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: false }), message("Ready."));
+    const reply = answered(await w.send(w.request(chat, "Start a separation for document 4502")));
+    assert.ok(reply.parts.some(part => part.kind === "bullets"));
+    assert.equal(w.typed().submitted.length, 0);
+    const approved = answered(await w.send(w.request(chat, "yes")));
+    assert.ok(approved.parts.some(part => part.kind === "session"));
+    assert.equal(w.typed().submitted.length, 1);
+  } finally { await w.close(); }
+});
+
 it("keeps a session command from its effect once the turn's model changes during submit", async () => {
   const w = await world(); try {
     const owner = sessionAuthorizationFixture({ at: w.account.clock.now().toISOString(), current: () => ({ profileId: w.storage.profileId(), epoch: w.storage.epoch() }),

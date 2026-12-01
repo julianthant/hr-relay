@@ -402,6 +402,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           const question = () => new AssistantWorkflowSelectionError(workflowQuestion(choices), true);
           const clarification = (text: string): Turn => ({ modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }, ...sessionParts], assertCurrent: assertAuthority });
           const selectWorkflow = (value: string) => {
+            if (choices.length === 0) return value;
             if (chosen === undefined) throw question();
             if (workflowArgument(value, facts.facts) !== chosen.id) {
               throw new AssistantWorkflowSelectionError(`The operator requested ${chosen.label}. Use workflow ID ${chosen.id}.`, false);
@@ -409,6 +410,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             return chosen.id;
           };
           const selectChainWorkflow = (value: string, kind: "session" | "start") => {
+            if (choices.length === 0) return value;
             const id = workflowArgument(value, facts.facts);
             if (id === undefined || (choices.length > 1 && !ordered)) throw question();
             if ((kind === "session" || id === "person-lookup" || id === "ucpath-check" || choices.some(choice => choice.id === "ucpath-check"))
@@ -425,6 +427,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           const assembled = table.assemble(() => admitted([
             { role: "developer", content: developerPrompt(facts, selectedRun === undefined ? undefined : table.issue("R", selectedRun.runId,
               options.runReferenceLabel(selectedRun.runId, selectedRun.revision), selectedRun.runId, selectedRun.revision), now().slice(0, 10), options.chains !== undefined,
+              // Help the model distinguish Check in UCPath from Person Lookup.
               chosen?.id === "ucpath-check" ? chosen.id : undefined) },
             ...history.replay(conversationId, acceptance.ordinal, now()).map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table)),
             userTurn(masked, files(messageId), table),
@@ -496,7 +499,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
               effectful = true;
               return { edit: await tool.change(parameters, context) };
             }
-            const session = tool.kind === "session" ? z.looseObject({ workflow: z.string() }).parse(parameters) : undefined;
+            const session = tool.kind === "session" && choices.length > 0 ? z.looseObject({ workflow: z.string() }).parse(parameters) : undefined;
             const key = canonicalJsonStringify({ name: tool.name, arguments: session === undefined ? parameters
               : { ...session, workflow: workflowArgument(session.workflow, facts.facts) ?? session.workflow } });
             let outcome = outcomes.get(key);
