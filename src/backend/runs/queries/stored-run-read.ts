@@ -6,6 +6,10 @@ import { LogIdentityRefusedError } from "../commands/refusals.js";
 import { isLiveRunNote } from "../../storage/events/log-mutations.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import type { RunDetailDescriptorView, RunDetailQueryDeps } from "./run-detail-types.js";
+import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+
+export const UNAVAILABLE_GATE_ID = "unavailable-gate";
+const unownedGate = runTimelineOwnerResolver();
 
 export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descriptor | undefined, workflowId: string) {
   const descriptor = resolve(workflowId);
@@ -56,10 +60,14 @@ export function readStoredRunTimeline(deps: RunDetailQueryDeps, run: RunRecord) 
       return [storedRunNote(record, workflow)];
     }
     if (payload.kind === "span" && (payload.event.t === "gate.opened" || payload.event.t === "gate.resolved")) {
-      // The gate ID stays for timeline ownership checks; run detail serves no gate ID for an unavailable workflow.
       const { parentSpanPath: _parent, ...event } = payload.event;
-      const neutral = { ...event, spanPath: event.traceId };
-      return [{ ...record, payload: { kind: "span", event: neutral.t === "gate.resolved"
+      if (event.runId !== run.envelope.runId || event.workflow !== run.envelope.workflow || record.workflow !== run.envelope.workflow) {
+        throw new LogIdentityRefusedError("retained gate event identity contradicts run authority");
+      }
+      // Reference reviews have no owner without a descriptor, so run detail omits them.
+      if (unownedGate(event.gate).kind === "unowned-reference") return [];
+      const neutral = { ...event, workflow: UNAVAILABLE_WORKFLOW_ID, gate: UNAVAILABLE_GATE_ID, spanPath: event.traceId };
+      return [{ ...record, workflow: UNAVAILABLE_WORKFLOW_ID, payload: { kind: "span", event: neutral.t === "gate.resolved"
         ? { ...neutral, resolutionKey: "unavailable", resultHash: "0".repeat(64) } : neutral } }];
     }
     if (payload.kind === "span" && ["span.started", "span.ended"].includes(payload.event.t)

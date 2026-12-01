@@ -900,7 +900,8 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
       } catch (error) { if (!(error instanceof WorkerControlRefusal)) throw error; }
     }
   }
-  const latest = repositories?.commandAudits.parkedWriteChecks(runId).findLast(({ request }) => request.type === "check-parked-write"
+  // A retained run's prior check holds stored subject evidence, so the audit is never read for it.
+  const latest = !workflowAvailable ? undefined : repositories?.commandAudits.parkedWriteChecks(runId).findLast(({ request }) => request.type === "check-parked-write"
     && request.requestedBy === "local-operator" && request.source === "run-detail"
     && request.target.installationId === deps.authorityIdentity?.installationId && request.target.profileId === deps.authorityIdentity?.profileId
     && request.target.workflowId === authority.envelope.workflow && request.target.itemId === authority.envelope.itemId
@@ -910,7 +911,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     && request.target.intentGeneration === intent.generation && request.target.writeAttemptId === intent.currentAttemptId
     && request.target.bindingProofDigest === intent.bindingProofDigest && request.target.occurrenceKeyDigest === intent.idempotencyKeyDigest
     && request.target.runVersion === authority.version && request.target.intentVersion === intent.version);
-  const lastCheck = workflowAvailable ? latest?.parkedWriteCheck?.result : undefined;
+  const lastCheck = latest?.parkedWriteCheck?.result;
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
@@ -943,7 +944,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
     decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
-      ...(hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
+      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
   });
 }
 
