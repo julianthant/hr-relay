@@ -2021,7 +2021,9 @@ export class AuthorityDatabase implements Disposable {
         )))
         OR (table_name = 'run_state_facts' AND EXISTS (
           SELECT 1 FROM json_each(change.keys_json) key
-          WHERE key.value IN (SELECT 'run:' || id FROM observed_runs)
+          -- A deleted run's own facts go with its runs row, which the incremental path below reads.
+          WHERE (key.value IN (SELECT 'run:' || id FROM observed_runs)
+              AND NOT (change.op = 'delete' AND substr(key.value,5) IN (SELECT id FROM changed_runs)))
             OR key.value IN (SELECT 'worker:' || id FROM observed_workers)
         ))
       ) LIMIT 1`).get(previous.through, previous.through, JSON.stringify(previous.runIds),
