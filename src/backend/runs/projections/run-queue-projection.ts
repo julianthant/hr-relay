@@ -1343,7 +1343,7 @@ export class RunQueueProjection {
 
   #pipeline(run: RunRecord, state: ReturnType<typeof runStatePresentation>, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
     if (state.revision === 0) return [];
-    const { workflow, runId } = run.envelope;
+    const { workflow } = run.envelope;
     const runTerminal = run.lifecycle.state === "terminal";
     const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
     const descriptor = this.#deps.descriptors.resolve(workflow);

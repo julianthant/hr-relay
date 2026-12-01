@@ -30,10 +30,10 @@ const TITLE = "Sweepsentinel Admission Title";
 const SUBTITLE = "Sweepsentinel Start Subtitle";
 const GATE = "sweepsentinel-gate";
 const GATE_VALUE = "sweepsentinel-answer";
-const INPUT_EID = "10999917";
+const INPUT_ID = "10999917";
 const SENTINELS = /sweepsentinel|retired-sweep-workflow|10999917/iu;
 const DAY = searchPartitionDay(new Date(NOW));
-const APPLIED_GATE = uuidOf(9301), REFUSED_GATE = uuidOf(9302);
+const APPLIED_GATE = uuidOf(931), REFUSED_GATE = uuidOf(932);
 
 function gateCommand(commandId: string, runId: string) {
   return { commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
@@ -47,15 +47,15 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
     envelope: { ...run.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId } });
   const seed = RunRecordSchema.parse(personLookupQueuedRun());
   const registered = withConfig(seed, { ...seed.input, workbookReferences: [] });
-  const base = runRecordOf({ seed: 9201, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
-  const retired = withConfig(base, { ...base.input, raw: { emplId: INPUT_EID },
-    parsed: { ...base.input.parsed, value: { mode: "search", crmCheck: true, emplId: INPUT_EID, keepNonHdh: false, includeCrmDates: false } } });
+  const base = runRecordOf({ seed: 921, workflow: RETIRED_WORKFLOW, enqueuedAt: NOW });
+  const retired = withConfig(base, { ...base.input, raw: { emplId: INPUT_ID },
+    parsed: { ...base.input.parsed, value: { mode: "search", crmCheck: true, emplId: INPUT_ID, keepNonHdh: false, includeCrmDates: false } } });
   const { runId, itemId, attempt, descriptorVersion, contractFingerprint } = retired.envelope;
   database.registerRunSearchDeclarations([{ workflow: RETIRED_WORKFLOW, version: descriptorVersion, contractFingerprint,
     subjectProjection: { nodeId: "searching", fieldPath: "selection.selected.name" } }]);
-  const selected = { emplId: INPUT_EID, name: SUBJECT, department: "Sweepsentinel Department", jobTitle: "Sweepsentinel Role", employeeStatus: "active",
+  const selected = { emplId: INPUT_ID, name: SUBJECT, department: "Sweepsentinel Department", jobTitle: "Sweepsentinel Role", employeeStatus: "active",
     hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "", hdh: true };
-  const value = SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [INPUT_EID] } });
+  const value = SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [INPUT_ID] } });
   database.withAuthorityTransaction(repositories => {
     for (const run of [registered, retired]) assert.equal(repositories.runs.enqueue(run).state, "inserted");
     repositories.runStateFacts.admit(registered.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Registered fixture run", subtitle: null });
@@ -65,12 +65,12 @@ function seedMixedRuns(database: import("../../../../../src/backend/storage/sqli
       implFingerprint: HASH_A, provenance: [], writtenAt: NOW }));
     const applied = gateCommand(APPLIED_GATE, runId), refused = gateCommand(REFUSED_GATE, runId);
     repositories.commands.insert(applied);
-    repositories.commandAudits.insert({ auditId: uuidOf(9303), request: applied, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
+    repositories.commandAudits.insert({ auditId: uuidOf(933), request: applied, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
       result: { state: "applied", commandId: APPLIED_GATE, affectedTargets: [{ family: "run", runId }] } });
     repositories.gateResults.insert({ runId, nodeId: GATE, gateId: GATE, commandId: APPLIED_GATE, expectedVersion: 1, resolvedBy: "local-operator",
       resolvedAt: NOW, checkpointFingerprint: HASH_A, result: { schemaHash: HASH_A, value: GATE_VALUE } });
     repositories.commands.insert(refused);
-    repositories.commandAudits.insert({ auditId: uuidOf(9304), request: refused, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
+    repositories.commandAudits.insert({ auditId: uuidOf(934), request: refused, completedAt: NOW, versionChanges: [], affectedDependencyIds: [],
       result: { state: "rejected", commandId: REFUSED_GATE, code: "invalid-state", message: "The gate was already answered" } });
     admitFixtureSlot(repositories, RETIRED_WORKFLOW, 1, NOW);
   });
