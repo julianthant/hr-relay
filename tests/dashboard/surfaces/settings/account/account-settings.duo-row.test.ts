@@ -60,15 +60,15 @@ describe("Settings > Account Security group", () => {
 
   it("offers no Set up again where no served re-enrolment exists", async () => {
     await mount({ onDuoSetup: undefined });
-    assert.equal(button("Set up again"), null);
+    assert.equal(button("Set up again") === null, true);
   });
 
   it("shows a removal at once, then restores the key with a toast when it is refused", async () => {
     let settle: (result: DuoKeyChangeResult) => void = () => {};
     await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: () => new Promise(resolve => { settle = resolve; }) } });
     await confirmRemoval();
-    assert.equal(document.querySelector('[role="dialog"], [role="alertdialog"]'), null);
-    assert.equal(button("Remove Relay Work Key"), null);
+    assert.equal(document.querySelector('[role="dialog"], [role="alertdialog"]') === null, true);
+    assert.equal(button("Remove Relay Work Key") === null, true);
     await act(async () => { settle({ state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" }); });
     assert.ok(button("Remove Relay Work Key"));
     assert.match(text(), /Security key not removed/u);
@@ -85,7 +85,7 @@ describe("Settings > Account Security group", () => {
     assert.deepEqual(sent, [1]);
     await act(async () => { settle({ state: "changed", snapshot: { revision: 2, keys: [other] } }); });
     assert.deepEqual(sent, [1, 2]);
-    assert.equal(button("Remove Spare Key"), null);
+    assert.equal(button("Remove Spare Key") === null, true);
     await act(async () => { settle({ state: "changed", snapshot: { revision: 3, keys: [] } }); });
     assert.match(text(), /Security key removed/u);
     assert.ok(button("Set up"));
