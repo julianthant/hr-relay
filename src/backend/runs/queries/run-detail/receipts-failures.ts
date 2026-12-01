@@ -3,7 +3,7 @@ import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../model
 import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
-import { readStoredRunTimeline } from "../stored-run-read.js";
+import { readStoredFailureEvidence, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { FailureRetryWireSchema, projectFailureDisplay } from "../../../../models/dashboard/failure-display.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
@@ -109,7 +109,7 @@ export function buildReceiptFailureSection(
     ...(failure.nodeId === undefined ? {} : { nodeId: failure.nodeId }),
   } };
   const recovery = failureRecovery(deps, authority, failure);
-  const value = FailureDetailWireSchema.parse({ ...native,
+  const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
     ...recovery, ...failureDetailWire(
       runId,
       failure,
@@ -118,7 +118,7 @@ export function buildReceiptFailureSection(
       deps.captures,
     ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
     retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
-  });
+  }), readStoredRunWorkflow(deps, authority)));
   return RunDetailSectionResponseSchema.parse({
     section: "failure",
     payload: { state: "available", value: { ...value, decision: failureDecision(value) } },

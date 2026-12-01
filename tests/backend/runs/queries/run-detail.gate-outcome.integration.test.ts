@@ -112,6 +112,8 @@ describe("a settled gate's panel names the verdict, the approver and the instant
     const retained = buildRunDetail({ ...deps, descriptors: { resolve: () => undefined } }, RUN_ID);
     assert.deepEqual(retained.gate, neutral);
     assert.deepEqual(retained.timeline.events.map(event => event.label), ["Gate opened", "Gate resolved"]);
+    assert.equal(retained.header.workflowId, "unavailable-workflow");
+    assert.doesNotMatch(JSON.stringify(retained), new RegExp(GATE, "u"));
   });
 
   it("serves approved/by-whom/when from the durable gate result, not from the span key", async () => {

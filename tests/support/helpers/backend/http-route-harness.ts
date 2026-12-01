@@ -501,7 +501,7 @@ export async function harness(options: {
             artifactReader,
           },
         }),
-    runDetail: { ...runDetailDeps, itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runDetailDeps.runReader }) },
+    runDetail: { ...runDetailDeps, itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runDetailDeps.runReader, descriptors: runDetailDeps.descriptors }) },
     commands,
     startPlans,
     hub,

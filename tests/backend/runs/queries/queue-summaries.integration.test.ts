@@ -254,8 +254,9 @@ it("keeps deterministic cursor ties, day/status/workflow/system membership and c
     const selected = f.projection.buildDashboardDayWire("2026-09-09");
     assert.deepEqual(selected.queueSurfaces.map(row => row.runId), ids.slice(0, 3));
     assert.equal(selected.monthCounts.find(day => day.day === "2026-09-08")?.count, 1);
-    assert.equal(selected.workflowCounts.find(row => row.workflowId === "person-lookup")?.count, 3);
-    assert.equal(selected.queueSurfaces.filter(row => row.status === "queued" && row.workflowId === "person-lookup"
+    // The summary fixture registers no workflow, so rows serve the neutral ID while summary seeks keep the stored one.
+    assert.equal(selected.workflowCounts.find(row => row.workflowId === "unavailable-workflow")?.count, 3);
+    assert.equal(selected.queueSurfaces.filter(row => row.status === "queued" && row.workflowId === "unavailable-workflow"
       && row.resolvedInstances.some(instance => instance.system === "ucpath")).length, 3);
     assert.equal(selected.queueSurfaces.filter(row => row.resolvedInstances.some(instance => String(instance.system) === "unknown-system")).length, 0);
     let after: { localDay: string; runId: string } | undefined;

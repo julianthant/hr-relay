@@ -89,10 +89,10 @@ export interface QueueItemGroup {
 }
 
 export function queueItemKey(surface: QueueSurfaceWire): string {
-  // Keep retained sessions distinct when this build cannot know their original item scope.
-  const sessionId = surface.session.state === "present" && (surface.session.itemScope === "session" || surface.workflowUnavailable === true)
-    ? surface.session.sessionId : undefined;
-  return JSON.stringify([surface.workflowId, surface.itemId, sessionId]);
+  const sessionId = surface.session.state === "present" ? surface.session.sessionId : undefined;
+  // Every retired workflow shares the neutral ID, so a retained row groups only within its own session, or alone.
+  if (surface.workflowUnavailable === true) return JSON.stringify([surface.workflowId, surface.itemId, sessionId ?? surface.runId]);
+  return JSON.stringify([surface.workflowId, surface.itemId, surface.session.state === "present" && surface.session.itemScope === "session" ? sessionId : undefined]);
 }
 
 /** The served layout identifies presentation batches. */

@@ -866,6 +866,8 @@ export const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
     observedAt: IsoInstantSchema,
     reviewedReasonId: UnscopedCommitReasonIdSchema,
   }),
+  /** A run whose workflow this build lacks serves no stored subject evidence. */
+  z.strictObject({ state: z.literal("unavailable") }),
 ]);
 
 /* ── the completion proof contract (ref write-safety ) ───────────────────── */

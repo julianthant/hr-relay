@@ -8,6 +8,7 @@ import { FICTIONAL_PERSON, seedPersonLookupPresentation } from "../../../support
 import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 import { deriveEvidenceEntryId } from "../../../../src/models/trust/evidence-identity.js";
 import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
+import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -74,6 +75,46 @@ it("serves a retained undeclared run with its name and only administrative actio
     projection: w.projection, authority: w.authority, descriptors }, retained.envelope.runId);
   assert.equal(detail.header.workflowUnavailable, true);
   assert.equal(detail.header.title, "Retained run name");
+});
+
+it("serves every retired workflow under one neutral ID while rows and gates stay keyed by run", async () => {
+  const { buildRunDetail } = await import("../../../../src/backend/runs/queries/run-detail.js");
+  const { readStoredRunTimeline } = await import("../../../../src/backend/runs/queries/stored-run-read.js");
+  const descriptors = { resolve: (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined };
+  const w = await world({ descriptors });
+  const current = seedPersonLookupPresentation(w).run;
+  const firstRetired = runRecordOf({ seed: 81, workflow: "retired-workflow", displayName: "First retained" });
+  const secondRetired = runRecordOf({ seed: 82, workflow: "other-retired-workflow", displayName: "Second retained" });
+  // Both retired runs are attempt 1 of the same item ID, so only run identity keeps them apart.
+  const retired = [firstRetired, { ...secondRetired, envelope: { ...secondRetired.envelope, itemId: firstRetired.envelope.itemId } }];
+  for (const run of retired) w.authority.put(run);
+  const day = w.projection.buildDashboardDayWire(DAY);
+  const rows = retired.map(run => day.queueSurfaces.find(row => row.runId === run.envelope.runId));
+  assert.deepEqual(rows.map(row => [row?.workflowId, row?.workflowUnavailable]), [["unavailable-workflow", true], ["unavailable-workflow", true]]);
+  assert.equal(new Set(rows.map(row => row?.runId)).size, 2);
+  const retiredIds = retired.map(run => String(run.envelope.runId));
+  assert.deepEqual(visibleQueueKeys(day.queueSurfaces).filter(key => retiredIds.includes(key)).toSorted(), retiredIds.toSorted());
+  assert.equal(day.queueSurfaces.find(row => row.runId === current.envelope.runId)?.workflowId, personLookupDescriptor.id);
+  assert.equal(day.workflowCounts.find(count => count.workflowId === "unavailable-workflow")?.count, 2);
+  assert.deepEqual(day.attemptHistory?.map(row => row.runId).toSorted(), [current.envelope.runId, ...retired.map(run => run.envelope.runId)].toSorted());
+
+  const [first] = retired;
+  const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority, descriptors };
+  const details = retired.map(run => buildRunDetail(deps, run.envelope.runId));
+  assert.deepEqual(details.map(detail => detail.header.workflowId), ["unavailable-workflow", "unavailable-workflow"]);
+  assert.doesNotMatch(JSON.stringify([day, details]), /retired-workflow/u);
+
+  const gate = { ts: w.clock.now().toISOString(), workflow: first.envelope.workflow, runId: first.envelope.runId, attempt: 1,
+    traceId: first.envelope.traceId, spanPath: `${first.envelope.traceId}/secret-gate`, gate: "secret-gate" };
+  w.writer.emit({ ...gate, t: "gate.opened" });
+  w.writer.emit({ ...gate, t: "gate.resolved", resolutionKey: "secret-key", resultHash: "b".repeat(64) });
+  const records = readStoredRunTimeline(deps, first);
+  const events = records.flatMap(({ payload }) => payload.kind === "span" ? [payload.event] : []);
+  assert.deepEqual(events.map(event => event.t), ["gate.opened", "gate.resolved"]);
+  assert.deepEqual(events.map(event => event.spanPath), [first.envelope.traceId, first.envelope.traceId]);
+  assert.deepEqual(records.map(record => [record.workflow, record.payload.kind === "span" && "gate" in record.payload.event && record.payload.event.gate]),
+    [["unavailable-workflow", "unavailable-gate"], ["unavailable-workflow", "unavailable-gate"]]);
+  assert.doesNotMatch(JSON.stringify(records), /secret-key|secret-gate|retired-workflow|b{64}/u);
 });
 
 it("does not use unverified or unrelated result names and EIDs", async () => {

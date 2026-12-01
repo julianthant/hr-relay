@@ -62,14 +62,18 @@ it('keeps Queue, run detail and attempt history usable with a retained undeclare
   assert.ok(detail?.textContent?.includes(displayName));
   assert.ok(host.querySelector(`[data-demo-row-id="${current.runId}"]`), 'opening a retained run keeps the current Queue available');
 
+  // Retired workflows share one served ID, so each retained run is its own Queue item.
   const trigger = retainedRow?.querySelector<HTMLButtonElement>('button[aria-label^="Attempts for"]');
   assert(trigger);
   await act(async () => trigger.click());
   const attempts = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-  assert.equal(attempts.length, 2);
-  assert.ok(attempts.every(attempt => attempt.textContent?.includes('Unavailable workflow')));
+  assert.equal(attempts.length, 1);
+  assert.ok(attempts[0]?.textContent?.includes('Unavailable workflow'));
   await act(async () => attempts[0]?.click());
-  assert.ok(detail?.textContent?.includes(earlierName));
+  const earlierOpen = host.querySelector(`[data-demo-row-id="${earlier.runId}"]`)?.querySelector<HTMLButtonElement>('[data-queue-open]');
+  assert(earlierOpen);
+  await act(async () => earlierOpen.click());
+  assert.ok(host.querySelector('.dashboard-log-column')?.textContent?.includes(earlierName));
 });
 
 it('mounts read-only retained Logs for an undeclared workflow and reaches them from Skip to run logs', async () => {

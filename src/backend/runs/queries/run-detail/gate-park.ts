@@ -10,7 +10,7 @@ import { CommandRequestSchema, ParkedWriteCheckTargetSchema, type CommandRequest
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { requireParkedWriteCheckTarget } from "../../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
-import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
+import { readStoredGateRecords, readStoredParkedWriteChecks, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { employeeIdFromLookupComparison, protectIdentityEvidencePacket } from "../../../../rules/separations/identity-evidence.js";
 import {
   retainedRunProtectedBindings,
@@ -900,7 +900,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
       } catch (error) { if (!(error instanceof WorkerControlRefusal)) throw error; }
     }
   }
-  const latest = repositories?.commandAudits.parkedWriteChecks(runId).findLast(({ request }) => request.type === "check-parked-write"
+  const latest = readStoredParkedWriteChecks(deps, authority, repositories?.commandAudits).findLast(({ request }) => request.type === "check-parked-write"
     && request.requestedBy === "local-operator" && request.source === "run-detail"
     && request.target.installationId === deps.authorityIdentity?.installationId && request.target.profileId === deps.authorityIdentity?.profileId
     && request.target.workflowId === authority.envelope.workflow && request.target.itemId === authority.envelope.itemId
@@ -939,11 +939,11 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     parkedMessage: `Write intent ${intent.writeIntentId} is parked (${intent.parkedCode}) for `
       + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(authority))}.`
       + (workflowAvailable ? " Verify the target system, then use one typed resolution." : ""),
-    subject: parkedWriteSubject(intent.bindingProof),
+    subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
     decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
-      ...(hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
+      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
   });
 }
 

@@ -383,6 +383,14 @@ describe_m4("logical item attempt grouping", () => {
     assert_m4.equal(lookupBatchId_m4(first), undefined);
   });
 
+  it_m4("lays out retired workflows sharing an item ID and attempt as separate rows", () => {
+    const retained = (id: number) => settled({ runId: runId(id), itemId: runId(8), attempt: 1,
+      workflowId: "unavailable-workflow", workflowUnavailable: true, status: "done" });
+    const first = retained(1), second = retained(2);
+    assert_m4.deepEqual(groupQueueAttempts_m4([first, second]).map(group => group.attempts.map(row => row.runId)), [[first.runId], [second.runId]]);
+    assert_m4.deepEqual(visibleQueueKeys_m4([first, second]).toSorted(), [first.runId, second.runId].toSorted());
+  });
+
   it_m4("numbers the day's runs by start time, including a run in progress", () => {
     const first = settled({ runId: runId(1), itemId: runId(8), attempt: 7, status: "failed", startedAt: "2026-08-14T16:00:00.000Z" });
     const second = settled({ runId: runId(2), itemId: runId(8), attempt: 4, status: "done", startedAt: "2026-08-14T16:10:00.000Z" });

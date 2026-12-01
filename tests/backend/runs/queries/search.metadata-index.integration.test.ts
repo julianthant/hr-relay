@@ -52,7 +52,10 @@ it("searches registered and historical workflow metadata without exposing raw in
     assert.deepEqual(all.coverage, { matched: 4, subjectUnavailable: 4, actorUnavailable: 4, candidateLimit: 10000 });
     assert.equal(search.search({ q: "PRIVATE SUBJECT" }).totalMatches, 0);
     assert.equal(search.search({ q: "", facets: { workflow: "historical-workflow", shape: "preview", state: "queued", dryRun: true, version: 1, evidence: "none" } }).totalMatches, 1);
-    assert.equal(search.search({ q: "historical" }).results[0]?.registration.state, "unregistered");
+    const historical = search.search({ q: "historical" });
+    assert.deepEqual(historical.results[0]?.registration, { state: "unregistered", reason: "Unavailable workflow" });
+    assert.ok(all.results.every(row => row.workflowId === "unavailable-workflow"));
+    assert.doesNotMatch(JSON.stringify([all.results, historical.results]), /historical-workflow|person-lookup|separations/u);
     assert.ok(all.results.every(row => row.metadata.actor.state === "unavailable"));
   } finally { await f.dispose(); }
 });
@@ -291,7 +294,7 @@ it("counts only the requested scope toward the 10000 metadata bound", async () =
     const scoped = f.service().search({ q: "4000", scope: "workflow" });
     assert.equal(scoped.totalMatches, 1);
     assert.deepEqual(scoped.results.map(({ workflowId, match }) => ({ workflowId, match })), [
-      { workflowId: "needle-4000", match: { field: "workflow", strength: "contains" } },
+      { workflowId: "unavailable-workflow", match: { field: "workflow", strength: "contains" } },
     ]);
   } finally {await f.dispose();}
 });

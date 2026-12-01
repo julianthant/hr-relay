@@ -87,7 +87,7 @@ afterEach(_afterEachFixture0);
   it("reads bounded native same-item history across a tombstone and a later current attempt",async ()=>{
     const f=await fixture();expect(f.service.delete({commandId:UUID_5,runId:f.run.envelope.runId,expectedVersion:f.run.version}).state).toBe("deleted");
     const next=RunRecordSchema.parse({...f.run,envelope:{...f.run.envelope,runId:UUID_3,attempt:2}});f.seed(next);
-    const reader=f.restart();const query=createItemAttemptHistoryQuery({database:f.db,reader});
+    const reader=f.restart();const query=createItemAttemptHistoryQuery({database:f.db,reader,descriptors:{resolve:()=>({})}});
     const first=query.read(f.run.envelope.runId,{limit:1});
     expect(first.state).toBe("available");if(first.state !== "available")throw new Error("native history unavailable");
     expect(first.page.totalEntries).toBe(2);expect(first.page.entries.map(row=>row.disposition)).toEqual(["deleted"]);

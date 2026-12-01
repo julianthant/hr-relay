@@ -104,7 +104,8 @@ describe("run-detail section registration", () => {
       });
     }
 
-    const deps = depsOf(current);
+    // Notes of an unregistered workflow are redacted, so paging reads a registered one.
+    const deps = { ...depsOf(current), descriptors: { resolve: () => ({}) } };
     const first = await readRunSection(deps, uuidOf(1), "logs");
     assert.equal(first.section, "logs");
     if (first.section !== "logs") throw new Error("expected Logs page");
