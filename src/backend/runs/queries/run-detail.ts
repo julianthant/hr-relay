@@ -13,7 +13,7 @@ import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
-import { availableSections } from "./run-detail/availability.js";
+import { availableSections, runWorkflowAvailable } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
@@ -298,6 +298,7 @@ export function buildRunDetail(
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
   const descriptorView = deps.descriptors.resolve(authority.envelope.workflow);
+  const workflowAvailable = runWorkflowAvailable(deps, authority);
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
   const readCheckpoints = () => retainedCheckpoints ??= deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId);
   let latestByNode: Map<string, RunCheckpointRecord> | undefined;
@@ -472,7 +473,7 @@ export function buildRunDetail(
       outcome: requestedBy === "parent" ? "This run was cancelled when its parent was stopped."
         : requestedBy === "operator" ? "You cancelled this run." : "This run was cancelled." };
   }
-  const review = descriptorView === undefined || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
+  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
     const ocr = authority.envelope.workflow === "ocr" ? authority : hostedOcrRun(canonical.database.authority, authority);
     return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr,
       id => canonical.descriptors.resolve(id));
@@ -505,7 +506,7 @@ export function buildRunDetail(
       ...(authority.envelope.retryOf === undefined ? {} : { retryOf: authority.envelope.retryOf }),
       traceId: authority.envelope.traceId,
       workflowId: authority.envelope.workflow,
-      ...(descriptorView === undefined ? { workflowUnavailable: true } : {}),
+      ...(workflowAvailable ? {} : { workflowUnavailable: true }),
       ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
       title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
@@ -553,7 +554,7 @@ export function buildRunDetail(
     ...(captures === undefined ? {} : { captures }),
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
-    availableSections: availableSections(descriptorView !== undefined, authority, deps.trust, captures, reviewAvailable),
+    availableSections: availableSections(workflowAvailable, authority, deps.trust, captures, reviewAvailable),
   }, authority, id => deps.authority.getRun(id));
 }
 

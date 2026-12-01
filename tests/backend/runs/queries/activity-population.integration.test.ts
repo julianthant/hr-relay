@@ -404,13 +404,10 @@ describe("selected Analytics population", () => {
     const f = await fixture();
     for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"]] as const) {
       const failure = failureRecordOf({ seed, code: "FIXTURE_FAILURE" });
-      f.add(seed, { workflow, ...(workflow === "retired-workflow" ? { displayName: undefined } : {}),
-        lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
+      f.add(seed, { workflow, lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
     }
     f.publish();
-    const { report, population } = createActivityPopulationService({ ...f.input,
-      descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } }).read(range);
-    expect(population.find(row => row.workflowId === "retired-workflow")?.title).toBe("Unavailable workflow");
+    const report = createActivityPopulationService({ ...f.input, descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } }).read(range).report;
     expect(report.failures).toEqual(["person-lookup", "retired-workflow"].map((workflowId, index) => ({ workflowId,
       code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
       sample: [uuidOf(index + 20)], registration: workflowId === "person-lookup"

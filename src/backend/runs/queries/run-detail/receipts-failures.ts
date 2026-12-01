@@ -35,7 +35,7 @@ import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js
 import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types.js";
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
-import { availableSections } from "./availability.js";
+import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
@@ -46,7 +46,7 @@ export function buildReceiptFailureSection(
   section: ReceiptFailureSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const registered = deps.descriptors.resolve(authority.envelope.workflow) !== undefined;
+  const registered = runWorkflowAvailable(deps, authority);
   const served = availableSections(registered, authority, deps.trust);
   if (!served.includes(section)) {
     if (section === "receipt") {

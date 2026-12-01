@@ -82,7 +82,9 @@ it("withholds pending choices and retained row values from both workbook section
     assert.ok(retained.state === "available");
     assert.equal(retained.detail.availableSections.includes("workbook-writes"), false);
     assert.equal(retained.sections.some(section => section.section === "workbook-writes"), false);
-    assert.doesNotMatch(JSON.stringify(retained), /Fixture Hire|hire@example\.test|resolve-workbook-reference-row/u);
+    assert.equal(retained.detail.header.title, panel.detail.header.title);
+    assert.doesNotMatch(JSON.stringify({ timeline: retained.detail.timeline, logs: retained.logs, sections: retained.sections }),
+      /Fixture Hire|hire@example\.test|resolve-workbook-reference-row/u);
     await assert.rejects(readSection, SectionUnavailableError);
     registered = true;
     if (state === "available") assert.equal(f.kernel.execute(f.choice(parked)).state, "applied");

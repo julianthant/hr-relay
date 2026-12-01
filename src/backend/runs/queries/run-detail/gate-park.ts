@@ -46,7 +46,7 @@ import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { correctionStartRequest } from "./receipts-failures.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
-import { availableSections } from "./availability.js";
+import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { descriptorRuntimeNodes, runtimeNodeLabel } from "../../../../workflow-kit/workflow.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import { checkpointLookupKey } from "../../../../models/workflow/checkpoint.js";
@@ -1006,7 +1006,7 @@ export function buildGateParkSection(
   section: GateParkSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(deps.descriptors.resolve(authority.envelope.workflow) !== undefined, authority, deps.trust);
+  const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust);
   if (!served.includes(section)) {
     throw new SectionUnavailableError(
       `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,
