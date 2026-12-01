@@ -47,6 +47,7 @@ const CURRENT_TABLES = [
   "run_requests",
   "run_results",
   "run_search",
+  "run_state_facts",
   "runs",
   "settings",
   "settings_snapshots",

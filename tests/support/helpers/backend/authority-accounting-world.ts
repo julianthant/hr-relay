@@ -605,6 +605,8 @@ export function authorityMutationCases({ prepareRunning, terminalFailureRequest,
       mutate: (db) => { db.authority.operatorXlsxExports.insert(OPERATOR_XLSX_EXPORT); },
     },
     { table: "run_search", mutate: db=>{db.authority.runs.enqueue(QUEUED_RUN);} },
+    { table: "run_state_facts", prepare: db => { db.authority.runs.enqueue(QUEUED_RUN); }, mutate: db => {
+      db.authority.runStateFacts.admit(QUEUED_RUN.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture", subtitle: null }); } },
     { table: "timeline_events", prepare:db=>{db.authority.runs.enqueue(QUEUED_RUN);},mutate:db=>{
       const e=QUEUED_RUN.envelope;
       createTimelineEmitter({repository:db.authority.timelineEvents,clock:CLOCK,pid:4242}).emit({
