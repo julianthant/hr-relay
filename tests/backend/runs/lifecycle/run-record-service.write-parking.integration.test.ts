@@ -186,6 +186,7 @@ describe("write parking and recovery fencing", () => {
     assert.equal(database.authority.writeIntents.get(PERSON_LOOKUP_ATTEMPTING_INTENT.writeIntentId)?.status, "attempting");
     assert.throws(() => buildGateParkSection({ runReader: service,
       authority: { getWriteIntent: (id: string) => database.authority.writeIntents.get(id) },
+      descriptors: { resolve: () => undefined },
     } as unknown as RunDetailQueryDeps, runId, "parked-write"), /which is attempting/);
   });
 

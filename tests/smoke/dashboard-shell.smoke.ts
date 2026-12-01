@@ -119,6 +119,8 @@ test("Back, Forward and Reload follow the URL", async ({ dashboard, failures, pa
   await dashboard.open();
   await dashboard.openWorkflow("Separations");
   await dashboard.openDataPage("Analytics");
+  const exportReport = page.getByRole("button", { name: "Export", exact: true });
+  await expect(exportReport).toBeEnabled();
   // Opening Settings lands on General, then the section link adds its own entry.
   await dashboard.settleReads();
   await page.goBack();
@@ -131,7 +133,10 @@ test("Back, Forward and Reload follow the URL", async ({ dashboard, failures, pa
   await dashboard.settleReads();
   await page.goForward();
   await expect(dashboard.pageHeading("Analytics")).toBeVisible();
+  await expect(exportReport).toBeEnabled();
   await dashboard.settleReads();
   await page.reload();
   await expect(dashboard.pageHeading("Analytics")).toBeVisible();
+  await expect(exportReport).toBeEnabled();
+  await dashboard.settleReads();
 });

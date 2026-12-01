@@ -89,13 +89,15 @@ export interface QueueItemGroup {
 }
 
 export function queueItemKey(surface: QueueSurfaceWire): string {
-  const sessionId = surface.session.state === "present" && surface.session.itemScope === "session" ? surface.session.sessionId : undefined;
+  // Keep retained sessions distinct when this build cannot know their original item scope.
+  const sessionId = surface.session.state === "present" && (surface.session.itemScope === "session" || surface.workflowUnavailable === true)
+    ? surface.session.sessionId : undefined;
   return JSON.stringify([surface.workflowId, surface.itemId, sessionId]);
 }
 
 /** The served layout identifies presentation batches. */
 export function lookupBatchId(surface: QueueSurfaceWire): string | undefined {
-  return surface.session.state === "present" && surface.session.presentation?.layout === "batch"
+  return surface.workflowUnavailable !== true && surface.session.state === "present" && surface.session.presentation?.layout === "batch"
     ? surface.session.sessionId : undefined;
 }
 

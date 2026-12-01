@@ -78,7 +78,7 @@ it("one Stop while the Import is fenced, then an unsure result, parks the filing
   assert.equal(parked.envelope.workflow, "onbase");
   assert.equal(parked.lifecycle.state, "parked-write", JSON.stringify(stepped.outcome));
   assert.deepEqual(f.database.authority.writeIntents.listByRun(parked.envelope.runId).map(intent => intent.status), ["parked"]);
-  assert.ok(availableSections(undefined, parked).includes("parked-write"), "the filing serves its Saved / Not saved section");
+  assert.ok(availableSections(true, parked).includes("parked-write"), "the filing serves its Saved / Not saved section");
   assert.equal(stop(f).state, "rejected", "Stop over the parked Import stays refused");
   await assert.rejects(f.raw.step(f.parentRun, signal()), "nothing is left to run while the decision is open");
   assert.equal(f.current(parked.envelope.runId).lifecycle.state, "parked-write");
