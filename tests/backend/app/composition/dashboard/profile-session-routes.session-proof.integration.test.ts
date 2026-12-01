@@ -639,6 +639,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     await proving.promise;
     const delayedDuo = delayedPost("/api/v1/profile/duo/reenrol/commit", { operationId: OPERATION });
     const delayedSignIn = delayedPost("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" });
+    const heldSignIn = delayedPost("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
     assert.equal(PublicProfileStateSchema.parse(await (await readState()).json()).state, "active");
 
     draining = Promise.withResolvers<undefined>();
@@ -658,6 +659,17 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.equal(faults(), before);
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", counts);
+    // Held sign-ins wait for the log out with its counts: a switch, the same person, a body that arrived after the hold, and a fresh tab.
+    await waits("logout-held: switch", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("logout-held: same-profile sign-in", signInAgain, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("logout-held: same-profile sign-in body after the hold", heldSignIn, "PROFILE_TRANSITION_BLOCKED", counts);
+    let freshCredential: string | null | undefined;
+    await waits("logout-held: same-profile sign-in from a fresh tab", async () => {
+      const response = await fetch(`${origin}/api/v1/profile/sign-in`, { method: "POST", headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ email: "fixture@ucsd.edu", password: "disposable-fixture-password" }) });
+      freshCredential = response.headers.get("x-relay-session"); return response;
+    }, "PROFILE_TRANSITION_BLOCKED", counts);
+    assert.equal(freshCredential, null, "a held sign-in issues no credential");
     // A served log out of the held state waits the same way: it proves idle again.
     await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
 
@@ -684,7 +696,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   }
 });
 
-it("answers Cancel setup from a second tab with the typed busy wait while an automatic switch drains the same draft, then the switch commits", async () => {
+it("answers Cancel setup and log out from a second tab with typed waits while an automatic switch drains the same draft, then the switch commits", async () => {
   const fixture = await publicProfileShellFixture();
   const synthetic = syntheticOnboardingDuo(), entered = Promise.withResolvers<undefined>();
   let closing: PromiseWithResolvers<undefined> | undefined;
@@ -715,13 +727,19 @@ it("answers Cancel setup from a second tab with the typed busy wait while an aut
     await entered.promise;
     const before = faults(), cancel = await post("cancel", { operationId });
     assert.deepEqual([cancel.status, await cancel.json()], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }]);
-    assert.equal(faults(), before, "the busy cancel wrote a fault");
+    // Log out from another tab meets the same drain and waits as a log out, so the dashboard asks it again.
+    const logout = () => fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: "{}" });
+    const waitingLogout = await logout(), waited = PublicProfileStateSchema.parse(await waitingLogout.json());
+    assert.deepEqual([waitingLogout.status, waited.state, waited.state === "refused" && waited.code], [409, "refused", "PROFILE_LOGOUT_BLOCKED"]);
+    assert.equal(faults(), before, "a busy wait wrote a fault");
     closing.resolve(undefined);
     const switched = PublicProfileStateSchema.parse(await (await switching).json());
     assert.deepEqual([switched.state, switched.state === "active" && switched.duoState], ["active", "ready"]);
     // The retried cancel meets the committed draft: a terminal answer, not another wait.
     const retried = await post("cancel", { operationId });
     assert.deepEqual([retried.status, await retried.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+    // The asked-again log out settles once the switch is done.
+    assert.equal(PublicProfileStateSchema.parse(await (await logout()).json()).state, "signed-out");
   } finally {
     closing?.resolve(undefined);
     await runtime?.stop();
