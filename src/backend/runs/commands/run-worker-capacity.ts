@@ -11,7 +11,7 @@ import { authenticateDescendantHome } from "../../storage/sqlite/delegation-auth
 export interface RunWorkerCapacity {
   workflowOf(request: CapacityRequest): string | undefined;
   ensure(request: CapacityRequest, result: CommandResult): Promise<void>;
-  queuedWorkflows(result: CommandResult): readonly string[];
+  queuedWorkflows(result: CommandResult, includeCancelledParents?: boolean): readonly string[];
   ensureContinuation(workflowId: string, request: CommandRequest, planIndex: number): Promise<void>;
   /** Runs capacity work its command did not wait for: the worker pool owns it until it settles, and its failure is reported as a fault. */
   detach(work: Promise<void>): void;
@@ -72,15 +72,21 @@ export function createRunWorkerCapacity(deps: {
     if (count === 0) pending.delete(workflowId); else pending.set(workflowId, count);
     deps.startupPendingChanged();
   };
-  const queuedWorkflows = (result: CommandResult): readonly string[] => {
+  const queuedWorkflows = (result: CommandResult, includeCancelledParents = false): readonly string[] => {
     if (result.state !== "applied" && result.state !== "already-applied") return [];
+    const { runs, dependencies } = deps.authority;
     const workflows = new Set<string>();
     for (const target of result.affectedTargets) {
       if (target.family !== "run") continue;
-      const run = deps.authority.runs.get(target.runId);
+      let run = runs.get(target.runId);
+      if (includeCancelledParents && run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"
+        && run.envelope.parent !== undefined) {
+        run = runs.get(run.envelope.parent.runId);
+      }
       if (run?.lifecycle.state !== "queued" || run.pause !== undefined) continue;
       const home = homeWorkflow(run);
-      if (authenticateDescendantHome(deps.authority, run, home)) workflows.add(home);
+      if (authenticateDescendantHome(deps.authority, run, home)
+        && dependencies.readiness(run.envelope.runId, run.cancelRequested === true ? "cancel" : "join").state === "ready") workflows.add(home);
     }
     return [...workflows].sort();
   };

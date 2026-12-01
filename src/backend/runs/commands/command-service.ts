@@ -54,6 +54,61 @@ const SPANLESS_RUN_TYPES = new Set([
   "recheck-write", "resolve-write-absent", "fail-read-back",
 ]);
 
+// Declare which committed commands can create or release runnable work and who wakes its worker.
+const CAPACITY_AFTER_COMMIT = {
+  "start-run": "submit",
+  resume: "submit",
+  retry: "submit",
+  cancel: "publish",
+  "recover-run": "publish",
+  "resolve-gate": "publish",
+  "resolve-workbook-reference-row": "publish",
+  "enqueue-intake-manifest": "publish",
+  "recheck-write": "publish",
+  "resolve-write-absent": "publish",
+  "fail-read-back": "publish",
+  "resume-worker": "worker",
+  "stop-worker": "worker",
+  "correct-ocr-record": "none",
+  "discard-ocr-record": "none",
+  "restore-ocr-record": "none",
+  "add-ocr-record": "none",
+  "pause-all": "none",
+  "pause-all-and-quit": "none",
+  "check-parked-write": "none",
+  "set-assistant-model-preference": "none",
+  "annotate-failure": "none",
+  "set-batch-grouping": "none",
+  "inspect-intake": "none",
+  "confirm-intake-mapping": "none",
+  "correct-intake-row": "none",
+  "exclude-intake-row": "none",
+  "validate-intake": "none",
+  "plan-worker-count": "none",
+  "spawn-worker": "none",
+  "remove-worker": "none",
+  "retry-worker": "none",
+  "pause-worker": "none",
+  "refresh-browser": "none",
+  "reopen-browser": "none",
+  "apply-settings": "none",
+  "apply-protected-settings": "none",
+  pause: "none",
+  bump: "none",
+  rename: "none",
+  delete: "none",
+  "resolve-workbook-row": "none",
+  "notification-read": "none",
+  "notification-unread": "none",
+  "notification-snooze": "none",
+  "notification-unsnooze": "none",
+  "notification-read-all": "none",
+  "notification-unread-all": "none",
+  "notification-snooze-all": "none",
+  "notification-unsnooze-all": "none",
+  "notification-clear": "none",
+} as const satisfies Record<CommandRequest["type"], "submit" | "publish" | "worker" | "none">;
+
 export function createDashboardCommandService(deps: DashboardCommandServiceDeps): DashboardCommandService {
   function executeOne(input: unknown, parentCommandId?: string): CommandResult {
     const result = deps.kernel.execute(input, parentCommandId);
@@ -65,11 +120,10 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
       // The kernel already validated the request exhaustively; this re-parse
       // only recovers the typed view the emission step dispatches on.
       const request = CommandRequestSchema.parse(input);
-      if (request.family === "gate" || request.type === "recover-run" || request.type === "resolve-workbook-reference-row"
-        || request.type === "enqueue-intake-manifest") {
+      if (CAPACITY_AFTER_COMMIT[request.type] === "publish") {
         const capacity = deps.startWorkerCapacity;
         if (capacity !== undefined) capacity.detach(Promise.resolve().then(async () => {
-          await Promise.all(capacity.queuedWorkflows(result).map((workflow, index) =>
+          await Promise.all(capacity.queuedWorkflows(result, request.type === "cancel").map((workflow, index) =>
             inWorkflowLane(workflow, () => capacity.ensureContinuation(workflow, request, index + 1))));
         }));
       }
