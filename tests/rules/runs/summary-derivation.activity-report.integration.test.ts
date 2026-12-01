@@ -388,7 +388,7 @@ describe("the Activity report", () => {
         workflowId: "unknown-flow",
         registration: {
           state: "unregistered",
-          reason: "workflow unknown-flow is no longer registered; its label and category are unavailable",
+          reason: "Unavailable workflow",
         },
         runs: 1,
         completion: clean,

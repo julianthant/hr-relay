@@ -6,7 +6,7 @@ import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { WorkerActivitySchema, WorkerDirectiveSchema } from "../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
-import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
+import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "./stored-run-read.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../storage/sqlite/dashboard-read-host.js";
 import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js";
@@ -297,10 +297,11 @@ export function buildRunDetail(
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
-  const descriptorView = deps.descriptors.resolve(authority.envelope.workflow);
   const workflowAvailable = runWorkflowAvailable(deps, authority);
+  const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
-  const readCheckpoints = () => retainedCheckpoints ??= deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId);
+  const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
+    ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId) : [];
   let latestByNode: Map<string, RunCheckpointRecord> | undefined;
   const checkpoints: SubjectCheckpointSource = {
     latestCheckpoint: (_workflowId, _itemId, nodeId) => {
@@ -328,10 +329,10 @@ export function buildRunDetail(
   const skipTimeline = row !== undefined && row.taskSpans.length === 0 && row.openGates.length === 0 && row.resolvedGates.length === 0;
   const nativeRecords = skipTimeline
     ? []
-    : readTimelineRecords(deps.timeline, 0, runId).records;
+    : readStoredRunTimeline(deps, authority);
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
-      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: id => deps.authority.listGateResults(id) },
+      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority) },
     }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
     if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
       const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
@@ -423,9 +424,11 @@ export function buildRunDetail(
     const event = record.payload.event;
     if (event.t !== "gate.opened" && event.t !== "gate.resolved") continue;
     if (omitUnownedReference(event.gate)) continue;
-    timelineEvents.push({ at: event.ts, label: `gate:${event.gate}`, state: event.t === "gate.opened" ? "blocked" : "done",
-      notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
-      native: nativeOf(record, event.gate), categoryKey: categoryOf(event.gate) });
+    const opened = event.t === "gate.opened";
+    const gateNode = workflowAvailable ? event.gate : undefined;
+    timelineEvents.push({ at: event.ts, label: gateNode !== undefined ? `gate:${gateNode}` : opened ? "Gate opened" : "Gate resolved",
+      state: opened ? "blocked" : "done", notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
+      native: nativeOf(record, gateNode), categoryKey: categoryOf(gateNode) });
   }
   timelineEvents.sort((a, b) => a.native.order - b.native.order);
   const timelineWire = timelineEvents.map(event => ({
@@ -667,7 +670,7 @@ export function defineRunDetailLaneRead(module: string, compose: (context: LaneR
         const { deps, noteScanCache } = resources;
         if (request.kind === "log-search") {
           const run = requireTrustRun(deps.runReader, request.runId);
-          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, request.query, timeline), run);
+          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, readStoredRunWorkflow(deps, run), request.query, timeline), run);
         }
         const logsPosition = timeline.highWaterMark();
         resources.update(facts, logsPosition);
@@ -771,8 +774,9 @@ const LanePanelSchema = z.strictObject({
   detail: RunDetailWireSchema, logs: NotePageSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
 });
 
-export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
-  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes, id => {
+export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader" | "canonical" | "descriptors">, runId: string, notes: readonly TimelineEventRecord[]) {
+  const run = requireTrustRun(deps.runReader, runId);
+  return projectCommittedRunNotes(run, readStoredRunWorkflow(deps, run), notes, id => {
     const parent = deps.runReader?.read(id);
     return parent?.state === "present" ? parent.run : undefined;
   });

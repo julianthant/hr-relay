@@ -3,8 +3,7 @@ import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow
 import { readRunPreviewResult } from "../../../models/run/result.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
-import { readTimelineRecords, timelineNoteLocation } from "../../storage/events/timeline-reader.js";
-import { isLiveRunNote } from "../../storage/events/log-mutations.js";
+import { timelineNoteLocation } from "../../storage/events/timeline-reader.js";
 import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { maskObservedOcrSsn } from "../../../models/trust/evidence-classification.js";
 import { z } from "zod";
@@ -23,7 +22,7 @@ import type { TimelineLine } from "../../storage/events/timeline-reader.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import {
   NoteWireSchema as NoteAtRestSchema,
-  projectNoteForOperator,
+  type NoteWire as NoteAtRest,
   type ObservedDataPointWire,
   type SpanEventWire,
 } from "../../../models/events/types.js";
@@ -35,6 +34,8 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { RunDetailQueryDeps, RunDetailDescriptorView, RunDetailDataOriginView } from "./run-detail-types.js";
 import { hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { runCanaryValueTest, serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches,
+  type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
 
 const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
@@ -51,9 +52,9 @@ type RunAtRestNote = Readonly<{
   ts: string;
   level: "error" | "warn" | "waiting" | "step" | "success" | "debug";
   message: string;
-  fields?: z.infer<typeof NoteAtRestSchema>["fields"];
-  action?: z.infer<typeof NoteAtRestSchema>["action"];
-  confirmedAction?: z.infer<typeof NoteAtRestSchema>["confirmedAction"];
+  fields?: NoteAtRest["fields"];
+  action?: NoteAtRest["action"];
+  confirmedAction?: NoteAtRest["confirmedAction"];
 }>;
 
 type RunLogProducer = Readonly<{ nodeId: string; step: string; taskId: string; system?: string;
@@ -120,19 +121,6 @@ function logSnapshotsFor(deps: RunDetailQueryDeps, provided?: RunNoteScanCache):
   return created;
 }
 
-
-function parseNoteLine(line: TimelineLine): z.infer<typeof NoteAtRestSchema> {
-  try {
-    return NoteAtRestSchema.parse(JSON.parse(line.text));
-  } catch (cause) {
-    throw new Error(
-      `notes line ${line.file.path}:${String(line.lineNumber)} is not a readable note `
-      + `(${cause instanceof Error ? cause.message : String(cause)}); the logs reader refuses to read around a line `
-      + "the corpus holds, because a skipped line reports real history as absent",
-      { cause },
-    );
-  }
-}
 
 function assertScopedSpanWorkflow(
   event: Extract<SpanEventWire, { runId: string }>,
@@ -221,7 +209,7 @@ function producerOf(
 function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefined, authority: RunRecord, runId: string): Extract<RunLogScanEntry, { kind: "note" }> | undefined {
   if (record.payload.kind !== "note") return undefined;
   const line = timelineNoteLocation(record);
-  const note = parseNoteLine(line);
+  const note = NoteAtRestSchema.parse(record.payload.note);
   if (note.workflow !== line.file.workflow) {
     throw new Error(
       `notes line ${line.file.path}:${String(line.lineNumber)} is filed in workflow ${line.file.workflow} but names `
@@ -230,17 +218,15 @@ function runNoteEntry(record: TimelineEventRecord, row: RunFoldRecord | undefine
   }
   if (!("runId" in note) || note.runId !== runId) return undefined;
   assertRunLogIdentity("note", note, line, runId, row, authority);
-  const projected = projectNoteForOperator(note);
-  if (!("runId" in projected)) throw new Error(`notes line ${line.file.path}:${String(line.lineNumber)} changed identity during projection`);
   // Lease-end captures have no step to anchor in Logs.
-  if (projected.action?.kind === "screenshot" && projected.action.targetId.endsWith(".browser-capture")) return undefined;
-  return { kind: "note", line, note: projected };
+  if (note.action?.kind === "screenshot" && note.action.targetId.endsWith(".browser-capture")) return undefined;
+  return { kind: "note", line, note };
 }
 
-export function projectCommittedRunNotes(authority: RunRecord, notes: readonly TimelineEventRecord[], getRun: (id: string) => RunRecord | undefined) {
-  return notes.map(record => {
+export function projectCommittedRunNotes(authority: RunRecord, workflow: StoredRunWorkflow, notes: readonly TimelineEventRecord[], getRun: (id: string) => RunRecord | undefined) {
+  return readStoredCommittedNotes(notes, workflow).map(record => {
     const entry = runNoteEntry(record, undefined, authority, authority.envelope.runId);
-    if (entry === undefined || !isLiveRunNote(record)) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
+    if (entry === undefined) throw new LogIdentityRefusedError("committed run note does not match Logs authority");
     const row = LogRowWireSchema.parse(logRowOf(entry, record.cursor));
     if (row.kind !== "note") throw new LogIdentityRefusedError("committed run note projected as a different row");
     return serveRunProjection(NoteWireSchema, row.note, authority, getRun);
@@ -256,13 +242,14 @@ function logLinesForRun(
   const scan = (): readonly RunLogScanEntry[] => {
     const matches: RunLogScanEntry[] = [];
 
-    for (const record of readTimelineRecords(deps.timeline, 0, runId).records) {
+    for (const record of readStoredRunTimeline(deps, authority)) {
       const entry = runNoteEntry(record, row, authority, runId);
       if (entry !== undefined) matches.push(entry);
     }
-    const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
+    const workflow = readStoredRunWorkflow(deps, authority);
+    const descriptor = workflow.state === "registered" ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
     const historical = hasRunDescriptorDrift(authority, descriptor);
-    for (const { line, event } of deps.projection.runLogSnapshot(runId).entries) {
+    for (const { line, event } of readStoredLogSpans(deps, authority, workflow)) {
       if (event.t === "data.observed") {
         assertScopedSpanWorkflow(event, line);
         assertRunLogIdentity("span", event, line, runId, row, authority);
@@ -293,12 +280,14 @@ export function runDataObservationsForRun(
   authority: RunRecord,
   runId: string,
 ): readonly z.infer<typeof ObservedLogRowWireSchema>[] {
+  const workflow = readStoredRunWorkflow(deps, authority);
+  if (workflow.state === "unavailable") return [];
   const descriptor = deps.descriptors.resolve(authority.envelope.workflow);
   if (descriptor === undefined) return [];
   const row = deps.projection.runFold(runId);
   const historical = hasRunDescriptorDrift(authority, descriptor);
   const observed: RunLogScanEntry[] = [];
-  for (const { line, event } of deps.projection.runLogSnapshot(runId).entries) {
+  for (const { line, event } of readStoredLogSpans(deps, authority, workflow)) {
     if (event.t !== "data.observed") continue;
     assertScopedSpanWorkflow(event, line);
     assertRunLogIdentity("span", event, line, runId, row, authority);
@@ -322,12 +311,10 @@ function logIdOf(entry: RunLogScanEntry): string {
 const logIdAt = (line: { file: { path: string }; lineNumber: number }) =>
   deterministicUuid(`log:${line.file.path}:${String(line.lineNumber)}`);
 
-export function searchRunStepNotes(authority: RunRecord, query: string, source: Readonly<{
-  stepNoteKeys(runId: string): readonly { id: string; cursor: number }[];
-  searchStepNotes(query: string, runId: string): readonly TimelineEventRecord[];
-}>) {
+export function searchRunStepNotes(authority: RunRecord, workflow: StoredRunWorkflow, query: string, source: StoredStepNoteSource) {
   const runId = authority.envelope.runId;
-  const matchedNoteIds = source.searchStepNotes(query, runId).map(record => {
+  const matches = readStoredStepNoteMatches(source, workflow, query, runId);
+  const matchedNoteIds = matches.map(record => {
     if (record.payload.kind !== "note" || !("runId" in record.payload.note) || record.payload.note.level !== "step") {
       throw new LogIdentityRefusedError("log-search-step-note-invalid");
     }

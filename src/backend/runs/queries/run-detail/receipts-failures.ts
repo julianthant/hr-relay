@@ -3,7 +3,7 @@ import { StartPlanRequestSchema, type StartPlanRequest } from "../../../../model
 import { RerunRefusedError, previewRerunWarnings } from "../../start/rerun.js";
 import { sourceBrowserMode } from "../../start/rerun-values.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
-import { readTimelineRecords } from "../../../storage/events/timeline-reader.js";
+import { readStoredRunTimeline } from "../stored-run-read.js";
 import { FailureRetryWireSchema, projectFailureDisplay } from "../../../../models/dashboard/failure-display.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
@@ -93,7 +93,7 @@ export function buildReceiptFailureSection(
   }
   assertTrustEvidenceIdentity(authority, failure, "failure");
   if (failure.failureId !== failureId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: failure ${failureId}`);
-  const records = readTimelineRecords(deps.timeline, 0, runId).records;
+  const records = readStoredRunTimeline(deps, authority);
   const events = records.filter(record =>
     record.payload.kind === "span" && record.payload.event.t === "span.ended"
     && record.payload.event.kind === "run" && record.payload.event.failureId === failureId);

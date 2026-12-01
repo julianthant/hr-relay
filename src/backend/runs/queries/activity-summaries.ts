@@ -7,7 +7,6 @@ import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import type { ActivityPopulationRun } from "../../../models/dashboard/activity-population.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
 import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
@@ -15,6 +14,7 @@ import type { NodeId } from "../../../rules/identity/ids.js";
 import { readActivityDurations, type ActivityTimingSource } from "./activity-timing.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
 import { RunSubjectTitleSchema, serveRunProjection } from "../projections/served-run-projection.js";
+import { storedWorkflowView } from "./stored-run-read.js";
 
 type ActivityRun = ReturnType<AuthorityDatabase["readActivityRuns"]>[number];
 type ActivitySummaryRun = Omit<ActivityPopulationRun, "shape"> & Pick<RunRecord["envelope"], "shape">;
@@ -137,8 +137,9 @@ export function* activitySummaryChunks(database: AuthorityDatabase, input: Activ
           }
         }
         if (visitTopLevel !== undefined) {
+          const availability = storedWorkflowView(id => deps.descriptors.resolve(id), workflow);
           const subject = run.displayName ?? evidence.titles.get(runId)
-            ?? (deps.descriptors.resolve(workflow) === undefined ? UNAVAILABLE_WORKFLOW_LABEL : workflow);
+            ?? (availability.state === "unavailable" ? availability.label : workflow);
           const title = serveRunProjection(RunSubjectTitleSchema, subject, run, id => database.authority.runs.get(id));
           visitTopLevel({ runId, workflowId: workflow, title, attempt, day: localDay, parentRunId, shape, status,
             terminal: terminal !== undefined, durationMs, receiptResult: receipt?.result ?? null, warningCount,

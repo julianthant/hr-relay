@@ -18,6 +18,10 @@ const commands = [
 const receiptService = "src/backend/runs/trust/receipt-service.ts";
 const workflowRegistry = "src/backend/app/registries/workflow-registry.ts";
 const workerCompose = "src/backend/app/composition/worker-compose.ts";
+const storedRunReader = "src/backend/runs/queries/stored-run-read.ts";
+const activityReader = "src/backend/runs/queries/activity-summaries.ts";
+const timelineCompatibility = "src/backend/runs/queries/run-timeline-compatibility.ts";
+const queueProjection = "src/backend/runs/projections/run-queue-projection.ts";
 const strictOwners = new Map<string, readonly string[]>([
   ["workflowSource", [
     "src/dashboard/app/workflow-sources.ts",
@@ -51,15 +55,26 @@ const strictOwners = new Map<string, readonly string[]>([
   ["buildRunWorkbookSection", ["src/backend/runs/workbooks.ts", "src/backend/runs/queries/run-sections.ts"]],
 ]);
 
-const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys()].join("|")})\\b`, "u");
+const payloadOwners = new Map<string, readonly string[]>([
+  ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueProjection]], // Compatibility and Queue fold native timeline identity.
+  ["runLogSnapshot", [storedRunReader, queueProjection]],
+  ["searchStepNotes", [storedRunReader]],
+  ["projectNoteForOperator", []],
+  ["listGateResults", [storedRunReader, timelineCompatibility, queueProjection, "src/backend/runs/queries/run-detail-types.ts", "src/backend/runs/queries/run-detail.ts"]],
+  ["gateResults", []],
+  ["readActivityRuns", [activityReader]],
+  ["readActivityEvidence", [activityReader]],
+]);
+const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys(), ...payloadOwners.keys()].join("|")})\\b`, "u");
 
 function strictResolverViolations(file: string, content: string): string[] {
   if (!strictWord.test(content)) return [];
   const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
   const violations = new Set<string>();
+  const projection = /^src\/backend\/runs\/(?:queries|projections)\//u.test(file);
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
-      const owners = strictOwners.get(node.text);
+      const owners = strictOwners.get(node.text) ?? (projection ? payloadOwners.get(node.text) : undefined);
       if (owners !== undefined && !owners.includes(file)) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         violations.add(`${file}:${line + 1} uses ${node.text}`);
@@ -95,4 +110,18 @@ it("rejects strict registry factory methods from a new reader", () => {
     'const { resolveChild: resolve } = descriptors;',
     'resolve(parent.envelope.workflow, run.envelope.workflow);',
   ].join("\n")), [`${reader}:3 uses moduleOf`, `${reader}:4 uses childModuleOf`, `${reader}:5 uses resolveChild`]);
+});
+
+it("rejects raw timeline, gate and Activity payload access from a new projector", () => {
+  const reader = "src/backend/runs/queries/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(reader, [
+    'import { readTimelineRecords as read } from "../../storage/events/timeline-reader.js";',
+    'const log = projection.runLogSnapshot(runId);',
+    'const { gateResults: gates } = database.authority;',
+    'const matches = source["searchStepNotes"](query, runId);',
+    'const activity = database.readActivityEvidence(request);',
+  ].join("\n")), [
+    `${reader}:1 uses readTimelineRecords`, `${reader}:2 uses runLogSnapshot`, `${reader}:3 uses gateResults`,
+    `${reader}:4 uses searchStepNotes`, `${reader}:5 uses readActivityEvidence`,
+  ]);
 });

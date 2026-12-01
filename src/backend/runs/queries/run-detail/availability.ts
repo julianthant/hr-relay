@@ -2,12 +2,13 @@ import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types
 import type { RunRecord } from "../../../../models/run/record.js";
 import { runResultCurrent } from "../../../storage/sqlite/delegation-refresh.js";
 import type { RunCaptureAvailabilityWire } from "../../../../models/dashboard/run-detail.js";
+import { readStoredRunWorkflow } from "../stored-run-read.js";
 
 // Only the identity gate holds an identity review; other gates serve their decision on the run's gate.
 const IDENTITY_GATE_ID = "identity-approval";
 
 export function runWorkflowAvailable(deps: Pick<RunDetailQueryDeps, "canonical" | "descriptors">, run: RunRecord): boolean {
-  return (deps.canonical?.descriptors ?? deps.descriptors).resolve(run.envelope.workflow) !== undefined;
+  return readStoredRunWorkflow(deps, run).state === "registered";
 }
 
 export function availableSections(

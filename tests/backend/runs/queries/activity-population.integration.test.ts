@@ -413,11 +413,16 @@ describe("selected Analytics population", () => {
     expect(population.find(row => row.runId === uuidOf(21))?.title).toBe("Unavailable workflow");
     const rows: string[][] = parse(service.exportSelected(range, snapshot.token).csv, { relax_column_count: true, skip_empty_lines: true });
     expect(rows.find(row => row[0] === uuidOf(21))?.[2]).toBe("Unavailable workflow");
+    const labels = new Map([["person-lookup", "Person Lookup"], ["retired-workflow", "Unavailable workflow"]]);
+    const workflowHeader = rows.findIndex(row => row[0] === "Workflow" && row[2] === "Label");
+    const failureHeader = rows.findIndex(row => row[4] === "Workflow" && row[5] === "Label");
+    expect(rows.slice(workflowHeader + 1, workflowHeader + 3).map(row => [row[0], row[2]])).toEqual([...labels]);
+    expect(rows.slice(failureHeader + 1, failureHeader + 3).map(row => [row[4], row[5]])).toEqual([...labels]);
     expect(report.failures).toEqual(["person-lookup", "retired-workflow"].map((workflowId, index) => ({ workflowId,
       code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
       sample: [uuidOf(index + 20)], registration: workflowId === "person-lookup"
         ? { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" }
-        : { state: "unregistered", reason: `workflow ${workflowId} is no longer registered; its label and category are unavailable` } })));
+        : { state: "unregistered", reason: "Unavailable workflow" } })));
     expect(report.workflows.map(row => row.needsAttention)).toEqual([1, 1]);
   });
 

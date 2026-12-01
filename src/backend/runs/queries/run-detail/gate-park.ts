@@ -10,7 +10,7 @@ import { CommandRequestSchema, ParkedWriteCheckTargetSchema, type CommandRequest
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { requireParkedWriteCheckTarget } from "../../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
-import { readTimelineRecords } from "../../../storage/events/timeline-reader.js";
+import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { employeeIdFromLookupComparison, protectIdentityEvidencePacket } from "../../../../rules/separations/identity-evidence.js";
 import {
   retainedRunProtectedBindings,
@@ -329,7 +329,14 @@ export function buildRunGate(
 ): unknown {
   const run = requireTrustRun(deps.runReader, runId);
   if (run.version !== authority.version) throw new Error(`TRUST_RUN_CHANGED: ${runId}`);
-  const stored = deps.authority.listGateResults(runId);
+  const workflow = readStoredRunWorkflow(deps, run);
+  if (workflow.state === "unavailable") {
+    return run.lifecycle.state === "parked-gate" ? {
+      state: "open", gateId: deterministicUuid(`gate:${runId}:${run.lifecycle.gateId}`),
+      label: workflow.label, openedAt: run.lifecycle.parkedAt, revision: 1,
+    } : { state: "absent", reason: workflow.label };
+  }
+  const stored = readStoredGateRecords(deps, run);
   for (const result of stored) {
     if (result.runId !== runId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: gate for ${runId}`);
   }
@@ -600,7 +607,7 @@ function readIdentityGate(
     maskedEid: maskedEid(eid),
     origin: eid === packet.emplId ? origin[source] : eid === nameSearchEid ? origin["name-search"] : origin.manual,
   }));
-  const nativeEvents = readTimelineRecords(deps.timeline, 0, runId).records.filter(record =>
+  const nativeEvents = readStoredRunTimeline(deps, authority).filter(record =>
     record.payload.kind === "span" && record.payload.event.t === "gate.opened"
     && record.payload.event.gate === gate.nodeId && record.payload.event.attempt === authority.envelope.attempt);
   if (nativeEvents.length > 1) throw new LogIdentityRefusedError("RUN_LOG_GATE_NATIVE_IDENTITY_DUPLICATE");
@@ -847,7 +854,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   const repositories = deps.canonical?.database?.authority;
   const attempt = repositories?.writeAttempts.get(intent.currentAttemptId);
   const readBack = isFailedReadBack(attempt?.outcome.state === "parked" ? attempt.outcome.authorityReason.code : intent.authorityReason.code);
-  const nativeEvents = readTimelineRecords(deps.timeline, 0, runId).records.flatMap(record => {
+  const nativeEvents = readStoredRunTimeline(deps, authority).flatMap(record => {
     const { payload } = record;
     return payload.kind === "write-parked" && payload.writeIntentId === intent.writeIntentId
       && payload.generation === intent.generation ? [{ record, payload }] : [];
