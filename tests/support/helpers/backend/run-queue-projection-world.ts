@@ -4,9 +4,6 @@ import { claimEventOf, makeWorld, taskEventsOf, traceOf, uuidOf, type DashboardW
 
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
-import { appendRunStateFact, RunStateFactSchema } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
-import { DatabaseSync } from "node:sqlite";
-import type { z } from "zod";
 import { join } from "node:path";
 
 
@@ -39,11 +36,6 @@ export function createRunQueueProjectionTestWorld(profileFixture: () => Promise<
     try { other.writer.emit(event); } finally { other.database.close(); }
   }
 
-  /** The run-state fact another process records beside its spans; spans alone never move Queue state. */
-  function appendOtherFact(w: DashboardWorld, runId: string, fact: z.input<typeof RunStateFactSchema>): void {
-    using raw = new DatabaseSync(join(w.stateRoot, "state.db"));
-    appendRunStateFact(raw, runId, RunStateFactSchema.parse(fact));
-  }
 
   /** Exactly the exit run's node walk, at one run attempt. */
   function seedExitRunShape(w: DashboardWorld): void {
@@ -67,5 +59,5 @@ export function createRunQueueProjectionTestWorld(profileFixture: () => Promise<
   const cleanup = async () => {
     for (const w of worlds.splice(0)) await w.dispose();
   };
-  return { worlds, world, runRecordOf, queuedEventOf, CLAIM, appendOther, appendOtherFact, seedWorld, otherConnection, seedExitRunShape, cleanup };
+  return { worlds, world, runRecordOf, queuedEventOf, CLAIM, appendOther, seedWorld, otherConnection, seedExitRunShape, cleanup };
 }
