@@ -12,7 +12,7 @@ import type { DashboardDayWire } from "../../../../../src/models/dashboard/proje
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import {
-  claimEventOf,
+  claimEventOf, claimRunOf,
   DAY,
   makeWorld,
   queuedEventOf,
@@ -133,7 +133,7 @@ describe("dashboard stream change envelope", () => {
     assert.equal(snapshot.payload.snapshotCursor, snapshot.cursor);
     assert.equal(snapshot.position, w.projection.position());
 
-    claimEventOf(w, 2); // one projection batch: a row change and a whole-day snapshot
+    claimRunOf(w, 2); // one projection batch: a row change and a whole-day snapshot
     const live = await drain(connection);
     assert.deepEqual(live.map(({ type }) => type), ["change", "snapshot"]);
     const change = changeOf(live[0]);
@@ -237,7 +237,7 @@ describe("dashboard stream change envelope", () => {
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
     for (const node of ["a", "b"]) taskEventsOf(w, 1, node);
-    w.projection.rebuildFromTimeline();
+    w.projection.rebuildFromAuthority();
     const first = await hub.connect({ day: DAY });
     const held = cursorOf(first.initial[1]);
     first.close();

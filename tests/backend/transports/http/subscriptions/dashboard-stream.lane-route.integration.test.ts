@@ -33,6 +33,7 @@ describe("a day the composition's navigation lane already built", () => {
     assert.deepEqual(await lane(), after, "a process-only change is not served from the cached day");
 
     f.createRun(id(9902));
+    main.ingestAuthority(); // the composition's change observer folds the new run's facts
     const withRun = await here();
     assert.notDeepEqual(withRun, after, "the new run is on the day");
     assert.deepEqual(await lane(), withRun, "a new same-day run is not served from the cached day");
