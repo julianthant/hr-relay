@@ -36,7 +36,8 @@ it("delivers a committed worker note within 500 ms and resumes to the same rows 
       appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
       ledger: createTransactionHistory(database.authority) });
     projection.rebuildFromAuthority();
-    const detail = createOperatorRunDetail({ database, projection, runReader: fixture.reader, stateRoot: profile.stateRoot });
+    const detail = createOperatorRunDetail({ database, projection, runReader: fixture.reader, stateRoot: profile.stateRoot,
+      operatorName: () => "Fixture Operator" });
     bindRunDetailReadLane(detail, lanes, runDetailLane, logs.waitForPending);
     await Promise.all([logs.ready, lanes.ready]);
 
@@ -80,7 +81,7 @@ it("delivers a committed worker note within 500 ms and resumes to the same rows 
     const subscription = client.subscribeDay({ day, run: runId, rows, onDay: () => {}, onState: () => {}, reconnectDelayMs: 0 });
     const panelLogs = () => {
       const panel = rows.runPanel(runId);
-      assert.ok(panel?.state === "available");
+      assert.ok(panel?.state === "available", panel?.state === "refused" ? `Logs refused: ${panel.error.code}` : "Logs panel missing");
       return panel.logs;
     };
     const noteWriter = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });

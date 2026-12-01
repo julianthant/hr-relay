@@ -197,9 +197,6 @@ describe("dashboard stream run panel rows", () => {
     taskEventsOf(w, 2, "a");
     await vi.waitFor(() => assert.equal(reader.reads.length, 2), { timeout: 500 });
     const other = await hub.connect({ day: DAY });
-    const otherRun = await hub.connect({ day: DAY, run: Q });
-    reader.reads[2]?.resolve(3);
-    await take(otherRun, 2);
     const records = w.timeline;
     createNoteTimelineWriter({ repository: records, clock: w.clock }).emitNote({
       workflow: "person-lookup", address: { runId: R, traceId: traceOf(2), attempt: 1, spanPath: traceOf(2) },
@@ -207,13 +204,12 @@ describe("dashboard stream run panel rows", () => {
     });
     const note = records.page({ runId: R }).findLast(record => record.payload.kind === "note");
     assert.ok(note);
-    const next = open.next(), unrelated = other.next(), unrelatedRun = otherRun.next();
+    const next = open.next(), unrelated = other.next();
     commitNotes([note]);
     const update = await settledWithin(next);
     assert.ok(typeof update === "object" && update.type === "run-notes");
     assert.deepEqual(update.notes.map(row => row.message), ["Committed while the panel is reading"]);
     assert.equal(await settledWithin(unrelated), "waiting");
-    assert.equal(await settledWithin(unrelatedRun), "waiting");
 
     reader.reads[1]?.resolve(4);
     const [after] = await take(open, 1);

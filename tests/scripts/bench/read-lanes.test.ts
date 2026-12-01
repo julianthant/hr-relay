@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
+import { bindG4LogPush } from "../../../scripts/bench/read-lanes-log-push.js";
 import { admitG2Evidence, summarizeG4 } from "../../../scripts/bench/read-lanes.js";
 
 const commit = "a".repeat(40);
@@ -41,6 +44,15 @@ it("checks the delivery and publication bounds when the one-window run includes 
   expect(summarizeG4("A", [pushed], gate)).toMatchObject({ verdict: "pass", limits: [], summaries: [{ logPush: pushed.logPush }] });
   const slow = { ...pushed, logPush: { ...pushed.logPush, deliveryMs: 501, publishMaxMs: 20.01 } };
   expect(summarizeG4("A", [slow], gate)).toMatchObject({ verdict: "fail", limits: ["logPush.deliveryMs", "logPush.publishMaxMs"] });
+});
+
+it("binds the G4 log probe to the compiled dashboard's note producer and committed-note subscriber", () => {
+  const wiring = readFileSync(new URL("../../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url), "utf8");
+  const loaded = transformSync(wiring, { loader: "ts", format: "esm", target: "esnext", keepNames: true }).code;
+  const instrumented = bindG4LogPush(loaded, "globalThis.probe");
+  expect(instrumented).toContain("globalThis.probe.registerLogPush(");
+  expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
+  expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
 });
 
 it("refuses overlap counts contributed by different clicks", () => {
