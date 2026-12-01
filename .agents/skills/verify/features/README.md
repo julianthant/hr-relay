@@ -12,3 +12,17 @@ One file per feature. Each gives the entry point, how to drive it and what a pas
 | Assistant | served | [assistant.md](assistant.md) |
 | Sign-up | served | [sign-up.md](sign-up.md) |
 | Work Study | served | [work-study.md](work-study.md) |
+
+## Staging pass
+
+Run this pass on the isolated staging copy before the `staging`-to-`main` pull request. Use the
+feature guides to verify each outcome and record the run IDs on the copy.
+
+| Feature | Run mode |
+| --- | --- |
+| [Person Lookup](person-lookup.md) | Ordinary read-only mode with `person-lookup-canary` |
+| [Separations](separations.md) | `dryRun=true` |
+| [Onboarding](onboarding.md) | `dryRun=true` |
+| [Emergency Contact (OCR)](emergency-contact-ocr.md) | `dryRun=true` |
+| [Work Study](work-study.md) | `dryRun=true` |
+| [I-9 Check](i9-check.md) | `dryRun=true` when live acceptance is cleared. Record it as blocked until then. |
