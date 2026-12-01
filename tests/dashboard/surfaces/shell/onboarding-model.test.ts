@@ -181,6 +181,32 @@ it.each([...PROFILE_PENDING_WAITS.logout])("asks a held log out again through %s
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
 
+it("asks a refused log out again while the session reads active, until it settles", async () => {
+  vi.useFakeTimers();
+  const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000003", epoch: 2, duoState: "ready" };
+  // A log out that met a Duo switch draining in another tab is refused before its hold, so the session still reads active.
+  const logouts: unknown[] = [{ state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, { state: "signed-out", signUpRequired: false }], paths: string[] = [];
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => {
+    const path = new URL(url).pathname; paths.push(path);
+    if (path.endsWith("/state")) return Response.json(active);
+    const reply = logouts.shift();
+    return Response.json(reply, { status: logouts.length === 0 ? 200 : 409 });
+  } });
+  const host = document.createElement("div"), root = createRoot(host);
+  let session!: ReturnType<typeof usePublicProfileSession>;
+  function Probe() { session = usePublicProfileSession(client, true); return null; }
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    assert.equal(session.state?.state, "active");
+    await act(async () => { await session.logout(); });
+    assert.deepEqual(session.state, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" });
+    await tick();
+    assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
+    assert.equal(paths.filter(path => path.endsWith("/logout")).length, 2);
+  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
 it.each(["the page is gone", "a newer sign-in started"] as const)("sends no log out for a held read that settles after %s", async superseded => {
   vi.useFakeTimers();
   const blocked = { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, paths: string[] = [];

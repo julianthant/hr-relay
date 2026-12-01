@@ -286,9 +286,10 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
       if (busy.current || reading) return;
       reading = true;
       const request = generation.current;
-      // A read that reports the log out held means the session is not revoked yet, so only asking again moves it on.
-      // Only a poll that is still current asks: a newer sign-in or a disposed page sends nothing.
-      void client.readProfileSession().then(value => live.current && generation.current === request && loggingOut && value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" ? client.logOutProfile() : value).then(value => {
+      // A read that reports the log out held, or the session still active after a refused log out, means the session is not revoked
+      // yet, so only asking again moves it on. Only a poll that is still current asks: a newer sign-in or a disposed page sends nothing.
+      const askAgain = (value: PublicProfileState) => value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" || value.state === "active" && pendingLogout === undefined;
+      void client.readProfileSession().then(value => live.current && generation.current === request && loggingOut && askAgain(value) ? client.logOutProfile() : value).then(value => {
         if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
       }, () => {}).finally(() => { reading = false; });
     }, 1000);
