@@ -26,6 +26,7 @@ import { emitOptionalDiagnostic } from "../../logs/debug-events.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import { executeClaimedRun } from "../execution/run-executor.js";
+import { deliverSettlementDiagnostic } from "../execution/settlement-diagnostics.js";
 import {
   RunControlAbortError,
   RunExecutionOutcomeSchema,
@@ -77,7 +78,7 @@ const PREFLIGHT_RETRY_CAP_MS = 60_000;
 const WORKER_REPORT_OUTCOME_LIMIT = 32;
 
 export interface WorkerLoopDependencies {
-  readonly beforeConfirmedWrite?: () => Promise<void>;
+  readonly flushDiagnostics?: () => Promise<void>;
   readonly debugEvents?: import("../execution/run-execution-contract.js").RunExecutorDependencies["debugEvents"];
  readonly resourcesForRun?: (run:RunRecord)=>WorkerRunResources;
  readonly idleCadence?: ()=>number;
@@ -171,7 +172,6 @@ function startHeartbeat(input: Readonly<{
   clock: Clock;
   scheduler: MonotonicDeadlineScheduler;
   intervalMs: number;
-  beforeConfirmedWrite?: () => Promise<void>;
   onLost: () => void;
   onFailure: (cause: unknown) => void;
 }>): Readonly<{ stop: () => void }> {
@@ -181,11 +181,9 @@ function startHeartbeat(input: Readonly<{
     stopped = true;
     handle.cancel();
   };
-  const tick = async (): Promise<void> => {
+  const tick = (): void => {
     if (stopped) return;
     try {
-      if (input.beforeConfirmedWrite !== undefined) await input.beforeConfirmedWrite();
-      if (stopped) return;
       const outcome = input.lifecycle.renewClaim({
         commandId: lifecycleCommandId("heartbeat", { runId: input.runId, claim: input.claim, nonce: input.ids.uuid() }),
         runId: input.runId,
@@ -197,13 +195,13 @@ function startHeartbeat(input: Readonly<{
         return;
       }
       requireLifecycleApplied(outcome);
-      handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, () => { void tick(); });
+      handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, tick);
     } catch (error) {
       stop();
       input.onFailure(error);
     }
   };
-  handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, () => { void tick(); });
+  handle = input.scheduler.schedule(input.clock.monotonicMs() + input.intervalMs, tick);
   return Object.freeze({ stop });
 }
 
@@ -272,8 +270,8 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       : { browserScreenshotCapture: deps.browserScreenshotCapture }),
     ...(deps.browserActivity === undefined ? {} : { onActivity: deps.browserActivity }),
     ...(deps.browserObservation === undefined ? {} : { onObservation: deps.browserObservation }),
-    onFailure: failure => deps.debugEvents?.emit({ category: "session", phase: "failed", area: "browser-session",
-      code: "BROWSER_SESSION_FAILED", reason: failure.reason, correlationId: failure.sessionId ?? deps.ids.uuid() }, { kind: "worker", workerId }),
+    onFailure: failure => deliverSettlementDiagnostic(() => deps.debugEvents?.emit({ category: "session", phase: "failed", area: "browser-session",
+      code: "BROWSER_SESSION_FAILED", reason: failure.reason, correlationId: failure.sessionId ?? deps.ids.uuid() }, { kind: "worker", workerId }), deps.log),
     onEvent: (event: WorkerSessionEvent): void => {
       const spanPath = browserSessionSpanPath(workflowId, workerId, event.system, event.sessionId);
       if (event.type === "browser-session:start") {
@@ -288,7 +286,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
           || event.reason === "fresh-boundary"
           || event.reason === "parked"
           || event.reason === "worker-stop";
-        emit({
+        deliverSettlementDiagnostic(() => emit({
           t: "span.ended", kind: "browser", workerId, spanPath, parentSpanPath: workerPath,
           outcome: clean ? "done" : "failed",
           ...(clean
@@ -297,7 +295,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
               diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
               errorSummary: `browser session closed as ${event.reason}`,
             }),
-        });
+        }), deps.log);
       }
       // resets are lease hygiene, not span boundaries.
     },
@@ -447,7 +445,6 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
         clock,
         scheduler: deps.scheduler,
         intervalMs: deps.heartbeatIntervalMs,
-        ...(deps.beforeConfirmedWrite === undefined ? {} : { beforeConfirmedWrite: deps.beforeConfirmedWrite }),
         onLost: (): void => {
           runController.abort(new Error("claim lost during heartbeat renewal: lost"));
         },
@@ -488,7 +485,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
             log: deps.log,
             debugEvents: deps.debugEvents,
             retainCallback,
-            ...(deps.beforeConfirmedWrite === undefined ? {} : { beforeConfirmedWrite: deps.beforeConfirmedWrite }),
+            ...(deps.flushDiagnostics === undefined ? {} : { flushDiagnostics: deps.flushDiagnostics }),
             ...(deps.taskNotes === undefined ? {} : { taskNotes: deps.taskNotes }),
             ...(writeSequencer === undefined ? {} : { writeSequencer }),
             ...(deps.childRuns === undefined ? {} : { childRuns: deps.childRuns }),
@@ -517,7 +514,7 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
       } finally {
         deps.claimTurn?.end();
         for (const state of undeliveredTransitions.splice(0)) {
-          deps.log.warn("Worker lifecycle diagnostic delivery failed.", { workerId, state });
+          deliverSettlementDiagnostic(() => deps.log.warn("Worker lifecycle diagnostic delivery failed.", { workerId, state }), deps.log);
         }
         if (idleDelayMs !== undefined) await boundedWait(deps.scheduler, clock, idleDelayMs, deps.stopSignal, idleWake);
       }
@@ -536,13 +533,13 @@ export async function runWorkerLoop(deps: WorkerLoopDependencies): Promise<Worke
     if (closureFailure !== undefined) deps.onClosureUnproved?.(closureFailure);
     const errorSummary = closureFailure !== undefined ? `worker ${workerId} browser session closure is unproved`
       : heartbeatFailure?.message ?? (preflightRefusal === undefined ? undefined : ERROR_CATALOG[preflightRefusal.code].text);
-    emit({ t: "span.ended", kind: "worker", workerId, spanPath: workerPath,
+    deliverSettlementDiagnostic(() => emit({ t: "span.ended", kind: "worker", workerId, spanPath: workerPath,
       outcome: errorSummary === undefined ? "done" : "failed",
       ...(errorSummary === undefined ? {} : {
         diagnosticSafetyVersion: CURRENT_DIAGNOSTIC_SAFETY_VERSION,
         errorSummary,
       }),
-    });
+    }), deps.log);
   } catch (error) {
     drainFailures.push(error);
   }

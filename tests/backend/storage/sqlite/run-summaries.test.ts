@@ -29,6 +29,16 @@ function fixture() {
 }
 
 describe("native summary snapshots", () => {
+  it("serves the same summaries after the timeline event table is removed", () => {
+    const f = fixture();
+    const runId = f.add(1, "2026-10-01T12:00:00.000Z");
+    const before = f.summaries.read(7);
+    expect(before.map(row => row.runId)).toEqual([runId]);
+
+    f.db.exec("DROP TABLE timeline_events");
+    expect(createRunSummaries(f.db, () => null, rootParentage).read(7)).toEqual(before);
+  });
+
   it("derives every row without summary authority or cache tables", () => {
     const f = fixture();
     f.add(1, "2026-10-01T12:00:00.000Z");

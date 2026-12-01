@@ -22,7 +22,7 @@
 .workspace-rail-header button { width: 28px; height: 28px; min-width: 28px; border-radius: 8px; }
 .workspace-rail { --rail-hover-fill: color-mix(in srgb, var(--ds-fg) 8.5%, var(--ds-surface-1)); }
 .workspace-rail-header button:not([aria-pressed="true"]):hover, .workspace-rail-header button:not([aria-pressed="true"]):focus-visible { background: var(--rail-hover-fill); color: var(--ui-primary); }
-.workspace-rail-header h2 { margin: 0; color: var(--ui-primary); font-size: var(--ds-text-section); line-height: var(--ds-lh-section); font-weight: 500; }
+.workspace-rail-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ui-primary); font-size: var(--ds-text-section); line-height: var(--ds-lh-section); font-weight: 500; }
 .workspace-rail-body { display: flex; flex: 1; min-height: 0; flex-direction: column; pointer-events: auto; }
 
 .workflow-rail { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 8px 8px 16px; }
@@ -81,7 +81,7 @@
 /* Settings and Log out sit at the bottom of the sidebar as 28px icon buttons. */
 
 /* The sidebar is flush: full window height, square, one divider on the right. Its list scrolls between the fixed header and footer. */
-.workspace-rail-footer { display: flex; flex-shrink: 0; flex-direction: column; gap: 8px; border-top: 1px solid var(--ui-stroke); padding: 10px; pointer-events: auto; }
+.workspace-rail-footer { display: flex; flex-shrink: 0; flex-direction: column; gap: 8px; padding: 10px; pointer-events: auto; }
 .workspace-rail-profile { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--ui-stroke); border-radius: 12px; background: var(--ds-surface-2, var(--ui-panel)); }
 .workspace-rail-avatar { display: inline-flex; width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 9999px; background: color-mix(in srgb, var(--ui-info) 25%, var(--ds-surface-1)); font-size: 11px; font-weight: 600; }
 .workspace-rail-profile-text { display: flex; min-width: 0; flex-direction: column; }

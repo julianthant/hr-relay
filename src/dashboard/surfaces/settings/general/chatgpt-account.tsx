@@ -1,6 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { ExternalLink, TriangleAlert } from "lucide-react";
-import { cn } from "../../../lib/utils.js";
+import { ExternalLink } from "lucide-react";
 import { BodySection, Button, ButtonLink, ConfirmDialog, FormGroup, ResultRow, Skeleton, dsIcon } from "../../../ds/ui.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
@@ -87,31 +86,37 @@ export function ChatGptAccountSettings({ port: override, grouped = false }: { po
   const label = "ChatGPT";
   const checkFailed = account.state === "unavailable" && account.account === undefined && port.getResource?.().state !== "refused";
   const held = account.state === "unavailable" && account.account !== undefined && account.account.state !== "signed-out";
-  const failure: { sentence: string; label: string; onClick: () => void } | undefined = disconnectError !== undefined ? { sentence: disconnectError, label: "Try again", onClick: () => { void disconnect(); } }
-    : error !== undefined ? { sentence: error, label: "Try again", onClick: () => { void perform("sign-in"); } }
+  const renewalRefused = account.state === "unavailable" && account.code === "CHATGPT_RENEWAL_REFUSED";
+  /** An ended session with no failed action over it: the row names it and offers its one fix. */
+  const expired = displayed.state === "expired" && error === undefined && disconnectError === undefined
+    && (account.state !== "unavailable" || renewalRefused || account.code === "CHATGPT_ACCOUNT_EXPIRED");
+  const failure: { sentence: string; onClick: () => void } | undefined = expired ? undefined
+    : disconnectError !== undefined ? { sentence: disconnectError, onClick: () => { void disconnect(); } }
+    : error !== undefined ? { sentence: error, onClick: () => { void perform("sign-in"); } }
     : account.state !== "unavailable" ? undefined
-    : checkFailed ? { sentence: "Couldn't check ChatGPT.", label: "Retry", onClick: () => { void port.refresh?.(); } }
-    : held ? { sentence: account.message, label: "Retry", onClick: () => { void port.refresh?.(); } }
-    : { sentence: account.message, label: "Try again", onClick: () => { void perform("sign-in"); } };
-  const status = failure === undefined ? undefined : <span role="alert" className="flex min-w-0 items-center gap-2"><TriangleAlert aria-hidden className={cn(dsIcon.sm, "shrink-0")} /><span className="truncate" title={failure.sentence}>{failure.sentence}</span></span>;
+    : checkFailed ? { sentence: "Couldn't check ChatGPT.", onClick: () => { void port.refresh?.(); } }
+    : held ? { sentence: account.message, onClick: () => { void port.refresh?.(); } }
+    : { sentence: account.message, onClick: () => { void perform("sign-in"); } };
+  /** A failure on a row with no account to show: one status line and one Retry. */
+  const erroring = failure !== undefined && !connected && !signingIn;
+  const sentence = erroring && !checkFailed && disconnectError === undefined ? "ChatGPT unavailable" : failure?.sentence;
+  const status = sentence === undefined ? undefined : <span role="alert" className="block truncate text-[color:var(--ds-danger)]" title={sentence}>{sentence}</span>;
   const description = connected ? <><span className="flex min-w-0 items-baseline gap-2"><span className="truncate" title={displayed.name}>{displayed.name}</span>{displayed.email !== "" && <span className="min-w-0 truncate text-[color:var(--ds-fg-muted)]" title={displayed.email}>{displayed.email}</span>}</span>{plan !== "enabled" && <span className="block">{plan === "limit-reached" ? "Usage limit reached" : "ChatGPT plan access not enabled"}</span>}</>
     : signingIn ? "Finish signing in to ChatGPT in your browser."
       : signInExpired ? "Your sign-in attempt expired. Sign in to try again."
-        : "Not connected";
-  const row = checkFailed && failure !== undefined ? <ResultRow className={FIT} controlWidth="wide" label={label}
-          description={status}
-          value={<Button variant="secondary" disabled={pending !== undefined} onClick={failure.onClick}>{failure.label}</Button>} />
-        : account.state === "loading" ? <LoadingRegion label="Loading ChatGPT account"><ResultRow className={FIT} controlWidth="wide" label={<SkeletonText className="w-40" />} description={<SkeletonText className="w-60" />} value={<Skeleton className="h-[var(--ds-h-body-control)] w-48 rounded-[var(--ds-radius-body-control)]" />} /></LoadingRegion>
-        : <ResultRow className={FIT} controlWidth="wide" label={label} description={status === undefined ? description : <span className="flex min-w-0 flex-col gap-1">{description}{status}</span>}
+        : expired ? renewalRefused ? "Reconnect not allowed on this copy" : "Session expired"
+          : "Not connected";
+  const row = account.state === "loading" ? <LoadingRegion label="Loading ChatGPT account"><ResultRow className={FIT} controlWidth="wide" label={<SkeletonText className="w-40" />} description={<SkeletonText className="w-60" />} value={<Skeleton className="h-[var(--ds-h-body-control)] w-48 rounded-[var(--ds-radius-body-control)]" />} /></LoadingRegion>
+        : <ResultRow className={FIT} controlWidth="wide" label={label} description={erroring ? status : status === undefined ? description : <span className="flex min-w-0 flex-col gap-1">{description}{status}</span>}
           value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
-            {held && failure !== undefined && <Button variant="secondary" onClick={failure.onClick}>{failure.label}</Button>}
+            {failure !== undefined && (erroring || held) && <Button variant="secondary" disabled={pending !== undefined} onClick={failure.onClick}>Retry</Button>}
             {signingIn && <>
               {"authorizationUrl" in displayed && displayed.authorizationUrl !== undefined && <ButtonLink variant="secondary" href={displayed.authorizationUrl} target="_blank" rel="noopener noreferrer">Reopen sign-in page</ButtonLink>}
               <Button variant="secondary" disabled={pending !== undefined} loading={pending === "cancel"} onClick={() => { void perform("cancel"); }}>Cancel</Button>
             </>}
             {connected && plan !== "disabled" && <ButtonLink variant="secondary" href={CHATGPT_USAGE_URL} target="_blank" rel="noopener noreferrer" iconAfter={<ExternalLink aria-hidden className={dsIcon.sm} />}>Manage usage</ButtonLink>}
-            {connected && account.state === "connected" && <Button variant="secondary" data-destructive disabled={pending !== undefined} loading={pending === "sign-out"} onClick={() => setConfirming(true)}>Disconnect</Button>}
-            {!signingIn && (!connected || plan === "disabled") && <Button variant="secondary" disabled={pending !== undefined} loading={pending === "sign-in"} onClick={() => { void perform("sign-in"); }}>{signInExpired ? "Sign in" : "Connect"}</Button>}
+            {(connected && account.state === "connected" || expired && renewalRefused) && <Button variant="secondary" data-destructive disabled={pending !== undefined} loading={pending === "sign-out"} onClick={() => setConfirming(true)}>Disconnect</Button>}
+            {!signingIn && !erroring && !renewalRefused && (expired || !held && (!connected || plan === "disabled")) && <Button variant="secondary" disabled={pending !== undefined} loading={pending === "sign-in"} onClick={() => { void perform("sign-in"); }}>{expired ? "Reconnect" : signInExpired ? "Sign in" : "Connect"}</Button>}
           </div>} />;
   const dialog = <ConfirmDialog open={confirming} onOpenChange={setConfirming} title="Disconnect ChatGPT?" description="Assistant and OCR stop until you sign in." confirmLabel="Disconnect" destructive onConfirm={() => { void disconnect(); }} />;
   const content = <>

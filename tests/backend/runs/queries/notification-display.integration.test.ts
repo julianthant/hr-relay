@@ -45,7 +45,7 @@ it.each([
   const deps: Parameters<typeof notificationDisplayContext>[1] = {
     read: id => world.runReader.read(id), descriptor: () => descriptor, receipt: () => undefined,
     checkpoints: { listByAttempt: (workflow, item, node, attempt) => world.authority.listNotificationCheckpoints(workflow, item, node, attempt) },
-    presentation: world, command: () => undefined,
+    presentation: world.authority, runStateFacts: world.database.authority.runStateFacts, command: () => undefined,
   };
   assert.equal(world.runReader.read(current.envelope.runId).state, "present");
   assert.deepEqual(notificationDisplayContext(record, { ...deps, descriptor: () => ({ ...descriptor, version: current.envelope.descriptorVersion }) }),

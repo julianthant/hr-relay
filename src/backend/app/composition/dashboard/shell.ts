@@ -116,7 +116,7 @@ export function composeShell(input: Pick<BootstrapQueryDeps,
   const cursorSigningKey = randomBytes(32);
   const lane = input.readLanes === undefined ? undefined : composeShellLaneReads(input.readLanes, cursorSigningKey);
   const search = createAuthorityCrossDateSearchService({ database, sourceIdentity, clock, cursorSigningKey, descriptors: searchDescriptors,
-    queuedTitle: runId => projection.runFold(runId)?.queued.title });
+    queuedTitle: runId => storedSearchQueuedTitle(database, runId) });
   const localSearch = { search, sourceIdentity, withSearchSnapshot: <Result>(read: () => Result) => database.withAuthorityReadSnapshot(read) };
   return {
     bootstrap: { appVersion: input.appVersion, actorLabel: input.actorLabel, clock, modules: DASHBOARD_CATALOG_MODULES,

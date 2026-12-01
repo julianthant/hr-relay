@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { z } from "zod";
 import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, SecretField, Skeleton, dsIcon, useToasts } from "../../../ds/ui.js";
@@ -76,7 +76,7 @@ export function AccountSettings({ page, username, ucpath, credentialsNotice, del
       {details("Name", values.name, next => { const [firstName = "", ...rest] = next.split(/\s+/u); return { name: { firstName, lastName: rest.join(" ") } }; })}
       <RelayLoginRows login={{ ...login, username: read === undefined ? username : read.username }} />
       {details("Initials", values.initials, initials => ({ initials }))}
-      <ResultRow label="Last signed in" value={<span className="inline-flex items-center justify-end gap-3"><span className="text-ui-primary">{formatDayTime(values.lastSignedInAt)}</span><span aria-hidden className="size-[var(--ds-h-sm)]" /></span>} />
+      <ResultRow label="Last signed in" value={<span className="text-ui-primary">{formatDayTime(values.lastSignedInAt)}</span>} />
     </Group>
     {ucpath}
     <Group label="Workflow configuration" description="Names workflows put on the forms they file." notice={credentialsNotice}>
@@ -262,6 +262,13 @@ type SecurityKey = DuoKeysSnapshot["keys"][number];
 type KeyDialog = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly key: SecurityKey; readonly trigger: HTMLButtonElement };
 type KeyList = { readonly owner: DuoKeysPort; readonly state: "ready"; readonly snapshot: DuoKeysSnapshot }
   | { readonly owner: DuoKeysPort; readonly state: "failed" };
+type PendingKey = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly keyId: string; readonly name: string };
+
+/** The served keys as they will read once the changes still being saved land. */
+function withPending(keys: readonly SecurityKey[], pending: readonly PendingKey[]): readonly SecurityKey[] {
+  return pending.reduce((shown, change) => change.kind === "remove" ? shown.filter(key => key.id !== change.keyId)
+    : shown.map(key => key.id === change.keyId ? { ...key, name: change.name } : key), keys);
+}
 
 function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () => Promise<string | undefined> }) {
   const [list, setList] = useState<KeyList>();
@@ -284,98 +291,106 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
   const state = list?.owner === port ? list : undefined;
   const snapshot = state?.state === "ready" ? state.snapshot : undefined;
   const dialog = selected?.owner === port ? selected : undefined;
-  const ready = snapshot !== undefined && snapshot.keys.length > 0;
+  const [pending, setPending] = useState<readonly PendingKey[]>([]);
+  const saving = pending.filter(change => change.owner === port);
+  const keys = withPending(snapshot?.keys ?? [], saving);
+  const ready = keys.length > 0;
   const refresh = () => { setList(undefined); retry(value => value + 1); };
-  const change = async (active: KeyDialog, revision: number, name: string): Promise<string | undefined> => {
-    const owner = active.owner;
-    const target = { commandId: globalThis.crypto.randomUUID(), keyId: active.key.id, expectedRevision: revision };
+  /** The revision the latest queued change leaves behind: changes are sent one at a time, so a second one never conflicts with the first. */
+  const queued = useRef<Promise<number>>(Promise.resolve(0));
+  /** Sends one change and resolves to the revision the next queued change must expect. */
+  const send = async (change: PendingKey, revision: number): Promise<number> => {
+    const { owner, kind, keyId, name } = change;
+    if (currentOwner.current !== owner) return revision;
+    const target = { commandId: globalThis.crypto.randomUUID(), keyId, expectedRevision: revision };
+    const failed = (title: string, description?: string) => toast({ key: `duo-key-${keyId}`, tone: "danger", title, ...(description === undefined ? {} : { description }) });
+    const notDone = `Security key not ${kind === "rename" ? "renamed" : "removed"}`;
     try {
-      const result = await owner.change(active.kind === "rename" ? { ...target, kind: "rename", name } : { ...target, kind: "remove" });
-      if (currentOwner.current !== owner) return undefined;
-      if (result.state === "name-in-use") return "Another security key already uses this name.";
+      const result = await owner.change(kind === "rename" ? { ...target, kind, name } : { ...target, kind });
+      if (currentOwner.current !== owner) return revision;
+      if (result.state === "name-in-use") { failed(notDone, "Another security key already uses this name."); return revision; }
       if (result.state === "refused") {
-        if (result.code === "DUO_CREDENTIAL_CONFLICT") {
-          refresh();
-          toast({ tone: "danger", title: operatorFailureSentence(result.code) });
-          return undefined;
-        }
-        return operatorFailureSentence(result.code);
+        if (result.code === "DUO_CREDENTIAL_CONFLICT") refresh();
+        failed(notDone, operatorFailureSentence(result.code));
+        return revision;
       }
       setList({ owner, state: "ready", snapshot: result.snapshot });
+      toast({ key: `duo-key-${keyId}`, tone: "success", title: kind === "rename" ? "Security key renamed" : "Security key removed", duration: 3000 });
+      return result.snapshot.revision;
     } catch {
       const settled = (snapshot: DuoKeysSnapshot) => {
-        const row = snapshot.keys.find(key => key.id === target.keyId);
-        return snapshot.revision > revision && (active.kind === "remove" ? row === undefined : row?.name === name);
+        const row = snapshot.keys.find(key => key.id === keyId);
+        return snapshot.revision > revision && (kind === "remove" ? row === undefined : row?.name === name);
       };
       const served = await readBack(() => owner.read(), settled);
-      if (currentOwner.current === owner) {
-        if (served === undefined) refresh();
-        else setList({ owner, state: "ready", snapshot: served });
-        if (served === undefined || !settled(served)) toast({ tone: "danger", title: "Duo key change could not be confirmed" });
-      }
+      if (currentOwner.current !== owner) return revision;
+      if (served === undefined) refresh();
+      else setList({ owner, state: "ready", snapshot: served });
+      if (served !== undefined && settled(served)) return served.revision;
+      failed("Duo key change could not be confirmed");
+      return revision;
     }
-    return undefined;
+  };
+  /** Shows the change at once; a failed one drops back to the served keys with a toast. */
+  const change = (next: PendingKey, shownRevision: number): void => {
+    const before = saving.length > 0 ? queued.current : Promise.resolve(shownRevision);
+    setPending(current => [...current, next]);
+    queued.current = before.then(revision => send(next, revision)).finally(() => setPending(current => current.filter(item => item !== next)));
   };
 
   return <>
     <div data-settings-path={DUO_SECURITY_TARGET}><ResultRow label="Duo" value={
       <span className="inline-flex items-center justify-end gap-3">
-        {snapshot !== undefined ? <span className="text-ui-primary">{ready ? "Ready" : null}</span>
+        {snapshot !== undefined ? null
           : state?.state === "failed" || port === undefined ? <span>Duo keys unavailable</span>
           : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>}
-        {snapshot !== undefined && onSetup !== undefined && <Button ref={setup} variant="secondary" onClick={() => {
+        {snapshot !== undefined && onSetup !== undefined && <IconButton ref={setup} label={ready ? "Set up again" : "Set up"} variant="ghost" size="sm"
+          icon={ready ? <RefreshCw aria-hidden className={dsIcon.sm} /> : <Plus aria-hidden className={dsIcon.sm} />} onClick={() => {
           void onSetup().then(failure => { if (failure !== undefined) toast({ tone: "danger", title: "Duo setup not opened", description: failure }); });
-        }}>{ready ? "Set up again" : "Set up"}</Button>}
-        {state?.state === "failed" && <Button variant="secondary" onClick={refresh}>Retry</Button>}
+        }} />}
+        {state?.state === "failed" && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={refresh} />}
       </span>} /></div>
-    {port !== undefined && snapshot?.keys.map(key => {
+    {port !== undefined && keys.map(key => {
       const name = key.name ?? `Key ${key.shortId}`;
-      const dates = `Added ${formatInstantDate(key.addedAt)} · ${key.lastUsedAt === undefined ? "Last used unknown" : `Last used ${formatInstantDate(key.lastUsedAt)}`}`;
+      const used = key.lastUsedAt === undefined ? "" : ` · Last used ${formatInstantDate(key.lastUsedAt)}`;
       return <ResultRow key={key.id} label={<span className="break-words">{name}</span>}
-        description={key.name === undefined ? `Duo name unrecorded · ${dates}` : dates}
+        description={`Added ${formatInstantDate(key.addedAt)}${used}`}
         value={<span className="inline-flex items-center gap-2">
-          <Button variant="secondary" icon={<Pencil aria-hidden className={dsIcon.md} />} aria-label={`Rename ${name}`} onClick={event => select({ owner: port, kind: "rename", key, trigger: event.currentTarget })}>Rename</Button>
-          <Button variant="secondary" icon={<Trash2 aria-hidden className={dsIcon.md} />} aria-label={`Remove ${name}`} onClick={event => select({ owner: port, kind: "remove", key, trigger: event.currentTarget })}>Remove</Button>
+          <IconButton label={`Rename ${name}`} variant="ghost" size="sm" icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={event => select({ owner: port, kind: "rename", key, trigger: event.currentTarget })} />
+          <IconButton label={`Remove ${name}`} variant="ghost" size="sm" icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={event => select({ owner: port, kind: "remove", key, trigger: event.currentTarget })} />
         </span>} />;
     })}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}
-      focusFallback={() => setup.current?.focus({ preventScroll: true })} submit={name => change(dialog, snapshot.revision, name)} />}
+      focusFallback={() => setup.current?.focus({ preventScroll: true })} submit={name => change({ owner: dialog.owner, kind: dialog.kind, keyId: dialog.key.id, name }, snapshot.revision)} />}
   </>;
 }
 
 function DuoKeyDialog({ active, close, focusFallback, submit }: { active: KeyDialog; close: () => void; focusFallback: () => void;
-  submit: (name: string) => Promise<string | undefined> }) {
+  submit: (name: string) => void }) {
   const [draft, setDraft] = useState(active.key.name ?? "");
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string>();
   const rename = active.kind === "rename";
   const name = draft.trim();
   const valid = !rename || name !== active.key.name && DuoKeyNameSchema.safeParse(name).success;
   const keyLabel = active.key.name ?? `Key ${active.key.shortId}`;
   const cancel = useRef<HTMLButtonElement>(null);
-  const confirm = async (event: FormEvent): Promise<void> => {
+  const confirm = (event: FormEvent): void => {
     event.preventDefault();
-    if (saving || !valid) return;
-    setSaving(true);
-    const failure = await submit(name);
-    if (failure === undefined) close();
-    else { setProblem(failure); setSaving(false); }
+    if (!valid) return;
+    submit(name);
+    close();
   };
-  return <Dialog open onOpenChange={open => { if (!open && !saving) close(); }}>
+  return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent size="sm" title={rename ? "Rename security key" : "Remove security key?"}
       description={rename ? "Rename this key in Relay to match Duo." : undefined}
       onOpenAutoFocus={rename ? undefined : event => { event.preventDefault(); cancel.current?.focus(); }}
       onCloseAutoFocus={event => { event.preventDefault(); if (active.trigger.isConnected) active.trigger.focus({ preventScroll: true }); else focusFallback(); }}>
-      <form onSubmit={event => { void confirm(event); }} className="flex min-h-0 flex-col">
-        <DialogBody>{rename ? <Field label="Name" error={problem}><Input autoFocus aria-label="Name" autoComplete="off" spellCheck={false}
-          value={draft} maxLength={160} required disabled={saving} onChange={event => { setDraft(event.target.value); setProblem(undefined); }} /></Field>
-          : <><p className="break-words"><strong>{keyLabel}</strong> stays registered in Duo. To remove it there, open Manage Devices in Duo and remove the matching security key.</p>
-          {problem !== undefined && <p role="alert" className="text-danger">{problem}</p>}</>}</DialogBody>
+      <form onSubmit={confirm} className="flex min-h-0 flex-col">
+        <DialogBody>{rename ? <Field label="Name"><Input autoFocus aria-label="Name" autoComplete="off" spellCheck={false}
+          value={draft} maxLength={160} required onChange={event => setDraft(event.target.value)} /></Field>
+          : <p className="break-words"><strong>{keyLabel}</strong> stays registered in Duo. To remove it there, open Manage Devices in Duo and remove the matching security key.</p>}</DialogBody>
         <DialogFooter>
-          <Button ref={cancel} type="button" variant="secondary" onClick={close} disabled={saving}>Cancel</Button>
-          <Button type="submit" variant={rename ? "primary" : "danger"} disabled={saving || !valid}>
-            {rename ? saving ? "Saving…" : "Save" : saving ? "Removing…" : "Remove"}
-          </Button>
+          <Button ref={cancel} type="button" variant="secondary" onClick={close}>Cancel</Button>
+          <Button type="submit" variant={rename ? "primary" : "danger"} disabled={!valid}>{rename ? "Save" : "Remove"}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

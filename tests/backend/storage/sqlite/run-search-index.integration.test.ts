@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { z } from "zod";
-import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { CommandAuditRecordSchema } from "../../../../src/rules/commands/commands.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -37,22 +36,21 @@ it("refuses a missing genuine permanent successful start audit on nonmatching re
     assert.equal(typeof index.actor_source_json, "string");
     if (typeof index.actor_source_json !== "string") throw new Error("missing frozen actor proof");
     const sources = z.array(z.discriminatedUnion("kind", [
-      z.strictObject({ kind: z.literal("queued"), event: TimelineEventRecordSchema }),
+      z.strictObject({ kind: z.literal("admission"), runId: z.uuid(), actorId: z.string() }),
       z.strictObject({ kind: z.literal("start-audit"), audit: CommandAuditRecordSchema }),
     ])).parse(JSON.parse(index.actor_source_json));
     assert.equal(sources.length, 2);
-    assert.ok(sources.some(source => source.kind === "queued"));
+    assert.ok(sources.some(source => source.kind === "admission"));
     assert.ok(sources.some(source => source.kind === "start-audit" && source.audit.auditId === audit.id));
     if (typeof audit.payload_json !== "string") throw new Error("missing actual audit body");
     const actualAudit = CommandAuditRecordSchema.parse(JSON.parse(audit.payload_json));
     assert.deepEqual(actualAudit.request, request);
     assert.deepEqual(actualAudit.result, result);
     assert.deepEqual(sources.find(source => source.kind === "start-audit"), { kind: "start-audit", audit: actualAudit });
-    const queuedCopy = sources.find(source => source.kind === "queued");
-    if (queuedCopy?.kind !== "queued") throw new Error("missing actual queued source");
-    const queued = database.authority.timelineEvents.get(queuedCopy.event.eventId);
-    assert.ok(queued);
-    assert.deepEqual(sources.find(source => source.kind === "queued"), { kind: "queued", event: queued });
+    const admission = database.authority.runStateFacts.admission(run.envelope.runId);
+    assert.ok(admission);
+    assert.deepEqual(sources.find(source => source.kind === "admission"),
+      { kind: "admission", runId: run.envelope.runId, actorId: admission.actorId });
     assert.equal(database.authority.runs.search({ q: run.envelope.runId, scope: "run", facets: {}, limit: 1 }).totalMatches, 1);
     assert.throws(() => raw.prepare("DELETE FROM command_audits WHERE id=?").run(audit.id), /retained/u);
     const trigger = raw.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='command_audits_retained'").get();

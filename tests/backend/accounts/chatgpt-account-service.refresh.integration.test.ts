@@ -35,7 +35,9 @@ it.each(["staging", "development"] as const)("refuses credential renewal in the 
     assert.ok(lifetime instanceof RuntimeLifetimeLock);
     const port = vi.spyOn(lifetime, "port", "get").mockReturnValue(runtimeProfiles[profile].lockPort);
     try {
-      assert.equal((await f.service.checkStatus()).connection.failureCode, "CHATGPT_AUTH_UNAVAILABLE");
+      const status = await f.service.checkStatus();
+      assert.equal(status.connection.failureCode, "CHATGPT_RENEWAL_REFUSED");
+      assert.equal(status.account.state, "expired");
       assert.equal(f.calls.length, requestCount);
       assert.deepEqual(f.repository.read(), before);
     } finally { port.mockRestore(); }

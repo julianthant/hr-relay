@@ -26,6 +26,7 @@ type RunLifecycleCommandOperationSchema,
 } from "../../../rules/commands/commands.js";
 import { deriveItemId,deriveTraceId,lifecycleCommandId,type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
+ActorIdSchema,
 CommandIdSchema,
 FingerprintSchema,
 NodeIdSchema,
@@ -74,7 +75,7 @@ CanonicalWorkerTransitionRequestSchema,
 CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
 import { runSettingsAvailable,selectNewRunIdentity,selectRunRuntime } from "../settings/run-settings.js";
-import { protectedSubjectDisplay } from "../start/protected-input.js";
+import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
 import { assertRunRecoveryCommandScope,planDelegatedRetry,planRunRecovery } from "../start/recovery-plan.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 import { admitDelegation } from "./delegation-admission.js";
@@ -370,6 +371,7 @@ export class RunRecordService {
       this.hooks?.afterCreateReservation?.();
       this.dependencies.admitQueuedRun?.(run);
       repositories.runs.enqueue(run);
+      this.recordAdmission(repositories, run, publication);
       this.recordJournal(repositories, journal.command, journalRun(run));
       this.dependencies.publishQueued(run, publication);
       return { state: "applied", run };
@@ -1195,6 +1197,7 @@ export class RunRecordService {
     });
     this.dependencies.admitQueuedRun?.(next);
     repositories.runs.enqueue(next);
+    this.recordAdmission(repositories, next, publication);
     this.recordJournal(repositories, command, journalRun(next));
     const relatedRunChanges = delegation === undefined ? [] : this.activateDelegationRetry(
       repositories, delegation, run, next, now, attempt.kind === "recover" ? attempt.continuationOwner : undefined,
@@ -1455,6 +1458,15 @@ export class RunRecordService {
       throw new Error(`run lifecycle command ${commandId} has a mismatched audit`);
     }
     return { state: "replay", command: existing, result: audit.result };
+  }
+
+  private recordAdmission(repositories: AuthorityRepositories, run: RunRecord, publication: RunQueuedPublication | undefined): void {
+    if (publication === undefined) return;
+    const display = protectedSubjectDisplay(retainedRunProtectedBindings(run), () => publication);
+    if (publication.title !== display.title || publication.subtitle !== display.subtitle) throw new ProtectedSubjectDisplayRefusedError();
+    repositories.runStateFacts.admit(run.envelope.runId, {
+      kind: "admitted", actorId: ActorIdSchema.parse(publication.actorId), title: display.title, subtitle: display.subtitle ?? null,
+    });
   }
 
   private recordLifecycleEvent(repositories: AuthorityRepositories, operation: LifecycleOperation,
