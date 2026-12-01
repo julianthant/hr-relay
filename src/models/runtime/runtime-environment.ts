@@ -2,7 +2,7 @@ import { z } from "zod";
 import { MIGRATED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_PROTECTED_SETTINGS_ENVIRONMENT_KEYS, RETIRED_TEST_TARGET_ENVIRONMENT_KEYS } from "../config/catalog.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../config/host-display.js";
 import { deepFreeze } from "../../rules/validation/immutability.js";
-import { WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, DEVELOPMENT_DEBUG_MIRROR_ENV, PARENT_BUILD_ID_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
+import { WORKER_PROCESS_MECHANIC_KEYS, SECRET_SPECS, DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, PARENT_BUILD_ID_ENV, RUNTIME_PROFILE_ENV } from "../config/secrets.js";
 
 const EnvironmentKeySchema = z.union([z.string().regex(/^[A-Z_][A-Z0-9_]*$/), z.enum(["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"])]);
 const PROCESS_MECHANICS_ENVIRONMENT_OWNER = "src/models/config/secrets.ts";
@@ -197,6 +197,8 @@ export const RUNTIME_ENVIRONMENT_EXACT = deepFreeze(RuntimeEnvironmentExactSpecS
   },
   { key: RUNTIME_PROFILE_ENV, classification: "non-secret-config", disposition: "active", channel: "host-storage",
     owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: true },
+  { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, classification: "direct-identifier", disposition: "active", channel: "host-storage",
+    owner: PROCESS_MECHANICS_ENVIRONMENT_OWNER, documented: false },
   {
     key: DEVELOPMENT_DEBUG_MIRROR_ENV,
     classification: "non-secret-config",
@@ -275,6 +277,7 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: "ProgramFiles(x86)", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: "LOCALAPPDATA", paths: ["src/models/config/secrets.ts"] },
   { key: RUNTIME_PROFILE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
+  { key: DISPOSABLE_PROFILE_WORKSPACE_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: DEVELOPMENT_DEBUG_MIRROR_ENV, paths: ["src/models/config/secrets.ts"] },
   { key: "SystemRoot", paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
   { key: PARENT_BUILD_ID_ENV, paths: [PROCESS_MECHANICS_ENVIRONMENT_OWNER] },
@@ -396,8 +399,8 @@ export function auditRuntimeEnvironmentInventory(input: unknown): readonly strin
       ? PROCESS_MECHANICS_ENVIRONMENT_OWNER
       : spec.channel === "host-programs" && ["ProgramFiles", "ProgramFiles(x86)"].includes(spec.key) && spec.classification === "non-secret-config"
       ? PROCESS_MECHANICS_ENVIRONMENT_OWNER
-      : spec.channel === "host-storage" && spec.key === "LOCALAPPDATA" && spec.classification === "direct-identifier"
-      ? "src/models/config/secrets.ts"
+      : spec.channel === "host-storage" && (spec.key === "LOCALAPPDATA" || spec.key === DISPOSABLE_PROFILE_WORKSPACE_ENV) && spec.classification === "direct-identifier"
+      ? PROCESS_MECHANICS_ENVIRONMENT_OWNER
       : spec.channel === "process-ownership"
       ? "src/models/dashboard/dashboard-frontend-owner.ts"
       : spec.channel === "config-default"
