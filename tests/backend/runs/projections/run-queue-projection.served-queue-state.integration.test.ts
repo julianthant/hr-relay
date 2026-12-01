@@ -15,6 +15,7 @@ import { personLookupDescriptor, separationsDescriptor } from "../../../support/
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
+const personLookupOnly = { resolve: (workflow: string) => workflow === "person-lookup" ? personLookupDescriptor : undefined };
 const {world, runRecordOf, queuedEventOf, CLAIM, appendOther, seedWorld, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 const folded = createLogFoldedProjectionWorld(profileFixtures.create);
 
@@ -106,7 +107,7 @@ describe("THE run/queue projection", () => {
 
   it("projects a current lifetime claim from authority and never opens a browser from a span", async () => {
 
-    const w = await world();
+    const w = await world({ descriptors: personLookupOnly });
     declareProjectionWorker(w.authority, "person-lookup-worker-1", 1);
     w.authority.putWorkerMember(workerMemberOf(w.authority, { activity: { state: "busy", runId: uuidOf(1) }, version: 7 }));
     w.writer.emit({
@@ -138,7 +139,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("keeps observed browser spans from fabricating current physical ownership", async () => {
-    const w = await world();
+    const w = await world({ descriptors: personLookupOnly });
     declareProjectionWorker(w.authority, "person-lookup-worker-1", 1);
     w.authority.putWorkerMember(workerMemberOf(w.authority));
     const spanPath = `worker/person-lookup/person-lookup-worker-1/browser:ucpath#${uuidOf(50)}`;
@@ -163,7 +164,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("splits an exited member by its observed outcome and serves the terminal facts", async () => {
-    const w = await world();
+    const w = await world({ descriptors: personLookupOnly });
     declareProjectionWorker(w.authority, "person-lookup-worker-1", 1);
     declareProjectionWorker(w.authority, "person-lookup-worker-2", 2);
     w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId: "person-lookup-worker-1", state: "exited", version: 4,

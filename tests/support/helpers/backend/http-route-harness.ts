@@ -464,7 +464,7 @@ export async function harness(options: {
     ...(options.ocr === undefined ? {} : { ocr: options.ocr }),
     ...(options.notifications === undefined ? {} : { notifications: options.notifications(database) }),
     intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database),
+    workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
     workbooks: { library: workbookLibrary, workflows: options.workbookWorkflows ?? [fixtureDescriptor],
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.capturedChangeKey().changeLogSeq)) },
     bootstrap: {

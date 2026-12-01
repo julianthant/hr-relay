@@ -41,10 +41,11 @@ export function composeNotificationReads(database: NotificationWiringInput["data
 }
 
 /** The target `GET /notifications/{id}/target` serves, over the history connection and its run reader. */
-export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">) {
-  return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get,
+export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">, descriptors: { resolve(workflowId: string): unknown }) {
+  return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get, descriptors,
     host: run => history.withAuthorityReadSnapshot(() => ocrHostRun(history.authority, run)),
     command: commandId => history.authority.commands.readForNotice(commandId),
+    workerWorkflow: workerId => history.authority.workerSlots.get(workerId)?.workflow,
     bulk: bulkCommandId => { const acceptance = history.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: history.authority.commands.listBulkChildren(bulkCommandId) }; } });
 }
 
@@ -181,6 +182,7 @@ const NotificationLaneRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("target"), id: NotificationIdSchema, actor: ActorIdSchema }),
 ]);
 
+const laneDescriptors = { resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor };
 const laneProjectors = new WeakMap<AuthorityDatabase, ReturnType<typeof createNotificationListProjector>>();
 
 /** The notification GETs, built and validated in the lane: the list, the collection target and a row's destination. */
@@ -189,11 +191,11 @@ const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
   run({ native, history, nowMs }, request) {
     if (request.kind === "collection") return NotificationCollectionTargetSchema.parse(native.authority.notifications.collection(request.actor, request.operation));
     const reader = createRunReadLaneReader(history);
-    if (request.kind === "target") return NotificationTargetSchema.parse(createHistoryNotificationTarget(history, reader)(request.id, request.actor));
+    if (request.kind === "target") return NotificationTargetSchema.parse(createHistoryNotificationTarget(history, reader, laneDescriptors)(request.id, request.actor));
     let projector = laneProjectors.get(history);
     if (projector === undefined) {
       projector = createNotificationListProjector({ database: history, lifecycle: reader,
-        descriptors: { resolve: workflowId => SERVER_REGISTRY[workflowId]?.descriptor } }, composeNotificationReads(native, history).list);
+        descriptors: laneDescriptors }, composeNotificationReads(native, history).list);
       laneProjectors.set(history, projector);
     }
     return z.array(NotificationWireSchema).parse(projector.project(request.actor, nowMs));
