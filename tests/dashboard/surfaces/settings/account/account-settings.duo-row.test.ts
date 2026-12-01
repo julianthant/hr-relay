@@ -71,6 +71,7 @@ describe("Settings > Account Security group", () => {
     assert.equal(button("Remove Relay Work Key"), null);
     await act(async () => { settle({ state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" }); });
     assert.ok(button("Remove Relay Work Key"));
+    assert.match(text(), /Security key not removed/u);
     assert.match(text(), /Duo credentials could not be read or saved safely/u);
   });
 

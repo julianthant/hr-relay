@@ -303,14 +303,15 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: () =
     const { owner, kind, keyId, name } = change;
     if (currentOwner.current !== owner) return revision;
     const target = { commandId: globalThis.crypto.randomUUID(), keyId, expectedRevision: revision };
-    const failed = (title: string) => toast({ key: `duo-key-${keyId}`, tone: "danger", title });
+    const failed = (title: string, description?: string) => toast({ key: `duo-key-${keyId}`, tone: "danger", title, ...(description === undefined ? {} : { description }) });
+    const notDone = `Security key not ${kind === "rename" ? "renamed" : "removed"}`;
     try {
       const result = await owner.change(kind === "rename" ? { ...target, kind, name } : { ...target, kind });
       if (currentOwner.current !== owner) return revision;
-      if (result.state === "name-in-use") { failed("Another security key already uses this name."); return revision; }
+      if (result.state === "name-in-use") { failed(notDone, "Another security key already uses this name."); return revision; }
       if (result.state === "refused") {
         if (result.code === "DUO_CREDENTIAL_CONFLICT") refresh();
-        failed(operatorFailureSentence(result.code));
+        failed(notDone, operatorFailureSentence(result.code));
         return revision;
       }
       setList({ owner, state: "ready", snapshot: result.snapshot });
