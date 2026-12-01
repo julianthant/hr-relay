@@ -700,7 +700,12 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
   const fixture = await publicProfileShellFixture();
   const synthetic = syntheticOnboardingDuo(), entered = Promise.withResolvers<undefined>();
   let closing: PromiseWithResolvers<undefined> | undefined;
-  let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
+  let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, database: AuthorityDatabase | undefined;
+  const compose = storageCompose.composeProfileRuntime;
+  using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
+    const composed = compose(input);
+    return { ...composed, selectedContext(selected) { const context = composed.selectedContext(selected); database = context.database; return context; } };
+  });
   try {
     runtime = await start(fixture, { onboardingDuo: { ...synthetic, async closeBrowser(browser) {
       if (closing !== undefined) { entered.resolve(undefined); await closing.promise; }
@@ -725,13 +730,19 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
     closing = Promise.withResolvers<undefined>();
     const switching = post("commit", { operationId });
     await entered.promise;
+    // Tracked work starts while the switch closes the browser, after its idle proof: both waits carry its count.
+    assert.ok(database);
+    const observe = database.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const custody = vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
+    const busyCounts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
     const before = faults(), cancel = await post("cancel", { operationId });
-    assert.deepEqual([cancel.status, await cancel.json()], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }]);
+    assert.deepEqual([cancel.status, await cancel.json()], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY", busyCounts }]);
     // Log out from another tab meets the same drain and waits as a log out, so the dashboard asks it again.
     const logout = () => fetch(`${origin}/api/v1/profile/logout`, { method: "POST", headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: "{}" });
     const waitingLogout = await logout(), waited = PublicProfileStateSchema.parse(await waitingLogout.json());
-    assert.deepEqual([waitingLogout.status, waited.state, waited.state === "refused" && waited.code], [409, "refused", "PROFILE_LOGOUT_BLOCKED"]);
+    assert.deepEqual([waitingLogout.status, waited], [409, { state: "refused", code: "PROFILE_LOGOUT_BLOCKED", busyCounts }]);
     assert.equal(faults(), before, "a busy wait wrote a fault");
+    custody.mockRestore();
     closing.resolve(undefined);
     const switched = PublicProfileStateSchema.parse(await (await switching).json());
     assert.deepEqual([switched.state, switched.state === "active" && switched.duoState], ["active", "ready"]);
