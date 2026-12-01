@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { RunLifecycleRefusedError } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { UUID_6 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -128,6 +128,78 @@ describe("write fence claim admission", () => {
     assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
     assert.equal(intentByKey(h.database), undefined);
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+  });
+
+  for (const dryRun of [false, true]) {
+    it(`leaves a ${dryRun ? "dry-run" : "real"} prepare lease with the owner refusal and only cleanup after the claim is lost`, async () => {
+      const leaseEnds: string[] = [];
+      const h = await harness({ onLeaseEndCapture: outcome => leaseEnds.push(outcome) });
+      const { run, claim } = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ dryRun }));
+      h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+      h.world.onPrepare = () => {
+        h.world.onPrepare = undefined;
+        const current = h.database.authority.runs.get(run.envelope.runId);
+        assert.ok(current);
+        assert.equal(h.database.authority.runs.requeue({ runId: run.envelope.runId,
+          expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
+      };
+      let closeAttempts = 0;
+      const closeFault = new Error("synthetic poison-close failure");
+      Object.defineProperty(h.world, "closeThrows", { configurable: true, get: () => { closeAttempts += 1; return closeFault; } });
+
+      const context = contextFor(run, claim, undefined, dryRun);
+      try {
+        await assert.rejects(dryRun ? h.executeDryRun(context) : h.execute(context), (error: unknown) =>
+          error instanceof RunLifecycleRefusedError && !(error instanceof AggregateError)
+          && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost");
+      } finally {
+        Object.defineProperty(h.world, "closeThrows", { configurable: true, value: undefined, writable: true });
+      }
+      assert.ok(closeAttempts > 0, "the poisoned lease still runs its required close");
+      assert.deepEqual(leaseEnds, [], "no failed-lease screenshot after owner loss");
+      assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+      assert.equal(intentByKey(h.database), undefined);
+    });
+  }
+
+  it("returns the fence's own lost refusal without a closing fact or run reread when those would also fail", async () => {
+    const fenceRefusal = { state: "refused", refusal: { reason: "lost" } } as const;
+    const secondary: string[] = [];
+    let fenced = false;
+    const h = await harness({ authority: database => {
+      const authority = Object.create(database.authority, {
+        runs: { value: Object.create(database.authority.runs, { get: { value: (runId: string) => {
+          if (fenced) secondary.push("run-reread");
+          return database.authority.runs.get(runId);
+        } } }) },
+        runStateFacts: { value: Object.create(database.authority.runStateFacts, { step: { value: (...args: Parameters<typeof database.authority.runStateFacts.step>) => {
+          const [, , fact] = args;
+          if (fact.kind === "step-finished" && fact.execution.includes("/commit")) {
+            secondary.push("closing-fact");
+            throw new Error("synthetic closing-fact failure");
+          }
+          database.authority.runStateFacts.step(...args);
+        } } }) },
+      }) as typeof database.authority;
+      const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories =>
+        work(Object.create(repositories, { writeIntents: { value: Object.create(repositories.writeIntents, {
+          fenceAttempt: { value: () => { fenced = true; return fenceRefusal; } },
+        }) } }) as typeof repositories));
+      return new Proxy(database, { get: (target, key) => {
+        if (key === "authority") return authority;
+        if (key === "withAuthorityTransaction") return withAuthorityTransaction;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) as unknown : value;
+      } });
+    } });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+
+    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof RunLifecycleRefusedError
+      && !(error instanceof AggregateError) && error.outcome === fenceRefusal);
+    assert.equal(fenced, true);
+    assert.deepEqual(secondary, [], "no run reread or closing fact after the fence reported owner loss");
+    assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
   });
 
   it("propagates an unrelated step-fact failure unchanged when the claim is gone by the time it fails", async () => {

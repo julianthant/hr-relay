@@ -29,7 +29,7 @@ import { buildRunPreviewResult, buildRunResult } from "../../runs/lifecycle/run-
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import { AnyRunPreviewStepSchema, resolveDelegationEvidenceOutput, terminalGateDependencyRecord, type RunResultRecord, type TerminalDependencyEvidence } from "../../../models/run/result.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
-import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
 import { DelegationPendingSchema, resolveExecutableChildOutput } from "./durable-child-executor.js";
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState } from "./run-execution-contract.js";
@@ -158,14 +158,13 @@ export async function walkRunPlan(
     pauseAtBoundary();
   };
 
-  const isLostRefusal = (error: unknown): error is RunLifecycleRefusedError => error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost";
-  // A lost refusal from the owner check leaves unchanged even when action-note persistence also fails; a lost run records nothing more.
+  // After owner loss the deferred action drain is skipped and the same refusal leaves unchanged.
   const runTransactionOperation = async <T>(taskId: TaskId, operation: () => Promise<T>): Promise<T> => {
     let lost: RunLifecycleRefusedError | undefined;
     try {
       return await withBrowserActionNotes(clock, async () => {
-        try { return await operation(); } catch (error) { if (isLostRefusal(error)) lost = error; throw error; }
-      }, (actions) => drainBrowserActions(runSpanIdentity.spanPath, actions.filter(action => action.kind !== "screenshot")),
+        try { return await operation(); } catch (error) { if (isOwnerLost(error)) lost = error; throw error; }
+      }, (actions) => { if (lost === undefined) drainBrowserActions(runSpanIdentity.spanPath, actions.filter(action => action.kind !== "screenshot")); },
       action => { if (action.kind === "screenshot") drainBrowserActions(runSpanIdentity.spanPath, [action], taskId); });
     } catch (error) { throw lost ?? error; }
   };
@@ -604,9 +603,9 @@ export async function walkRunPlan(
                 signal: input.signal,
               })));
             } catch (error) {
+              rethrowIfOwnerLost(error);
               if (error instanceof WorkerLogChannelError) throw error;
               if (error instanceof RunAbandonedError) throw error;
-              if (isLostRefusal(error)) throw error;
               interruptBeforeFence(node.id);
               return await failNode(node, node.commit.uses.id, error);
             }
@@ -665,6 +664,7 @@ export async function walkRunPlan(
           }
           checkpointRecords.set(String(node.id), record);
         } catch (error) {
+          rethrowIfOwnerLost(error);
           if (error instanceof WorkerLogChannelError) throw error;
           if (error instanceof RunAbandonedError) throw error;
           if (error instanceof WriteParkedError) {
@@ -695,8 +695,6 @@ export async function walkRunPlan(
             requireOriginalClaim(getRun());
             throw error;
           }
-          // A pre-fence lost refusal comes from the owner check that saw the loss; the executor abandons on it.
-          if (isLostRefusal(error)) throw error;
           interruptBeforeFence(node.id);
           return await failNode(node, node.commit.uses.id, error);
         }

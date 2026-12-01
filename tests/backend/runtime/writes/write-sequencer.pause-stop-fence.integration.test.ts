@@ -15,6 +15,7 @@ import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { type MutationCapability } from "../../../../src/models/ui/driver.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
+import { recordBrowserAction } from "../../../../src/backend/systems/browser-shared/action-notes.js";
 import { recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
@@ -559,6 +560,75 @@ describe("pause around a transaction node in a whole claimed run", () => {
       assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle.state, "queued");
     });
   }
+
+  function releaseDuringProbe(h: Harness, held: ReturnType<typeof claimOnly>, afterRelease: () => void = () => undefined): () => boolean {
+    let recorded = false;
+    Object.defineProperty(h.world, "probeWait", { configurable: true, get: () => {
+      recorded = recordBrowserAction("read", "probe-result");
+      const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+      assert.ok(current);
+      assert.equal(h.database.authority.runs.requeue({ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: current.version,
+        claim: held.claim, cause: "recovery", now: h.clock.now().toISOString() }).state, "applied");
+      afterRelease();
+      return undefined;
+    } });
+    return () => recorded;
+  }
+
+  function runAfterLoss(h: Harness, held: ReturnType<typeof claimOnly>) {
+    const { stores, sequencer, bound } = probingSequencer(h, createCommitProbe());
+    const notes: string[] = [];
+    const deps: RunExecutorDependencies = {
+      lifecycle: testRunLifecycle(h.database, h.clock), descriptor: writeFixtureDescriptor, stores,
+      authority: h.database, sessions: h.manager, emitter: h.emitter.emitter, clock: h.clock, ids: h.ids,
+      scheduler: h.scheduler, taskDeadlineMs: 60_000, log: recordingLogger().log, writeSequencer: sequencer,
+      taskNotes: {
+        emitRunAction(input) { notes.push(`action:${input.action.kind}`); throw new Error("no action note after owner loss"); },
+        emitRunLog(input) { notes.push(`log:${input.message}`); throw new Error("no run log after owner loss"); },
+      },
+    };
+    return { notes, outcome: bound(held.run, () => executeClaimedRun(deps, { ...held, signal: new AbortController().signal })) };
+  }
+
+  it("drains no browser action the probe recorded before its closing fact lost the claim", async () => {
+    const h = await harness();
+    h.database.authority.runs.enqueue(writeFixtureQueuedRun());
+    const held = claimOnly(h);
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    const recorded = releaseDuringProbe(h, held);
+    const { notes, outcome } = runAfterLoss(h, held);
+
+    assert.deepEqual(await outcome, { state: "abandoned", runId: WRITE_FIXTURE_RUN_ID, reason: "run lifecycle lost" });
+    assert.equal(recorded(), true, "the probe recorded a browser action inside the walk's action scope");
+    assert.deepEqual(notes, []);
+  });
+
+  it("abandons on the owner refusal, not a reread, when a replacement worker already holds an attempting intent", async () => {
+    const h = await harness();
+    h.admitWorker(2);
+    h.database.authority.runs.enqueue(writeFixtureQueuedRun());
+    const held = claimOnly(h);
+    h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+    releaseDuringProbe(h, held, () => {
+      const now = h.clock.now().toISOString();
+      const replacement = testWorkerLifetime(h.database, WRITE_FIXTURE_WORKFLOW_ID, 2);
+      const claimed = h.database.authority.runs.claimNext({ workflow: WRITE_FIXTURE_WORKFLOW_ID, workerId: replacement.workerId, now });
+      assert.equal(claimed.state, "claimed");
+      if (claimed.state !== "claimed") throw new Error("replacement claim failed");
+      const claim = { workerId: replacement.workerId, claimGeneration: claimed.run.claimGeneration };
+      const base = { workerId: replacement.workerId, claimedAt: now, heartbeatAt: now };
+      assert.equal(h.database.authority.runs.transition({ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: claimed.run.version,
+        claim, lifecycle: { state: "validating", ...base }, now }).state, "applied");
+      assert.equal(h.database.authority.runs.transition({ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: claimed.run.version + 1,
+        claim, lifecycle: { state: "running", ...base, currentNodeId: "submit-write" }, now }).state, "applied");
+      assert.equal(h.database.authority.writeIntents.fenceAttempt({ ...attemptingIntentFixture(WRITE_FIXTURE_RUN_ID), claim }).state, "fenced");
+    });
+    const { notes, outcome } = runAfterLoss(h, held);
+
+    assert.deepEqual(await outcome, { state: "abandoned", runId: WRITE_FIXTURE_RUN_ID, reason: "run lifecycle lost" });
+    assert.deepEqual(notes, []);
+    assert.deepEqual(h.database.authority.writeIntents.listByRun(WRITE_FIXTURE_RUN_ID).map(intent => intent.status), ["attempting"]);
+  });
 
   it("a failure after the fence that was not parked keeps the claim instead of settling the run", async () => {
     const h = await harness();
