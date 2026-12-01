@@ -170,7 +170,7 @@ describe("clearing notifications", () => {
       assert.ok(first);
       assert.equal(first.kind, "full");
       return { through: first.through, retryConfigFingerprint: first.retryConfigFingerprint,
-        runIds: [], timelineRunIds: [], lastWorkerClaims: [], relationships: [], month: { from: day, to: day, counts: [] } };
+        runIds: [], workerIds: [], relationships: [], month: { from: day, to: day, counts: [] } };
     };
     let previous = observed();
     assert.equal(database.checkQueueDaySources(day, previous)?.kind, "unchanged");

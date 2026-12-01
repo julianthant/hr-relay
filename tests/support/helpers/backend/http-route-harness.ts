@@ -294,6 +294,7 @@ export async function harness(options: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
       listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
+      runStateFacts: database.authority.runStateFacts,
       listWorkerPools: () => database.authority.workerPools.list(),
       listRunBatches: () => database.authority.runSessions.list(),
       getRunBatch: (id) => database.authority.runSessions.get(id),

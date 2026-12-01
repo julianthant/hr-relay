@@ -207,7 +207,7 @@ it.each(["completed", "closure-refused"] as const)("recovers the original %s set
     const unsubscribe = f.port.subscribe(() => { if (f.port.getResource().state === "uncertain") uncertain.resolve(); });
     const signing = f.port.signIn({ usePlan: true });
     await uncertain.promise;
-    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, account });
+    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", code: "CHATGPT_AUTH_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, account });
     window.dispatchEvent(new Event("focus"));
     await signing; unsubscribe();
     if (settlement === "completed") { assert.deepEqual(f.port.getSnapshot(), account); assert.equal(f.port.getResource().state, "loaded"); }
@@ -357,7 +357,7 @@ it("reconciles a Cancel refusal racing a successful sign-in without losing the v
     for (let tick = 0; tick < 4; tick++) await Promise.resolve();
     await f.port.cancelSignIn();
     assert.deepEqual(f.port.getResource(), { state: "refused", code: "CHATGPT_AUTH_INVALID", account });
-    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", message: ERROR_CATALOG.CHATGPT_AUTH_INVALID.text, account });
+    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", code: "CHATGPT_AUTH_INVALID", message: ERROR_CATALOG.CHATGPT_AUTH_INVALID.text, account });
     completion.resolve({ state: "completed", attemptId, account }); await signing;
     assert.equal(reads, 2);
   } finally { completion.resolve({ state: "completed", attemptId, account }); f.port.dispose(); }
@@ -377,7 +377,7 @@ it("bounds a hung Cancel, keeps its outcome uncertain, and expires the original 
     const cancelling = f.port.cancelSignIn();
     await vi.advanceTimersByTimeAsync(10_000); await cancelling;
     assert.equal(f.port.getResource().state, "uncertain");
-    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, account: pending });
+    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", code: "CHATGPT_AUTH_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, account: pending });
     await vi.advanceTimersByTimeAsync(290_000);
     assert.deepEqual(f.port.getSnapshot(), { state: "sign-in-expired" });
     completion.resolve({ state: "completed", attemptId, account }); await signing;
@@ -423,7 +423,7 @@ it("expires a new pending attempt observed after confirmed cancellation", async 
     const signing = f.port.signIn({ usePlan: true });
     await vi.advanceTimersByTimeAsync(0);
     await f.port.cancelSignIn();
-    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, account: next });
+    assert.deepEqual(f.port.getSnapshot(), { state: "unavailable", code: "CHATGPT_AUTH_UNAVAILABLE", message: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text, account: next });
     await vi.advanceTimersByTimeAsync(300_000);
     assert.deepEqual(f.port.getSnapshot(), { state: "sign-in-expired" });
     completion.resolve({ state: "completed", attemptId, account }); await signing;

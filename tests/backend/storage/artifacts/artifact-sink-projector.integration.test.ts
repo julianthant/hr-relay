@@ -104,14 +104,14 @@ describe("G ordered publication and durable intent", () => {
     } finally { second.close(); await f.dispose(); }
   });
 
-  const windows = ["before-stage", "after-stage", "after-stage-sync", "after-prepare", "before-replace", "after-replace", "after-directory-sync", "before-settlement", "after-head", "after-ack"] as const;
+  const windows = ["before-stage", "after-stage", "after-stage-sync", "after-prepare", "before-replace", "after-replace", "after-directory-sync", "before-settlement", "after-head", "after-ack", "settle-batch"] as const;
   for (const window of windows) it(`retains exact intent and old immutable bytes across ${window} failure and restart`, async () => {
     const f = await fixture();
     try {
       const old = await f.seed();
       f.db.authority.artifactOutbox.insert(update(2));
       const fail = (point: string) => { if (point === window) throw new Error(`fault:${window}`); };
-      await assert.rejects(f.make(f.db, fail, fail).projectOutbox([id(2)]), new RegExp(`fault:${window}`, "u"));
+      await assert.rejects(f.make(f.db, fail, fail).projectOutbox([id(2)], () => fail("settle-batch")), new RegExp(`fault:${window}`, "u"));
       assert.equal(f.file().state, "failed");
       assert.equal(f.file().prepared?.updateId, id(2));
       assert.deepEqual(f.file().head, old.head);

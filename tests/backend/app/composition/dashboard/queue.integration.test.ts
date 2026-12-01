@@ -46,7 +46,7 @@ it("serves a seeded copy's Queue day and sample Sessions cards through the read 
   assert.ok(!wire.workerAuthority.members.some(member => member.workerId === workerId));
 });
 
-it("refuses a Queue day when the cold replica cannot fold its timeline", async () => {
+it("serves a Queue day when the cold replica cannot read its timeline", async () => {
   const f = await foundationFixture();
   cleanups.push(() => f.dispose());
   const lane = admitReadLane(prepareReadLaneStart(f.profile.admission, f.db, "navigation"));
@@ -60,5 +60,6 @@ it("refuses a Queue day when the cold replica cannot fold its timeline", async (
   const timelineEvents = Object.create(authority.timelineEvents, { withReadSnapshot: { value: () => { throw new Error("timeline-unreadable"); } } }) as typeof authority.timelineEvents;
   Object.defineProperty(opened.history, "authority", { configurable: true, value: Object.create(authority, { timelineEvents: { value: timelineEvents } }) as typeof authority });
   const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
-  assert.throws(() => opened.history.withAuthorityReadSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day }))), /queue-day-fold-degraded/u);
+  const result = opened.history.withAuthorityReadSnapshot(() => queueDayRead.run(context, queueDayRead.args.parse({ day })));
+  assert.ok(result.d.queueSurfaces.some(row => row.runId === f.run.envelope.runId));
 });
