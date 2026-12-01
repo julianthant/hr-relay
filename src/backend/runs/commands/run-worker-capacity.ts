@@ -2,6 +2,7 @@ import type { CommandKernel } from "./command-kernel.js";
 import { type CapacityRequest, type CommandRequest, type CommandResult, type RunWorkerStartupFailure } from "../../../rules/commands/commands.js";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { WorkerSetupRefusedError } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -45,7 +46,26 @@ export function createRunWorkerCapacity(deps: {
   /** The served worker cards read `startupPending`; this republishes them when it changes. */
   startupPendingChanged: () => void;
 }) {
-  const workflowOf = (request: CapacityRequest) => request.family === "start" ? request.target.workflowId : deps.authority.runs.get(request.target.runId)?.envelope.workflow;
+  const homeWorkflow = (run: RunRecord): string => {
+    const { runs, dependencies } = deps.authority;
+    const visited = new Set<string>();
+    for (let child = run; ; ) {
+      const { runId, parent, workflow } = child.envelope;
+      if (visited.size >= 16 || visited.has(runId)) throw new Error("delegation-ancestry-cycle-or-depth");
+      if (parent === undefined) return workflow;
+      visited.add(runId);
+      // Retry and its replay still address the retained source attempt.
+      dependencies.lifecycleEdgeForChild(parent.runId, runId);
+      const owner = runs.get(parent.runId);
+      if (owner === undefined) throw new Error("delegation-parent-unavailable");
+      child = owner;
+    }
+  };
+  const workflowOf = (request: CapacityRequest): string | undefined => {
+    if (request.family === "start") return request.target.workflowId;
+    const run = deps.authority.runs.get(request.target.runId);
+    return run === undefined ? undefined : homeWorkflow(run);
+  };
   const pending = new Map<string, number>();
   const countPending = (workflowId: string, delta: 1 | -1): void => {
     const count = (pending.get(workflowId) ?? 0) + delta;
@@ -59,9 +79,8 @@ export function createRunWorkerCapacity(deps: {
       if (target.family !== "run") continue;
       const run = deps.authority.runs.get(target.runId);
       if (run?.lifecycle.state !== "queued" || run.pause !== undefined) continue;
-      if (run.envelope.parent === undefined) { workflows.add(run.envelope.workflow); continue; }
-      const home = deps.authority.workerPools.list().find(pool => authenticateDescendantHome(deps.authority, run, pool.workflow));
-      if (home !== undefined) workflows.add(home.workflow);
+      const home = homeWorkflow(run);
+      if (authenticateDescendantHome(deps.authority, run, home)) workflows.add(home);
     }
     return [...workflows].sort();
   };

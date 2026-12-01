@@ -1,16 +1,121 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
 import { createDashboardPoolTestWorld } from "../../../support/helpers/backend/dashboard-pool-world.js";
+import { createDelegationExecutionWorld } from "../../../support/helpers/backend/delegation-execution-world.js";
+import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../support/helpers/backend/fake-worker-port.js";
+import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
+import { childWaitModules } from "../../../support/fixtures/child-execution-workflows.js";
+import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
+import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import { createOperatorCommandIngress } from "../../../../src/backend/runs/commands/operator-command-ingress.js";
-import { RunWorkerStartupError } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
+import { createRunWorkerCapacity, RunWorkerStartupError } from "../../../../src/backend/runs/commands/run-worker-capacity.js";
+import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { requireStoppedPool, WORKER_IDLE_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { stoppedWorkerToasts } from "../../../../src/dashboard/app/commands/worker-startup-toast.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { workerPoolMember } from "../../../../src/models/run/worker-slot.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import type { ControlHarness } from "../../../support/helpers/backend/dashboard-pool-world.js";
 
 const { WORKFLOW, WORKER_1, openControlHarness, dashboardLaunch, launchCommands, planWorkers, nextCommandId, view, cleanup } = createDashboardPoolTestWorld();
 afterEach(cleanup);
+
+const blockedJoin = childWaitModules("blocked");
+const delegationWorld = createDelegationExecutionWorld(blockedJoin);
+afterEach(delegationWorld.cleanup);
+
+describe("delegated work on demand", () => {
+  async function fixture(workflows: ReturnType<typeof childWaitModules>, mode: "ok" | "fail") {
+    const f = await delegationWorld.fixture(undefined, mode, workflows), { database, clock, execution, profile, run } = f;
+    const home = run.envelope.workflow;
+    assert.equal((await execution.step(run, delegationWorld.SIGNAL)).outcome.state, "yielded-delegation");
+    assert.equal((await execution.step(run, delegationWorld.SIGNAL)).outcome.state, "yielded-delegation");
+    const [middle] = database.authority.runs.listChildren(run.envelope.runId); assert.ok(middle);
+    const [leaf] = database.authority.runs.listChildren(middle.envelope.runId); assert.ok(leaf);
+    const [slot] = database.authority.workerSlots.active(home); assert.ok(slot);
+    const scheduler = new ManualScheduler(clock), children: ScriptedWorkerChild[] = [], failures: Error[] = [];
+    const workers = composeWorkerPool({
+      admission: profile.admission, sessionGeneration: profile.machine.readProfileRegistry().sessionGeneration,
+      profileRoot: join(f.stateRoot, "browsers"), database, clock, scheduler, maxWorkers: 1, ids: { uuid: randomUUID },
+      launch: { command: process.execPath, cwd: profile.workspace, prefixArgs: [], environment: {} },
+      spawn: scriptedWorkerSpawner(children), onFault: error => { failures.push(error); },
+      settleExit: member => reconcileExitedWorker({ machine: profile.machine, admission: profile.admission, database,
+        lifecycle: execution.lifecycle, clock, lock: profile.lifetime, workerId: member.workerId }),
+    });
+    const capacity = createRunWorkerCapacity({ kernel: execution.kernel, authority: database.authority,
+      nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
+      own: workers.own, reportDetachedFailure: error => { failures.push(error); }, startupPendingChanged: () => {} });
+    const commands = createDashboardCommandService({ kernel: execution.kernel, startWorkerCapacity: capacity,
+      projection: { ingestAuthority() {}, refreshRun() {} } });
+    const envelope = () => ({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard" });
+    const expire = async () => {
+      assert.equal(database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+      assert.notEqual(database.authority.dependencies.readiness(run.envelope.runId, "join").state, "ready");
+      await workers.seam.start(workerPoolMember(slot));
+      clock.advanceMonotonic(WORKER_IDLE_TIMEOUT_MS);
+      const deadline = scheduler.pending().find(entry => entry.deadlineMonotonicMs === clock.monotonicMs()); assert.ok(deadline);
+      deadline.fire();
+      await vi.waitFor(() => assert.equal(workers.pool.snapshot()[0]?.exit?.settlement, "settled"));
+      const exit = workers.pool.snapshot()[0]?.exit;
+      assert.ok(exit?.outcome === "stopped" && exit.reason === "idle");
+      assert.equal(children.length, 1);
+    };
+    const claim = (runId: string) => {
+      assert.deepEqual(children.map(child => child.workerId), [slot.workerId, slot.workerId]);
+      assert.deepEqual(database.authority.workerSlots.active(leaf.envelope.workflow), []);
+      assert.deepEqual(failures, []);
+      const outcome = execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: home, workerId: slot.workerId,
+        runtimeConfig: selectRunRuntime(database.authority) });
+      assert.ok(outcome.state === "applied" && outcome.run.envelope.runId === runId, JSON.stringify(outcome));
+      assert.equal(database.authority.runs.get(runId)?.lifecycle.state, "claimed");
+    };
+    const close = async () => { requireStoppedPool(await workers.pool.stopAll("shutdown")); };
+    return { ...f, commands, envelope, leaf, expire, claim, close, children, failures };
+  }
+
+  it.each(["resume", "retry"] as const)("%s wakes the cold authenticated home and claims the descendant", async type => {
+    const f = await fixture(blockedJoin, type === "retry" ? "fail" : "ok");
+    const childId = f.leaf.envelope.runId;
+    const command = (type: string, expectedVersion: number) => ({ ...f.envelope(), family: "run", type, target: { runId: childId, expectedVersion } });
+    try {
+      if (type === "retry") assert.equal((await f.execution.step(f.run, delegationWorld.SIGNAL)).outcome.state, "failed");
+      else assert.equal((await f.commands.submit(command("pause", f.leaf.version))).state, "applied");
+      await f.expire();
+      const prior = f.database.authority.runs.get(childId); assert.ok(prior);
+      const request = command(type, prior.version);
+      const result = await f.commands.submit(request);
+      assert.ok(result.state === "applied" && result.workerStartup === undefined, JSON.stringify(result));
+      const next = type === "resume" ? childId : result.affectedTargets.flatMap(target => target.family === "run" ? [target.runId] : [])
+        .find(runId => f.database.authority.runs.get(runId)?.envelope.retryOf === childId);
+      assert.ok(next);
+      assert.equal((await f.commands.submit(request)).state, "already-applied");
+      f.claim(next);
+    } finally { await f.close(); }
+  });
+
+  it("expires the idle worker while a join waits for approval and wakes its home when the gate resolves", async () => {
+    const workflows = childWaitModules("gate"), f = await fixture(workflows, "ok");
+    try {
+      assert.equal((await f.execution.step(f.run, delegationWorld.SIGNAL)).outcome.state, "parked-gate");
+      const leaf = f.database.authority.runs.get(f.leaf.envelope.runId); assert.ok(leaf?.lifecycle.state === "parked-gate");
+      await f.expire();
+      const gate = descriptorRuntimeNodes(workflows.leaf.descriptor).find(node => node.kind === "gate"); assert.ok(gate?.kind === "gate");
+      const result = await f.commands.submit({ ...f.envelope(), family: "gate", type: "resolve-gate",
+        target: { runId: leaf.envelope.runId, expectedVersion: leaf.version, gateId: leaf.lifecycle.gateId },
+        payload: { result: { schemaHash: deriveSchemaHash(gate.result, "output"), value: { approved: true } } } });
+      assert.equal(result.state, "applied", JSON.stringify(result));
+      await vi.waitFor(() => assert.equal(f.children.length, 2));
+      f.claim(leaf.envelope.runId);
+      assert.deepEqual(f.failures, []);
+    } finally { await f.close(); }
+  });
+});
 
 function waitForWorkerExit(h: ControlHarness) {
   return vi.waitFor(() => {

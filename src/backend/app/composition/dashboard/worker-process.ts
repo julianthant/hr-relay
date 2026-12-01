@@ -104,9 +104,12 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const releaseRespawn = (workerId: string): void => { respawned.delete(workerId); };
-  const queued = (run: RunRecord, workflowId: string): boolean => run.lifecycle.state === "queued" && run.pause === undefined
-    && authenticateDescendantHome(input.database.authority, run, workflowId);
-  const queuedWork = (workflowId: string): boolean => input.database.authority.runs.listNonTerminal().some(run => queued(run, workflowId));
+  const authority = input.database.authority;
+  const runnable = (run: RunRecord, workflowId: string): boolean => run.lifecycle.state === "queued" && run.pause === undefined
+    && authenticateDescendantHome(authority, run, workflowId)
+    && authority.dependencies.readiness(run.envelope.runId, run.cancelRequested === true ? "cancel" : "join").state === "ready";
+  const queuedWork = (workflowId: string): boolean => input.database.withAuthorityReadSnapshot(() =>
+    authority.runs.listNonTerminal().some(run => runnable(run, workflowId)));
   const openSlots = (views: readonly WorkerMemberView[]): number => input.maxWorkers
     - views.filter(view => view.state !== "exited" || view.exit === undefined).length;
   const onMemberChange = (view: WorkerMemberView): void => {
@@ -271,7 +274,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       return view?.state === "exited" && view.exit === undefined
         || view?.state === "stopping" && pool.waitForIdleStop(slot.workerId) !== undefined;
     }).length;
-    const demand = input.database.authority.runs.listNonTerminal().filter(run => queued(run, workflowId)).length;
+    const demand = input.database.withAuthorityReadSnapshot(() => authority.runs.listNonTerminal().filter(run => runnable(run, workflowId)).length);
     return { size: slots.length, shortfall: Math.max(0, demand - free), stopped, closing, open: openSlots(snapshot) };
   };
   const running = (workflowId: string) => pool.snapshot().some(view =>
@@ -328,10 +331,10 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     seam: Object.freeze(seam),
     running,
     setupRefusal,
-    queuedWorkflows: (workflowIds: readonly string[]) => {
-      const runs = input.database.authority.runs.listNonTerminal();
-      return workflowIds.filter(workflowId => runs.some(run => queued(run, workflowId)));
-    },
+    queuedWorkflows: (workflowIds: readonly string[]) => input.database.withAuthorityReadSnapshot(() => {
+      const runs = authority.runs.listNonTerminal();
+      return workflowIds.filter(workflowId => runs.some(run => runnable(run, workflowId)));
+    }),
     nextRosterSize: (workflowId: string) => {
       const { size, shortfall, stopped, closing } = available(workflowId);
       const limit = Math.min(input.maxWorkers, PlannedWorkerCountSchema.maxValue ?? input.maxWorkers);
