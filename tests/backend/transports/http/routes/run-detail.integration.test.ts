@@ -140,7 +140,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.deepEqual(typedFields.find(field => field.key === "city"),
       { key: "city", label: "City", value: facts.city, mark: "Typed by hand" });
     assert.doesNotMatch(canaryBody, /saffrin/iu);
-    const uses = canaryDetail.timeline.steps?.find(step => step.usesTyped !== undefined)?.usesTyped;
+    const uses = canaryDetail.timeline.steps?.find(step => step.key === "ucpath-search")?.usesTyped;
     assert.ok(uses);
     assert.ok(uses.labels.includes("First name"));
     assert.equal(uses.line, `Uses values typed by hand: ${uses.labels.join(", ")}`);

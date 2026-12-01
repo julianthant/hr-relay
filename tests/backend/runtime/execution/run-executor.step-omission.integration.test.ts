@@ -3,14 +3,22 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { timelineCheckpointReference } from "../../../../src/models/events/timeline.js";
-import { testRunLifecycle, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunLifecycle, testRunService, testWorkerPorts } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
 import { deriveGateResultCheckpointFingerprint } from "../../../../src/backend/runs/commands/gate-command.js";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import type { RunExecutorDependencies } from "../../../../src/backend/runtime/execution/run-execution-contract.js";
+import { RunAbandonedError } from "../../../../src/backend/runtime/execution/run-execution-outcome.js";
+import { runStatePresentation } from "../../../../src/backend/runs/projections/run-state-presentation.js";
+import { lastRunOf } from "../../../../src/backend/runs/projections/worker-cards.js";
+import { createArtifactSinkProjector } from "../../../../src/backend/storage/artifacts/artifact-sink-projector.js";
+import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createXlsxRetentionSink } from "../../../../src/backend/storage/artifacts/xlsx-retention-sink.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
@@ -368,6 +376,164 @@ function markedRowsFor(database: AuthorityDatabase, run: RunRecord) {
 }
 
 describe("executor step omission", () => {
+  it.each(["done", "skipped"] as const)("rolls back the checkpoint when its %s step fact cannot persist", async (outcome) => {
+    const asserted = outcome === "skipped";
+    const harness = await harnessFor(honestDescriptor);
+    const { database, path } = harness.authority;
+    database.authority.runs.enqueue(queuedRunFor(honestDescriptor,
+      asserted ? [{ step: "reading", facts: { value: "typed" } }] : undefined));
+    const claimed = claim(database, honestDescriptor);
+    const execution = taskSpanPath(claimed.run.envelope.traceId, NodeIdSchema.parse("read"), 1, claimed.claim.claimGeneration);
+    const raw = new DatabaseSync(path);
+    try {
+      raw.exec(`CREATE TRIGGER reject_completion BEFORE INSERT ON run_state_facts
+        WHEN NEW.kind = 'step-finished' AND json_extract(NEW.payload_json, '$.outcome') = '${outcome}'
+        BEGIN SELECT RAISE(ABORT, 'injected step completion fault'); END`);
+      const [result] = await Promise.allSettled([executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL })]);
+
+      assert.equal(database.authority.runCheckpoints.latest(honestDescriptor.id, claimed.run.envelope.itemId, "read"), undefined);
+      assert.deepEqual(database.authority.runStateFacts.list(RUN_ID).flatMap(({ fact }) =>
+        "execution" in fact && fact.execution === execution
+          ? [fact.kind === "step-started" ? "started" : fact.outcome] : []),
+      asserted ? [] : ["started", "failed"]);
+      assert.equal(harness.emitter.events().some(event =>
+        event.t === "span.ended" && event.spanPath === execution && event.outcome === outcome), false);
+      if (asserted) {
+        assert.ok(result.status === "rejected");
+        assert.match(String(result.reason), /injected step completion fault/u);
+      } else {
+        assert.ok(result.status === "fulfilled" && result.value.state === "failed");
+      }
+    } finally { raw.close(); }
+  });
+
+  it.each(["done", "skipped"] as const)("reclaims a checkpoint after its %s step commits before logging", async (outcome) => {
+    invocations.length = 0;
+    const asserted = outcome === "skipped";
+    const harness = await harnessFor(honestDescriptor);
+    const { database } = harness.authority;
+    database.authority.runs.enqueue(queuedRunFor(honestDescriptor,
+      asserted ? [{ step: "reading", facts: { value: "typed" } }] : undefined));
+    const first = claim(database, honestDescriptor);
+    const execution = taskSpanPath(first.run.envelope.traceId, NodeIdSchema.parse("read"), 1, first.claim.claimGeneration);
+    const controller = new AbortController();
+    const lost = await executeClaimedRun({ ...harness.deps, emitter: { emit(event) {
+      if (event.t === "span.ended" && event.kind === "task" && event.spanPath === execution && event.outcome === outcome) {
+        controller.abort(new Error("worker lost after checkpoint completion"));
+        throw new Error("injected checkpoint span delivery failure");
+      }
+      harness.deps.emitter.emit(event);
+    } } }, { ...first, signal: controller.signal });
+    assert.deepEqual(lost, { state: "abandoned", runId: RUN_ID, reason: "worker lost after checkpoint completion" });
+    const checkpoints = () => database.authority.runCheckpoints.listByAttempt(honestDescriptor.id, first.run.envelope.itemId, "read", first.run.envelope.attempt);
+    const original = checkpoints();
+    assert.equal(original.length, 1);
+    assert.equal(original[0]?.assertion !== undefined, asserted);
+    assert.equal(database.authority.runStateFacts.list(RUN_ID).filter(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution === execution && fact.outcome === outcome).length, 1);
+    const afterLoss = database.authority.runs.get(RUN_ID); assert.ok(afterLoss);
+    assert.equal(harness.deps.lifecycle.requeue({ commandId: "dddddddd-0000-4000-8000-000000000000", runId: RUN_ID,
+      expectedVersion: afterLoss.version, claim: first.claim, cause: "recovery" }).state, "applied");
+
+    const reclaimed = claim(database, honestDescriptor);
+    assert.ok(reclaimed.claim.claimGeneration > first.claim.claimGeneration);
+    assert.deepEqual(await executeClaimedRun(harness.deps, { ...reclaimed, signal: SIGNAL }), { state: "done", runId: RUN_ID });
+    assert.deepEqual(checkpoints(), original);
+    assert.deepEqual(invocations, asserted ? ["typed"] : ["observed", "observed!"]);
+  });
+
+  it.each([
+    { point: "before", replay: "done" },
+    { point: "after", replay: "done" },
+    { point: "before", replay: "failed" },
+    { point: "before", replay: "paused" },
+  ] as const)("settles artifact replay as $replay after worker loss $point the final acknowledgement", async ({ point, replay }) => {
+    invocations.length = 0;
+    const harness = await harnessFor(projectingDescriptor);
+    const { database, clock, path, profile, stateRoot } = harness.authority;
+    const artifacts = createContentAddressedArtifactWriter({ admission: profile.admission });
+    await artifacts.ready;
+    const sink = createXlsxRetentionSink({ workbookPath: join(stateRoot, "retention.xlsx"), artifacts });
+    const rejection = "injected artifact sink rejection";
+    const projector = createArtifactSinkProjector({ authority: database.authority, clock,
+      withAuthorityTransaction: work => database.withAuthorityTransaction(work), lockDir: join(stateRoot, "sink-locks"),
+      sinks: { "xlsx-retention": replay === "done" ? sink : { ...sink, async project() {
+        if (replay === "paused") {
+          const current = database.authority.runs.get(RUN_ID); assert.ok(current);
+          assert.equal(testRunService(database, clock).pause({
+            commandId: "eeeeeeee-0000-4000-8000-000000000000", runId: RUN_ID, expectedVersion: current.version,
+          }).state, "applied");
+        }
+        throw new Error(rejection);
+      } } } });
+    database.authority.runs.enqueue(queuedRunFor(projectingDescriptor));
+    const first = claim(database, projectingDescriptor);
+    const deps = { ...harness.deps, artifactProjector: projector };
+    const lost = await executeClaimedRun({ ...deps, artifactProjector: { async projectOutbox(...args) {
+      if (point === "after") await projector.projectOutbox(...args);
+      throw new RunAbandonedError("worker lost during blocking artifact projection");
+    } } }, { ...first, signal: SIGNAL });
+    assert.equal(lost.state, "abandoned");
+    const outbox = () => database.authority.generatedArtifacts.get("sink:xlsx-retention")?.updates.map(({ record }) => record.state);
+    assert.deepEqual(outbox(), [point === "after" ? "projected" : "pending"]);
+    const held = database.authority.runs.get(RUN_ID); assert.ok(held);
+    const workerStep = (run: RunRecord) => {
+      const { steps } = runStatePresentation(run, database.authority.runStateFacts);
+      const last = lastRunOf({ claim: { runId: RUN_ID, attempt: run.envelope.attempt }, run, steps, taskIdOf: () => fixtureContract.id });
+      assert.ok(last.state === "present");
+      return last.step;
+    };
+    assert.equal(workerStep(held)?.nodeId, "read");
+    assert.equal(workerStep(held)?.state, point === "after" ? "done" : "open");
+    assert.equal(deps.lifecycle.requeue({ commandId: "dddddddd-0000-4000-8000-000000000000", runId: RUN_ID,
+      expectedVersion: held.version, claim: first.claim, cause: "recovery" }).state, "applied");
+    const reclaimed = claim(database, projectingDescriptor);
+    assert.ok(reclaimed.claim.claimGeneration > first.claim.claimGeneration);
+    const execution = taskSpanPath(first.run.envelope.traceId, NodeIdSchema.parse("read"), 1, first.claim.claimGeneration);
+    const finishes = () => database.authority.runStateFacts.list(RUN_ID).flatMap(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution === execution ? [fact.outcome] : []);
+    const settlementObservations: { inside: readonly string[]; visibleFromReader: boolean }[] = [];
+    const observeSettlement = () => {
+      const reader = new DatabaseSync(path, { readOnly: true });
+      try {
+        const visible = reader.prepare(`SELECT 1 FROM run_state_facts WHERE run_id = ? AND kind = 'step-finished'
+          AND json_extract(payload_json, '$.execution') = ?`).get(RUN_ID, execution);
+        settlementObservations.push({ inside: finishes(), visibleFromReader: visible !== undefined });
+      } finally { reader.close(); }
+    };
+    const outcome = await executeClaimedRun({ ...deps, lifecycle: {
+      ...deps.lifecycle,
+      terminalize(...args) {
+        const settled = deps.lifecycle.terminalize(...args);
+        if (replay === "failed") observeSettlement();
+        return settled;
+      },
+      acknowledgePause(...args) {
+        const settled = deps.lifecycle.acknowledgePause(...args);
+        observeSettlement();
+        return settled;
+      },
+    } }, { ...reclaimed, signal: SIGNAL });
+    const settled = database.authority.runs.get(RUN_ID); assert.ok(settled);
+    if (replay === "done") {
+      assert.deepEqual(outcome, { state: "done", runId: RUN_ID });
+      assert.deepEqual(settlementObservations, []);
+    } else if (replay === "failed") {
+      assert.equal(outcome.state, "failed");
+      assert.ok(settled.lifecycle.state === "terminal" && settled.lifecycle.outcome === "failed");
+      assert.equal(database.authority.failures.get(outcome.failureId)?.summary, rejection);
+      assert.deepEqual(settlementObservations, [{ inside: ["failed"], visibleFromReader: false }]);
+    } else {
+      assert.deepEqual(outcome, { state: "abandoned", runId: RUN_ID, reason: "paused" });
+      assert.equal(settled.pause?.state, "paused");
+      assert.deepEqual(settlementObservations, [{ inside: ["cancelled"], visibleFromReader: false }]);
+    }
+    assert.deepEqual(finishes(), [replay === "paused" ? "cancelled" : replay]);
+    assert.equal(workerStep(settled)?.state, replay === "done" ? "done" : "failed");
+    assert.deepEqual(outbox(), [replay === "done" ? "projected" : "pending"]);
+    assert.deepEqual(invocations, replay === "done" ? ["observed", "observed!"] : ["observed"]);
+  });
+
   it("publishes the producer's output without running the task, and the terminal record cites it as asserted", async () => {
     invocations.length = 0;
     const harness = await harnessFor(honestDescriptor);

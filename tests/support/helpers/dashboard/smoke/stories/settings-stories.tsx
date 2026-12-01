@@ -131,12 +131,13 @@ const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string)
 const CHATGPT = {
   loading: scene("ChatGPT account being read", { host: { chatGpt: { state: "loading" } }, story: { ready: '[aria-label="Loading ChatGPT account"]', slowFetch: { region: '[aria-label="Loading ChatGPT account"]' } } }),
   "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'text="Not connected"'),
-  expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Not connected"'),
+  expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Session expired"'),
   "sign-in-expired": chatGpt("ChatGPT sign-in attempt timed out", { state: "sign-in-expired" }, 'text="Your sign-in attempt expired. Sign in to try again."'),
   "signing-in": chatGpt("Waiting for ChatGPT sign-in in the browser", { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish signing in to ChatGPT in your browser."'),
-  unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="Sign-in unavailable. Try again later."'),
+  unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="ChatGPT unavailable"'),
   connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="Jordan Lee"'),
-} satisfies Record<ChatGptAccountSnapshot["state"], Story>;
+  "renewal-refused": chatGpt("ChatGPT reconnect refused on this copy", { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } }, 'text="Reconnect not allowed on this copy"'),
+} satisfies Record<ChatGptAccountSnapshot["state"] | "renewal-refused", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {

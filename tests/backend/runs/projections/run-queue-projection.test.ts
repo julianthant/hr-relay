@@ -105,7 +105,7 @@ describe("batch presentation publication", () => {
         // Every intermediate client state must render, not merely the final snapshot.
         assert.doesNotThrow(() => queueBatches(wire.queueSurfaces));
       }
-      assert.deepEqual(w.changes.map((change) => change.kind), ["snapshot"]);
+      assert.deepEqual(w.changes.map((change) => change.kind), trigger === "span" ? ["runs", "snapshot"] : ["snapshot"]);
       assert.deepEqual(queueBatches(wire.queueSurfaces).map(({ groupInQueue, version }) => ({ groupInQueue, version })), [{ groupInQueue: false, version: 2 }]);
       assert.deepEqual(wire, w.projection.buildDashboardDayWire(PROJECTION_DAY));
       w.changes.length = 0;

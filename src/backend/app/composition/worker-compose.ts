@@ -414,7 +414,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let channelFailure: unknown, announcedWorkerReady = false, receivedProcessSignal = false;
   const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
     channelFailure = error;
-    database.refuseWritesAfterLogFailure(error);
+    // Stop admitting work while the current claim can still commit or park.
     stopController.abort(error);
   });
   const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
@@ -435,7 +435,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     },
   });
   const childRuns = createDurableChildRunExecutor({ authority: database,
-    ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+    ...(logChannel === undefined ? {} : { diagnostics: { flush: logChannel.flush, log } }),
     admission: { admitAndRelease: (context, plan) => runRecordService.admitDelegation(context, plan) },
     resolveTarget: id => {
       const target = executionDescriptor(id);
@@ -659,7 +659,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         log,
         debugEvents,
         taskNotes,
-        ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+        ...(logChannel === undefined ? {} : { flushDiagnostics: logChannel.flush }),
         stopSignal: stopController.signal,
         exitWhenIdle: drain,
         controlPoll: () => stopRequested ? "stop" : paused() ? "pause" : "run",
@@ -727,7 +727,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         artifacts,
         artifactProjector,
         writeSequencerFor: (sessions, taskDeadlineMs) => createWriteSequencer({
-          ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+          ...(logChannel === undefined ? {} : { flushDiagnostics: logChannel.flush }),
           stores,
           authority: database,
         lifecycle,

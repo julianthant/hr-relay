@@ -73,16 +73,20 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
   };
 
   return Object.freeze({
-    async projectOutbox(outboxIds: readonly string[]) {
+    async projectOutbox(outboxIds: readonly string[], settleBatch?: () => void) {
       let projected = 0;
-      for (const outboxId of outboxIds) {
+      for (const [index, outboxId] of outboxIds.entries()) {
+        const settle = index === outboxIds.length - 1 ? settleBatch : undefined;
         const row = options.authority.artifactOutbox.get(outboxId);
         if (row === undefined) {
           throw new Error(`artifact outbox row ${outboxId} does not exist; nothing to project`);
         }
         // An already-acknowledged row is a completed fact, not an error —
         // this is what makes a resumed blocking projection idempotent.
-        if (row.state === "projected") continue;
+        if (row.state === "projected") {
+          if (settle !== undefined) options.withAuthorityTransaction(settle);
+          continue;
+        }
         const sink = row.sinkId === `documents-file-${row.sourceRunId}` ? options.sinks["documents-file"] : options.sinks[row.sinkId];
         if (sink === undefined) {
           throw new Error(
@@ -92,7 +96,10 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
         const settled = await withSinkLock(row, sink, async (lockPath, assertCurrent) => {
           const current = options.authority.artifactOutbox.get(outboxId);
           if (current === undefined) throw new Error("generated-artifact-update-disappeared");
-          if (current.state === "projected") return false;
+          if (current.state === "projected") {
+            if (settle !== undefined) options.withAuthorityTransaction(settle);
+            return false;
+          }
           const first = options.authority.artifactOutbox.listPending().find((pending) => pending.sinkId === row.sinkId);
           if (first?.outboxId !== row.outboxId) throw new Error("generated-artifact-out-of-order");
           const head = options.authority.artifactSinkHeads.get(row.sinkId);
@@ -120,6 +127,7 @@ export function createArtifactSinkProjector(options: ArtifactSinkProjectorOption
               options.fault?.("after-head");
               options.authority.artifactOutbox.markProjected({ outboxId: row.outboxId, projectedAt });
               options.fault?.("after-ack");
+              settle?.();
             });
             return true;
           } catch (error) {

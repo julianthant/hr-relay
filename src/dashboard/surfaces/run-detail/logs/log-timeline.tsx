@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, Circle, Clock, LoaderCircle, Minus, X } from "lucide-react";
 import { Tooltip } from "../../../ds/ui.js";
 import { cn } from "../../../lib/utils.js";
-import { LOG_TIMELINE_BAR, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
+import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } from "./log-timeline-model.js";
 import "./log-presentation.css";
 
 const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = { completed: Check, active: LoaderCircle, waiting: Clock, failed: X, pending: Circle, skipped: Minus, cancelled: Minus };
@@ -23,20 +23,26 @@ function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) 
   </div>;
 }
 
-/** One equal-width bar per planned step under the header; the bar carries the state, the label names the step. */
+/** One equal-width bar per planned step: state dot and label above, bar, then duration or state beneath. */
 export function LogTimeline({ stages, onJump }: { stages: readonly LogTimelineStage[]; onJump: (stepId: string) => void }) {
   const [panel, setPanel] = useState<HTMLElement | null>(null);
   if (stages.length === 0) return null;
-  return <nav ref={setPanel} aria-label="Run timeline" className="shrink-0 border-b border-ui-stroke px-4 py-3">
+  return <nav ref={setPanel} aria-label="Run timeline" className="shrink-0 border-b border-ui-stroke bg-ui-panel px-4 py-2">
     <ol className="m-0 grid auto-cols-fr grid-flow-col list-none gap-1 p-0">
       {stages.map((stage, index) => {
-        const state = stage.statusLabel ?? stage.state;
+        const style = LOG_TIMELINE_STYLES[stage.state];
+        const label = stage.statusLabel ?? style.label;
         const target = stage.stepId;
-        const body = <><span aria-hidden className={cn("block h-1.5 rounded-sm", LOG_TIMELINE_BAR[stage.state])} />
-          <span data-one-line className={cn("mt-2 block truncate text-caption", stage.state === "waiting" ? "text-ui-warning" : stage.state === "active" ? "text-ui-primary" : "text-ui-muted")}>{stage.label}</span></>;
+        const aria = `${stage.label} · ${label}${stage.time ? ` · ${stage.time}` : ""}${stage.durationLabel ? ` · ${stage.durationLabel}` : ""}`;
+        const body = <>
+          <span className={cn("flex min-w-0 items-center gap-1.5 text-caption", style.color)}><span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stage.state === "pending" ? "border border-ui-stroke-control" : "bg-current")} /><span data-one-line className="truncate">{stage.label}</span></span>
+          <span aria-hidden className={cn("block h-2.5 w-full rounded-sm", style.bar, stage.state === "completed" && "group-hover:brightness-90 group-focus-visible:brightness-90")} />
+          {stage.state !== "pending" && (stage.state !== "completed" || stage.durationLabel !== undefined) && <span className={cn("text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>{stage.state === "completed" ? stage.durationLabel : label}</span>}
+        </>;
+        const cls = "group flex w-full min-w-0 flex-col gap-1 rounded-sm bg-transparent px-0.5 py-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info";
         return <li key={stage.id} className="min-w-0">
-          <Tooltip side="bottom" align={index >= stages.length - 2 ? "end" : "start"} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={state} />}>{target !== undefined ? <button type="button" aria-label={`${stage.label} · ${state}`} onClick={() => onJump(target)} className="block w-full min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info">{body}</button>
-            : <div aria-label={`${stage.label} · ${state}`} role="group" tabIndex={0} className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info">{body}</div>}</Tooltip>
+          <Tooltip side="bottom" align={index >= stages.length - 2 ? "end" : "start"} collisionBoundary={panel} variant="card" content={<StepCard stage={stage} label={label} />}>{target !== undefined ? <button type="button" aria-label={aria} onClick={() => onJump(target)} className={cn(cls, "cursor-pointer border-0")}>{body}</button>
+            : <div aria-label={aria} role="group" tabIndex={0} className={cls}>{body}</div>}</Tooltip>
         </li>;
       })}
     </ol>

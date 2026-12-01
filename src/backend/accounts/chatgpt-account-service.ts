@@ -605,13 +605,13 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
   async function renewCredentials(transaction: ChatGptCredentialTransaction, assertCurrent: () => void, signal?: AbortSignal, diagnostic?: ChatGptInferenceDiagnostic): Promise<ChatGptCredentialRecord> {
     const epoch = lifecycle.epoch;
     assertCurrent();
-    const port = options.admission.lifetime.port;
-    if (runtimeProfile !== "production" || port === runtimeProfiles.staging.lockPort || port === runtimeProfiles.development.lockPort) {
-      throw fault("CHATGPT_AUTH_UNAVAILABLE");
-    }
     let current = transaction.read();
     if (current?.session == null || current.registration === null || current.clientId === null) throw fault("CHATGPT_ACCOUNT_EXPIRED");
     if (needsRefresh(current)) {
+      const port = options.admission.lifetime.port;
+      if (runtimeProfile !== "production" || port === runtimeProfiles.staging.lockPort || port === runtimeProfiles.development.lockPort) {
+        throw fault("CHATGPT_RENEWAL_REFUSED");
+      }
       if (diagnostic !== undefined) diagnostic.path = "auth-refresh";
       if (current.session.refreshToken === null) {
         const expired = fault("CHATGPT_ACCOUNT_EXPIRED");

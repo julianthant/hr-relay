@@ -101,7 +101,7 @@ const _afterEachFixture0 = async () => {
 describe("THE run/queue projection", () => {
 afterEach(_afterEachFixture0);
 
-  it("degrades on an unfoldable event, schedules the guarded rebuild, and recovers from JSONL", async () => {
+  it("degrades the log projection on an unfoldable event and rebuilds while Queue keeps serving", async () => {
     const w = await world({ collectRebuilds: true });
     queuedEventOf(w, { seed: 1 });
     // A claim for a run with no run.queued cannot fold; apply must not throw
@@ -111,26 +111,16 @@ afterEach(_afterEachFixture0);
       runId: uuidOf(60), attempt: 1, traceId: traceOf(60), spanPath: traceOf(60),
       workerId: "person-lookup-worker-1",
     } as never);
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /no run\.queued span/);
-    assert.throws(() => w.projection.buildDashboardDayWire(DAY), /degraded and refuses to serve counts/);
-
-    assert.throws(
-      () => w.projection.buildActivityReportWire(DAY, DAY),
-      /degraded and refuses to serve activity aggregates/,
-    );
-    try {
-      w.projection.buildActivityReportWire(DAY, DAY);
-      assert.fail("expected buildActivityReportWire to throw while degraded");
-    } catch (error) {
-      assert.ok(error instanceof ProjectionDegradedError, "must throw the typed refusal, not a plain Error");
-    }
-    assert.equal(w.scheduledRebuilds.length, 1);
-
-    w.scheduledRebuilds[0]();
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /no run\.queued span/);
+    assert.throws(() => w.projection.runLogSnapshot(uuidOf(1)), ProjectionDegradedError);
     assert.equal(w.projection.health().state, "live");
     assert.equal(w.projection.buildDashboardDayWire(DAY).queueSurfaces.length, 1);
-    assert.equal(w.changes.some((change) => change.kind === "generation"), true);
+    const generation = w.projection.generation();
+    w.projection.ingestFromTimeline();
+    assert.equal(w.projection.logHealth().state, "live");
+    assert.equal(w.projection.generation(), generation);
+    assert.equal(w.projection.buildDashboardDayWire(DAY).queueSurfaces.length, 1);
   });
 });
 }
