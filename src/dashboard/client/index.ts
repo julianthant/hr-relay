@@ -478,7 +478,7 @@ function codedReenrolFailure(status: number, body: unknown): DashboardClientErro
   }
   const parsed = PublicProfileStateSchema.safeParse(body);
   if (!parsed.success) return undefined;
-  if (parsed.data.state === "refused") return new DashboardClientError({ kind: "http", status, code: parsed.data.code, message: ERROR_CATALOG[parsed.data.code].text });
+  if (parsed.data.state === "refused") return new DashboardClientError({ kind: "http", status, code: parsed.data.code, message: ERROR_CATALOG[parsed.data.code].text, busyCounts: parsed.data.busyCounts });
   if (parsed.data.state !== "error") return undefined;
   const code = ErrorCatalogCodeSchema.safeParse(parsed.data.code);
   if (!code.success) return undefined;

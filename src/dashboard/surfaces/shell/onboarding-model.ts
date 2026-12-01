@@ -1,5 +1,6 @@
 import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
+import { DashboardClientError } from "../../client/errors.js";
 import type { ConfirmProfileOnboardingDuoRequest, DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -122,6 +123,8 @@ export function profileFailureSentence(state: Extract<PublicProfileState, { stat
 
 /** The session read refuses as stale while a log out is still moving; that says nothing about how the log out ends. */
 const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
+const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: ProfileBusyCounts | undefined): string =>
+  withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
 const waitError = (error: unknown): boolean => error instanceof Error && "code" in error && typeof error.code === "string" && PROFILE_WAIT_CODES.has(error.code);
 /** Log out is still settling: sign-in waits for the session to change. */
 const awaitingLogout = (state: PublicProfileState | undefined): boolean => state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED";
@@ -429,7 +432,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
   const currentScope = useRef(scope); currentScope.current = scope;
   const current = useCallback(() => live.current && enabled && currentScope.current === scope && !scope.closed, [enabled, scope]);
   const [switchState, setSwitchState] = useState<{ scope: typeof scope; feedback?: string | undefined; switching: boolean; waiting: boolean }>();
-  const finish = useCallback(async (action: "complete" | "cancel"): Promise<PublicProfileState> => {
+  const finish = useCallback(async (action: "complete" | "cancel", automatic = false): Promise<PublicProfileState> => {
     if (!current() || operationId === undefined || scope.closing) throw new Error("ONBOARDING_SCOPE_REPLACED");
     const operation = action === "complete" ? "duo-switch" : "duo-cancel";
     scope.closing = true;
@@ -446,7 +449,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
           scope.pending = operation;
           // A wait without counts keeps the last counted reason until a newer count or the operation ends.
           scope.counts = result.busyCounts ?? scope.counts;
-          feedback = withBusyCounts(action === "complete" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", scope.counts);
+          feedback = reenrolWait(operation, scope.counts);
         } else if (action === "complete") feedback = profileFailureSentence(result);
         throw Object.assign(new Error(result.code), { code: result.code });
       }
@@ -455,8 +458,9 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       setLoaded(undefined);
       return result;
     } catch (error) {
-      // Only a terminal cancel reply clears the wait; a failed switch keeps its line.
-      if (current()) setSwitchState(scope.pending !== undefined || action === "complete" ? { scope, switching: false, waiting: scope.pending !== undefined, feedback: feedback ?? reenrolFailure(error) } : undefined);
+      // Only a terminal cancel reply clears the wait; a failed switch keeps its line. A retried cancel has no click to answer, so its terminal refusal is shown here.
+      if (current()) setSwitchState(scope.pending !== undefined || action === "complete" ? { scope, switching: false, waiting: scope.pending !== undefined, feedback: feedback ?? reenrolFailure(error) }
+        : automatic ? { scope, switching: false, waiting: false, feedback: `Duo setup not cancelled. ${reenrolFailure(error)}` } : undefined);
       throw error;
     } finally { scope.closing = false; }
   }, [client, current, operationId, profileId, scope]);
@@ -473,14 +477,23 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
       const revision = scope.revision;
       try {
         // A waiting cancellation is asked again until it settles; no read or commit is sent for it.
-        if (scope.pending === "duo-cancel") { await finish("cancel").catch(() => {}); return; }
+        if (scope.pending === "duo-cancel") { await finish("cancel", true).catch(() => {}); return; }
         const next = await client.readProfileDuoReenrol({ operationId });
         if (!current() || scope.revision !== revision) return;
         if (next.profileId !== profileId) { endPending(); setUnavailable(true); return; }
         setLoaded({ client, draft: next }); setUnavailable(false);
         if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
       } catch (error) {
-        if (!current() || scope.revision !== revision || waitError(error)) return;
+        if (!current() || scope.revision !== revision) return;
+        if (waitError(error)) {
+          // A waiting read carries the newest counts: the notice follows them and no commit is sent.
+          const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
+          if (scope.pending !== undefined && counts !== undefined) {
+            scope.counts = counts;
+            setSwitchState({ scope, switching: false, waiting: true, feedback: reenrolWait(scope.pending, counts) });
+          }
+          return;
+        }
         // A refusal that is not a wait is terminal: the draft is gone, so no switch or cancellation follows it.
         if (error instanceof Error && "kind" in error && error.kind === "http") endPending(reenrolFailure(error));
         setUnavailable(true);

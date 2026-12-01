@@ -557,6 +557,14 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     if (resuming !== undefined) { settling.resolve(undefined); await resuming.promise; }
     return settle.apply(this, args);
   });
+  // Holds the next registry proof, once, until the test releases it.
+  let proofHold: PromiseWithResolvers<undefined> | undefined;
+  const proving = Promise.withResolvers<undefined>(), prove = fixture.machine.withDashboardRegistryProof.bind(fixture.machine);
+  vi.spyOn(fixture.machine, "withDashboardRegistryProof").mockImplementation(async check => {
+    const hold = proofHold; proofHold = undefined;
+    if (hold !== undefined) { proving.resolve(undefined); await hold.promise; }
+    return prove(check);
+  });
   try {
     runtime = await start(fixture);
     const origin = `http://127.0.0.1:${runtime.port}`;
@@ -604,22 +612,33 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     // No log out pending: the busy mounted profile refuses a valid switch to another person.
     await waits("mounted: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
 
-    // A Duo call admitted before the log out whose body arrives after the drain starts meets the lifecycle again.
-    const answered = Promise.withResolvers<Response>();
-    const delayed = httpRequest(`${origin}/api/v1/profile/duo/reenrol/commit`, { method: "POST",
-      headers: { origin, "content-type": "application/json", "x-relay-session": credential } }, reply => {
-      const chunks: Buffer[] = [];
-      reply.on("data", (chunk: Buffer) => { chunks.push(chunk); });
-      reply.on("end", () => { answered.resolve(new Response(Buffer.concat(chunks).toString("utf8"), { status: reply.statusCode ?? 0 })); });
-    });
-    delayed.on("error", error => { answered.reject(error); });
-    delayed.flushHeaders();
+    // A call admitted before the log out whose body arrives after the drain starts meets the lifecycle again.
+    const delayedPost = (path: string, body: unknown) => {
+      const answered = Promise.withResolvers<Response>();
+      const delayed = httpRequest(`${origin}${path}`, { method: "POST",
+        headers: { origin, "content-type": "application/json", "x-relay-session": credential } }, reply => {
+        const chunks: Buffer[] = [];
+        reply.on("data", (chunk: Buffer) => { chunks.push(chunk); });
+        reply.on("end", () => { answered.resolve(new Response(Buffer.concat(chunks).toString("utf8"), { status: reply.statusCode ?? 0 })); });
+      });
+      delayed.on("error", error => { answered.reject(error); });
+      delayed.flushHeaders();
+      return () => { delayed.end(JSON.stringify(body)); return answered.promise; };
+    };
+    // A session read admitted before the log out whose registry proof ends after the drain starts.
+    proofHold = Promise.withResolvers<undefined>();
+    const releaseRead = proofHold.resolve, delayedRead = readState();
+    await proving.promise;
+    const delayedDuo = delayedPost("/api/v1/profile/duo/reenrol/commit", { operationId: OPERATION });
+    const delayedSignIn = delayedPost("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" });
     assert.equal(PublicProfileStateSchema.parse(await (await readState()).json()).state, "active");
 
     draining = Promise.withResolvers<undefined>();
     const first = logout();
     await entered.promise;
-    await waits("logout-draining: duo body after the drain started", () => { delayed.end(JSON.stringify({ operationId: OPERATION })); return answered.promise; }, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("logout-draining: read whose proof ended after the drain started", () => { releaseRead(undefined); return delayedRead; }, "PROFILE_LOGOUT_BLOCKED", counts);
+    await waits("logout-draining: duo body after the drain started", delayedDuo, "PROFILE_TRANSITION_BLOCKED", counts);
+    await waits("logout-draining: sign-in body after the drain started", delayedSignIn, "PROFILE_TRANSITION_BLOCKED", counts);
     await cells("logout-draining", counts);
     const foreign = await post("/api/v1/profile/duo/reenrol/read", { operationId: OPERATION }, "relay-profile-session=foreign");
     assert.deepEqual([foreign.status, await foreign.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }], "a stale credential stays stale");
@@ -643,7 +662,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     resuming.resolve(undefined);
     assert.deepEqual(PublicProfileStateSchema.parse(await (await last).json()), { state: "signed-out", signUpRequired: false });
   } finally {
-    draining?.resolve(undefined); resuming?.resolve(undefined);
+    draining?.resolve(undefined); resuming?.resolve(undefined); proofHold?.resolve(undefined);
     settlement.mockRestore();
     await runtime?.stop();
     fixture.machine.release();

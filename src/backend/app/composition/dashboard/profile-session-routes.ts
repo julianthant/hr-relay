@@ -243,7 +243,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     return next();
   });
-  app.get("/api/v1/profile/state", async c => {
+  const readState = async (c: Context): Promise<Response> => {
     c.header("cache-control", "no-store");
     waitThrough(c.req.raw, "read");
     if (selection === undefined && onboardingSelection !== undefined && carries(c.req.raw, onboardingSelection.sessionId, "draft")) {
@@ -263,7 +263,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     }
     const mounted = selection;
     const state = await machine.withDashboardRegistryProof(() => {
-      if (transitioning || selection !== mounted) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      if (transitioning || selection !== mounted) return undefined;
       if (!carries(c.req.raw, mounted.sessionId)) {
         profileRuntime.assertCurrent(mounted.token);
         return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) });
@@ -271,9 +271,15 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       const active = current(c.req.raw);
       return PublicProfileStateSchema.parse(activeState(active.profileId, active.epoch));
     });
-    if (transitioning || selection !== mounted) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    // A log out can start during the registry proof, so the read is classified again: its own session waits or reads the revoked state.
+    waitThrough(c.req.raw, "read");
+    if (state === undefined || transitioning || selection !== mounted) {
+      if (selection !== undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+      return readState(c);
+    }
     return c.json(state);
-  });
+  };
+  app.get("/api/v1/profile/state", c => readState(c));
   app.use("/api/v1/profile/sign-in", operatorMutationIngressGuard);
   app.use("/api/v1/profile/resume", operatorMutationIngressGuard);
   app.use("/api/v1/profile/sign-up", operatorMutationIngressGuard);
@@ -331,7 +337,8 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     selection = { sessionId: randomUUID(), token: result.token, profileId: result.profileId, epoch: result.epoch, runtime };
     return activeState(result.profileId, result.epoch);
   };
-  const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding): Promise<PublicProfileState> => {
+  /** `login` is the sign-in body, read by the route before the lifecycle is classified. */
+  const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding, login?: unknown): Promise<PublicProfileState> => {
     if (transitioning || pending !== undefined) {
       const incumbent = selection ?? pending;
       const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.busyCounts(incumbent.profileId) : undefined;
@@ -340,8 +347,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (selection !== undefined) {
       const mounted = selection;
       if (mode === "signin") {
-        const fields = ProfileLoginRequestSchema.parse(await request.json());
-        if (selection !== mounted || transitioning) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
+        const fields = ProfileLoginRequestSchema.parse(login);
         const result = profileRuntime.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
         if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
       } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
@@ -357,7 +363,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
           if (expected === undefined) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
           return profileRuntime.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });
         }
-        const fields = { ...ProfileLoginRequestSchema.parse(await request.json()), at: clock.now().toISOString() };
+        const fields = { ...ProfileLoginRequestSchema.parse(login), at: clock.now().toISOString() };
         const signed = profileRuntime.session.signIn(fields);
         if (signed.state !== "cancelling") return signed;
         const continuation = profileRuntime.session.authorizeLogoutContinuation(fields);
@@ -386,29 +392,33 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     resumeInFlight = { predecessor: bound, result };
     try { return await result; } finally { resumeInFlight = undefined; }
   };
-  const admitProfile = async (mode: "signup" | "signin" | "resume", request: Request) => {
-    const activated = await (mode === "resume" ? resume(request) : activate(request, mode));
+  const admitProfile = async (mode: "signup" | "signin" | "resume", request: Request, login?: unknown) => {
+    const activated = await (mode === "resume" ? resume(request) : activate(request, mode, undefined, login));
     const result = PublicProfileStateSchema.parse(activated);
     if (result.state === "active" && (selection?.profileId !== result.profileId || selection.epoch !== result.epoch)) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     return { result, session: result.state === "active" ? selection : undefined };
   };
-  app.post("/api/v1/profile/sign-in", async c => {
+  const signIn = async (c: Context, body?: { login: unknown }): Promise<Response> => {
     waitThrough(c.req.raw, "sign-in");
-    const operation = pending;
+    const operation = pending, mounted = selection, moving = transitioning;
+    const authorized = operation !== undefined && carries(c.req.raw, operation.sessionId);
+    if (operation !== undefined && (moving || operation.deleting || !authorized)) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", {
+      busyCounts: authorized ? profileRuntime.busyCounts(operation.profileId) : undefined,
+    });
+    // A sign-in that meets a transition is refused below without its body.
+    const arrived: unknown = moving || body !== undefined ? undefined : await c.req.json();
+    const read = body ?? (moving ? undefined : { login: arrived });
+    // The lifecycle can move while the body arrives, so the sign-in is classified again before it runs.
+    if (transitioning !== moving || pending !== operation || selection !== mounted) return signIn(c, read);
     if (operation !== undefined) {
-      const authorized = carries(c.req.raw, operation.sessionId);
-      if (transitioning || operation.deleting || !authorized) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", {
-        busyCounts: authorized ? profileRuntime.busyCounts(operation.profileId) : undefined,
-      });
-      const fields = ProfileLoginRequestSchema.parse(await c.req.json());
-      if (transitioning || pending !== operation) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
-      profileRuntime.session.confirmPendingLogoutLogin({ ...fields, at: clock.now().toISOString() }, operation);
+      profileRuntime.session.confirmPendingLogoutLogin({ ...ProfileLoginRequestSchema.parse(read?.login), at: clock.now().toISOString() }, operation);
       return endSession(c, false);
     }
-    const admitted = await admitProfile("signin", c.req.raw);
+    const admitted = await admitProfile("signin", c.req.raw, read?.login);
     if (admitted.session !== undefined) issue(c, admitted.session);
     return c.json(admitted.result, waitStatus(admitted.result));
-  });
+  };
+  app.post("/api/v1/profile/sign-in", c => signIn(c));
   app.post("/api/v1/profile/resume", async c => {
     const admitted = await admitProfile("resume", c.req.raw);
     if (admitted.session !== undefined) issue(c, admitted.session, c.req.header(resumeHeader));

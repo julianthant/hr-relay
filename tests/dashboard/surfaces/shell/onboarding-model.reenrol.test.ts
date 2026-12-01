@@ -203,3 +203,50 @@ it("ends a waiting switch when a read says the draft is gone, and switches nothi
     assert.equal(commits, 1);
   } finally { await f.close(); vi.useRealTimers(); }
 });
+
+it("shows the newer counts of a waiting status read on the pending switch without sending a commit", async () => {
+  vi.useFakeTimers();
+  let commits = 0;
+  const newer = { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: { ...busy.busyCounts, runs: 3, artifacts: 0 } };
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => Response.json(newer, { status: 409 }),
+    "/api/v1/profile/duo/reenrol/commit": () => { commits++; return Response.json(busy, { status: 409 }); },
+  });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch.*3 runs/u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /artifact/u);
+    assert.equal(f.reenrol().port?.unavailable, false);
+    assert.equal(commits, 1);
+  } finally { await f.close(); vi.useRealTimers(); }
+});
+
+it("shows the terminal refusal of a retried cancellation after its busy wait and stops asking", async () => {
+  vi.useFakeTimers();
+  const cancels: unknown[] = [busy, { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }];
+  let asked = 0;
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/cancel": () => { asked++; return Response.json(cancels.shift() ?? active, { status: cancels.length === 0 && asked > 2 ? 200 : 409 }); },
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code: busy.code }); });
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel setup.*1 run, 2 artifacts/u);
+    await tick();
+    assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+    await tick(); await tick();
+    assert.equal(asked, 2);
+    assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
+  } finally { await f.close(); vi.useRealTimers(); }
+});
