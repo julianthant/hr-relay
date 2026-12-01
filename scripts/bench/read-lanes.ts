@@ -12,8 +12,10 @@ import { z } from "zod";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
+import type { TimelineEventRecord } from "../../src/models/events/timeline.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
+import { bindG4LogPush, G4LogPushRequestSchema, G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
 
 /** G2: each shape passes on its own when every run is ready within this time and adds at most this RSS. */
 const READY_LIMIT_MS = 5_000;
@@ -103,12 +105,14 @@ export function summarizeShape(shape: Shape, runs: readonly Run[]) {
 const G4_SAMPLES = 20;
 const G4_TIMEOUT_MS = 30_000;
 const G4_LIMITS = { p50Ms: 400, p95Ms: 800, sseMs: 500, stallMs: 20 };
+const G4_LOG_PUSH_LIMITS = { deliveryMs: 500, publishMaxMs: 20 };
 const G4_COMPANIONS = ["search", "calendar", "settings", "sse"] as const;
 const G4ProbeSchema = z.strictObject({
   stallMs: z.number().nonnegative(),
   stallSamples: z.int().positive(),
   scans: z.array(z.strictObject({ start: z.number(), end: z.number(), cached: z.boolean() })),
   scanFailures: z.int().nonnegative(),
+  logPush: z.strictObject({ notes: z.int().positive(), publishMaxMs: z.number().nonnegative() }).optional(),
 });
 const G2EvidenceSchema = z.object({
   gate: z.literal("G2"),
@@ -139,15 +143,18 @@ const percentile = (values: readonly number[], fraction: number) => {
   return [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1];
 };
 
-function withG4Routes(shape: Shape, workspace: string) {
+function withG4Routes(shape: Shape, workspace: string, logPush: boolean) {
   const target = new URL("../../src/backend/storage/sqlite/dashboard-read-host.ts", import.meta.url).href;
   const config = new URL("../../src/backend/app/config/runtime-isolation.ts", import.meta.url).href;
   const cli = new URL("../../src/cli.ts", import.meta.url).href;
+  const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
+  const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
   return registerHooks({ load(url, context, next) {
     const loaded = next(url, context);
-    if (url !== target && url !== config && url !== cli) return loaded;
+    if (url !== target && url !== config && url !== cli && !(logPush && url === wiring)) return loaded;
     if (typeof loaded.source !== "string") throw new Error("read-lanes-g4-loader-source-refused");
     const source = loaded.source;
+    if (url === wiring) return { ...loaded, source: bindG4LogPush(source, probe) };
     if (url === config) {
       const owner = /host\s*\?\?=\s*currentApplicationDataHostFacts\(\);/u;
       if (source.split(owner).length !== 2) throw new Error("read-lanes-g4-workspace-seam-changed");
@@ -169,14 +176,13 @@ function withG4Routes(shape: Shape, workspace: string) {
     if (routed.split(notify).length !== 2 || routed.split(key).length !== 2) {
       throw new Error("read-lanes-g4-probe-seam-changed");
     }
-    const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
     return { ...loaded, source: routed
       .replace(notify, `${notify}\nif (registered.name === "notification-source-scan") ${probe}?.observe(request.settle.promise);`)
       .replace(key, found => `${found} + (registered.name === "notification-source-scan" ? ${probe}?.scanKey() ?? "" : "")`) };
   } });
 }
 
-async function serveG4(shape: Shape, workspace: string) {
+async function serveG4(shape: Shape, workspace: string, logPush: boolean) {
   if (process.send === undefined) throw new Error("read-lanes-g4-ipc-required");
   const { Entry } = await import("@napi-rs/keyring");
   const refuse = (): never => { throw new Error("read-lanes-g4-keychain-write-refused"); };
@@ -184,6 +190,8 @@ async function serveG4(shape: Shape, workspace: string) {
   Entry.prototype.deletePassword = refuse;
   const histogram = monitorEventLoopDelay({ resolution: 1 });
   let scans: G4Probe["scans"] = [], scanFailures = 0, measuring = false, scanNumber = 0;
+  let emitLogPush: ((request: G4LogPushRequest) => Promise<number>) | undefined, logRequest: G4LogPushRequest | undefined;
+  let pushedNotes = 0, publishMaxMs = 0;
   Object.defineProperty(globalThis, g4Probe, { configurable: true, value: {
     // The real poll drives a full scan during contention while baseline polls keep their normal cache key.
     scanKey: () => measuring ? `:g4:${String(++scanNumber)}` : "",
@@ -192,8 +200,29 @@ async function serveG4(shape: Shape, workspace: string) {
       const start = systemClock.nowMs();
       void reply.then(({ cached }) => scans.push({ start, end: systemClock.nowMs(), cached }), () => { scanFailures++; });
     },
+    registerLogPush(emit: NonNullable<typeof emitLogPush>) { emitLogPush = emit; },
+    observeLogPush(notes: readonly TimelineEventRecord[], durationMs: number) {
+      const request = logRequest;
+      if (!measuring || request === undefined) return;
+      const matching = notes.filter(({ scope, payload }) => scope.kind === "run" && scope.runId === request.runId
+        && payload.kind === "note" && payload.note.message.startsWith(`${request.batch}:`));
+      if (matching.length === 0) return;
+      pushedNotes += matching.length;
+      publishMaxMs = Math.max(publishMaxMs, durationMs);
+    },
   } });
-  const hook = withG4Routes(shape, workspace);
+  const hook = withG4Routes(shape, workspace, logPush);
+  const pushLogs = async (message: unknown): Promise<void> => {
+    try {
+      if (!measuring || !logPush || emitLogPush === undefined || logRequest !== undefined) throw new Error("read-lanes-g4-log-push-unavailable");
+      logRequest = G4LogPushRequestSchema.parse(message);
+      const startedAt = await emitLogPush(logRequest);
+      process.send?.({ type: "g4-log-push-emitted", state: "emitted", startedAt });
+    } catch (error) {
+      process.stderr.write(`G4 log push failed: ${error instanceof Error ? error.name : "unknown"}\n`);
+      process.send?.({ type: "g4-log-push-emitted", state: "failed" });
+    }
+  };
   process.on("message", (message: unknown) => {
     if (message === "g4-start") {
       scans = []; scanFailures = 0; measuring = true;
@@ -202,7 +231,10 @@ async function serveG4(shape: Shape, workspace: string) {
     } else if (message === "g4-finish") {
       measuring = false;
       histogram.disable();
-      process.send?.({ type: "g4-finished", metrics: { stallMs: histogram.max / 1e6, stallSamples: histogram.count, scans, scanFailures } });
+      process.send?.({ type: "g4-finished", metrics: { stallMs: histogram.max / 1e6, stallSamples: histogram.count, scans, scanFailures,
+        ...(pushedNotes === 0 ? {} : { logPush: { notes: pushedNotes, publishMaxMs } }) } });
+    } else if (typeof message === "object" && message !== null && "type" in message && message.type === "g4-log-push") {
+      void pushLogs(message);
     }
   });
   process.channel?.unref();
@@ -298,7 +330,7 @@ async function withG4Cleanup<T>(run: () => Promise<T>, close: () => Promise<void
 }
 
 async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
-  input: { days: readonly [string, string]; workflow: string; query: string; profileId: string }) {
+  input: { days: readonly [string, string]; workflow: string; query: string; profileId: string; logRun?: z.infer<typeof G4LogRunSchema> }) {
   const [
     { chromium }, { createDashboardClient }, { operatorCredentials, resumeKey }, { CrossDateSearchPageSchema },
     { CalendarWireSchema }, { DashboardStreamEnvelopeSchema }, { CommandResultSchema, SettingsCommandRequestSchema }, { deriveSettingsPatchFingerprint, SettingsPatchSchema },
@@ -312,14 +344,15 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
     import("../../src/backend/app/bootstrap/secure-env-bootstrap.js"),
   ]);
   const startLoad = loadavg();
-  const child = fork(fileURLToPath(import.meta.url), [profile, "--g4-backend", shape, "--cloned-workspace", workspace], {
+  const child = fork(fileURLToPath(import.meta.url), [profile, "--g4-backend", shape, "--cloned-workspace", workspace,
+    ...(input.logRun === undefined ? [] : ["--g4-log-push-backend"])], {
     execArgv: ["--import", "tsx"], env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   const closed = new Promise<boolean>(resolve => {
     child.once("close", (code, signal) => resolve(code === 0 && signal === null));
     child.once("error", () => resolve(false));
   });
-  const receive = async (type: string, send?: "g4-start" | "g4-finish", timeoutMs = G4_TIMEOUT_MS): Promise<unknown> => {
+  const receive = async (type: string, send?: "g4-start" | "g4-finish" | G4LogPushRequest, timeoutMs = G4_TIMEOUT_MS): Promise<unknown> => {
     const signal = AbortSignal.timeout(timeoutMs);
     const received = Promise.withResolvers<unknown>();
     const listener = (message: unknown) => {
@@ -539,8 +572,15 @@ async function measureG4(shape: Shape, profile: CopyProfile, workspace: string,
           }
           contention.push({ click: click.value, ...companions.value, settings: changed.value, sse: sse.value });
         }
+        const received = input.logRun === undefined ? undefined : await readG4LogPush(queue, session, input.logRun, async request => {
+          const reply = await receive("g4-log-push-emitted", request);
+          return z.object({ state: z.literal("emitted"), startedAt: z.number().positive() }).parse(reply).startedAt;
+        }, G4_TIMEOUT_MS);
         const { metrics } = z.object({ metrics: G4ProbeSchema }).parse(await receive("g4-finished", "g4-finish"));
-        return { baseline, uncontendedSse, contention, metrics, startLoad, endLoad: loadavg() };
+        if (received !== undefined && metrics.logPush?.notes !== received.notes) throw new Error("read-lanes-g4-log-push-receipt-mismatch");
+        const logPush = received === undefined || metrics.logPush === undefined ? undefined
+          : { ...received, publishMaxMs: metrics.logPush.publishMaxMs };
+        return { baseline, uncontendedSse, contention, metrics, startLoad, endLoad: loadavg(), ...(logPush === undefined ? {} : { logPush }) };
       }, async () => {
         const latest = await client.editableSettings();
         const leaf = latest.sections.flatMap(section => section.leaves).find(item => item.path === sound);
@@ -570,7 +610,7 @@ export function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.i
   if (startup === undefined) throw new Error("read-lanes-g4-g2-shape-missing");
   const passesG2 = startup.verdict === "pass" && startup.ranges.readyMs[1] <= READY_LIMIT_MS
     && startup.ranges.addedRssMiB[1] <= ADDED_RSS_LIMIT_BYTES / 1024 / 1024;
-  const summaries = runs.map(({ baseline, uncontendedSse, contention, metrics }) => {
+  const summaries = runs.map(({ baseline, uncontendedSse, contention, metrics, logPush }) => {
     const clicks = contention.map(sample => elapsed(sample.click)), alone = baseline.map(elapsed);
     const sseAlone = Math.max(...uncontendedSse.map(sample => sample.firstFrameMs));
     const p50Ms = percentile(clicks, 0.50), p95Ms = percentile(clicks, 0.95), sseMs = Math.max(...contention.map(sample => sample.sse.firstFrameMs));
@@ -585,15 +625,19 @@ export function summarizeG4(shape: Shape, runs: readonly G4Run[], startGate: z.i
     }).length;
     return { p50Ms, p95Ms, sseMs, stallMs: metrics.stallMs,
       p50Ratio: p50Ms / percentile(alone, 0.50), p95Ratio: p95Ms / percentile(alone, 0.95), sseRatio: sseMs / sseAlone,
-      overlap, scanOverlap, workloadOverlap, scanFailures: metrics.scanFailures };
+      overlap, scanOverlap, workloadOverlap, scanFailures: metrics.scanFailures, ...(logPush === undefined ? {} : { logPush }) };
   });
   const inconclusive = summaries.some(run => run.workloadOverlap === 0 || run.scanFailures > 0);
-  const limits = (Object.keys(G4_LIMITS) as (keyof typeof G4_LIMITS)[]).filter(key => summaries.some(run => run[key] > G4_LIMITS[key]));
+  const limits: string[] = (Object.keys(G4_LIMITS) as (keyof typeof G4_LIMITS)[]).filter(key => summaries.some(run => run[key] > G4_LIMITS[key]));
+  for (const key of ["deliveryMs", "publishMaxMs"] as const) {
+    if (summaries.some(run => run.logPush !== undefined && run.logPush[key] > G4_LOG_PUSH_LIMITS[key])) limits.push(`logPush.${key}`);
+  }
   return { shape, g2: startup, passesG2, verdict: inconclusive ? "inconclusive" : limits.length === 0 ? "pass" : "fail", limits, summaries };
 }
 
 // Build the web bundle, then use --g4 --fresh-copy --days YYYY-MM-DD,YYYY-MM-DD --workflow <id> --query <text> --g2 <report.json>.
-async function runG4(profile: CopyProfile, workspace: string, args: { days: string | undefined; workflow: string | undefined; query: string | undefined; g2: string | undefined; runs: string | undefined; shape: string | undefined }) {
+async function runG4(profile: CopyProfile, workspace: string, args: { days: string | undefined; workflow: string | undefined; query: string | undefined;
+  g2: string | undefined; runs: string | undefined; shape: string | undefined; logPush: string | undefined }) {
   const days = z.tuple([z.iso.date(), z.iso.date()]).parse(args.days?.split(","));
   if (days[0] === days[1] || days[0].slice(0, 7) !== days[1].slice(0, 7)) throw new Error("read-lanes-g4-requires-two-distinct-days-in-one-month");
   const workflow = WorkflowIdSchema.parse(args.workflow);
@@ -602,13 +646,14 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
   const startGate = admitG2Evidence(JSON.parse(readFileSync(z.string().min(1).parse(args.g2), "utf8")), commit, profile);
   const repetitions = z.coerce.number().int().min(5).max(10).parse(args.runs ?? "5");
   const selected = args.shape === undefined ? ["B", "A"] as const : [ShapeSchema.parse(args.shape)];
+  const logRun = args.logPush === undefined ? undefined : G4LogRunSchema.parse(JSON.parse(readFileSync(args.logPush, "utf8")));
   const lockPort = runtimeProfiles[profile].lockPort, cloneRoot = realpathSync(tmpdir());
   const results: Record<Shape, G4Run[]> = { A: [], B: [] };
   const path = join(process.cwd(), `read-lanes-g4-${String(systemClock.nowMs())}.json`);
   const report = { gate: "G4", limits: G4_LIMITS, g2Commit: startGate.commit, profile, node: process.version,
     scanCache: "miss forced for notification polling during each contention window",
     runtime: "dashboard --prod (built web bundle, tsx backend)", windows: 1, host: { cpus: availableParallelism(), loadavg: loadavg() },
-    commit, runs: results };
+    commit, runs: results, ...(logRun === undefined ? {} : { logPushLimits: G4_LOG_PUSH_LIMITS }) };
   const writeReport = (outcome: object) => {
     writeFileSync(path, `${JSON.stringify({ ...report, ...outcome }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   };
@@ -620,7 +665,7 @@ async function runG4(profile: CopyProfile, workspace: string, args: { days: stri
         const result = await withG4Cleanup(async () => {
           await cloneProfile(workspace, clone, lockPort);
           const profileId = await admitG4Copy(profile, clone);
-          return await measureG4(shape, profile, clone, { days, workflow, query, profileId });
+          return await measureG4(shape, profile, clone, { days, workflow, query, profileId, ...(logRun === undefined ? {} : { logRun }) });
         }, () => removeProfileClone(clone, lockPort));
         results[shape].push(result);
       }
@@ -673,6 +718,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     runs: { type: "string" }, shape: { type: "string" }, "fresh-copy": { type: "boolean" }, "cloned-workspace": { type: "string" },
     g4: { type: "boolean" }, "g4-backend": { type: "string" }, days: { type: "string" }, workflow: { type: "string" }, query: { type: "string" }, g2: { type: "string" },
+    "log-push": { type: "string" }, "g4-log-push-backend": { type: "boolean" },
   } });
   const [profile] = z.tuple([CopyProfileSchema]).parse(positionals);
   // Runtime isolation and key custody bind the profile at module initialization.
@@ -685,15 +731,17 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
     throw new Error("read-lanes-bench-clone-refused");
   }
   const g4Backend = values["g4-backend"];
+  if (values["log-push"] !== undefined && values.g4 !== true) throw new Error("read-lanes-log-push-requires-g4");
   if (g4Backend !== undefined) {
     if (clonedWorkspace === undefined) throw new Error("read-lanes-g4-fresh-copy-required");
-    await serveG4(ShapeSchema.parse(g4Backend), clonedWorkspace);
+    await serveG4(ShapeSchema.parse(g4Backend), clonedWorkspace, values["g4-log-push-backend"] === true);
   } else {
     const { applicationDataWorkspace } = await import("../../src/backend/app/config/runtime-isolation.js");
     const workspace = applicationDataWorkspace(undefined, profile);
     if (values.g4 === true) {
       if (!values["fresh-copy"]) throw new Error("read-lanes-g4-fresh-copy-required");
-      await runG4(profile, workspace, { days: values.days, workflow: values.workflow, query: values.query, g2: values.g2, runs: values.runs, shape: values.shape });
+      await runG4(profile, workspace, { days: values.days, workflow: values.workflow, query: values.query,
+        g2: values.g2, runs: values.runs, shape: values.shape, logPush: values["log-push"] });
     } else if (values.shape !== undefined) {
       if (values["fresh-copy"]) throw new Error("read-lanes-bench-fresh-copy-requires-both-shapes");
       process.stdout.write(`${JSON.stringify(await measure(ShapeSchema.parse(values.shape), clonedWorkspace ?? workspace, lockPort))}\n`);

@@ -87,6 +87,25 @@ with the dashboard history. Each shape passes G2 on its own when every run is re
 at most 350 MiB. The backend runs under tsx, as `npm run dashboard:prod` runs it, because there is no packaged build.
 The command writes the JSON report in the invoking directory with mode `600`.
 
+## One-window log push (G4)
+
+Run the one-lane G4 command against the same development copy after building
+the web bundle and generating G2 evidence for this commit.
+
+```sh
+node --import tsx scripts/bench/read-lanes.ts development --g4 --fresh-copy --shape A \
+  --days <day-1,day-2> --workflow <workflow-id> --query <query> --g2 <g2-report.json> --log-push <private.json>
+```
+
+The private JSON contains
+`runId` and `day` for a retained terminal dry run in the development profile's
+native history. The benchmark verifies the run's panel on the public stream
+before it appends 50 synthetic step notes to each disposable copy. It requires
+all 50 notes from the run's live stream in order and records
+delivery to the window and the longest synchronous publication. The limits
+are 500 ms for delivery and 20 ms for publication. The G4 event-loop histogram
+also covers the batch. Reports contain counts and timings.
+
 # Settings editor benchmark (G6)
 
 Run this from a Relay checkout with its dependencies installed. Stop the copy dashboard first; the copy must be signed in.

@@ -35,6 +35,14 @@ it("names every absolute bound exceeded by a qualifying workload", () => {
     .toMatchObject({ verdict: "fail", limits: ["p50Ms", "p95Ms", "sseMs", "stallMs"] });
 });
 
+it("checks the delivery and publication bounds when the one-window run includes a pushed log batch", () => {
+  const gate = admitG2Evidence(receipt, commit, "development");
+  const pushed = { ...run, logPush: { notes: 50, deliveryMs: 500, publishMaxMs: 20 } };
+  expect(summarizeG4("A", [pushed], gate)).toMatchObject({ verdict: "pass", limits: [], summaries: [{ logPush: pushed.logPush }] });
+  const slow = { ...pushed, logPush: { ...pushed.logPush, deliveryMs: 501, publishMaxMs: 20.01 } };
+  expect(summarizeG4("A", [slow], gate)).toMatchObject({ verdict: "fail", limits: ["logPush.deliveryMs", "logPush.publishMaxMs"] });
+});
+
 it("refuses overlap counts contributed by different clicks", () => {
   const outside = { start: 401, end: 901 };
   const split = { ...run, contention: [
