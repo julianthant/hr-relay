@@ -25,6 +25,7 @@ import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-
 import { createOcrApprovedSnapshotAdapter } from "../../../src/backend/processing/providers/ocr-approved-snapshot-adapter.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
+import { captureLogs } from "../../support/helpers/storage/captured-logs.js";
 import { testAdmittedWorker, testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 
 const world = createEmergencyContactRetryWorld();
@@ -698,7 +699,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   };
   const claimed: string[] = [];
   const debugEvents = createDebugEventWriter({ repository: f.database.authority.timelineEvents, clock: f.clock, build: "test" });
-  const debugAfter = f.database.authority.timelineEvents.debugHighWaterMark();
+  const logs = captureLogs(f.database);
   let report: Awaited<ReturnType<typeof runWorkerLoop>>;
   try {
     report = await runWorkerLoop({ ...f.harness.deps, debugEvents, ...(diagnostics === undefined ? {} : { diagnostics }), workflowId: f.root.descriptor.id, workerId: owner.workerId, lifecycle,
@@ -750,7 +751,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   assert.deepEqual(report.outcomes.map(outcome => outcome.state), ["abandoned", "yielded-delegation", "done", "done"], "the replacement yields to its OnBase child, which files, then re-enters");
   const saves = f.children().flatMap(child => f.database.authority.writeIntents.listByRun(child.envelope.runId));
   assert.equal(new Set(saves.map(intent => intent.itemId)).size, saves.length, "each member's Save runs exactly once");
-  assert.deepEqual(f.database.authority.timelineEvents.debugPage({ after: debugAfter, limit: 1000 }).filter(record => record.payload.kind === "debug"
+  assert.deepEqual(logs.debug().filter(record => record.payload.kind === "debug"
     && record.payload.event.reason === "run-failed"), [], "a held or lost failure settlement records no failure event");
   assert.equal(report.stopped, "idle"); assert.equal(report.closure, "proved");
   assert.equal(f.current().lifecycle.state, "queued");

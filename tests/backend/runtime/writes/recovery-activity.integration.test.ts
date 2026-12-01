@@ -7,6 +7,7 @@ import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/ru
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
 import { recordBrowserAction, withBrowserActionSession } from "../../../../src/backend/systems/browser-shared/action-notes.js";
+import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { RecoveryActivitySchema, recoveryActivitySpanPath } from "../../../../src/models/run/recovery-activity.js";
 import { assertNoteWithinRunScope } from "../../../../src/models/run/note-scope.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
@@ -16,6 +17,7 @@ import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { localDatePart } from "../../../../src/rules/time/clock.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { createWriteRecoveryTestWorld } from "../../../support/helpers/backend/write-recovery-world.js";
 import { ManualScheduler, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
 import { UUID_5, UUID_6, UUID_7 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -78,12 +80,16 @@ describe("durable recovery activity authority", () => {
   for (const snapshot of [false, true]) it(`files actions and a required capture on an old run with recorded snapshot=${snapshot}`, async () => {
     const f = await fixture(snapshot);
     const before = canonicalJsonStringify([f.input.run, f.input.intent]);
+    const logs = captureLogs(f.h.database);
     const openedAt = f.h.clock.now().toISOString();
     f.h.world.probeResults.push(unknownProbeVerdict(openedAt));
     assert.equal((await executeRecoveryProbe(f.input)).state, "unknown");
     const records = readTimelineRecords(f.h.database.authority.timelineEvents, 0, WRITE_FIXTURE_RUN_ID).records;
-    const notes = records.flatMap(record => record.payload.kind === "note" ? [record] : []);
-    assert.deepEqual(records.map(record => record.payload.kind), ["recovery-activity-started", "note", "recovery-activity-ended"]);
+    // Notes are log rows: the store publishes them to the log writer instead of keeping them as run evidence.
+    const notes = logs.timeline().flatMap((append, index) => append.payload.kind === "note"
+      ? [TimelineEventRecordSchema.parse({ ...append, cursor: index + 1 })] : []);
+    assert.deepEqual(records.map(record => record.payload.kind), ["recovery-activity-started", "recovery-activity-ended"]);
+    assert.equal(notes.length, 1);
     assert.deepEqual(notes.map(record => record.occurredAt), [f.h.clock.now().toISOString()]);
     assert.ok(notes.every(record => record.recordedAt === f.h.clock.now().toISOString()));
     assert.ok(notes.every(record => record.payload.kind === "note" && record.payload.note.action?.operation === undefined));
@@ -95,7 +101,9 @@ describe("durable recovery activity authority", () => {
     assert.ok(start.kind === "recovery-activity-started");
     assert.equal(start.writeAttemptId, f.input.intent.currentAttemptId);
     assert.equal(start.generation, f.input.intent.generation);
-    const page = buildRunLogsSection({ timeline: f.h.database.authority.timelineEvents,
+    const noteLog = { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => notes.at(-1)?.cursor ?? 0,
+      page: ({ after = 0, through = Infinity }: { after?: number; through?: number }) => notes.filter(record => record.cursor > after && record.cursor <= through) };
+    const page = buildRunLogsSection({ timeline: noteLog,
       projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => writeFixtureDescriptor },
     } as unknown as RunDetailQueryDeps, WRITE_FIXTURE_RUN_ID, undefined, f.input.run);
     assert.equal(page.section, "logs");
@@ -104,7 +112,8 @@ describe("durable recovery activity authority", () => {
     assert.deepEqual(page.payload.notes.map(note => note.at), notes.map(record => record.occurredAt));
     assert.ok(page.payload.rows?.every(row => row.native?.nodeId === WRITE_FIXTURE_NODE_ID));
     assert.deepEqual(page.payload.notes.at(-1)?.screenshot, { bundleId: UUID_5, artifactId: UUID_7, sessionId: UUID_6 });
-    f.h.database.authority.timelineEvents.pruneBefore("2099-01-01");
+    f.h.database.authority.timelineEvents.pruneLogs({ timelineBefore: "2099-01-01" });
+    assert.deepEqual(logs.prunes(), [{ kind: "prune", timelineBefore: "2099-01-01" }]);
     assert.ok(f.h.database.authority.timelineEvents.get(records[0].eventId));
     assert.ok(f.h.database.authority.timelineEvents.get(records.at(-1)!.eventId));
   });
@@ -152,6 +161,7 @@ describe("durable recovery activity authority", () => {
 
   for (const snapshot of [false, true]) for (const abort of ["deadline", "cancel"] as const) it(`keeps ${abort} cleanup open with snapshot=${snapshot}, with no late notes`, async () => {
     const f = await fixture(snapshot);
+    const logs = captureLogs(f.h.database);
     let release!: () => void;
     f.h.world.probeWait = new Promise<void>(resolve => { release = resolve; });
     f.h.world.probeResults.push(unknownProbeVerdict(f.h.clock.now().toISOString()));
@@ -165,9 +175,11 @@ describe("durable recovery activity authority", () => {
     while (f.events.filter(event => event === "closed").length < 2) await Promise.resolve();
     assert.equal(settled, false);
     assert.deepEqual(f.h.database.authority.timelineEvents.page({}).map(record => record.payload.kind), ["recovery-activity-started"]);
+    assert.deepEqual(logs.timeline(), []);
     release();
     await rejection;
     assert.deepEqual(f.h.database.authority.timelineEvents.page({}).map(record => record.payload.kind), ["recovery-activity-started", "recovery-activity-ended"]);
+    assert.deepEqual(logs.timeline(), []);
     assert.equal(f.h.database.authority.writeIntents.get(f.input.intent.writeIntentId)?.status, "attempting");
   });
 

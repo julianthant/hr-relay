@@ -7,6 +7,8 @@ import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/work
 import type { WorkbookLibraryChangeSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantHistoryOperation } from '../../../../../src/models/dashboard/assistant.js';
+import * as logWriters from "../../../../../src/backend/storage/events/log-writer.js";
+import { openDashboardLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
 import { z } from "zod";
@@ -143,6 +145,9 @@ type ServedAssistantFixture = {
   originalFetch: typeof fetch;
   origin: string;
   post: (path: string, value: unknown) => Promise<unknown>;
+  /** Waits for the composed log writer, then reads the debug rows it committed to dashboard.db. */
+  flushLogs: () => Promise<void>;
+  debugRecords: () => ReturnType<ReturnType<typeof openDashboardLogReader>["page"]>;
 };
 function readFixtureAuthority<T>(context: ServedAssistantFixture["context"], read: (database: ReturnType<typeof openReadOnlyDatabase>) => T): T {
   const path = join(context.admission.stateRoot, "state.db");
@@ -201,10 +206,18 @@ async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Pr
     const context = runtime.selectedContext(active.token);
     const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
     beforeDashboard?.(context, clock);
+    const writerFactory = vi.spyOn(logWriters, "startLogWriter");
     const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
       clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
       ...(workerProcess === undefined ? {} : { workerProcess }) });
     owner.dashboard = dashboard;
+    const writerResult = writerFactory.mock.results[0]; writerFactory.mockRestore();
+    assert.ok(writerResult?.type === "return", "composed log writer started");
+    const flushLogs = () => writerResult.value.flush();
+    const debugRecords = () => {
+      const reader = openDashboardLogReader(f.stateRoot, f.admission.profileBinding, 500);
+      try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); }
+    };
     const origin = `http://127.0.0.1:${String(dashboard.port)}`;
     const post = async (path: string, value: unknown): Promise<unknown> => {
       const response = await originalFetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(value) });
@@ -215,7 +228,7 @@ async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Pr
     // The startup storage-health pass writes its rows on its own schedule; settle it so no checked span contains it.
     await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
       || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
-    await body({ profile: f, context, transport, clock, originalFetch, origin, post });
+    await body({ profile: f, context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords });
   } catch (error) { primary = { error }; owner.primary = primary; }
   if (!ready) {
     const error = primary?.error;
@@ -376,7 +389,7 @@ it('refuses a selected-run revision changed after the provider POST before readi
 });
 
 it('serves preference CAS and replay', async () => {
-  await withServedAssistant(async ({ context, transport, clock, originalFetch, origin, post }) => {
+  await withServedAssistant(async ({ context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords }) => {
     const preferenceResponse = await originalFetch(`${origin}/api/v1/assistant/model-preference`);
       assert.equal(preferenceResponse.status, 200);
       assert.equal(preferenceResponse.headers.get('cache-control'), 'no-store');
@@ -395,15 +408,17 @@ it('serves preference CAS and replay', async () => {
       const changed = AssistantModelPreferenceViewSchema.parse(await (await originalFetch(`${origin}/api/v1/assistant/model-preference`)).json());
       assert.equal(changed.revision, view.revision + 1);
       assert.deepEqual(changed.preference, command.payload);
-      const beforeReplay = { generation: context.database.getMeta().authorityGeneration, timeline: context.database.authority.timelineEvents.page({ limit: 500 }),
-        debug: context.database.authority.timelineEvents.debugPage({ limit: 500 }) };
+      await flushLogs();
+      const beforeReplay = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
       assert.equal(CommandResultSchema.parse(await post('commands', command)).state, 'already-applied');
-      assertOnlyLoopStallWrites(context.database, beforeReplay);
-      const beforeForeign = transport.calls.length, beforeForeignFault = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot });
+      await flushLogs();
+      assertOnlyLoopStallWrites(context.database, beforeReplay, debugRecords);
+      const beforeForeign = transport.calls.length, beforeForeignFault = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
       const foreign = { ...command, commandId: randomUUID(), target: { ...command.target, profileId: randomUUID(), expectedRevision: changed.revision } };
       assert.notEqual(CommandResultSchema.parse(await post('commands', foreign)).state, 'applied');
       assert.equal(transport.calls.length, beforeForeign);
-      assertHttpFaultOnly({ database: context.database, stateRoot: context.admission.stateRoot }, beforeForeignFault, 1);
+      await flushLogs();
+      assertHttpFaultOnly({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords }, beforeForeignFault, 1);
       assert.equal(context.database.authority.commands.get(foreign.commandId), undefined);
       assert.equal(context.database.authority.commandAudits.findByCommand(foreign.commandId), undefined);
 

@@ -125,7 +125,7 @@ it("proves parity by event id and content, and names a missing or diverged row",
     .run(...Object.values(value));
   insert(state, row);
   assert.throws(() => { assertPredecessorLogParity(state, { timeline, dashboard }); }, /log-database-migration-mismatch: timeline_events/u);
-  insert(timeline, { ...row, cursor: 9, payload_json: JSON.stringify({ ...JSON.parse(row.payload_json) as object, cursor: 9 }) });
+  insert(timeline, timelineEventColumns(TimelineEventRecordSchema.parse({ ...captured[0], cursor: 9 })));
   assertPredecessorLogParity(state, { timeline, dashboard });
   timeline.prepare("UPDATE timeline_events SET payload_json=json_set(payload_json,'$.payload.note.message','Diverged')").run();
   assert.throws(() => { assertPredecessorLogParity(state, { timeline, dashboard }); }, /log-database-migration-mismatch: timeline_events/u);
@@ -135,7 +135,6 @@ it("refuses the stopped upgrade on a diverged debug row and leaves both state ta
   const fixture = await stoppedMirroredLogs();
   try {
     {
-      using dashboard = new DatabaseSync(join(fixture.root, "dashboard.db"));
       using dashboard = new DatabaseSync(join(fixture.root, "dashboard.db"));
       dashboard.exec(`UPDATE debug_events SET payload_json=json_set(payload_json,'$.payload.event.correlationId','different-event')`);
     }

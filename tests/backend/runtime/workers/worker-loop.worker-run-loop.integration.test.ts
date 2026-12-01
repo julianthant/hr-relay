@@ -26,6 +26,7 @@ import { requiredPreflightChecks } from "../../../../src/models/preflight/prefli
 import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { createPreflightAdmission, PreflightAdmissionScopeSchema } from "../../../../src/rules/preflight/preflight-admission.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 
 const ocr = createOcrReviewWorld();
 afterEach(ocr.cleanup);
@@ -244,7 +245,8 @@ describe("worker run loop", () => {
     const delays: number[] = [];
     let claims = 0;
     const timeline = h.authority.database.authority.timelineEvents;
-    const refusalRows = () => timeline.debugPage({}).flatMap(row =>
+    const logs = captureLogs(h.authority.database);
+    const refusalRows = () => logs.debug().flatMap(row =>
       row.payload.kind === "debug" && row.payload.event.area === "worker-admission" ? [row.payload.event] : []);
     const looping = runWorkerLoop({ ...h.deps, exitWhenIdle: false, idleRepollMs: base,
       debugEvents: createDebugEventWriter({ repository: timeline, clock: h.authority.clock, build: "test" }),
@@ -504,12 +506,15 @@ describe("worker run loop", () => {
     harness.authority.database.authority.runs.enqueue(personLookupQueuedRun());
     const transitions: [string, string, number][] = [];
     const writer = createDebugEventWriter({ clock: harness.authority.clock, repository: harness.authority.database.authority.timelineEvents, build: "test" });
+    const logs = captureLogs(harness.authority.database);
     let claims = 0;
     const looping = runWorkerLoop({ ...harness.deps, exitWhenIdle: false, descriptor: emergencyContactModule.descriptor,
       debugEvents: { emit: (...args) => {
+        const published = logs.debug().length;
         const written = writer.emit(...args);
-        const { payload, occurredAt } = written.record;
-        if (payload.kind === "debug" && payload.event.area === "worker-lifecycle" && payload.event.reason !== undefined) {
+        const record = logs.debug()[published];
+        const { payload, occurredAt } = record ?? { payload: undefined, occurredAt: "" };
+        if (payload?.kind === "debug" && payload.event.area === "worker-lifecycle" && payload.event.reason !== undefined) {
           transitions.push([payload.event.reason, occurredAt, harness.sessions.closeReasons().length]);
         }
         return written;

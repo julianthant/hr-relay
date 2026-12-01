@@ -25,13 +25,19 @@ import type { DraftDuoBrowserOwner } from "../../../../src/backend/profiles/onbo
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
-import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { assertChildFrameCaptureMasks } from "../../../support/helpers/browser/full-page-capture.js";
 
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const FORM = `<!doctype html><form action="${SSO}" method="post"><label for="ssousername">Username</label><input id="ssousername" name="username"><label for="ssopassword">Password</label><input id="ssopassword" name="password" type="password"><button name="_eventId_proceed">Sign in</button></form>`;
+
+const onboardingDebug = (admission: Pick<RuntimeAdmission, "stateRoot" | "profileBinding">) => {
+  const reader = openDashboardLogReader(admission.stateRoot, admission.profileBinding, 500);
+  try { return reader.page({ after: 0, limit: 500 }); } finally { reader.close(); }
+};
 
 // Warm the owned Chromium launch path before the provider's 5 s launch window.
 beforeAll(async () => {
@@ -230,8 +236,8 @@ for (const pendingClose of [false, true]) it(pendingClose
       assert.deepEqual(operation.onboarding?.attempts.find(entry => entry.attemptId === captured.attemptId)?.failure, { kind: "unknown", causeTag: "browser-lifetime" });
       const debugAdmission = machine.admitProfile(draft.profileId);
       try {
-        AuthorityDatabase.withProfileOnboardingTimeline(debugAdmission, systemClock, repository => {
-          const events = repository.debugPage({ after: 0, through: repository.debugHighWaterMark(), limit: 500 });
+        {
+          const events = onboardingDebug(debugAdmission);
           const failure = events.find(entry => entry.payload.kind === "debug" && entry.payload.event.correlationId === captured.attemptId);
           assert.ok(failure); assert.equal(failure.payload.kind, "debug");
           if (failure.payload.kind !== "debug") throw new Error("onboarding debug event missing");
@@ -239,7 +245,7 @@ for (const pendingClose of [false, true]) it(pendingClose
           assert.equal(failure.payload.event.pinned, true);
           assert.deepEqual(JSON.parse(failure.payload.event.message ?? ""), { method: "key", kind: "unknown", causeTag: "browser-lifetime" });
           assert.doesNotMatch(JSON.stringify(events), /synthetic-password|synthetic-user@ucsd.edu|privateKey|stack/);
-        });
+        }
       } finally { debugAdmission.release(); }
       assert.equal(retained.ceremonyObserved, true); assert.equal(retained.portalAccepted, false);
       assert.equal(retained.operatorConfirmed, false); assert.equal(retained.exactCredentialRequestObserved, false);
@@ -346,15 +352,15 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
     }
     const debugAdmission = machine.admitProfile(draft.profileId);
     try {
-      AuthorityDatabase.withProfileOnboardingTimeline(debugAdmission, systemClock, repository => {
-        const events = repository.debugPage({ after: 0, through: repository.debugHighWaterMark(), limit: 500 });
+      {
+        const events = onboardingDebug(debugAdmission);
         const reasons = events.flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
         assert.ok(reasons.includes("intercepted"));
         if (scenario === "software") {
           for (const reason of ["forwarded", "backend-received", "replied"]) assert.ok(reasons.includes(reason), reason);
         } else assert.ok(reasons.includes(scenario === "abort" ? "aborted" : "timed-out"));
         assert.doesNotMatch(JSON.stringify(events), /synthetic-enrollment@ucsd.edu|synthetic-enrollment-password|synthetic-handle|synthetic-enrollment-challenge|privateKey|publicKey|stack/);
-      });
+      }
     } finally { debugAdmission.release(); }
     if (scenario === "software") {
       const attemptId = profile.session.readOnboarding(draft.token, draft.operationId).methods.key.attemptId;
@@ -379,11 +385,11 @@ for (const scenario of ["software", "abort", "timeout"] as const) it(`real enrol
     try {
       const debugAdmission = machine.admitProfile(draft.profileId);
       try {
-        AuthorityDatabase.withProfileOnboardingTimeline(debugAdmission, systemClock, repository => {
-          const reasons = repository.debugPage({ after: 0, through: repository.debugHighWaterMark(), limit: 500 })
+        {
+          const reasons = onboardingDebug(debugAdmission)
             .flatMap(entry => entry.payload.kind === "debug" && entry.payload.event.category === "duo" ? [entry.payload.event.reason] : []);
           failure = new Error(`enrollment fixture ${scenario}: ${reasons.join(", ")}`, { cause: error });
-        });
+        }
       } finally { debugAdmission.release(); }
     } catch (diagnosticError) { failure = new AggregateError([error, diagnosticError], "enrollment fixture and diagnostics failed"); }
   }

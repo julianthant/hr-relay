@@ -24,6 +24,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { importedLibraryId, importIsolatedProfileData } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
+import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { withUpgradedBackupCopy } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -93,7 +94,10 @@ async function openCopyDashboard(copy: Awaited<ReturnType<typeof openCurrentWorl
   cleanups.push(() => dashboard.stop());
   const baseUrl = `http://127.0.0.1:${String(dashboard.port)}`;
   return { client: createDashboardClient({ baseUrl }), baseUrl, outbound, spawn,
-    debugRecords: () => runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 1000 }) };
+    debugRecords: () => {
+      const reader = openDashboardLogReader(copy.stateRoot, copy.admission.profileBinding, 2000);
+      try { return reader.page({ after: 0, limit: 1000 }); } finally { reader.close(); }
+    } };
 }
 
 it("preserves the migration error when closing the private import copy fails", async () => {
@@ -198,7 +202,7 @@ it.each([CURRENT_AUTHORITY_SCHEMA_VERSION, 36])("imports schema %i runs, history
   const historyPath = join(copy.stateRoot, "files", "imported-history.sqlite");
   const counts = (path: string) => withReadonlyAuthoritySnapshot(path, db => Object.fromEntries([
     "runs", "run_batches", "deleted_runs", "run_delegations", "delegation_dependencies", "run_search",
-    "diagnostic_snapshots", "diagnostic_files", "dryrun_results", "ocr_approved_snapshots", "ocr_review_revisions", "run_checkpoints", "gate_results", "write_intents", "write_attempts", "run_results", "run_failures", "run_receipts", "timeline_events", "notifications",
+    "diagnostic_snapshots", "diagnostic_files", "dryrun_results", "ocr_approved_snapshots", "ocr_review_revisions", "run_checkpoints", "gate_results", "write_intents", "write_attempts", "run_results", "run_failures", "run_receipts", "run_evidence", "notifications",
   ].map(name => [name, db.prepare(`SELECT count(*) AS count FROM ${name}`).get()?.count])));
   expect(counts(historyPath)).toEqual(counts(backupPath));
   expect(withReadonlyAuthoritySnapshot(historyPath, database => database.prepare("SELECT schema_version FROM history_header").get()?.schema_version))
@@ -338,10 +342,12 @@ it.each([false, true])("records a refused command with an open run (imported arc
 
   const conflict = await post("/api/v1/debug/errors", { ...report, surface: "settings" });
   expect(conflict.status).toBe(500);
-  const cause = debugRecords().find(row => row.payload.kind === "debug" && row.payload.event.reason === "debug-report-identity-conflict");
-  expect(cause).toMatchObject({ payload: { kind: "debug", event: {
-    category: "http", status: 500, method: "POST", route: "/api/v1/debug/errors", reason: "debug-report-identity-conflict",
-  } } });
+  await vi.waitFor(() => {
+    const cause = debugRecords().find(row => row.payload.kind === "debug" && row.payload.event.reason === "debug-report-identity-conflict");
+    expect(cause).toMatchObject({ payload: { kind: "debug", event: {
+      category: "http", status: 500, method: "POST", route: "/api/v1/debug/errors", reason: "debug-report-identity-conflict",
+    } } });
+  });
 });
 
 it("refreshes imported runs beside copy-created runs and starts the dashboard on a schema-39 archive with no imported work or outbound requests", async () => {

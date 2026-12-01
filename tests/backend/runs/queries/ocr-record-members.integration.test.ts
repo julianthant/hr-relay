@@ -40,6 +40,7 @@ import { ocrWorkflow } from "../../../../src/workflows/ocr/workflow.js";
 import { buildOcr } from "../../../../src/workflows/ocr/steps/source-pages/step.js";
 import type { ChildVisibility } from "../../../../src/models/workflow/delegation-policy.js";
 
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { assertMemberLogsServed } from "../../../support/helpers/backend/member-log-targets.js";
 import { sessionFactoryHarness, healthyCrmDriver, EXECUTOR_EID } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -356,10 +357,13 @@ it("records each settled delegation join once although a later delegation yields
   const person = { emplId: EXECUTOR_EID, name: "Example, Avery", department: "Housing Dining Hospitality", jobTitle: "Fixture employee",
     employeeStatus: "active" as const, hdh: true, hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
   const sessions = sessionFactoryHarness({ ucpath: () => createDeterministicUcpathPersonOrgDriver({ results: [person], selection: { status: "resolved", selected: person, candidateEids: [EXECUTOR_EID] } }), crm: () => healthyCrmDriver() });
-  const f = await world.fixture({ record: true, release: true, pageCount: 3, lookupNames: ["Example, Avery", "Example, Avery", "Example, Avery"], pauseAtLookup: true, sessions });
+  const captures: ReturnType<typeof captureLogs>[] = [];
+  const f = await world.fixture({ record: true, release: true, pageCount: 3, lookupNames: ["Example, Avery", "Example, Avery", "Example, Avery"], pauseAtLookup: true, sessions,
+    onHarness: harness => { captures.push(captureLogs(harness.authority.database)); } });
+  const [logs] = captures; assert.ok(logs);
   await f.canonical.execute(f.run, new AbortController().signal);
-  const settled = (nodeId: string) => f.database.authority.timelineEvents.page({ runId: f.run.envelope.runId, limit: 1000 }).flatMap(({ payload }) =>
-    payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task" && payload.event.spanPath.startsWith(`${f.run.envelope.traceId}/${nodeId}#`)
+  const settled = (nodeId: string) => logs.timeline().flatMap(({ scope, payload }) =>
+    scope.kind === "run" && scope.runId === f.run.envelope.runId && payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task" && payload.event.spanPath.startsWith(`${f.run.envelope.traceId}/${nodeId}#`)
       ? [payload.event.outcome] : []);
   assert.deepEqual(settled("read-pages"), ["done"], "the page join settled before the lookup yielded and is not recorded again on the next claim");
   assert.deepEqual(settled("lookup-identities"), ["done"]);

@@ -11,7 +11,7 @@ import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { DebugTimelineAppendSchema } from "../../../../src/backend/storage/events/log-mutations.js";
+import { DebugTimelineAppendSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { withStagedHistory } from "../../../../src/backend/storage/maintenance/isolated-history-import.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
@@ -48,11 +48,10 @@ it("commits BFF debug events in emission order while the state write lock is hel
       ]);
       assert.deepEqual(results, ["inserted", "inserted"]);
     } finally { peer.exec("ROLLBACK"); }
-    const rows = database.authority.timelineEvents.debugPage({});
-    assert.deepEqual(rows.map(({ cursor: _cursor, ...event }) => event), events);
     using dashboard = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
-    assert.deepEqual(dashboard.prepare("SELECT id FROM debug_events ORDER BY cursor").all().map(row => row.id),
-      events.map(event => event.eventId));
+    const rows = dashboard.prepare("SELECT id,payload_json FROM debug_events ORDER BY cursor").all();
+    assert.deepEqual(rows.map(row => row.id), events.map(event => event.eventId));
+    assert.deepEqual(rows.map(row => { const { cursor: _cursor, ...event } = JSON.parse(String(row.payload_json)) as { cursor: number }; return event; }), events);
     assert.deepEqual(faults, []);
   } finally {
     try { await writer.close(); } finally { await dispose(); }
@@ -83,7 +82,6 @@ it("refuses to persist a run-scoped debug event for an imported-only owner", asy
         const debug = createDebugEventWriter({ enqueue: writer.appendDebug, clock: source.clock, build: "fixture" });
         await assert.rejects(debug.emit({ category: "worker", phase: "failed", correlationId: "imported-owner" },
           { kind: "run", runId }, workflow), /timeline-event-owner-missing/u);
-        assert.deepEqual(local.database.authority.timelineEvents.debugPage({ runId }), []);
         using dashboard = new DatabaseSync(join(local.stateRoot, "dashboard.db"), { readOnly: true });
         assert.deepEqual(dashboard.prepare("SELECT id FROM debug_events WHERE run_id=?").all(runId), []);
         assert.deepEqual(faults, []);
@@ -93,19 +91,19 @@ it("refuses to persist a run-scoped debug event for an imported-only owner", asy
 });
 
 it.each(["before commit", "after commit before acknowledgment"])("replays the original SSE pair after a writer exit %s", async (window) => {
-  const { database, path, stateRoot, dispose } = await openAuthorityHarness();
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
   const events = ssePair(), ids = events.map(event => event.eventId), faults: Error[] = [];
   const read = (path: string) => {
     using db = new DatabaseSync(path, { readOnly: true });
     return db.prepare("SELECT cursor,id,payload_json FROM debug_events ORDER BY cursor").all();
   };
   const dashboardPath = join(stateRoot, "dashboard.db");
-  let starts = 0, beforeReplay: { state: ReturnType<typeof read>; dashboard: ReturnType<typeof read> } | undefined;
+  let starts = 0, beforeReplay: ReturnType<typeof read> | undefined;
   const writer = startLogWriter({ statePath: path, root: stateRoot, maxWaitMs: 60_000, onFault: error => faults.push(error),
     createWorker(entry, options) {
       starts++;
       if (starts > 1) {
-        beforeReplay = { state: read(path), dashboard: read(dashboardPath) };
+        beforeReplay = read(dashboardPath);
         return new Worker(entry, options);
       }
       const crash = window === "before commit"
@@ -123,11 +121,10 @@ it.each(["before commit", "after commit before acknowledgment"])("replays the or
     await writer.ready;
     const receipts = Promise.all(events.map(event => writer.appendDebug(event)));
     await Promise.all([writer.flush(), receipts]);
-    const rows = read(path);
+    const rows = read(dashboardPath);
     assert.deepEqual(rows.map(row => row.id), ids);
-    assert.deepEqual(read(dashboardPath), rows);
-    assert.deepEqual(database.authority.timelineEvents.debugPage({}).map(({ cursor: _cursor, ...event }) => event), events);
-    assert.deepEqual(beforeReplay, window === "before commit" ? { state: [], dashboard: [] } : { state: rows, dashboard: rows });
+    assert.deepEqual(rows.map(row => { const { cursor: _cursor, ...event } = JSON.parse(String(row.payload_json)) as { cursor: number }; return event; }), events);
+    assert.deepEqual(beforeReplay, window === "before commit" ? [] : rows);
     assert.equal(starts, 2);
     assert.deepEqual(faults, []);
   } finally {
@@ -135,7 +132,7 @@ it.each(["before commit", "after commit before acknowledgment"])("replays the or
   }
 });
 
-it("copies only committed notes and recovers committed state rows whose worker disappears before delivery", async () => {
+it("copies only committed notes from a worker channel into the timeline log", async () => {
   const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
   const faults: Error[] = [];
   const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
@@ -144,7 +141,7 @@ it("copies only committed notes and recovers committed state rows whose worker d
   const notes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   const emit = (message: string) => notes.emitNote({ workflow: "person-lookup",
     address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message });
-  const read = (db: DatabaseSync) => db.prepare("SELECT cursor,id,payload_json FROM timeline_events ORDER BY cursor").all();
+  const read = (db: DatabaseSync) => db.prepare("SELECT json_extract(payload_json,'$.payload.note.message') AS message FROM timeline_events WHERE kind='note' ORDER BY cursor").all().map(row => row.message);
   try {
     await writer.ready;
     assert.throws(() => database.withAuthorityTransaction(() => {
@@ -161,7 +158,7 @@ it("copies only committed notes and recovers committed state rows whose worker d
       const message = WorkerLogMessageSchema.parse(raw);
       if (message.kind === "worker-log-append") {
         received.push(message.seq);
-        writer.publish({ kind: "append", row: message.row }, error => {
+        writer.publish({ kind: "append", record: message.record }, error => {
           if (error !== undefined) child.fail(error);
           else child.receive({ kind: "worker-log-ack", throughSeq: message.seq });
         });
@@ -175,14 +172,8 @@ it("copies only committed notes and recovers committed state rows whose worker d
     assert.deepEqual(received, [1, 2]);
     await waiting;
     await child.flush();
-    using state = new DatabaseSync(path, { readOnly: true });
     using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
-    assert.deepEqual(read(timeline), read(state));
-    unbind();
-    emit("committed before child exit");
-    assert.equal(read(state).length, read(timeline).length + 1);
-    await writer.reconcile();
-    assert.deepEqual(read(timeline), read(state));
+    assert.deepEqual(read(timeline), ["queued before connection", "sent without blocking"]);
     assert.deepEqual(faults, []);
   } finally {
     unbind();
@@ -200,8 +191,12 @@ it("preserves each run's state order when four runs send interleaved notes", asy
     return { child, receiver };
   });
   const channelByRun = new Map<string, ReturnType<typeof createWorkerLogChannel>>();
+  let sample: Extract<LogMutation, { kind: "append" }>["record"] | undefined;
   const unbind = database.bindLogPublisher(mutation => {
-    if (mutation.kind === "append" && mutation.row.scope.kind === "run") channelByRun.get(mutation.row.scope.runId)?.publish(mutation);
+    if (mutation.kind === "append" && mutation.record.scope.kind === "run") {
+      sample ??= mutation.record;
+      channelByRun.get(mutation.record.scope.runId)?.publish(mutation);
+    }
   });
   try {
     await writer.ready;
@@ -225,9 +220,8 @@ it("preserves each run's state order when four runs send interleaved notes", asy
     await Promise.all(channels.map(({ child }) => child.drain()));
     assert.ok(channels.every(({ receiver }) => receiver.drained));
     const receiver = createWorkerLogReceiver(writer, () => {}, () => {});
-    const row = database.authority.timelineEvents.page({}).find(event => event.payload.kind === "note");
-    assert.ok(row);
-    assert.throws(() => receiver.receive({ kind: "worker-log-append", seq: 2, row }), /worker-log-sequence-gap/u);
+    assert.ok(sample);
+    assert.throws(() => receiver.receive({ kind: "worker-log-append", seq: 2, record: sample }), /worker-log-sequence-gap/u);
     assert.throws(() => receiver.receive({ kind: "worker-log-flush", requestId: randomUUID(), throughSeq: 1 }),
       /worker-log-flush-sequence-invalid/u);
     using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
