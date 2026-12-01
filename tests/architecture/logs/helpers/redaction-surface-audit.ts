@@ -1,4 +1,4 @@
-import { AssistantActivityWireSchema, AssistantHistoryOperationSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantActivityWireSchema, AssistantHistoryOperationSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantTurnOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_PLUGIN_MODULES, assistantToolEgress } from "./assistant-tool-egress.js";
 import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityPopulationExportSchema } from "../../../../src/models/dashboard/activity-population.js";
 import { ChatGptAccountStatusSchema, ChatGptSignInStartResultSchema, ChatGptSignInCompletionSchema, ChatGptCancelResultSchema, ChatGptOcrTestResultSchema } from "../../../../src/models/dashboard/chatgpt-account.js";
@@ -800,6 +800,7 @@ export const REDACTION_SURFACES: readonly RedactionSurface[] = Object.freeze([
   { id: "wire/storage-doctor-latest", egress: "operator-loopback", module: "src/models/dashboard/storage.ts", schema: StorageDoctorLatestWireSchema },
   { id: "wire/editable-settings", egress: "operator-loopback", module: "src/models/dashboard/settings-editor.ts", schema: EditableSettingsWireSchema },
   { id: "request/assistant", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantM1RequestSchema },
+  { id: "request/assistant-turn", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantTurnOperationSchema },
   { id: "wire/assistant", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantM1RespondEnvelopeSchema },
   { id: "request/assistant-history", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantHistoryOperationSchema },
   { id: "wire/assistant-history", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantHistoryWireSchema },
@@ -1278,6 +1279,8 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].text", origin: "repository-authored" },
   { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].value", origin: "repository-authored" },
   { surface: "request/assistant", path: "message", origin: "operator-authored" },
+  { surface: "request/assistant-turn", path: "request.message", origin: "operator-authored" },
+  { surface: "request/assistant-turn", path: "message", origin: "operator-authored" },
   ...["title", "draft", "composer"].flatMap(path => [{ surface: "request/assistant-history", path, origin: "operator-authored" as const },
     { surface: "wire/assistant-conversation", path, origin: "operator-authored" as const }]),
   { surface: "request/assistant-history", path: "text", origin: "repository-authored" },
@@ -1289,6 +1292,11 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "wire/assistant-activity", path: "rows[].target.query.q", origin: "external-text" },
   { surface: "wire/assistant-activity", path: "rows[].target.query.facets.subject", origin: "captured-hr-value" },
   { surface: "wire/assistant-conversation", path: "messages[].attachments[].name", origin: "local-filesystem-name" },
+  { surface: "wire/assistant-conversation", path: "turnQueue.items[].attachments[].name", origin: "local-filesystem-name" },
+  { surface: "wire/assistant-conversation", path: "turnQueue.items[].message", origin: "operator-authored" },
+  { surface: "wire/assistant-conversation", path: "messages[].payload.recording.navigation.libraryId", origin: "repository-authored" },
+  { surface: "wire/assistant-conversation", path: "messages[].payload.recording.navigation.query.q", origin: "repository-authored" },
+  { surface: "wire/assistant-conversation", path: "messages[].payload.recording.navigation.query.facets.subject", origin: "captured-hr-value" },
   { surface: "egress/assistant-user-message", path: "content", origin: "operator-authored",
     exception: "Operator decision D1 (11-06): the operator's typed assistant message is sent to ChatGPT as typed, after maskOperatorText replaces Employee IDs with references and SSNs, emails, phone numbers and long digit runs with fixed markers." },
   { surface: "egress/assistant-replay", path: "answer", origin: "external-text",

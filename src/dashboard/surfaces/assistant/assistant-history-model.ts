@@ -70,14 +70,16 @@ export function restoredState(view: AssistantM1ConversationWire): AssistantState
   for (const row of view.messages) {
     const text = replyText(row.payload.parts);
     if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) messages.push({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL });
-    else messages.push({ id: row.id, role: row.role, text, ...(row.payload.recording.kind === 'reply' ? { parts: row.payload.parts } : {}) });
+    else messages.push({ id: row.id, role: row.role, text, ...(row.payload.recording.kind === 'reply' ? { parts: row.payload.parts } : {}),
+      ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }) });
     if (row.kind === 'turn' && row.delivery === 'refused' && row.code !== null) messages.push({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code });
     if (row.kind === 'turn' && row.delivery === 'delivery-unknown') messages.push({ id: `${row.id}-unknown`, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY });
-    if (row.kind === 'turn' && row.delivery === 'sending') messages.push({ id: `${row.id}-sending`, role: 'assistant', text: PENDING_REPLY });
+    if (row.kind === 'turn' && row.delivery === 'sending' && view.turnQueue === undefined) messages.push({ id: `${row.id}-sending`, role: 'assistant', text: PENDING_REPLY });
     if (row.ordinal === view.importTotal) notice();
   }
-  if (messages.length === 0 && !view.draft) return undefined;
-  return { draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions };
+  if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
+  return { draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
+    ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }) };
 }
 
 type Client = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -85,6 +87,7 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
   const key = OLD_KEY + z.uuid().parse(profileId);
   let view: AssistantHistoryView = { chats: [], selectedId: null };
   const conversations = new Map<string, AssistantM1ConversationWire>();
+  const drafts = new Map<string, { inFlight: boolean; next?: { draft: string; composer: string } }>();
   let notice = '', blocked = false;
   /** The old key stays authoritative and sending pauses until a reload. */
   const block = (text: string) => { notice = text; blocked = true; };
@@ -112,6 +115,13 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     }
     return result;
   };
+  const observe = (conversation: AssistantM1ConversationWire) => {
+    const { id, title, revision } = conversation, known = conversations.get(id);
+    if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
+    conversations.set(id, known !== undefined && drafts.get(id)?.inFlight === true ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
+    view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title, revision } : chat) };
+    return true;
+  };
   /** Boot loads the open conversation only; a re-read refreshes it and the chats already opened; the one-time import check loads all. */
   const reload = async (all = false) => {
     const list = await client.assistantHistory(signal);
@@ -125,8 +135,7 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     // A turn can open or answer a proposal, so the needs-you count is re-read with the chat.
     const [conversation, list] = await Promise.all([client.assistantConversation(id, signal), client.assistantHistory(signal)]);
     assistantNeeds.reportProposals(list.needsYou); announce(list.watchEvents);
-    conversations.set(id, conversation);
-    view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title: conversation.title, revision: conversation.revision } : chat) };
+    observe(conversation);
     changed();
   };
   const revisionOf = (id: string) => conversations.get(id)?.revision ?? view.chats.find(chat => chat.id === id)?.revision;
@@ -161,7 +170,6 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     await reload();
     if (view.chats.length === 0) { const id = crypto.randomUUID(); await write({ operation: 'create', conversationId: id, title: 'New chat' }); await reload(); }
   }
-  const drafts = new Map<string, { inFlight: boolean; next?: { draft: string; composer: string } }>();
   function saveDraft(id: string, draft: string, composer: string) {
     const conversation = conversations.get(id);
     // A blocked conversion keeps the old key authoritative; the import must read back unchanged.
@@ -209,6 +217,7 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     poll: async () => { try { await reload(); } catch { notice = ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE; changed(); } },
     read: (id: string) => { const conversation = conversations.get(id); return conversation === undefined ? undefined : restoredState(conversation); },
     revision: requireRevision,
+    observe,
     /** Re-reads one chat, so its session chips show current status and Stop. */
     refresh: (id: string) => refresh(id),
     /** A send's receipt advances the cached revision; the served rows are re-read in the background. */

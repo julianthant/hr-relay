@@ -1286,6 +1286,8 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     ...changeLogTriggers("run_state_facts"),
   ] },
   { version: WATCH_LINK_CAPTURE_SCHEMA_VERSION, statements: WATCH_LINK_UPDATE_STATEMENTS },
+  // Existing rows are valid in the new format without rewriting their contents.
+  { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
