@@ -910,7 +910,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     && request.target.intentGeneration === intent.generation && request.target.writeAttemptId === intent.currentAttemptId
     && request.target.bindingProofDigest === intent.bindingProofDigest && request.target.occurrenceKeyDigest === intent.idempotencyKeyDigest
     && request.target.runVersion === authority.version && request.target.intentVersion === intent.version);
-  const lastCheck = latest?.parkedWriteCheck?.result;
+  const lastCheck = workflowAvailable ? latest?.parkedWriteCheck?.result : undefined;
   const canFileAgain = !readBack || (descriptor !== undefined && repositories !== undefined
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
@@ -939,7 +939,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     parkedMessage: `Write intent ${intent.writeIntentId} is parked (${intent.parkedCode}) for `
       + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(authority))}.`
       + (workflowAvailable ? " Verify the target system, then use one typed resolution." : ""),
-    subject: parkedWriteSubject(intent.bindingProof),
+    subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
     decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,

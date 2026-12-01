@@ -36,7 +36,7 @@ import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
 import { availableSections, runWorkflowAvailable } from "./availability.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -116,7 +116,7 @@ export function buildReceiptFailureSection(
       trust,
       retainedRunProtectedBindings(authority).length > 0,
       deps.captures,
-    ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
+    ), ...(registered ? {} : { workflowId: UNAVAILABLE_WORKFLOW_ID }), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
     retry: "recovery" in recovery ? undefined : failureRetry(deps, authority, failure),
   });
   return RunDetailSectionResponseSchema.parse({

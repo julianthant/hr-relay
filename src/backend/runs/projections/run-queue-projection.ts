@@ -32,6 +32,7 @@ import {
   QueueStatusSchema,
   QueueSurfaceWireSchema,
   TERMINAL_QUEUE_STATUSES,
+  UNAVAILABLE_WORKFLOW_ID,
   UNAVAILABLE_WORKFLOW_LABEL,
   type DashboardDayWire,
   type QueueSurfaceWire,
@@ -1496,11 +1497,20 @@ export class RunQueueProjection {
     return available;
   }
 
+  #servedWorkflowId(workflowId: string) {
+    return this.#deps.descriptors.resolve(workflowId) === undefined ? UNAVAILABLE_WORKFLOW_ID : workflowId;
+  }
+
+  /** Summary seeks and attempt history key on the stored workflow; served rows carry the neutral ID for retired workflows. */
+  #storedWorkflowId(context: QueueReadContext, surface: QueueSurfaceWire) {
+    return surface.workflowUnavailable === true ? this.#readRun(context, surface.runId).envelope.workflow : surface.workflowId;
+  }
+
   #runLink(context: QueueReadContext, run: RunRecord): LinkedRunView {
     const known = context.links.get(run.envelope.runId);
     if (known !== undefined) return known;
     const link: LinkedRunView = { runId: run.envelope.runId, partitionDay: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))),
-      workflowId: run.envelope.workflow, label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
+      workflowId: this.#servedWorkflowId(run.envelope.workflow), label: this.#deps.descriptors.resolve(run.envelope.workflow)?.label ?? UNAVAILABLE_WORKFLOW_LABEL,
       panelKind: panelKindOf(run.envelope.shape, this.#reviewAvailable(context, run.envelope.runId)), status: this.#status(run) };
     context.links.set(run.envelope.runId, link);
     return link;
@@ -1690,8 +1700,7 @@ export class RunQueueProjection {
     const base = {
       runId: queued.runId,
       itemId: queued.itemId,
-      workflowId: queued.workflow,
-      ...(descriptor === undefined ? { workflowUnavailable: true } : {}),
+      ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
       traceId: queued.traceId,
       attempt: queued.attempt,
       parent: this.#parentWire(context, authority),
@@ -1994,7 +2003,7 @@ export class RunQueueProjection {
     const reusable = new Map<string, QueueSurfaceWire>();
     for (const surface of patch.previous.wire.queueSurfaces) {
       if (patch.affected.has(surface.runId) || searchPartitionDay(new Date(surface.startedAt)) !== day) continue;
-      selected.push({ runId: surface.runId, workflowId: surface.workflowId });
+      selected.push({ runId: surface.runId, workflowId: this.#storedWorkflowId(context, surface) });
       if (patch.previous.reusable.has(surface.runId)) reusable.set(surface.runId, surface);
     }
     // The summary merger uses locale order and SQLite seeks in binary order.
@@ -2081,8 +2090,8 @@ export class RunQueueProjection {
       });
     }
     const itemKey = (workflowId: string, itemId: string) => JSON.stringify([workflowId, itemId]);
-    const visibleItems = new Map(surfaces.map(surface => [itemKey(surface.workflowId, surface.itemId),
-      { workflowId: surface.workflowId, itemId: surface.itemId }]));
+    const visibleItems = new Map(surfaces.map(surface => [itemKey(this.#storedWorkflowId(context, surface), surface.itemId),
+      { workflowId: this.#storedWorkflowId(context, surface), itemId: surface.itemId }]));
     const attempts = visibleItems.size === 0 ? [] : summaries === undefined ? fixtureRuns?.filter(candidate =>
       searchPartitionDay(new Date(candidate.envelope.enqueuedAt)) === parsedDay)
       : summaries.itemAttempts(parsedDay, [...visibleItems.values()]);
@@ -2096,7 +2105,7 @@ export class RunQueueProjection {
         && parent?.surfaceKind === "operation" && parent.memberRunIds.includes(envelope.runId);
       if (surface === undefined || (!selectedDayIds.has(envelope.runId) && !relatedMember)
         || (!relatedMember && searchPartitionDay(new Date(envelope.enqueuedAt)) !== parsedDay)
-        || surface.workflowId !== envelope.workflow || surface.itemId !== envelope.itemId
+        || surface.workflowId !== this.#servedWorkflowId(envelope.workflow) || surface.itemId !== envelope.itemId
         || surface.attempt !== envelope.attempt || Number(surface.rowRevision) !== Number(candidate.version)) {
         throw new ProjectionDegradedError("queue-attempt-history-membership-mismatch");
       }
@@ -2293,7 +2302,7 @@ export class RunQueueProjection {
       }
       const completion = warningVerdict.kind === "present" ? "warnings"
         : warningVerdict.kind === "none" ? "readBack" : "warningsUnknown";
-      activityRows.push({ day, enqueuedAt, workflowId: workflow, runId, parentRunId: envelope.parent?.runId ?? null,
+      activityRows.push({ day, enqueuedAt, workflowId: this.#servedWorkflowId(workflow), runId, parentRunId: envelope.parent?.runId ?? null,
         status: surface.status, lifecycleState: lifecycle.state, durationMs, completion,
         ...(terminal === undefined ? {} : { terminal }), ...(failureStep === undefined ? {} : { failureStep }) });
     }

@@ -388,7 +388,7 @@ describe("selected Analytics population", () => {
     expect(report.outcomeSplit).toEqual(failedSplit);
     expect(report.days).toEqual([expect.objectContaining(day)]);
     expect(report.workflows).toEqual([expect.objectContaining({
-      workflowId: "retired-workflow",
+      workflowId: "unavailable-workflow",
       outcomes: failedSplit,
       days: [expect.objectContaining(day)],
       failedAt: [
@@ -398,11 +398,11 @@ describe("selected Analytics population", () => {
     })]);
   });
 
-  it("keeps failure codes distinct per workflow with catalog prose and registered or absent labels", async () => {
+  it("keeps failure codes distinct per workflow and serves every retired workflow under the neutral ID", async () => {
     const f = await fixture();
-    for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"]] as const) {
+    for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"], [22, "other-retired-workflow"]] as const) {
       const failure = failureRecordOf({ seed, code: "FIXTURE_FAILURE" });
-      f.add(seed, { workflow, ...(workflow === "retired-workflow" ? { displayName: undefined } : {}),
+      f.add(seed, { workflow, ...(workflow === "person-lookup" ? {} : { displayName: undefined }),
         lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
     }
     f.publish();
@@ -410,20 +410,23 @@ describe("selected Analytics population", () => {
       descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } });
     const { report, population, snapshot } = service.read(range);
     expect(population.find(row => row.runId === uuidOf(20))?.title).toBe("Person 20");
-    expect(population.find(row => row.runId === uuidOf(21))?.title).toBe("Unavailable workflow");
-    const rows: string[][] = parse(service.exportSelected(range, snapshot.token).csv, { relax_column_count: true, skip_empty_lines: true });
-    expect(rows.find(row => row[0] === uuidOf(21))?.[2]).toBe("Unavailable workflow");
-    const labels = new Map([["person-lookup", "Person Lookup"], ["retired-workflow", "Unavailable workflow"]]);
+    expect(population.find(row => row.runId === uuidOf(21))).toMatchObject({ title: "Unavailable workflow", workflowId: "unavailable-workflow" });
+    const csv = service.exportSelected(range, snapshot.token).csv;
+    const rows: string[][] = parse(csv, { relax_column_count: true, skip_empty_lines: true });
+    expect(rows.find(row => row[0] === uuidOf(21))?.slice(1, 3)).toEqual(["unavailable-workflow", "Unavailable workflow"]);
+    const labels = new Map([["person-lookup", "Person Lookup"], ["unavailable-workflow", "Unavailable workflow"]]);
     const workflowHeader = rows.findIndex(row => row[0] === "Workflow" && row[2] === "Label");
     const failureHeader = rows.findIndex(row => row[4] === "Workflow" && row[5] === "Label");
     expect(rows.slice(workflowHeader + 1, workflowHeader + 3).map(row => [row[0], row[2]])).toEqual([...labels]);
     expect(rows.slice(failureHeader + 1, failureHeader + 3).map(row => [row[4], row[5]])).toEqual([...labels]);
-    expect(report.failures).toEqual(["person-lookup", "retired-workflow"].map((workflowId, index) => ({ workflowId,
-      code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
-      sample: [uuidOf(index + 20)], registration: workflowId === "person-lookup"
-        ? { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" }
-        : { state: "unregistered", reason: "Unavailable workflow" } })));
-    expect(report.workflows.map(row => row.needsAttention)).toEqual([1, 1]);
+    expect(report.failures).toEqual([
+      { workflowId: "person-lookup", code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
+        sample: [uuidOf(20)], registration: { state: "registered", label: "Person Lookup", code: "pl", categoryId: "search" } },
+      { workflowId: "unavailable-workflow", code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 2, transient: 0,
+        sample: expect.arrayContaining([uuidOf(21), uuidOf(22)]), registration: { state: "unregistered", reason: "Unavailable workflow" } },
+    ]);
+    expect(report.workflows.map(row => row.needsAttention)).toEqual([1, 2]);
+    for (const served of [csv, JSON.stringify(report), JSON.stringify(population)]) expect(served).not.toMatch(/retired-workflow/u);
   });
 
   it("pages the full range and browses exact metrics, search, sorting and selected run membership", async () => {

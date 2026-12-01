@@ -1,4 +1,4 @@
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -9,8 +9,8 @@ import type { RunDetailDescriptorView, RunDetailQueryDeps } from "./run-detail-t
 
 export function storedWorkflowView<Descriptor>(resolve: (id: string) => Descriptor | undefined, workflowId: string) {
   const descriptor = resolve(workflowId);
-  return descriptor === undefined ? { state: "unavailable" as const, label: UNAVAILABLE_WORKFLOW_LABEL }
-    : { state: "registered" as const, descriptor };
+  return descriptor === undefined ? { state: "unavailable" as const, label: UNAVAILABLE_WORKFLOW_LABEL, workflowId: UNAVAILABLE_WORKFLOW_ID }
+    : { state: "registered" as const, descriptor, workflowId };
 }
 
 export function readStoredRunWorkflow(deps: Pick<RunDetailQueryDeps, "canonical" | "descriptors">, run: RunRecord) {
@@ -50,12 +50,18 @@ export function readStoredRunTimeline(deps: RunDetailQueryDeps, run: RunRecord) 
   const records = readTimelineRecords(deps.timeline, 0, run.envelope.runId).records;
   const workflow = readStoredRunWorkflow(deps, run);
   if (workflow.state === "registered") return records;
-  return records.flatMap(record => {
+  return records.flatMap((record): TimelineEventRecord[] => {
     const { payload } = record;
     if (payload.kind === "note" && !(payload.note.action?.kind === "screenshot" && payload.note.action.targetId.endsWith(".browser-capture"))) {
       return [storedRunNote(record, workflow)];
     }
-    if (payload.kind === "span" && ["span.started", "span.ended", "gate.opened", "gate.resolved"].includes(payload.event.t)
+    if (payload.kind === "span" && (payload.event.t === "gate.opened" || payload.event.t === "gate.resolved")) {
+      const { parentSpanPath: _parent, ...event } = payload.event;
+      const neutral = { ...event, gate: "unavailable-gate", spanPath: event.traceId };
+      return [{ ...record, payload: { kind: "span", event: neutral.t === "gate.resolved"
+        ? { ...neutral, resolutionKey: "unavailable", resultHash: "0".repeat(64) } : neutral } }];
+    }
+    if (payload.kind === "span" && ["span.started", "span.ended"].includes(payload.event.t)
       || payload.kind === "write-parked") return [record];
     return [];
   });

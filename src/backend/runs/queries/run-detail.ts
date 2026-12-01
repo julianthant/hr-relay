@@ -4,6 +4,7 @@ import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/f
 import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../models/run/worker-control.js";
 import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
 import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
+import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { WorkerActivitySchema, WorkerDirectiveSchema } from "../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
 import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "./stored-run-read.js";
@@ -508,8 +509,7 @@ export function buildRunDetail(
       ...(authority.envelope.parent === undefined ? {} : { parentRunId: authority.envelope.parent.runId }),
       ...(authority.envelope.retryOf === undefined ? {} : { retryOf: authority.envelope.retryOf }),
       traceId: authority.envelope.traceId,
-      workflowId: authority.envelope.workflow,
-      ...(workflowAvailable ? {} : { workflowUnavailable: true }),
+      ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
       ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
       title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)

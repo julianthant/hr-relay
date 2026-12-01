@@ -385,7 +385,7 @@ describe("the Activity report", () => {
         failed: 2, cancelled: 0, partial: 0, open: 0,
       },
       {
-        workflowId: "unknown-flow",
+        workflowId: "unavailable-workflow",
         registration: {
           state: "unregistered",
           reason: "Unavailable workflow",

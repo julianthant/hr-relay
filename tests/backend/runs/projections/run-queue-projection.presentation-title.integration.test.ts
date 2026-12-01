@@ -76,6 +76,38 @@ it("serves a retained undeclared run with its name and only administrative actio
   assert.equal(detail.header.title, "Retained run name");
 });
 
+it("serves every retired workflow under one neutral ID while rows and gates stay keyed by run", async () => {
+  const { buildRunDetail } = await import("../../../../src/backend/runs/queries/run-detail.js");
+  const { readStoredRunTimeline } = await import("../../../../src/backend/runs/queries/stored-run-read.js");
+  const descriptors = { resolve: (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined };
+  const w = await world({ descriptors });
+  const current = seedPersonLookupPresentation(w).run;
+  const retired = [runRecordOf({ seed: 81, workflow: "retired-workflow", displayName: "First retained" }),
+    runRecordOf({ seed: 82, workflow: "other-retired-workflow", displayName: "Second retained" })];
+  for (const run of retired) w.authority.put(run);
+  const day = w.projection.buildDashboardDayWire(DAY);
+  const rows = retired.map(run => day.queueSurfaces.find(row => row.runId === run.envelope.runId));
+  assert.deepEqual(rows.map(row => [row?.workflowId, row?.workflowUnavailable]), [["unavailable-workflow", true], ["unavailable-workflow", true]]);
+  assert.equal(new Set(rows.map(row => row?.runId)).size, 2);
+  assert.equal(day.queueSurfaces.find(row => row.runId === current.envelope.runId)?.workflowId, personLookupDescriptor.id);
+  assert.equal(day.workflowCounts.find(count => count.workflowId === "unavailable-workflow")?.count, 2);
+  assert.deepEqual(day.attemptHistory?.map(row => row.runId).toSorted(), [current.envelope.runId, ...retired.map(run => run.envelope.runId)].toSorted());
+
+  const [first] = retired;
+  const deps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority, descriptors };
+  const details = retired.map(run => buildRunDetail(deps, run.envelope.runId));
+  assert.deepEqual(details.map(detail => detail.header.workflowId), ["unavailable-workflow", "unavailable-workflow"]);
+  assert.doesNotMatch(JSON.stringify([day, details]), /retired-workflow/u);
+
+  const gate = { ts: w.clock.now().toISOString(), workflow: first.envelope.workflow, runId: first.envelope.runId, attempt: 1,
+    traceId: first.envelope.traceId, spanPath: `${first.envelope.traceId}/secret-gate`, gate: "secret-gate" };
+  w.writer.emit({ ...gate, t: "gate.opened" });
+  w.writer.emit({ ...gate, t: "gate.resolved", resolutionKey: "secret-key", resultHash: "b".repeat(64) });
+  const events = readStoredRunTimeline(deps, first).flatMap(({ payload }) => payload.kind === "span" ? [payload.event] : []);
+  assert.deepEqual(events.map(event => event.t), ["gate.opened", "gate.resolved"]);
+  assert.doesNotMatch(JSON.stringify(events), /secret-gate|secret-key|b{64}/u);
+});
+
 it("does not use unverified or unrelated result names and EIDs", async () => {
   const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
   const { row, run } = seedPersonLookupPresentation(w);

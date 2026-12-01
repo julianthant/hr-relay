@@ -268,6 +268,10 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.deepEqual(parked.payload.decision?.options, []);
       assert.equal(parked.payload.check?.state, "unavailable");
       assert.equal(parked.payload.writeIntentId, INTENT_ID);
+      assert.deepEqual(parked.payload.subject, { state: "unavailable" });
+      assert.equal(parked.payload.lastCheck, undefined);
+      assert.equal(panel.detail.header.workflowId, "unavailable-workflow");
+      assert.doesNotMatch(JSON.stringify([panel.detail.header, parked.payload]), new RegExp(`person-lookup|displaySuffix|${SUBJECT_PROOF.proofId}`, "u"));
       assert.equal(ParkedWriteDetailWireSchema.safeParse({ ...parked.payload, workflowUnavailable: undefined }).success, false);
       const projection = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
       const entry = projection.steps.find(step => step.id === INTENT_ID)?.entries[0];
