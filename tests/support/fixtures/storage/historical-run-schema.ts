@@ -367,6 +367,12 @@ export function removeEmptySchema26AssistantHistory(database: DatabaseSync): voi
 /** Returns a current store to the schema-22 worker custody DDL, keeping each worker slot in its predecessor row shape; the schema version is left to the caller. */
 export function restoreSchema22WorkerCustodyFixture(database: DatabaseSync): void {
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  // Before schema 54 the run's queued timeline event, not its admission fact, is the search actor source.
+  database.exec(`UPDATE run_search AS indexed SET actor_source_json=(SELECT json_group_array(json(CASE value->>'$.kind'
+      WHEN 'admission' THEN (SELECT json_object('kind','queued','event',json(event.payload_json)) FROM timeline_events event
+        WHERE event.run_id=indexed.run_id AND event.kind='run.queued')
+      ELSE value END)) FROM json_each(indexed.actor_source_json))
+    WHERE EXISTS (SELECT 1 FROM json_each(indexed.actor_source_json) WHERE value->>'$.kind'='admission')`);
   dropRunSearchFts(database);
   database.exec("ALTER TABLE run_search DROP COLUMN ocr_subject_terms");
   // The dependency table goes back to its old DDL in place, so the comparison below keeps its rows.
