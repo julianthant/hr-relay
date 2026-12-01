@@ -99,4 +99,28 @@ describe("worker terminal service boundary", () => {
       assert.equal(runs.get(RUN_ID)?.lifecycle.state, lifecycleBefore);
     });
   }
+
+  it("settles a Stop that raced terminal admission while this worker still holds the claim", async () => {
+    const h = await executorHarness();
+    const { database, clock } = h.authority;
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+    let terminalizeCalls = 0;
+    const deps: RunExecutorDependencies = { ...h.deps, lifecycle: { ...h.deps.lifecycle, terminalize: (...args) => {
+      terminalizeCalls += 1;
+      if (terminalizeCalls === 1) {
+        // Stop commits between the last boundary read and success admission, so admission sees only a stale version.
+        const current = database.authority.runs.get(RUN_ID);
+        assert.ok(current);
+        assert.equal(database.authority.runs.requestCancellation({ runId: RUN_ID, expectedVersion: current.version, now: clock.now().toISOString() }).state, "applied");
+      }
+      return h.deps.lifecycle.terminalize(...args);
+    } } };
+    const outcome = await executeClaimedRun(deps, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "abandoned");
+    assert.equal(terminalizeCalls, 2, "the stale admission is followed by the Stop settlement");
+    const settled = database.authority.runs.get(RUN_ID);
+    assert.ok(settled?.lifecycle.state === "terminal");
+    assert.equal(settled.lifecycle.outcome, "cancelled");
+  });
 });
+

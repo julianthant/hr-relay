@@ -135,7 +135,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import { DiagnosticAttachmentStorageRecordSchema, type ArtifactOutboxStorageRecord, type DiagnosticAttachmentStorageRecord } from "./storage-records.js";
-import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
+import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport, type PermanentWriteResolution } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
@@ -1723,6 +1723,12 @@ export class AuthorityDatabase implements Disposable {
       || identity.dev !== this.#openedFileIdentity.device || identity.ino !== this.#openedFileIdentity.inode) throw new Error("profile-logout-native-source-changed");
     this.#admission.assertProfileRuntime();
     return Object.freeze({ database: fileIdentityObservation(this.#openedFileIdentity, { preserveSafeNumbers: true }) });
+  }
+
+  /** A lost owner's fence unwinds its own savepoint, never releasing it, then returns the refusal. */
+  #unwindLostFence(work: () => PermanentWriteResolution): PermanentWriteResolution {
+    try { return this.withAuthorityTransaction(work); }
+    catch (error) { if (error instanceof WriteFenceLost) return error.resolution; throw error; }
   }
 
   #failNativeClosure(errors: readonly unknown[]): never {
@@ -3929,6 +3935,7 @@ export class AuthorityDatabase implements Disposable {
       this.#assertAdmissionLive();
 
       const slow = this.#beginSlowOperation("read-snapshot");
+      let ownerLost = false;
       try {
         const witnesses = new Map(outermostOperationProof()?.witnesses);
         this.#snapshotExternalDataVersion = readIntPragma(this.#database, "data_version");
@@ -3947,7 +3954,9 @@ export class AuthorityDatabase implements Disposable {
           this.#database.exec("COMMIT");
           return result;
         } catch (error) {
-          this.#database.exec("ROLLBACK");
+          ownerLost = isWorkerExecutionLost(error);
+          try { this.#database.exec("ROLLBACK"); }
+          catch (rollback) { this.#failNativeClosure([error, rollback]); }
           throw error;
         } finally {
           clearOperationProofSlots();
@@ -3958,9 +3967,12 @@ export class AuthorityDatabase implements Disposable {
           this.#projectionRowReads = undefined;
           this.#snapshotExternalDataVersion = undefined;
           this.#authorityDirty = false;
-          slow.finish();
+          slow.settled();
         }
-      } finally { slow.finish(); }
+      } finally {
+        // A lost owner writes nothing more, not even a slow-operation debug event.
+        if (!ownerLost) slow.finish();
+      }
     });
   }
 
@@ -5267,10 +5279,10 @@ export class AuthorityDatabase implements Disposable {
         fenceAttempt: (input: unknown) => {
           const { intent, attempt, claim } = WriteFenceInputSchema.parse(input);
           if (intent.status !== "attempting") throw new Error("write fence requires an attempting intent");
-          return this.withAuthorityTransaction(() => {
+          return this.#unwindLostFence(() => {
             this.#assertBusinessWriteAdmission(intent);
             const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            if (refusal !== undefined) return fenceRefusal(refusal);
             const existing = this.#findPermanentWriteIntent(intent.system, intent.idempotencyKey);
             if (existing !== undefined) {
               return PermanentWriteResolutionSchema.parse({ state: "existing", intent: existing });
@@ -5285,9 +5297,9 @@ export class AuthorityDatabase implements Disposable {
           if (intent.status !== "attempting") {
             throw new Error(`re-fence of ${intent.writeIntentId} must present an attempting intent, not ${intent.status}`);
           }
-          return this.withAuthorityTransaction(() => {
+          return this.#unwindLostFence(() => {
             const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            if (refusal !== undefined) return fenceRefusal(refusal);
             const stored = this.#readWrite(intent.writeIntentId, {});
             if (canonicalJsonStringify(stored.intent.status === "observed-present" ? null : stored.intent.occurrence ?? null)
               !== canonicalJsonStringify(intent.occurrence ?? null)) {
@@ -6688,6 +6700,18 @@ export class AuthorityDatabase implements Disposable {
 
 }
 
-function isWorkerExecutionLost(error: unknown): error is WorkerControlRefusal {
-  return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost";
+/** The owner check's refusal, or the typed refusal a caller raised from it with that refusal as its cause. */
+function isWorkerExecutionLost(error: unknown): boolean {
+  const lost = (value: unknown) => value instanceof WorkerControlRefusal && value.message === "worker-execution-lost";
+  return lost(error) || error instanceof Error && !(error instanceof AggregateError) && lost(error.cause);
+}
+
+class WriteFenceLost extends WorkerControlRefusal {
+  constructor(readonly resolution: PermanentWriteResolution) { super("worker-execution-lost"); }
+}
+
+function fenceRefusal(refusal: RunRecordRefusal): PermanentWriteResolution {
+  const resolution = PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+  if (refusal.reason === "lost") throw new WriteFenceLost(resolution);
+  return resolution;
 }
