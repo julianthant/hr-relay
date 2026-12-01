@@ -165,23 +165,25 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("refuses a replayed run.queued rather than folding a second identity over the first", async () => {
-    const w = await world({ collectRebuilds: true });
+    const w = await world();
     const queued = queuedEventOf(w, { seed: 1 });
     // Identity attributes are write-once. A second `run.queued` for the same
     // run would silently reset the attempt, the members and the details.
     w.projection.apply(queued);
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /identity attributes are write-once/);
-
-    // The JSONL still holds exactly one line, so the guarded rebuild restores
-    // the one true row rather than the duplicate that degraded it.
-    w.scheduledRebuilds[0]();
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /identity attributes are write-once/);
     assert.equal(w.projection.health().state, "live");
+
+    // The timeline still holds exactly one line, so the next ingest's rebuild
+    // restores the one true row rather than the duplicate that degraded it.
+    w.projection.ingestFromTimeline();
+    assert.equal(w.projection.logHealth().state, "live");
+    assert.equal(w.projection.runFold(uuidOf(1))?.eventCount, 1);
     assert.equal(w.projection.buildDashboardDayWire(DAY).queueSurfaces.length, 1);
   });
 
   it("refuses a RUN span that ended as skipped — skipped is a task-span outcome", async () => {
-    const w = await world({ collectRebuilds: true });
+    const w = await world();
     queuedEventOf(w, { seed: 1 });
     // The wire union permits the shape (one outcome enum serves both span
     // kinds); the fold is what knows a run cannot be conditionally skipped.
@@ -189,8 +191,8 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
       t: "span.ended", kind: "run", ts: w.clock.now().toISOString(), workflow: "person-lookup",
       runId: uuidOf(1), attempt: 1, traceId: traceOf(1), spanPath: traceOf(1), outcome: "skipped",
     });
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /skipped is a task-span outcome/);
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /skipped is a task-span outcome/);
   });
 
   it("counts running and queued runs apart in the workflow's status counts", async () => {

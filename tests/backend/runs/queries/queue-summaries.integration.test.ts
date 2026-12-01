@@ -383,7 +383,7 @@ it("maintains parent rollups and dependencies while batch grouping stays a bound
 
 it("consumes relevant run-state facts transactionally and a repeated admission does not rewrite",async ()=>{
   const f=await foundationFixture({ profileFixture: profileFixtures.create });try{
-    const enqueue=(runId:string)=>f.db.authority.runs.enqueue(RunRecordSchema.parse({...f.run,envelope:{...f.run.envelope,runId,itemId:runId},
+    const enqueue=(runId:string)=>f.db.authority.runs.enqueue(RunRecordSchema.parse({...f.run,envelope:{...f.run.envelope,runId,itemId:runId,enqueuedAt:NOW},
       lifecycle:{state:"queued"},claimGeneration:0,version:1,createdAt:NOW,updatedAt:NOW}));
     const admit=(runId:string)=>f.db.authority.runStateFacts.admit(runId,{kind:"admitted",actorId:ActorIdSchema.parse("local-operator"),title:"Admitted title",subtitle:null});
     const runId=id(5100);

@@ -2,6 +2,10 @@ import { createProfileFixtureSet } from "../../../support/helpers/admission-fixt
 import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import type { z } from "zod";
+import { appendRunStateFact, RunStateFactSchema } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { claimEventOf, cleanReceiptOf, DAY, instantOffsetOf, receiptWithOutputOf, runEndedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
@@ -11,10 +15,16 @@ import { RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/id
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
-const {world, runRecordOf, queuedEventOf, appendOther, appendOtherFact, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
+const {world, runRecordOf, queuedEventOf, appendOther, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 
 
 afterEach(cleanup);
+
+/** The run-state fact another process records beside its spans; spans alone never move Queue state. */
+function appendOtherFact(w: DashboardWorld, runId: string, fact: z.input<typeof RunStateFactSchema>): void {
+  using raw = new DatabaseSync(join(w.stateRoot, "state.db"));
+  appendRunStateFact(raw, runId, RunStateFactSchema.parse(fact));
+}
 
 function verifyOutputs(receipt: ReturnType<typeof receiptWithOutputOf>) {
   receipt.configFingerprint = runRecordOf({ seed: 1 }).envelope.configFingerprint;
