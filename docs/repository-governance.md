@@ -35,10 +35,12 @@ on pushes to `main`. Pull request runs are titled with their pull request title.
 
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
-eight five-minute shards). Browser-facing Task changes also run smoke. Non-Task drafts keep plan,
-static, privacy and selected unit shards. Path filters may omit unit and architecture suites,
-including all suites for Markdown-only changes. The `development` result verifies successful
-selected shards, exactly skipped omitted work and all mandatory checks.
+eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
+selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
+Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
+shards. Path filters may omit unit and architecture suites, including all suites for Markdown-only
+changes. The `development` result verifies successful selected shards, exactly skipped omitted work
+and all mandatory checks.
 
 On each development pull request, the independent `PR metadata` job checks the head name, title
 and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
@@ -66,8 +68,10 @@ Draft Staging and Production pull requests run lint, static, privacy and affecte
 Manual releases omit perf and smoke and select all routine and native suites.
 No workflow runs coverage; `npm run test:coverage` stays local with unchanged floors.
 
-Staging pull requests from `development` pass `full-proof` only when their head commit has a green
-full run. Task pull requests merge straight into `development`; unfinished work merges unwired (no
+For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
+`full-proof` passes only when the pull request's head commit has a green full run.
+
+Task pull requests merge straight into `development`; unfinished work merges unwired (no
 nav entry or route until the feature's last task) and no flag framework exists. When the full run
 on `development` is red, nothing else merges into it until the failing task is reverted or fixed
 forward. A staging-to-main release passes `full-proof` only when the staging head, or one of its
@@ -116,6 +120,20 @@ owns membership, timing seeds and selection details.
 Playwright caches are keyed by runner OS, architecture, browser set and lockfile digest, plus the
 image on macOS. Exact macOS hits skip installation; misses install browsers without partial-key
 restores. CI never uploads HR evidence.
+
+## Live staging verification
+
+After the `development`-to-`staging` pull request merges, the operator runs the live end-to-end
+pass on the isolated staging copy before opening the `staging`-to-`main` pull request. This is a
+manual release step outside GitHub Actions and required status checks.
+
+Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
+`npm run profile:staging -- --source-person <production profile UUID>`. See the
+[staging copy setup](../scripts/profiles/README.md).
+
+Follow the run and evidence instructions in the
+[staging pass in the verify feature map](../.agents/skills/verify/features/README.md#staging-pass).
+Repair failures through pull requests into `development`. Keep production data unchanged.
 
 ## Privacy check
 
