@@ -23,6 +23,7 @@ import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/ar
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
 import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type RunRecordRefusal, type TableName } from "../../../models/config/authority.js";
 import { authorityUpgradeJournalOf } from "../../../rules/storage/upgrade-journal.js";
+import { LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema,type ConfigSnapshotRecord,ConfigSnapshotWriteSchema } from "../../../models/config/snapshot.js";
@@ -103,7 +104,7 @@ import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { TimelineRecordError, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
-import { openDashboardLogReader } from "./profile-local-databases.js";
+import { openDashboardLogReader, openLogDatabases } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
 import { createWorkbookLibraryRepository, hasOnlyInitialWorkbookType } from "./workbook-library-repository.js";
@@ -814,10 +815,19 @@ export class AuthorityDatabase implements Disposable {
 
   static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
     admission.assertProfileInitialization();
-    const database = new AuthorityDatabase(admission, { path: join(admission.stateRoot, "state.db"), busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock,
+    const path = join(admission.stateRoot, "state.db");
+    const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock,
       undefined, undefined, undefined, undefined, "profile-onboarding-debug");
-    try { write(database.authority.timelineEvents); }
-    finally { database.close(); }
+    // No log writer runs before the profile is ready, so its debug rows go straight to the log files once state is closed.
+    const mutations: LogMutation[] = [];
+    try {
+      database.bindLogPublisher(mutation => { mutations.push(mutation); });
+      write(database.authority.timelineEvents);
+    } finally { database.close(); }
+    if (mutations.length === 0) return;
+    const logs = openLogDatabases(path, admission.stateRoot);
+    try { logs.apply(mutations); }
+    finally { logs.close(); }
   }
 
   static sourceDatabaseIdentity(source: AuthorityBackupExpectedSource): string {
@@ -1247,15 +1257,15 @@ export class AuthorityDatabase implements Disposable {
     const identity = withDirectReaderAdmission(admission, () => inspectAuthorityReadIdentityReadOnly(path, busyTimeoutMs, (database) => {
       const metrics = z.object({ largest: z.number().int().nonnegative() }).parse(database.prepare(`
         SELECT COALESCE(max(length(CAST(payload_json AS BLOB))),0) AS largest
-        FROM timeline_events WHERE ${INSPECTED_TIMELINE_KINDS}
+        FROM run_evidence WHERE ${INSPECTED_TIMELINE_KINDS}
       `).get());
       if (metrics.largest > 256 * 1024) throw new TimelineRecordError("timeline-doctor-event-limit-exceeded: 262144 bytes");
       // Confirmations survive ordinary retention. Compare their immutable content,
       // independently of mutable run versions and database-local delivery cursors.
       const confirmationsByRun = new Map<string, string[]>();
       const fenced = new Set<string>();
-      const page = database.prepare(`SELECT * FROM timeline_events WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
-      const runPage = database.prepare(`SELECT * FROM timeline_events WHERE run_id = ? AND cursor > ? AND cursor < ?
+      const page = database.prepare(`SELECT * FROM run_evidence WHERE cursor > ? AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
+      const runPage = database.prepare(`SELECT * FROM run_evidence WHERE run_id = ? AND cursor > ? AND cursor < ?
         AND kind <> 'run.queued' AND ${INSPECTED_TIMELINE_KINDS} ORDER BY cursor LIMIT 500`);
       const earlier: EarlierRunEvents = (runId, before, each) => {
         for (let after = 0; ;) {
@@ -1328,7 +1338,8 @@ export class AuthorityDatabase implements Disposable {
         return { runId: row.run_id, value: row.id };
       }));
       // Same digest as the current side: parsed record content without its database-local cursor.
-      const confirmations = byRun(database.prepare("SELECT payload_json FROM timeline_events WHERE kind='operation-confirmed' ORDER BY cursor").all().flatMap((raw) => {
+      const evidence = version >= LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION ? "run_evidence" : "timeline_events";
+      const confirmations = byRun(database.prepare(`SELECT payload_json FROM ${evidence} WHERE kind='operation-confirmed' ORDER BY cursor`).all().flatMap((raw) => {
         let parsed: ReturnType<typeof TimelineEventRecordSchema.safeParse>;
         try { parsed = TimelineEventRecordSchema.safeParse(JSON.parse(z.object({ payload_json: z.string() }).parse(raw).payload_json)); }
         catch { throw new TimelineRecordError(`preserved confirmation unreadable at schema ${String(version)}`); }
@@ -1337,7 +1348,7 @@ export class AuthorityDatabase implements Disposable {
         return record.scope.kind === "run"
           ? [{ runId: record.scope.runId, value: createHash("sha256").update(timelineAppendContent(record)).digest("hex") }] : [];
       }));
-      const fenced = new Set(database.prepare("SELECT json_extract(payload_json,'$.payload.event.runId') AS run_id FROM timeline_events WHERE kind='transaction.fenced'")
+      const fenced = new Set(database.prepare(`SELECT json_extract(payload_json,'$.payload.event.runId') AS run_id FROM ${evidence} WHERE kind='transaction.fenced'`)
         .all().map((raw) => z.object({ run_id: z.string() }).parse(raw).run_id));
       const runs = database.prepare("SELECT id, workflow, trace_id, version FROM runs ORDER BY id").all().map((raw) => {
         const row = z.object({ id: RunIdSchema, workflow: z.string(), trace_id: z.string(), version: z.number().int() }).parse(raw);
@@ -2672,6 +2683,14 @@ export class AuthorityDatabase implements Disposable {
   #publishLogAfterCommit(mutation: LogMutation): void {
     const publish = this.#logPublisher;
     if (publish !== undefined) this.afterAuthorityCommit(() => { publish(mutation); });
+  }
+
+  /** Inside an authority transaction the log row waits for the commit; anywhere else it goes to the writer now. */
+  #publishLog(mutation: LogMutation): void {
+    const publish = this.#logPublisher;
+    if (publish === undefined) return;
+    if (this.#transactionDepth > 0 && this.#transactionMode === "authority") this.#authorityCommitCallbacks.push(() => { publish(mutation); });
+    else publish(mutation);
   }
 
 
@@ -4380,12 +4399,13 @@ export class AuthorityDatabase implements Disposable {
         cursorOffset: () => this.#historyCursorOffset,
         database: this.#database,
         read: (work) => this.#withReadSnapshot(work),
-        mutate: (work) => this.#authorityWrite("timeline_events", work),
+        mutate: (work) => this.#authorityWrite("run_evidence", work),
         assertOwner: (record, appending) => assertTimelineOwner(this.#database, record, appending),
         assertDebugAppend: () => {
           if (this.#debugAppendsOwnedByLogWriter) throw new Error("debug-log-writer-thread-required");
         },
-        publishCommitted: mutation => this.#publishLogAfterCommit(mutation),
+        publishLog: record => { this.#publishLog({ kind: "append", record }); },
+        publishPrune: pruning => { this.#publishLog({ kind: "prune", ...pruning }); },
       }),
       runStateFacts: {
         list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),
@@ -5466,7 +5486,7 @@ export class AuthorityDatabase implements Disposable {
               WHERE json_extract(intent.payload_json, '$.runId') = ?
             `),
             confirmedOperations: count(`
-              SELECT count(*) AS count FROM timeline_events
+              SELECT count(*) AS count FROM run_evidence
               WHERE run_id = ? AND json_extract(payload_json, '$.payload.kind') = 'operation-confirmed'
             `),
           });

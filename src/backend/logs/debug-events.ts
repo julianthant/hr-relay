@@ -70,7 +70,8 @@ export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDe
         return { state: "existing" as const, record: existing };
       }
       const result = deps.repository.append(record);
-      if (result.state === "inserted") mirrorDebugEvent({ ...result.record, event: safe }, deps);
+      // A logged row reaches dashboard.db through the log writer; this process mirrors it now, as it does an inserted one.
+      if (result.state !== "existing") mirrorDebugEvent({ ...record, event: safe }, deps);
       return result;
     },
   });

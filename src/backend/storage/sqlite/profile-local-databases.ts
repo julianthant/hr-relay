@@ -679,8 +679,10 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     const archivePath = historyArchivePath(root);
     const archive = fileStatus(archivePath, true);
     const archiveIdentity = archive === undefined ? "" : `${archive.dev}:${archive.ino}:${fileModified(archive)}:${archive.size}`;
-    const offset = archive === undefined ? 0 : attachHistoryArchive(state, archivePath,
-      { installationId: binding.installation_id, profileId: binding.profile_id }, "validate");
+    if (archive !== undefined) attachHistoryArchive(state, archivePath, { installationId: binding.installation_id, profileId: binding.profile_id }, "validate");
+    // Archived history occupies the log's lowest cursors.
+    const offset = archive === undefined ? 0
+      : LogPositionSchema.parse(state.prepare("SELECT coalesce(max(cursor),0) AS cursor FROM history.timeline_events").get()).cursor;
     opened.push(openSidecar(root, timeline, binding));
     opened.push(openSidecar(root, dashboard, binding));
     const [timelineLog, dashboardLog] = opened;

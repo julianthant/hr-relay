@@ -5,7 +5,7 @@ import { z } from "zod";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 
-const Tables = ["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "timeline_events", "commands", "command_audits"] as const;
+const Tables = ["deleted_runs", "settings_snapshots", "run_batches", "run_requests", "run_delegations", "delegation_dependencies", "diagnostic_snapshots", "diagnostic_files", "write_intents", "write_attempts", "runs", "run_checkpoints", "gate_results", "run_results", "run_failures", "run_receipts", "artifacts", "run_evidence", "commands", "command_audits"] as const;
 type FenceTable = typeof Tables[number] | "exclusive_session_leases";
 type RestoreWriteFences = Readonly<{ unresolved: readonly string[]; tables: readonly Readonly<{ name: FenceTable; rows: readonly string[] }>[] }>;
 
@@ -69,7 +69,7 @@ function hasTransaction(value: unknown): boolean {
 }
 
 function hasSpanFence(rows: ReadRows): boolean {
-  for (const raw of rows("SELECT operation_id, payload_json FROM timeline_events ORDER BY cursor")) {
+  for (const raw of rows("SELECT operation_id, payload_json FROM run_evidence ORDER BY cursor")) {
     const row = SpanRow.parse(raw);
     if (row.operation_id !== null || hasTransaction(JSON.parse(row.payload_json))) return true;
   }

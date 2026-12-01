@@ -50,6 +50,12 @@ export const JsonRowSchema = z.strictObject({ payload_json: z.string() });
 // Notes are the timeline's high-volume stream; storage inspection never reads them, nor a predecessor store's debug rows.
 export const INSPECTED_TIMELINE_KINDS = "kind NOT IN ('debug','note')";
 
+/** Run evidence's table: `run_evidence` from the log cutover on, the old `timeline_events` in a stopped predecessor store. */
+export function runEvidenceTable(database: DatabaseSync): "run_evidence" | "timeline_events" {
+  return database.prepare("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='run_evidence'").get() === undefined
+    ? "timeline_events" : "run_evidence";
+}
+
 /** How stored runs and commands are read; a stopped store below the custody schema reads both through the predecessor readers. */
 export type StoredReaders = Readonly<{ run: (raw: unknown) => PredecessorRunRecord; command: (raw: unknown) => ReturnType<typeof commandFromRow>;
   /** A lifecycle request in the current grammar, for checks that parse it with a current request schema. */
@@ -77,7 +83,7 @@ export function authenticatedPublicationDeletion(database: DatabaseSync, runId: 
     || receipt.traceId !== facts.traceId || receipt.attempt < facts.attempt || receipt.deletedAt < facts.confirmedAt
     || receipt.removed.find(entry=>entry.table === "runs")?.rows !== 1
     || !receipt.removed.some(entry=>entry.table === "run_checkpoints" && entry.rows > 0)
-    || !receipt.removed.some(entry=>entry.table === "timeline_events" && entry.rows > 0)
+    || !receipt.removed.some(entry=>(entry.table === "run_evidence" || entry.table === "timeline_events") && entry.rows > 0)
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
     || z.object({state:z.literal("succeeded"),outcome_json:z.string()}).parse(commandRaw).outcome_json !== canonicalJsonStringify(audit)
     || !settledRunDeletionIds(audit)?.includes(runId)) throw new Error("confirmed-publication-deletion-settlement-mismatch");
@@ -100,7 +106,7 @@ export function assertConfirmationPublication(database:DatabaseSync,id:string,re
   if (deleted && !authenticatedPublicationDeletion(database,publication.ledger.runId,publication,read)) throw authorityIntegrityError("confirmed-publication-deletion-unverified");
   const evidence = timelineEvidenceRepositories(database,read);
   reconstructConfirmedOperation(evidence,publication.timeline);
-  const raw = database.prepare("SELECT * FROM timeline_events WHERE id=?").get(publication.timeline.eventId);
+  const raw = database.prepare(`SELECT * FROM ${runEvidenceTable(database)} WHERE id=?`).get(publication.timeline.eventId);
   if (raw === undefined) {
     if (!authenticatedPublicationDeletion(database,publication.ledger.runId,publication,read)) throw authorityIntegrityError("confirmed-publication-timeline-missing");
     if (readTimelineRun(database,publication.ledger.runId,read) !== undefined) throw authorityIntegrityError("confirmed-publication-deleted-run-still-present");
@@ -173,13 +179,13 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
       }
     }
     const recoveryStart = (activityId: string) => {
-      const row = database.prepare("SELECT * FROM timeline_events WHERE id=?").get(activityId);
+      const row = database.prepare(`SELECT * FROM ${runEvidenceTable(database)} WHERE id=?`).get(activityId);
       const start = row === undefined ? undefined : timelineEventFromRow(row);
       if (start?.payload.kind !== "recovery-activity-started") throw refuse("recovery-activity-start-missing");
       return RecoveryActivitySchema.strip().parse(start.payload);
     };
     const recoveryEnd = (activityId: string) => {
-      const row = database.prepare("SELECT * FROM timeline_events WHERE id=?").get(deriveStableUuid("recovery-activity-ended", activityId));
+      const row = database.prepare(`SELECT * FROM ${runEvidenceTable(database)} WHERE id=?`).get(deriveStableUuid("recovery-activity-ended", activityId));
       const end = row === undefined ? undefined : timelineEventFromRow(row);
       if (end !== undefined && end.payload.kind !== "recovery-activity-ended") throw refuse("recovery-activity-end-invalid");
       return end?.payload.kind === "recovery-activity-ended" ? end.payload : undefined;

@@ -681,6 +681,7 @@ function resolveCrmReference(repositories: AuthorityRepositories, run: RunRecord
       referenceDigest: source.digest, checkpointDigest: data.checkpointDigest, key: command.target.key,
       sheetId: candidate.row.worksheetId, rowId: candidate.row.rowId, at: capturedAt,
     } });
+  if (appended.state === "logged") throw new Error("workbook-reference-row-selection-not-evidence");
   selections.set(command.target.key, { candidate, record: appended.record });
   const complete = completeCrmReferenceChoice(data, selections);
   return complete === undefined ? { state: "pending" as const }

@@ -25,7 +25,7 @@ const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.f
 // All three search reads share the BFF's key, including after a lane restart.
 const laneSigningKey = { signingKey: FingerprintSchema };
 const [SearchExportSelectionSchema] = OperatorXlsxExportRequestSchema.shape.selection.options;
-const searchExportTables = ["runs", "run_search", "run_checkpoints", "run_receipts", "run_results", "timeline_events"] as const satisfies readonly AuthorityTableName[];
+const searchExportTables = ["runs", "run_search", "run_checkpoints", "run_receipts", "run_results", "run_evidence"] as const satisfies readonly AuthorityTableName[];
 type SearchDocumentDependencies = Parameters<typeof collectSearchDocument>[0];
 
 function withLaneSearch<Result>(context: LaneReadContext, signingKey: string, read: (deps: SearchDocumentDependencies) => Result, exportSelection = false): Result {

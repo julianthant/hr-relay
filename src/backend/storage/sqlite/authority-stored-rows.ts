@@ -21,7 +21,7 @@ import { assertPredecessorWorkerHistory, isPredecessorWorkerHistory, predecessor
 import { withoutNativeRecordReadMemo } from "./run-record-row.js";
 import { SearchStateColumnSchema, runSearchIndexFromRow } from "./run-search-index.js";
 import { readAppSettings, readSettingsRecordConversion } from "./settings-storage.js";
-import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, runEvidenceFromRow, timelineEventFromRow } from "./timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, debugEventFromRow, predecessorTimelineEventFromRow, timelineEventFromRow } from "./timeline-repository.js";
 import { validateWorkbookLibrary, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION } from "./workbook-library-repository.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { IsoInstantSchema } from "../../../rules/identity/ids.js";
@@ -445,7 +445,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         }
         else if (table === "timeline_events") assertTimelineOwner(database,(expectedSchemaVersion < DEBUG_EVENTS_MIGRATION.version ? predecessorTimelineEventFromRow : timelineEventFromRow)(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "debug_events") assertTimelineOwner(database,debugEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
-        else if (table === "run_evidence") assertTimelineOwner(database,runEvidenceFromRow(raw),false,read,context.timelineOwnerInSnapshot);
+        else if (table === "run_evidence") assertTimelineOwner(database,timelineEventFromRow(raw),false,read,context.timelineOwnerInSnapshot);
         else if (table === "artifacts") {
           const {kind} = z.object({kind:z.enum(["imported","generated","extracted"])}).parse(raw);
           if (kind === "imported") importedArtifactFromRow(raw);

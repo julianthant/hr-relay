@@ -185,7 +185,8 @@ function captureLocalDebugLog(stateRoot: string) {
 export function importLocalDebugLog(stateRoot: string, repository: TimelineRepository): number {
   const { records, remove } = captureLocalDebugLog(stateRoot);
   for (const record of records) {
-    repository.append(record);
+    // A debug row is a log row: the log writer owns it once handed over, and state.db never holds it.
+    if (repository.append(record).state === "logged") continue;
     const stored = repository.get(record.eventId);
     if (stored === undefined || timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("boot-log-import-verification-failed");
   }

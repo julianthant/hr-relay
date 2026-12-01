@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { applicationDataWorkspace } from "../../app/config/runtime-isolation.js";
 import { isUpgradeableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
@@ -106,7 +106,9 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
       throw new IsolatedLibraryImportRefusedError("source-backup-changed");
     }
     const read = (source: typeof database): SourceLibrary => {
-      stage?.(source, manifest.createdAt);
+      // The backup's own timeline log, verified with it, carries the notes and spans its state no longer holds.
+      stage?.(source, manifest.createdAt, manifest.logFiles === undefined ? undefined
+        : join(dirname(manifestPath), `${manifest.backupFileName}.timeline.db`));
       const repository = createWorkbookLibraryRepository({ database: source, read: work => work(),
         mutate: () => { throw new Error("isolated-library-import-source-read-only"); } });
       const entries = repository.catalog();
