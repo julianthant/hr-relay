@@ -15,7 +15,7 @@ import { createRowStore } from "../../../../src/dashboard/client/subscriptions/r
 import { NativeRunEventWireSchema, NoteWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, StreamRowSchema } from "../../../../src/models/dashboard/subscription.js";
 
-const {world, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createRunQueueProjectionTestWorld();
+const {world, runRecordOf, queuedEventOf, appendOther, seedExitRunShape, cleanup } = createRunQueueProjectionTestWorld();
 
 
 afterEach(cleanup);
@@ -44,6 +44,10 @@ describe("THE run/queue projection", () => {
       taskEventsOf(w, 1, comparison, "done");
       const runId = uuidOf(1), traceId = traceOf(1), at = w.clock.now().toISOString();
       w.writer.emit({ t: "gate.opened", ts: at, workflow: original.id, runId, attempt: 1, traceId, spanPath: traceId, gate });
+      const enqueuedAt = w.authority.getRun(runId)?.envelope.enqueuedAt;
+      assert.ok(enqueuedAt);
+      w.authority.put(runRecordOf({ seed: 1, workflow: original.id, descriptor: original, enqueuedAt,
+        lifecycle: { state: "parked-gate", gateId: gate, parkedAt: at, resumeAt: gate }, claimGeneration: 1, version: 3 }));
 
       const pipeline = w.projection.queueSurface(runId)?.pipeline;
       assert.ok(pipeline);
@@ -170,7 +174,8 @@ describe("THE run/queue projection", () => {
     w.projection.onChange(change => w.database.withAuthorityTransaction(() => { publications.push(change.kind); }));
     w.projection.ingestFromTimeline();
 
-    assert.deepEqual(publications, ["snapshot"]);
+    // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
+    assert.deepEqual(publications, ["runs"]);
     assert.equal(w.database.getMeta().authorityGeneration, generation);
     assert.equal(w.projection.health().state, "live");
     const fold = w.projection.runFold(uuidOf(1));
