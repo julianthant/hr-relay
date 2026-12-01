@@ -13,6 +13,7 @@ import { z } from "zod";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { seedStorageReadFixture } from "../../../perf/storage-read-fixture.js";
 import { commitOf, STORAGE_READS } from "../../../perf/storage-read-benchmark.js";
@@ -20,7 +21,7 @@ import { commitOf, STORAGE_READS } from "../../../perf/storage-read-benchmark.js
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL("../../../../", import.meta.url)));
 
 /** The tables that grow with runs, commands and the timeline: a scan of one reads every run's rows. */
-export const PLAN_TABLES = Object.freeze(["runs", "commands", "command_audits", "run_checkpoints", "timeline_events", "write_intents",
+export const PLAN_TABLES = Object.freeze(["runs", "commands", "command_audits", "run_checkpoints", "run_evidence", "timeline_events", "write_intents",
   "notifications", "artifacts", "diagnostic_snapshots"] as const);
 
 /**
@@ -56,13 +57,10 @@ export const WHOLE_TABLE_READS: Readonly<Record<string, string>> = Object.freeze
   "SELECT * FROM write_intents ORDER BY id": "the maintenance inventory, the evidence upgrade and the application quit's activity proof "
     + "read every write intent",
   "SELECT * FROM run_checkpoints ORDER BY run_id,node_id": "the evidence upgrade converts every checkpoint",
-  "SELECT payload_json FROM timeline_events WHERE kind='operation-confirmed' ORDER BY cursor": "the doctor's preserved-evidence inspection reads every confirmation",
-  "SELECT json_extract(payload_json,'$.payload.event.runId') AS run_id FROM timeline_events WHERE kind='transaction.fenced'":
-    "the doctor's preserved-evidence inspection reads every fence",
   "SELECT id, workflow, trace_id, version FROM runs ORDER BY id": "the doctor's preserved-evidence inspection reads every run",
   "SELECT count(*) AS n FROM runs": "the run-history status counts every run; the count reads one covering index and decodes no row",
   "SELECT * FROM runs": "run deletion proves no retained run references the deleted cascade",
-  "SELECT * FROM timeline_events": "run deletion proves no retained event references the deleted cascade",
+  "SELECT id FROM runs": "a history archive built from a verified backup keeps the log rows of every archived run",
   "SELECT id,actor_id,payload_json,publications_json FROM notifications ORDER BY created_at,id":
     "a publication's source id lives in each row's publications array, which no column indexes; record schemas are out of this audit's reach",
 });
@@ -233,8 +231,13 @@ export async function auditStoreQueryPlans(): Promise<PlanAudit> {
   try {
     AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 1000, migrationOwner: "store-query-plan-audit" },
       manualClock(new Date("2026-08-12T09:00:00.000Z"))).close();
+    openLogDatabases(profile.path, profile.stateRoot).close();
     const database = new DatabaseSync(profile.path);
     try {
+      // Log statements name their tables unqualified on the log file's own connection; state.db holds no log table to shadow them.
+      for (const [file, schema] of [["timeline.db", "timeline"], ["dashboard.db", "dashboard"]] as const) {
+        database.prepare("ATTACH ? AS " + schema).run(join(profile.stateRoot, file));
+      }
       for (const statement of tempDdl) database.exec(statement);
       return auditPlans(database, collected);
     } finally {

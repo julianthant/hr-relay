@@ -87,9 +87,39 @@ function restoreSchema53ActorSources(database: DatabaseSync): void {
     WHERE EXISTS (SELECT 1 ${queued})`);
 }
 
+const SchemaObjectSchema = z.object({ type: z.enum(["table", "index", "trigger"]), sql: z.string() });
+let schema56LogObjects: Readonly<{ tables: readonly string[]; objects: readonly string[] }> | undefined;
+/** The log tables with their indexes and triggers, exactly as schema 56 creates them. */
+function schema56LogTableObjects(): Readonly<{ tables: readonly string[]; objects: readonly string[] }> {
+  if (schema56LogObjects !== undefined) return schema56LogObjects;
+  const reference = new DatabaseSync(":memory:");
+  try {
+    for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= 56)) for (const statement of migration.statements) reference.exec(statement);
+    const rows = reference.prepare("SELECT type, sql FROM sqlite_schema WHERE tbl_name IN ('timeline_events','debug_events') AND sql IS NOT NULL ORDER BY rowid").all()
+      .map(row => SchemaObjectSchema.parse(row));
+    schema56LogObjects = { tables: rows.filter(row => row.type === "table").map(row => row.sql), objects: rows.filter(row => row.type !== "table").map(row => row.sql) };
+    return schema56LogObjects;
+  } finally { reference.close(); }
+}
+
+/** Before schema 57 run evidence lived among the timeline rows of `state.db`, beside `debug_events`. */
+export function restoreSchema56LogTables(database: DatabaseSync): void {
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  const { tables, objects } = schema56LogTableObjects();
+  for (const statement of tables) database.exec(statement);
+  database.exec(`INSERT INTO timeline_events SELECT * FROM run_evidence ORDER BY cursor;
+    INSERT INTO sqlite_sequence(name,seq) SELECT 'timeline_events',seq FROM sqlite_sequence WHERE name='run_evidence';
+    INSERT INTO sqlite_sequence(name,seq) SELECT 'debug_events',seq FROM sqlite_sequence WHERE name='run_evidence';
+    UPDATE authority_changes SET table_name='timeline_events' WHERE table_name='run_evidence';
+    DROP TABLE run_evidence`);
+  for (const statement of objects) database.exec(statement);
+  database.exec("UPDATE database_states SET schema_version=56; PRAGMA user_version=56");
+}
+
 /** Before schema 55 an update of a run-watch message or watch logged only its new id. */
 export function restoreSchema54WatchLinks(database: DatabaseSync): void {
-  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema56LogTables(database);
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 56);
   for (const table of ["assistant_messages", "assistant_run_watches"] as const) {
     database.exec(`DROP TRIGGER ${table}_change_update`);
     database.exec(changeLogTriggers(table)[1]);
@@ -98,7 +128,7 @@ export function restoreSchema54WatchLinks(database: DatabaseSync): void {
 }
 
 export function restoreSchema52RunWatches(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema54WatchLinks(database);
+  if (Number(database.prepare("PRAGMA user_version").get()?.user_version) >= 56) restoreSchema54WatchLinks(database);
   if (database.prepare("PRAGMA user_version").get()?.user_version === 54) {
     restoreSchema53ActorSources(database);
     database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=53; PRAGMA user_version=53");

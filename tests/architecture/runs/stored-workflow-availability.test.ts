@@ -69,7 +69,7 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["listGateResults", [storedRunReader, timelineCompatibility, queueProjection, "src/backend/runs/queries/run-detail-types.ts", "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
   ["gateResults", gatePortWiring],
   // Wiring passes the repository through or prunes it; point reads fetch one deterministic event by ID.
-  ["timelineEvents", ["src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
+  ["timelineEvents", ["src/backend/app/composition/dashboard/dashboard-wiring.ts", "src/backend/app/composition/dashboard/queue.ts", "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/runtime-resources.ts", "src/backend/app/composition/dashboard/timeline.ts",
     "src/backend/runs/queries/ocr-record-members.ts", "src/backend/runs/queries/run-detail/gate-park.ts", "src/backend/runs/queries/run-detail/ucpath-findings.ts"]],
   ["parkedWriteChecks", [storedRunReader]],
