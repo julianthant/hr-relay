@@ -35,7 +35,8 @@ export function isRetiredStoredCommand(ports: StoredCommandWorkflows, request: R
     return undefined;
   };
   const affected: unknown = result !== undefined && "affectedTargets" in result ? result.affectedTargets : [];
-  const targets = [request.target, ...(Array.isArray(affected) ? affected : [])].filter((target): target is object => typeof target === "object" && target !== null);
+  const listed: readonly unknown[] = Array.isArray(affected) ? affected : [];
+  const targets = [request.target, ...listed].filter((target): target is object => typeof target === "object" && target !== null);
   return targets.some(target => {
     const workflow = workflowOf(target);
     return workflow !== undefined && ports.resolve(workflow) === undefined;

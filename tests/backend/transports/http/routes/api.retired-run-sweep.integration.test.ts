@@ -45,6 +45,7 @@ const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
   "/api/v1/runs/:runId/ocr/commands/:commandId": "neither fixture run is an OCR run",
   "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
   "/api/v1/intake/:sessionId/commands/:commandId": "the fixture holds no intake session",
+  "/api/v1/runs/:runId/rerun-values": "a rerun needs a finished run; the registered fixture run is queued",
 };
 
 function workerCommand(commandId: string, workflowId: string) {
@@ -277,7 +278,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
 
   assert.deepEqual(leaks, [], "a retired run's stored values never reach a served body");
   const unreached = paths.filter(path => /:(?:runId|commandId|notificationId)\b/u.test(path) && !reached.has(path));
-  assert.deepEqual(unreached, Object.keys(UNREACHED_BY_FIXTURE).filter(path => paths.includes(path)),
+  assert.deepEqual(unreached.toSorted((a, b) => a.localeCompare(b)), Object.keys(UNREACHED_BY_FIXTURE).filter(path => paths.includes(path)).toSorted((a, b) => a.localeCompare(b)),
     `every run, command and notification route reaches its registered fixture: ${JSON.stringify(Object.fromEntries(unreached.map(path => [path, answers.get(path)?.slice(0, 3)])))}`);
   for (const query of ["sweepsentinel", RETIRED_WORKFLOW, "sweepsentinel&scope=subject"]) {
     const response = served.get(`GET /api/v1/search?q=${query}`);
