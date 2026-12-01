@@ -126,3 +126,35 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
     } else assert.equal(f.reenrol().port, undefined);
   } finally { await f.close(); vi.useRealTimers(); }
 });
+
+it("keeps a waiting switch available with its last counts through every later wait until it commits", async () => {
+  vi.useFakeTimers();
+  // each later reply: [commit reply, read reply before the next retry]
+  const waits = [
+    [{ state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }, Response.json(ready)],
+    [{ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, Response.json({ state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }, { status: 409 })],
+    [{ state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, Response.json({ state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }, { status: 409 })],
+  ] as const;
+  const commits: unknown[] = [busy, ...waits.map(([reply]) => reply)];
+  let reads: Response[] = [];
+  const f = await fixture({
+    "/api/v1/profile/duo/reenrol/begin": () => Response.json(ready),
+    "/api/v1/profile/duo/reenrol/read": () => reads.shift() ?? Response.json(ready),
+    "/api/v1/profile/duo/reenrol/commit": () => { const reply = commits.shift(); return reply === undefined ? Response.json(active) : Response.json(reply, { status: 409 }); },
+  });
+  const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(() => f.reenrol().begin());
+    await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
+    for (const [reply, read] of waits) {
+      reads = [read.clone()];
+      await tick();
+      assert.equal(f.reenrol().port?.unavailable, false, `${reply.code} read`);
+      if (read.status === 409) await tick();
+      assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true, reply.code);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u, reply.code);
+    }
+    await tick();
+    assert.equal(f.reenrol().port, undefined);
+  } finally { await f.close(); vi.useRealTimers(); }
+});

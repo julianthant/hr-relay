@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, it, vi } from "vitest";
-import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation, duoSummary, useDuoBrowser, usePublicProfileSession, useServedDuoSetup, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
+import { createServedOnboardingPort, duoMethodLabels, duoMethodPresentation, duoSummary, signInProblems, useDuoBrowser, usePublicProfileSession, useServedDuoSetup, validateOnboarding } from "../../../../src/dashboard/surfaces/shell/onboarding-model.js";
 import type { ProfileOnboardingMethodState } from "../../../../src/models/profiles/public-profile.js";
 
 describe("onboarding validation", () => {
@@ -116,6 +116,43 @@ it("keeps a counted log out refusal across a stale read and settles its pending 
     await tick();
     assert.deepEqual(session.state, { state: "signed-out" });
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
+describe("a pending log out across every reply it can meet", () => {
+  const operationId = "00000000-0000-4000-8000-000000000001", counts = { runs: 1, writes: 0, duo: 0, artifacts: 2, children: 0, commands: 0 };
+  const pendingLogout = { state: "cancelling", operationId, busyCounts: counts };
+  const details = { firstName: "Fixture", lastName: "Operator", email: "fixture@ucsd.edu", password: "disposable-fixture-password", ucpathUsername: "fixture@ucsd.edu", ucpathPassword: "disposable-fixture-password" };
+  // reply to a sign-in while the log out is pending -> the sign-in line the form shows beside the log out wait
+  it.each([
+    ["PROFILE_TRANSITION_BLOCKED", { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: { ...counts, artifacts: 0 } }, /waits until the other profile logs out/u],
+    ["PROFILE_SIGN_IN_REFUSED", { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" }, /Wrong email or password/u],
+    ["PROFILE_DUO_REENROL_BUSY", { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }, /./u],
+    ["PROFILE_LOGOUT_BLOCKED", { state: "refused", code: "PROFILE_LOGOUT_BLOCKED" }, undefined],
+    ["PROFILE_SESSION_STALE", { state: "refused", code: "PROFILE_SESSION_STALE" }, undefined],
+  ] as const)("keeps the log out and its counts after %s until a terminal read", async (code, reply, signInLine) => {
+    vi.useFakeTimers();
+    const reads: unknown[] = [pendingLogout, { state: "refused", code: "PROFILE_SESSION_STALE" }, { state: "cancelling", operationId }, { state: "signed-out", signUpRequired: false }];
+    const client = createDashboardClient({ baseUrl: "http://127.0.0.1:5174", fetchImpl: async url => Response.json(new URL(url).pathname.endsWith("/sign-in")
+      ? reply : reads.length > 1 ? reads.shift() : reads[0]) });
+    const host = document.createElement("div"), root = createRoot(host);
+    let session!: ReturnType<typeof usePublicProfileSession>;
+    function Probe() { session = usePublicProfileSession(client, true); return null; }
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => { await session.port.submit("login", details); });
+      for (const step of [`after ${code}`, "after a stale read", "after a countless status"]) {
+        assert.deepEqual(session.state, pendingLogout, step);
+        const lines = signInProblems(session.state, false, session.signInRefusal);
+        assert.match(lines.problem ?? "", /1 run, 2 artifacts/u, step);
+        if (signInLine === undefined) assert.equal(lines.signInProblem, undefined, step); else assert.match(lines.signInProblem ?? "", signInLine, step);
+        if (step !== "after a countless status") await tick();
+      }
+      await tick();
+      assert.deepEqual(session.state, { state: "signed-out", signUpRequired: false });
+      assert.equal(session.signInRefusal, undefined);
+    } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+  });
 });
 
 it("never carries selected public-session authority into a replacement client", async () => {
