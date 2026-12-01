@@ -22,7 +22,7 @@ import { ASSISTANT_HISTORY_MIGRATION } from "./assistant-history.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 import { byteAwareRow } from "./assistant-attachments.js";
 import { RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS } from "../../../models/config/authority-schema-versions.js";
-import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION, RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, isWorkerCustodyDroppedTable, SQLITE_MIGRATIONS, isCurrentAuthoritySchemaVersion, isSupportedStoppedAuthoritySchemaVersion, migrationTableNames, tableClassification } from "./migrations.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION, RETIRED_STATE_LOG_TABLES, WORKER_CUSTODY_DROPPED_TABLES, WORKER_CUSTODY_SCHEMA_VERSION, SQLITE_MIGRATIONS, isCurrentAuthoritySchemaVersion, isSupportedStoppedAuthoritySchemaVersion, migrationTableNames, tableClassification } from "./migrations.js";
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection } from "./recovery-contracts.js";
 import { readIntPragma, CountRowSchema, readTextPragma, inspectionTableNames, readMetaRow, PageCountRowSchema } from "./authority-connection.js";
 import { AuthorityFormatUnsupportedError, authorityIntegrityError, inspectStoredData, AuthoritySchemaVersionError } from "./authority-errors.js";
