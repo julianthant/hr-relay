@@ -301,7 +301,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
     if (guarded && inCapture.getStore() !== true) refuse();
     return readSnapshot(read);
   });
-  vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
+  const transactionGuard = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
   vi.spyOn(database, "listItemAttemptHistorySources").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runFold").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runLogSnapshot").mockImplementation(refuse);
@@ -342,10 +342,12 @@ it("serves run routes and the stream panel through the composed navigation lane"
   probePanel = () => { database.withAuthorityReadSnapshot(() => undefined); };
   // A new run on the open day: main's background fold publishes a snapshot, which re-reads the open run panel.
   const admittedId = randomUUID();
+  transactionGuard.mockImplementation(transact);
   transact(({ runs, runStateFacts }) => {
     runs.enqueue(RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: admittedId, itemId: admittedId, traceId: "pl-170000-2224" } }));
     runStateFacts.admit(admittedId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Later run", subtitle: null });
   });
+  transactionGuard.mockImplementation(refuse);
   main.ingestAuthority();
   await vi.waitFor(() => { assert.ok(refused > panelRefusedBefore, "a panel read started by a background fold must still be refused"); }, { timeout: 15_000 });
   probePanel = undefined;
