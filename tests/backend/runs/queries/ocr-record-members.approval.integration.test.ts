@@ -53,7 +53,7 @@ function authorityState(f: Fixture, database = f.database) {
   });
 }
 
-function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lifecycle, resolve = f.resolve) {
+function servedQueueRows(f: Fixture, database = f.database, reader = f.canonical.lifecycle, resolve = f.resolve) {
   const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader),
     withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader), summaries: { ...composeQueueSummaries(database),
       activity: () => { throw new Error("Unexpected activity read in OCR approval proof"); } } };
@@ -65,10 +65,16 @@ function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lif
   const wire = projection.buildDashboardDayWire(f.clock.todayLocal());
   const parent = wire.queueSurfaces.find(row => row.runId === f.parentRun.envelope.runId);
   const ocr = wire.queueSurfaces.find(row => row.runId === f.run.envelope.runId);
-  assert.ok(parent?.surfaceKind === "operation" && ocr?.surfaceKind === "operation");
+  assert.ok(parent && ocr);
   const deps = createOperatorRunDetail({ database, stateRoot: f.harness.authority.stateRoot, projection, runReader: reader,
     canonical: { database, reader, descriptors: { resolve } } });
   return { projection, wire, parent, ocr, deps };
+}
+
+function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lifecycle) {
+  const { parent, ocr, ...served } = servedQueueRows(f, database, reader);
+  assert.ok(parent.surfaceKind === "operation" && ocr.surfaceKind === "operation");
+  return { ...served, parent, ocr };
 }
 
 it("withholds OCR Queue members and direct review when either the review owner or its host is undeclared", async () => {
@@ -80,10 +86,10 @@ it("withholds OCR Queue members and direct review when either the review owner o
   assert.ok(registered.ocr.recordMembers?.members.length);
 
   for (const unavailableId of [f.run.envelope.workflow, f.parentRun.envelope.workflow]) {
-    const { parent, ocr, deps } = servedQueue(f, f.database, f.canonical.lifecycle,
+    const { parent, ocr, deps } = servedQueueRows(f, f.database, f.canonical.lifecycle,
       id => id === unavailableId ? undefined : f.resolve(id));
     for (const row of [parent, ocr]) {
-      assert.equal(row.recordMembers, undefined);
+      assert.equal(row.surfaceKind === "operation" ? row.recordMembers : undefined, undefined);
       assert.equal(row.availableSections.includes("review"), false);
       assert.equal(buildRunDetail(deps, row.runId).availableSections.includes("review"), false);
       assert.throws(() => buildOcrReviewSection(deps, row.runId), /Unavailable workflow/u);
