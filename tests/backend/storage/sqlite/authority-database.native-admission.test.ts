@@ -9,7 +9,6 @@ import { composeWorkerRuntime } from "../../../../src/backend/app/composition/wo
 import { runCredentialSourceRetentionCase } from "../../../support/helpers/credential-source-retention.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { WorkerControlRefusal } from "../../../../src/models/run/worker-control.js";
@@ -78,15 +77,20 @@ afterEach(_afterEachFixture0);
     finally {db.close();}
   });
   it.each(["transaction","savepoint"] as const)("keeps a lost owner's refusal and the failed closure in custody when the %s rollback faults",async scope=>{
-    const f=await fixture();const authority=f.open();
-    const rollbackFault=new Error("injected-rollback-fault"),retained:unknown[]=[];
+    const f=await fixture();const retained:unknown[]=[];
+    // Custody is observed on a view of the admission so the fixture's lifetime can still close.
+    const admission=new Proxy(Object.create(f.admission) as typeof f.admission,{get:(_view,key)=>{
+      if(key==="retainSourceClosure")return (error:unknown)=>{retained.push(error);};
+      const value:unknown=Reflect.get(f.admission,key);
+      return typeof value==="function"?value.bind(f.admission) as unknown:value;
+    }});
+    const authority=AuthorityDatabase.open(admission,{path:f.path,busyTimeoutMs:250,migrationOwner:"native-test"});
+    const rollbackFault=new Error("injected-rollback-fault");
     const exec:unknown=Reflect.get(DatabaseSync.prototype,"exec");if(typeof exec!=="function")throw new Error("missing native exec");
     vi.spyOn(DatabaseSync.prototype,"exec").mockImplementation(function(this:DatabaseSync,sql:string){
       Reflect.apply(exec,this,[sql]);
       if(scope==="transaction"?sql==="ROLLBACK":sql.startsWith("ROLLBACK TO SAVEPOINT"))throw rollbackFault;
     });
-    // Custody is observed here so the fixture's lifetime can still close.
-    vi.spyOn(RuntimeAdmission.prototype,"retainSourceClosure").mockImplementation(error=>{retained.push(error);});
     const unwind=(failure:Error):unknown=>{
       const work=()=>{throw failure;};
       try{authority.withAuthorityTransaction(()=>scope==="transaction"?work():authority.withAuthorityTransaction(work));}
