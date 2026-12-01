@@ -122,19 +122,23 @@ describe("write fence claim admission", () => {
       const releaseFault = new Error("injected savepoint release fault");
       faultNative(sql => sql.startsWith("RELEASE SAVEPOINT"), releaseFault);
       let result: unknown;
+      const unwind = new Error("the caller unwinds on the returned refusal");
       try {
-        // The sequencer fences inside its own transaction, so the fence runs on a savepoint.
-        result = h.database.withAuthorityTransaction(({ writeIntents }) => operation === "fenceAttempt"
-          ? writeIntents.fenceAttempt({ ...fence, claim })
-          : writeIntents.refenceRetryable({ ...fence, claim, expectedVersion: 2 }));
+        // The sequencer fences inside its own transaction, so the fence runs on a savepoint; it then unwinds on the refusal.
+        assert.throws(() => h.database.withAuthorityTransaction(({ writeIntents }) => {
+          result = operation === "fenceAttempt"
+            ? writeIntents.fenceAttempt({ ...fence, claim })
+            : writeIntents.refenceRetryable({ ...fence, claim, expectedVersion: 2 });
+          throw unwind;
+        }), (error: unknown) => error === unwind);
       } finally { vi.restoreAllMocks(); }
       assert.deepEqual(result, { state: "refused", refusal: { reason: "lost" } });
       assert.equal(JSON.stringify({ intent: intentByKey(h.database),
         attempts: h.database.authority.writeAttempts.listByIntent(original.intent.writeIntentId) }), before);
       await proveHeldClosure(h.authorityPath, closure => {
-        const [lost, fault] = closure.errors;
+        const lost: unknown = closure.errors[0];
         assert.ok(lost instanceof WorkerControlRefusal && lost.message === "worker-execution-lost");
-        assert.equal(fault, releaseFault);
+        assert.equal(closure.errors[1], releaseFault);
       });
     });
   }
