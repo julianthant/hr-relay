@@ -449,6 +449,8 @@ it("opens the run panel for a retained run whose workflow this build does not de
   assert.match(logs, /Unavailable for this historical run/u);
   assert.match(logs, /transaction-fenced/u);
   assert.doesNotMatch(JSON.stringify(panel), /retired-result/u);
+  const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+  assert.match(JSON.stringify(projected.steps), /Unavailable for this historical run/u);
   assert.deepEqual(buildRunSection(unavailable, run.envelope.runId, "context-data"), {
     section: "context-data", payload: { runId: run.envelope.runId, state: "unavailable",
       reason: "descriptor-unavailable", entries: [], observations: [] },

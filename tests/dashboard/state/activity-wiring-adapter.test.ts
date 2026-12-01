@@ -311,7 +311,8 @@ it("opens registered and retained Logs from the same report and labels the retai
     const row = rows.find(row => row.runId === runId);
     assert.ok(row);
     const detail = FIXTURE_RUN_DETAILS[FIXTURE_IDS.doneRun];
-    return RunDetailWireSchema.parse({ ...detail, runId, rowRevision: row.rowRevision, availableSections: ["logs"], timeline: { events: [] },
+    return RunDetailWireSchema.parse({ ...detail, runId, rowRevision: row.rowRevision, availableSections: ["logs"],
+      timeline: { events: [], ...(row.workflowUnavailable === true ? {} : { steps: [] }) },
       captures: undefined, header: { ...detail.header, runId, attempt: row.attempt, traceId: row.traceId,
         workflowId: row.workflowId, workflowUnavailable: row.workflowUnavailable } });
   });

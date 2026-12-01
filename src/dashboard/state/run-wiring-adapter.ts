@@ -193,8 +193,9 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
       || row.spanPath !== identity.spanPath || row.producer.nodeId !== identity.nodeId) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_MISMATCH");
   }
   if (rowIds.size !== rows.length) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_DUPLICATE");
-  const categories = detail.timeline.steps;
-  if (categories === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
+  const retainedWorkflow = detail.header.workflowUnavailable === true;
+  if (detail.timeline.steps === undefined && !retainedWorkflow) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
+  const categories = detail.timeline.steps ?? [];
   const resolveOwner = runTimelineOwnerResolver(categories);
   const categoryOf = (nodeId: string | undefined) => {
     const owner = resolveOwner(nodeId);
@@ -214,10 +215,11 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
   for (const event of detail.timeline.events) {
     const identity = native(event.native);
     if (identity.nodeId === undefined || event.categoryKey !== categoryOf(identity.nodeId)?.key
-      || event.categoryKey === undefined || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_TIMELINE_IDENTITY_MISMATCH");
+      || event.categoryKey === undefined && !retainedWorkflow || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_TIMELINE_IDENTITY_MISMATCH");
     eventIds.add(identity.eventId); orders.add(identity.order);
   }
-  for (const row of rows) if (row.native?.nodeId !== undefined && categoryOf(row.native.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
+  const missingCategory = (nodeId: string | undefined) => !retainedWorkflow && nodeId !== undefined && categoryOf(nodeId) === undefined;
+  for (const row of rows) if (missingCategory(row.native?.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
   for (const section of snapshot.sections) {
     if (section.section === "workbook-writes") {
       for (const operation of section.payload.operations) {
@@ -229,8 +231,7 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
       for (const choice of section.payload.referenceChoices ?? []) {
         const identity = native(choice.native);
         const timelineOwner = workbookReferenceTimelineEvent(choice, detail);
-        if (identity.spanPath !== detail.header.traceId
-          || identity.nodeId !== undefined && categoryOf(identity.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_REFERENCE_IDENTITY_MISMATCH");
+        if (identity.spanPath !== detail.header.traceId || missingCategory(identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_REFERENCE_IDENTITY_MISMATCH");
         if (timelineOwner === undefined) {
           if (eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_DECISION_IDENTITY_DUPLICATE");
           eventIds.add(identity.eventId); orders.add(identity.order);
@@ -260,7 +261,7 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
     if (detail.timeline.events.some(event => event.native?.eventId === identity.eventId)
       || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_DECISION_IDENTITY_DUPLICATE");
     eventIds.add(identity.eventId); orders.add(identity.order);
-    if (identity.nodeId !== undefined && categoryOf(identity.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
+    if (missingCategory(identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
     if (section.section === "parked-write" && (section.payload.runId !== identity.runId
       || section.payload.runAttempt !== identity.attempt || identity.nodeId === undefined)) throw new RunLogIdentityError("RUN_LOG_WRITE_IDENTITY_MISMATCH");
     if (section.section === "failure" && section.payload.state === "available"

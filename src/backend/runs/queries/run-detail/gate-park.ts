@@ -864,16 +864,16 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   if (latestPark !== undefined && !matchesOccurrence(latestPark)) throw new LogIdentityRefusedError("RUN_LOG_WRITE_NATIVE_IDENTITY_MISMATCH");
   const nativeEvent = latestPark?.record;
   const native = latestPark?.payload;
-  const workflowAvailable = deps.descriptors.resolve(authority.envelope.workflow) !== undefined;
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
-  const acceptsTransactionId = workflowAvailable && descriptor !== undefined
+  const workflowAvailable = (deps.canonical === undefined ? deps.descriptors.resolve(authority.envelope.workflow) : descriptor) !== undefined;
+  const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
     && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction"
       && node.commit.uses.id === intent.taskId && acceptsRecheckTransactionId(node.commit.uses.writeSafety.completion));
   let check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" }
     = { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" };
-  if (workflowAvailable && descriptor !== undefined && repositories !== undefined && deps.authorityIdentity !== undefined && native !== undefined
+  if (descriptor !== undefined && repositories !== undefined && deps.authorityIdentity !== undefined && native !== undefined
     && intent.bindingProof.kind === "subject-match" && ["ucpath/create-termination", "ucpath/delete-pending-terminations", "kuali/save-separation-finalization"].includes(intent.taskId)) {
     // The check runs on an idle running member of the run's workflow; its card fence is the pool's lifetime and version.
     const worker = repositories.workerSlots.list(authority.envelope.workflow).filter(slot => slot.retiredAt === null)
@@ -911,7 +911,8 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   const actions = workflowAvailable
     ? ActionDescriptorWireSchema.array().parse(parkedWriteActionsWithCheck(authority, intent, check, canFileAgain, canMarkFailed, readBack))
     : [];
-  return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(lastCheck === undefined ? {} : { lastCheck: { ...lastCheck, target: publicWriteTarget(lastCheck.target) } }),
+  return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(workflowAvailable ? {} : { workflowUnavailable: true }),
+    ...(lastCheck === undefined ? {} : { lastCheck: { ...lastCheck, target: publicWriteTarget(lastCheck.target) } }),
     ...(intent.taskId === "ucpath/create-termination" ? { ucpathFindings: retainedUcpathFindings(deps, authority, intent, latest) } : {}),
     ...(native === undefined || nativeEvent === undefined ? {} : { native: {
       eventId: nativeEvent.eventId, order: nativeEvent.cursor, runId: native.runId,

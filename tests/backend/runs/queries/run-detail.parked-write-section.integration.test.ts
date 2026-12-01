@@ -4,6 +4,8 @@ import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-d
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { availableSections, buildRunDetail, buildRunSection, readRunPanel, type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
+import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../../src/models/run/rerun.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -246,7 +248,13 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
 
     it("serves retained parked evidence without execution choices when the descriptor is missing", async () => {
       const w = await world();
-      seed(w);
+      const { traceId } = runRecordOf({ seed: 1 }).envelope;
+      const proof = { ...SUBJECT_PROOF, runId: RUN_ID, afterPrepareSpanPath: `${traceId}/termination/prepare` };
+      seed(w, { intent: parkedIntentOf({ proof }) });
+      w.timeline.append({ schemaVersion: 1, eventId: uuidOf(9801), workflow: "person-lookup",
+        scope: { kind: "run", runId: RUN_ID }, occurredAt: NOW, recordedAt: NOW, retentionDate: "2026-07-31",
+        source: { kind: "native" }, payload: { kind: "write-parked", workflow: "person-lookup", runId: RUN_ID,
+          attempt: 1, traceId, nodeId: "termination", writeIntentId: INTENT_ID, generation: 1 } });
       const panel = await readRunPanel(depsOf(w, null), RUN_ID, new AbortController().signal);
       assert.equal(panel.detail.header.workflowUnavailable, true);
       const parked = panel.sections.find(section => section.section === "parked-write");
@@ -255,10 +263,16 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.equal(contract.state, "unavailable");
       if (contract.state !== "unavailable") throw new Error("unreachable");
       assert.match(contract.reason, /no registered descriptor/);
+      assert.equal(parked.payload.workflowUnavailable, true);
       assert.deepEqual(parked.payload.actions, []);
       assert.deepEqual(parked.payload.decision?.options, []);
       assert.equal(parked.payload.check?.state, "unavailable");
       assert.equal(parked.payload.writeIntentId, INTENT_ID);
+      assert.equal(ParkedWriteDetailWireSchema.safeParse({ ...parked.payload, workflowUnavailable: undefined }).success, false);
+      const projection = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+      const entry = projection.steps.find(step => step.id === INTENT_ID)?.entries[0];
+      assert.ok(entry?.kind === "decision");
+      assert.equal(entry.decision.served, undefined);
     });
 
     it("names the missing transaction node when no contract commits this task", async () => {

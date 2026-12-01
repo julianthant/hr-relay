@@ -921,6 +921,7 @@ export type ProofContractWire = z.infer<typeof ProofContractWireSchema>;
 
 /** The parked-write section: a `parked-write` run is the one lifecycle whose ordinary controls are REFUSED BY NAME, because a fenced write may already exist in a real HR system. */
 export const ParkedWriteDetailWireSchema = z.strictObject({
+  workflowUnavailable: z.literal(true).optional(),
   ucpathFindings: UcpathFindingsDetailSchema.optional(),
   acceptsTransactionId: z.boolean(),
   check: z.discriminatedUnion("state", [
@@ -947,11 +948,15 @@ export const ParkedWriteDetailWireSchema = z.strictObject({
   subject: ParkedWriteSubjectWireSchema,
     /* What a confirmed-PRESENT resolution has to carry, derived from the commit contract this intent names; before it, a write that DID land could only be recorded as absent. */
   proofContract: ProofContractWireSchema,
-    /* An interactive control exists only because the SERVER described it; both typed resolutions are always served for a parked run, because hiding either would pre-decide the operator's question. */
-  actions: z.array(ActionDescriptorWireSchema).min(1),
+  actions: z.array(ActionDescriptorWireSchema),
   decision: RunDecisionWireSchema.optional(),
 }).superRefine((parked, context) => {
   refineDecisionActions(parked.decision, parked.actions, context, ["decision"]);
+  if (parked.workflowUnavailable === true
+    ? parked.actions.length > 0 || parked.acceptsTransactionId || parked.check?.state === "available" || (parked.decision?.options.length ?? 0) > 0
+    : parked.actions.length === 0) {
+    context.addIssue({ code: "custom", path: ["actions"], message: "parked-write controls must match workflow availability" });
+  }
   if (parked.ucpathFindings !== undefined && (parked.system !== "ucpath" || parked.taskId !== "ucpath/create-termination")) {
     context.addIssue({ code: "custom", path: ["ucpathFindings"], message: "UCPath findings belong to a parked termination submit" });
   }
