@@ -20,18 +20,33 @@ const globalInputs = [
 const workflowExplorerTest = /^tests\/backend\/transports\/http\/routes\/explorer\.[^/]+\.integration\.test\.ts$/u;
 const workflowFacts = "src/backend/assistant/plugins/workflows/facts.json";
 const workflowFactsTest = "tests/backend/assistant/plugins/workflows/facts.integration.test.ts";
-// Predecessor-schema tests downgrade a current store, so they break on actor-source or run-search schema changes many imports away.
+// Predecessor-schema, table-inventory and run-state fact tests pin the authority schema, so they break on actor-source,
+// run-search or run-state fact changes many imports away.
 const schemaSources = new Set([
+  "src/backend/storage/sqlite/authority-inspection.ts",
   "src/backend/storage/sqlite/migrations.ts",
   "src/backend/storage/sqlite/run-search-index.ts",
   "src/backend/storage/sqlite/run-state-facts.ts",
   "src/models/config/authority-schema-versions.ts",
 ]);
 const schemaPredecessorTests = [
+  "tests/backend/runs/lifecycle/run-record-service.authority-journal-and-settlement.integration.test.ts",
+  "tests/backend/runs/queries/search.metadata-index.integration.test.ts",
+  "tests/backend/runtime/writes/write-sequencer.claim-loss.integration.test.ts",
   "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
   "tests/backend/storage/maintenance/upgrade.worker-custody-matrix.integration.test.ts",
+  "tests/backend/storage/sqlite/authority-database.check-closure-store.integration.test.ts",
+  "tests/backend/storage/sqlite/migrations.aggregate-refresh.integration.test.ts",
+  "tests/backend/storage/sqlite/migrations.database-table-retirement.integration.test.ts",
+  "tests/backend/storage/sqlite/migrations.ocr-extractions.integration.test.ts",
+  "tests/backend/storage/sqlite/migrations.ocr-search.integration.test.ts",
+  "tests/backend/storage/sqlite/migrations.storage-upgrade.integration.test.ts",
+  "tests/backend/storage/sqlite/run-store-contracts.write-sequencer.integration.test.ts",
+  "tests/backend/storage/sqlite/worker-custody-migration.recovered-write.integration.test.ts",
   "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts",
+  "tests/models/config/authority.integration.test.ts",
   "tests/models/events/timeline.integration.test.ts",
+  "tests/rules/write-safety/write-safety.integration.test.ts",
 ];
 const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
 
