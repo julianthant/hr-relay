@@ -87,6 +87,7 @@ it("withholds OCR review and refuses review commands when the owner or host is u
   assert.ok(review.section === "review" && review.payload.ocr?.approval !== undefined);
   assert.ok(review.payload.records.length > 0);
   assert.ok(registered.ocr.recordMembers?.members.length);
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
 
   for (const unavailableId of [f.run.envelope.workflow, f.parentRun.envelope.workflow]) {
     const resolve = (id: string) => id === unavailableId ? undefined : f.resolve(id);
@@ -109,7 +110,7 @@ it("withholds OCR review and refuses review commands when the owner or host is u
     const before = current();
     assert.equal(before.child?.lifecycle.state, "parked-gate");
     assert.equal(before.gate, undefined);
-    for (const command of [f.approval(), f.command("correct-ocr-record", 1)]) {
+    for (const command of [f.approval(), f.command("correct-ocr-record", 2)]) {
       const result = kernel.execute(command);
       assert.deepEqual(result, {
         state: "rejected", commandId: command.commandId, code: "target-not-found", message: "Unavailable workflow",
