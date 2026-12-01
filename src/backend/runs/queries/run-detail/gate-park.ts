@@ -336,7 +336,7 @@ export function buildRunGate(
       label: workflow.label, openedAt: run.lifecycle.parkedAt, revision: 1,
     } : { state: "absent", reason: workflow.label };
   }
-  const stored = readStoredGateRecords(deps, run);
+  const stored = readStoredGateRecords(deps, run, workflow);
   for (const result of stored) {
     if (result.runId !== runId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: gate for ${runId}`);
   }

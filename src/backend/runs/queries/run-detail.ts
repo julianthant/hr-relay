@@ -7,14 +7,14 @@ import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../r
 import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
 import { WorkerActivitySchema, WorkerDirectiveSchema } from "../../runtime/workers/worker-messages.js";
 import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
-import { readStoredGateRecords, readStoredRunTimeline, readStoredRunWorkflow } from "./stored-run-read.js";
+import { readStoredGateRecords, readStoredRunTimeline, readStoredRunTitle, readStoredRunWorkflow } from "./stored-run-read.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../storage/sqlite/dashboard-read-host.js";
 import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
-import { availableSections, runWorkflowAvailable } from "./run-detail/availability.js";
+import { availableSections } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { projectTypedSteps, type TypedStepView } from "./run-detail/typed-values.js";
@@ -297,7 +297,8 @@ export function buildRunDetail(
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
-  const workflowAvailable = runWorkflowAvailable(deps, authority);
+  const storedWorkflow = readStoredRunWorkflow(deps, authority);
+  const workflowAvailable = storedWorkflow.state === "registered";
   const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
   const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
@@ -332,7 +333,7 @@ export function buildRunDetail(
     : readStoredRunTimeline(deps, authority);
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
-      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority) },
+      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) },
     }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
     if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
       const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
@@ -511,14 +512,14 @@ export function buildRunDetail(
       ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
       ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
-      title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
+      title: readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
         ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
         ?? resolveSubjectTitle(
           descriptorView?.subjectProjection,
           { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId },
           checkpoints,
         )
-        ?? admission?.title ?? authority.envelope.runId,
+        ?? admission?.title ?? authority.envelope.runId),
       status,
       attempt: authority.envelope.attempt,
     },

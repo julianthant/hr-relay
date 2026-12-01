@@ -9,6 +9,7 @@ import { isLiveRunNote } from "../../storage/events/log-mutations.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import type { RunDetailDescriptorView, RunDetailQueryDeps } from "./run-detail-types.js";
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
+import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 
 export const UNAVAILABLE_GATE_ID = "unavailable-gate";
 const unownedGate = runTimelineOwnerResolver();
@@ -101,8 +102,16 @@ export function readStoredLogSpans(deps: RunDetailQueryDeps, run: RunRecord, wor
   });
 }
 
-export function readStoredGateRecords(deps: RunDetailQueryDeps, run: RunRecord) {
-  return readStoredRunWorkflow(deps, run).state === "registered" ? deps.authority.listGateResults(run.envelope.runId) : [];
+/** A retired run's gate IDs and results are stored internals; no reader marks or serves them. */
+export function readStoredGateRecords(deps: Readonly<{ authority: Pick<RunDetailQueryDeps["authority"], "listGateResults"> }>, run: RunRecord,
+  workflow: Readonly<{ state: StoredRunWorkflow["state"] }>) {
+  return workflow.state === "registered" ? deps.authority.listGateResults(run.envelope.runId) : [];
+}
+
+/** A retired run's subject, admission and start-plan titles come from stored input; only the operator's name or the neutral label is served. */
+export function readStoredRunTitle(workflow: Readonly<{ state: StoredRunWorkflow["state"] }>, run: RunRecord, registered: () => string): string {
+  if (workflow.state === "registered") return registered();
+  return (retainedRunProtectedBindings(run).length > 0 ? undefined : run.displayName) ?? UNAVAILABLE_WORKFLOW_LABEL;
 }
 
 /** A retained run's prior parked-write check holds stored subject evidence, so the audit is never read for it. */

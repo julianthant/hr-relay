@@ -19,6 +19,7 @@ import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -386,10 +387,12 @@ function resultOf(
   const systems = Object.keys(record.envelope.resolvedInstance)
     .map((system) => BrowserSystemIdSchema.parse(system))
     .sort((left, right) => left.localeCompare(right));
+  const workflow = storedWorkflowView(() => descriptor, record.envelope.workflow);
+  const title = workflow.state === "registered" ? displayTitle : readStoredRunTitle(workflow, record, () => record.envelope.runId);
   return serveRunProjection(CrossDateSearchResultSchema, {
     runId: record.envelope.runId,
     traceId: record.envelope.traceId,
-    ...(displayTitle === undefined ? {} : { displayTitle }),
+    ...(title === undefined ? {} : { displayTitle: title }),
     workflowId: descriptor === undefined ? UNAVAILABLE_WORKFLOW_ID : record.envelope.workflow,
     registration: descriptor === undefined
       ? { state: "unregistered", reason: UNAVAILABLE_WORKFLOW_LABEL }
@@ -416,7 +419,8 @@ function resultOf(
       ? { state: "present", value: canonicalUtcInstant(record.lifecycle.endedAt) }
       : { state: "absent", reason: `run ${record.envelope.runId} is ${record.lifecycle.state}, not terminal` },
     match: matchOf(matchRank),
-    metadata,
+    // The retained index derives a retired run's subject from its stored checkpoints.
+    metadata: workflow.state === "registered" ? metadata : { ...metadata, subject: { state: "unavailable", reason: "withheld" } },
   }, record, getRun);
 }
 
