@@ -3,17 +3,20 @@ import { it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
+import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { bindRunDetailReadLane, readCommittedRunNotes, readRunPanel, readRunSectionBody } from "../../../../../src/backend/runs/queries/run-detail.js";
 import { createWorkerLogChannel } from "../../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { createRowStore } from "../../../../../src/dashboard/client/subscriptions/row-store.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { DESCRIPTOR_SET_HASH } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
@@ -31,6 +34,8 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
   const unbind = database.bindLogPublisher(child.publish);
   try {
     const queued = fixture.create(824);
+    createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
+      runQueuedSpanEvent({ run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
     const run = state === "terminal" ? fixture.cancel(queued, 825) : queued;
     assert.equal(run.lifecycle.state, state);
     assert.equal(run.envelope.dryRun, true);
