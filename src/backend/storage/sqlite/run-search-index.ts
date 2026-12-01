@@ -552,10 +552,13 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       const clauses: string[] = [], parameters: (string | number)[] = [];
       const add = (sql: string, ...values: (string | number)[]) => { clauses.push(sql); parameters.push(...values); };
       const { facets, q, scope } = request;
-      const fields = { run: "s.id", trace: "s.trace", workflow: "s.workflow", subject: "s.subject", actor: "lower(s.actor)" };
+      // A workflow this build lacks keeps its stored workflow ID and subject out of matching, ranking, facets and coverage.
+      const registered = request.registeredWorkflows === undefined ? "1" : `s.workflow IN (${request.registeredWorkflows.map(id => `'${id}'`).join(",") || "NULL"})`;
+      const fields = { run: "s.id", trace: "s.trace", workflow: `CASE WHEN ${registered} THEN s.workflow END`, subject: `CASE WHEN ${registered} THEN s.subject END`, actor: "lower(s.actor)" };
       const stores = includeHistory ? ["main", "history"] : ["main"];
       const childRuns = stores.map(store => `SELECT 1 FROM ${store}.runs r WHERE r.id=s.id AND r.parent_id IS NOT NULL`).join(" UNION ALL ");
       add(`NOT (s.workflow='ocr' AND EXISTS(${childRuns}))`);
+      if (facets.workflow !== undefined) add(registered);
       for (const [field, value] of Object.entries({ workflow: facets.workflow, state: facets.state, shape: facets.shape, actor: facets.actor, version: facets.version, failure: facets.failure })) if (value !== undefined) add(`s.${field}=?`, value);
       if (facets.from !== undefined) add("s.local_day>=?", facets.from);
       if (facets.to !== undefined) add("s.local_day<=?", facets.to);
@@ -568,7 +571,7 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       if (facets.evidence === "none") add("s.receipt=0 AND s.failure IS NULL AND s.diagnostic=0");
 
       const ocrDigest = hasOcrSubjects && q.length > 0 && (scope === "all" || scope === "subject") ? ocrSubjectDigest(q) : undefined;
-      const ocrMatch = "instr(s.ocr_subject_terms,?)>0";
+      const ocrMatch = `(${registered} AND instr(s.ocr_subject_terms,?)>0)`;
       let searchRows = `SELECT ${searchColumns} FROM run_search r`;
       const searchParameters: string[] = [];
       if (schemaVersion >= RUN_SEARCH_FTS_SCHEMA_VERSION) {
@@ -595,8 +598,8 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       }
       if (facets.subject !== undefined) {
         const subject = facets.subject.toLowerCase();
-        if (hasOcrSubjects) add(`(instr(s.subject,?)>0 OR ${ocrMatch})`, subject, `|${ocrSubjectDigest(subject)}|`);
-        else add("instr(s.subject,?)>0", subject);
+        if (hasOcrSubjects) add(`(instr(${fields.subject},?)>0 OR ${ocrMatch})`, subject, `|${ocrSubjectDigest(subject)}|`);
+        else add(`instr(${fields.subject},?)>0`, subject);
       }
       const where = clauses.join(" AND ");
       const rankParameters: string[] = [];
@@ -613,7 +616,7 @@ export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSo
       });
       const rank = q.length === 0 ? "0" : `CASE ${rankClauses.join(" ")} ELSE NULL END`;
       const bindings = [...(q.length === 0 ? [] : rankParameters), ...searchParameters, ...parameters];
-      const matched = `WITH ranked AS (SELECT id,payload_json,subject,actor,enqueued_ms,${rank} AS match_rank FROM (${searchRows}) s WHERE ${where})`;
+      const matched = `WITH ranked AS (SELECT id,payload_json,${fields.subject} AS subject,actor,enqueued_ms,${rank} AS match_rank FROM (${searchRows}) s WHERE ${where})`;
       const after = request.after;
       const afterSql = after === undefined ? "" : "AND (match_rank>? OR (match_rank=? AND enqueued_ms<?) OR (match_rank=? AND enqueued_ms=? AND id>?))";
       const cursorBindings = after === undefined ? [] : [after.matchRank, after.matchRank, Date.parse(after.enqueuedAt), after.matchRank, Date.parse(after.enqueuedAt), after.runId];

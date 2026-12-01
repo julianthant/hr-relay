@@ -75,7 +75,7 @@ it("serves notification reads and stream refreshes on a lane with the main read 
   try {
     const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors: { resolve: () => personLookupDescriptor },
       assertCurrent: () => undefined, notificationObserver: observer,
-      notificationTarget: createHistoryNotificationTarget(database, lifecycle), readLanes: lanes });
+      notificationTarget: createHistoryNotificationTarget(database, lifecycle, { resolve: () => personLookupDescriptor }), readLanes: lanes });
     await inbox.publish({ kind: "storage-degraded", concern: "backup", state: "failed", diagnosticFingerprint: "1".repeat(64) });
     const app: DashboardApp = new Hono();
     app.use("*", async (c, next) => { c.set("requestActorId", ActorIdSchema.parse("local-operator")); await next(); });
