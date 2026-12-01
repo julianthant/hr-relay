@@ -8,7 +8,7 @@ export const START_STEP = "Start the full run";
 
 interface Run { id: number; event: string; path: string; head_sha: string; html_url: string; conclusion: string | null;
   head_repository?: { full_name: string } | null }
-interface Job { id: number; run_id: number; name: string; conclusion: string | null; head_sha: string;
+interface Job { id: number; run_id: number; run_attempt: number; name: string; conclusion: string | null; head_sha: string;
   steps?: { name: string; conclusion: string | null }[] }
 interface CheckRun { id: number; conclusion: string | null; app?: { slug: string } | null }
 interface Commit { sha: string; commit: { tree: { sha: string } }; parents: { sha: string }[] }
@@ -21,7 +21,7 @@ export interface GitHub {
   rest: {
     actions: {
       getJobForWorkflowRun: (params: Params) => Promise<{ data: Job }>;
-      getWorkflowRun: (params: Params) => Promise<{ data: Run }>;
+      getWorkflowRunAttempt: (params: Params) => Promise<{ data: Run }>;
       listJobsForWorkflowRun: (params: Params) => Promise<unknown>;
       listWorkflowRuns: (params: Params) => Promise<unknown>;
       listWorkflowRunsForRepo: (params: Params) => Promise<unknown>;
@@ -41,8 +41,8 @@ async function findFullRun(github: GitHub, repo: Repo, sha: string, includeFailu
     if (check.app?.slug !== "github-actions") continue;
     const { data: job } = await github.rest.actions.getJobForWorkflowRun({ ...repo, job_id: check.id });
     if (job.name !== "full" || job.conclusion !== conclusion || job.head_sha !== sha) continue;
-    const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: job.run_id });
-    // The final job can report failure when an upstream job in a cancelled workflow was cancelled.
+    const { data: run } = await github.rest.actions.getWorkflowRunAttempt({ ...repo, run_id: job.run_id, attempt_number: job.run_attempt });
+    // A cancelled attempt can still report a failed final job.
     if (conclusion === "failure" && run.conclusion !== "failure") continue;
     if (FULL_EVENTS.includes(run.event) && run.path.split("@")[0] === WORKFLOW && run.head_sha === sha
       && run.head_repository?.full_name === `${repo.owner}/${repo.repo}`) return { run, conclusion };

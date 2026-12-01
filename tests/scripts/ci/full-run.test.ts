@@ -11,7 +11,7 @@ const now = Date.parse("2026-11-22T12:00:00Z");
 const hours = (count: number) => new Date(now - count * 3_600_000).toISOString();
 
 interface FakeRun { id: number; event: string; path: string; head_sha: string; created_at: string; started: boolean;
-  full?: string; conclusion?: string; repo?: string }
+  full?: string; conclusion?: string; repo?: string; runId?: number; attempt?: number }
 interface Fake { runs?: FakeRun[]; busy?: Record<string, number[]>; foreignChecks?: { sha: string; id: number; conclusion: string; slug: string }[];
   commits?: Record<string, { tree: string; parents: string[] }> }
 
@@ -33,13 +33,14 @@ function fake({ runs = [], busy = {}, foreignChecks = [], commits = {} }: Fake) 
           calls.push("getJob");
           const run = runFor(Number(job_id) - 1000);
           if (!run) throw new Error("API 404");
-          return Promise.resolve({ data: { id: Number(job_id), run_id: run.id, name: "full", conclusion: run.full ?? null, head_sha: run.head_sha } });
+          return Promise.resolve({ data: { id: Number(job_id), run_id: run.runId ?? run.id, run_attempt: run.attempt ?? 1,
+            name: "full", conclusion: run.full ?? null, head_sha: run.head_sha } });
         },
-        getWorkflowRun: async ({ run_id }) => {
-          calls.push("getRun");
-          const run = runFor(Number(run_id));
+        getWorkflowRunAttempt: async ({ run_id, attempt_number }) => {
+          calls.push("getRunAttempt");
+          const run = runs.find(candidate => (candidate.runId ?? candidate.id) === run_id && (candidate.attempt ?? 1) === attempt_number);
           if (!run) throw new Error("API 404");
-          return Promise.resolve({ data: { ...run, html_url: `https://example.test/runs/${run.id}`,
+          return Promise.resolve({ data: { ...run, id: Number(run_id), html_url: `https://example.test/runs/${String(run_id)}`,
             conclusion: run.conclusion ?? run.full ?? null,
             head_repository: { full_name: run.repo ?? "owner/relay" } } });
         },
@@ -88,7 +89,7 @@ describe("scheduled full-run decision", () => {
     const { github, calls } = fake({ runs: [scheduled(1, { created_at: hours(30) })], busy: { in_progress: [5] } });
     expect(await decideFullRun({ github, context: context(), now })).toEqual({ start: false,
       reason: `Development ${sha} already passed its full run https://example.test/runs/1.` });
-    expect(calls).toEqual(["checks", "getJob", "getRun"]);
+    expect(calls).toEqual(["checks", "getJob", "getRunAttempt"]);
   });
 
   it("starts a changed head when no full run started in six hours, even while CI is busy", async () => {
@@ -109,8 +110,9 @@ describe("scheduled full-run decision", () => {
 
   it("skips an exact head after a failed full run regardless of how long ago it failed", async () => {
     const failed = scheduled(1, { event: "workflow_dispatch", full: "failure", created_at: hours(30) });
-    const skipped = scheduled(2, { started: false, full: "skipped", conclusion: "success" });
-    expect(await decide({ runs: [skipped, failed] })).toEqual({ start: false,
+    const cancelledRerun = { ...failed, id: 2, runId: failed.id, attempt: 2, conclusion: "cancelled" };
+    const skipped = scheduled(3, { started: false, full: "skipped", conclusion: "success" });
+    expect(await decide({ runs: [skipped, cancelledRerun, failed] })).toEqual({ start: false,
       reason: `Development ${sha} already failed its full run https://example.test/runs/1.` });
   });
 
