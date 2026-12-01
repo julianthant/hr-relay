@@ -831,6 +831,13 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
           if (timelineMutations.length > 0) inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
             for (const mutation of timelineMutations) {
               if (mutation.kind === "append") {
+                const { scope } = mutation.record;
+                if (scope.kind === "run") {
+                  // A row published after its run was deleted is dropped: the deletion already removed the run's logs.
+                  const row = runOwner.get(scope.runId);
+                  if (row === undefined) continue;
+                  requireTimelineRunOwner(mutation.record.workflow, runRecordFromRow(row), Error);
+                }
                 const appended = appendNext(timelineLog, mutation.record);
                 if (appended.state === "inserted" && notes.length <= LOG_BATCH_SIZE && isLiveRunNote(appended.record)) notes.push(appended.record);
               } else if (mutation.kind === "prune") {
