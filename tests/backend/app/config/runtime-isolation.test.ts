@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os, { userInfo } from "node:os";
 import { join,resolve,win32 } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -11,6 +12,7 @@ import * as secrets from "../../../../src/models/config/secrets.js";
 import { windowsLocalApplicationData } from "../../../../src/models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { NativePathPickerRequestSchema } from "../../../../src/models/dashboard/native-path-picker.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../../src/backend/storage/configuration/duo-signing.js";
 
 describe("fixed application data", () => {
   it("uses OS identity and a fixed application name independently of cwd or HOME", () => {
@@ -38,6 +40,67 @@ describe("fixed application data", () => {
     assert.throws(() => resolveConfigWithProvenance({ paths: { browserProfileRoot: reportsDir } }, { primaryDisplay: null }, undefined, pair), /fixed-person-browser-root-required/u);
     assert.equal(resolveConfigWithProvenance({ paths: { browserProfileRoot: join(pair.stateRoot, "browsers") } }, { primaryDisplay: null }, undefined, pair).config.paths.browserProfileRoot, join(pair.stateRoot, "browsers"));
   });
+});
+
+describe("disposable profile startup", () => {
+  it("resolves development backend paths inside the marked copy and forwards it to child bootstraps", async () => {
+    const workspace = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-upgrade-test-"));
+    try {
+      writeFileSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
+      const scratch = join(workspace, "worker-scratch");
+      mkdirSync(scratch, { mode: 0o700 });
+      vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+      vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", workspace);
+      // Backup inspection workers use their own temporary directory.
+      for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, scratch);
+      vi.resetModules();
+      const runtime = await import("../../../../src/backend/app/config/runtime-isolation.js");
+      const paths = await import("../../../../src/backend/app/config/runtime-paths.js");
+      const { workerBootstrapEnvironment } = await import("../../../../src/models/config/secrets.js");
+      assert.equal(runtime.applicationDataWorkspace(), workspace);
+      assert.equal(paths.defaultRuntimePaths().stateRoot, join(workspace, ".tracker", "data"));
+      assert.equal(paths.defaultRuntimePaths().artifactRoot, join(workspace, ".tracker", "data", "artifacts"));
+      assert.equal(runtime.applicationDataWorkspace(undefined, "production"), applicationDataWorkspace(undefined, "production"));
+      const child = workerBootstrapEnvironment();
+      assert.equal(child.RELAY_DISPOSABLE_PROFILE_WORKSPACE, workspace);
+      assert.equal(child.LOCALAPPDATA, windowsLocalApplicationData());
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses the real development workspace at bootstrap", async () => {
+    vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+    vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", applicationDataWorkspace(undefined, "development"));
+    vi.resetModules();
+    try {
+      await assert.rejects(import("../../../../src/backend/app/config/runtime-isolation.js"), (error: unknown) =>
+        error instanceof Error && error.message === "disposable-profile-workspace-refused"
+        && error.cause instanceof Error && error.cause.message === "disposable-profile-overlaps-installed-profile");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
+  for (const [profile, marked] of [["production", true], ["development", false]] as const) {
+    it(`refuses a ${marked ? "marked" : "unmarked"} temporary workspace for ${profile}`, async () => {
+      const workspace = mkdtempSync(join(realpathSync(os.tmpdir()), "relay-upgrade-test-"));
+      try {
+        if (marked) writeFileSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
+        vi.stubEnv("RELAY_RUNTIME_PROFILE", profile);
+        vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", workspace);
+        vi.resetModules();
+        await assert.rejects(import("../../../../src/backend/app/config/runtime-isolation.js"), /disposable-profile-workspace-refused/u);
+      } finally {
+        vi.unstubAllEnvs();
+        vi.resetModules();
+        rmSync(workspace, { recursive: true, force: true });
+      }
+    });
+  }
 });
 
 it("refuses authority folders at the native-picker boundary", () => {

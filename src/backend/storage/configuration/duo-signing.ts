@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { Fingerprint } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 
+export const DISPOSABLE_PROFILE_CLONE_MARKER = ".relay-disposable-profile";
+
 const EncodedSchema = z.string().min(1).max(16_384).regex(/^[A-Za-z0-9+/_-]+={0,2}$/u).refine(value =>
   [Buffer.from(value, "base64").toString("base64"), Buffer.from(value, "base64").toString("base64url")].includes(value));
 export const DuoAssertionRequestSchema = z.strictObject({
@@ -43,7 +45,7 @@ export interface DuoSigningSource {
 }
 
 export class DuoSetupRefusal extends Error {
-  constructor(readonly code: "DUO_READY_CREDENTIAL_REQUIRED" | "DUO_SIGNING_SOURCE_REQUIRED") {
+  constructor(readonly code: "DUO_READY_CREDENTIAL_REQUIRED" | "DUO_SIGNING_SOURCE_REQUIRED" | "DUO_DISPOSABLE_PROFILE_CLONE") {
     super(ERROR_CATALOG[code].text);
     this.name = "DuoSetupRefusal";
   }

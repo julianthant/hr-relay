@@ -176,12 +176,14 @@ describe("redaction surface scan — the declaration audit", () => {
   });
 
   it("covers the actual assistant and OCR loopback boundaries and rejects each missing origin", () => {
-    const ids = ["request/assistant", "wire/assistant", "request/assistant-history", "wire/assistant-history", "wire/assistant-conversation", "wire/chatgpt-ocr-test"];
+    const ids = ["request/assistant", "request/assistant-turn", "wire/assistant", "request/assistant-history", "wire/assistant-history", "wire/assistant-conversation", "wire/chatgpt-ocr-test"];
     const surfaces = REDACTION_SURFACES.filter(surface => ids.includes(surface.id));
     assert.deepEqual(surfaces.map(surface => surface.id).sort(), ids.sort());
     const origins = SURFACE_LEAF_ORIGINS.filter(entry => ids.includes(entry.surface));
     const expectedOrigins = [
       "request/assistant|message|operator-authored",
+      "request/assistant-turn|request.message|operator-authored",
+      "request/assistant-turn|message|operator-authored",
       "wire/assistant|result.reply.navigation.libraryId|repository-authored",
       "wire/assistant|result.reply.navigation.query.facets.subject|captured-hr-value",
       "wire/assistant|result.reply.navigation.query.q|repository-authored",
@@ -200,6 +202,11 @@ describe("redaction surface scan — the declaration audit", () => {
       "wire/assistant-history|chats[].title|operator-authored",
       "wire/assistant-history|watchEvents[].title|repository-authored",
       "wire/assistant-conversation|messages[].attachments[].name|local-filesystem-name",
+      "wire/assistant-conversation|turnQueue.items[].attachments[].name|local-filesystem-name",
+      "wire/assistant-conversation|turnQueue.items[].message|operator-authored",
+      "wire/assistant-conversation|messages[].payload.recording.navigation.libraryId|repository-authored",
+      "wire/assistant-conversation|messages[].payload.recording.navigation.query.facets.subject|captured-hr-value",
+      "wire/assistant-conversation|messages[].payload.recording.navigation.query.q|repository-authored",
       "wire/chatgpt-ocr-test|model|external-text",
       "wire/chatgpt-ocr-test|message|repository-authored",
     ];

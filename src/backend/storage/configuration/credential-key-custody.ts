@@ -1,4 +1,4 @@
-import { copySigninFixtureWorkspace, runtimeProfile } from "../../app/config/runtime-isolation.js";
+import { copySigninFixtureWorkspace, disposableProfileWorkspace, runtimeProfile } from "../../app/config/runtime-isolation.js";
 import type { RuntimeProfile } from "../../../models/config/define-runtime-isolation.js";
 import { Entry } from "@napi-rs/keyring";
 import { createHash, randomBytes } from "node:crypto";
@@ -21,7 +21,8 @@ export interface CredentialSecretStore {
   delete(account: string): void;
 }
 
-type KeyCustodyCode = "CREDENTIAL_KEYCHAIN_UNAVAILABLE" | "CREDENTIAL_KEYCHAIN_MISSING" | "CREDENTIAL_KEYCHAIN_MISMATCH" | "CREDENTIAL_KEYCHAIN_UNCERTAIN";
+type KeyCustodyCode = "CREDENTIAL_KEYCHAIN_UNAVAILABLE" | "CREDENTIAL_KEYCHAIN_MISSING" | "CREDENTIAL_KEYCHAIN_MISMATCH"
+  | "CREDENTIAL_KEYCHAIN_READ_ONLY" | "CREDENTIAL_KEYCHAIN_UNCERTAIN";
 export class CredentialKeyCustodyError extends Error {
   constructor(readonly code: KeyCustodyCode, options?: ErrorOptions) { super(ERROR_CATALOG[code].text, options); this.name = "CredentialKeyCustodyError"; }
 }
@@ -32,11 +33,20 @@ function keyBytes(secret: string): Buffer {
   return bytes;
 }
 
+function assertKeychainWritable(): void {
+  if (disposableProfileWorkspace !== undefined) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_READ_ONLY");
+}
+
 export const osCredentialSecretStore: CredentialSecretStore = {
   get: name => new Entry("Relay", name).getPassword(),
-  set: (name, secret) => { new Entry("Relay", name).setPassword(secret); },
-  delete: name => { new Entry("Relay", name).deletePassword(); },
+  set: (name, secret) => { assertKeychainWritable(); new Entry("Relay", name).setPassword(secret); },
+  delete: name => { assertKeychainWritable(); new Entry("Relay", name).deletePassword(); },
 };
+
+function keychainMutationFailed(cause: unknown): never {
+  if (cause instanceof CredentialKeyCustodyError && cause.code === "CREDENTIAL_KEYCHAIN_READ_ONLY") throw cause;
+  throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN", hasUnprovedSourceClosure(cause) ? { cause } : undefined);
+}
 
 /** A bound copy sign-in fixture keeps its keys inside its own workspace, so fixture runs never touch the OS keychain. */
 export function fixtureCredentialSecretStore(workspace: string): CredentialSecretStore {
@@ -82,7 +92,7 @@ export function createCredentialKeyCustody(store: CredentialSecretStore = {
     const metadata = KeyMetadataSchema.parse({ schemaVersion: 2, ...identity, keyDigest: digest(keyBytes(key)) });
     beforeSet(metadata, keyBytes(key));
     try { store.set(account(identity), key); }
-    catch (cause) { throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN", hasUnprovedSourceClosure(cause) ? { cause } : undefined); }
+    catch (cause) { keychainMutationFailed(cause); }
     if (!privateEqual(read(metadata).key, key)) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");
     return metadata;
   }
@@ -94,7 +104,7 @@ export function createCredentialKeyCustody(store: CredentialSecretStore = {
     beforeSet(metadata, key);
     if (current === null) {
       try { store.set(account(source), source.key); }
-      catch (cause) { throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN", hasUnprovedSourceClosure(cause) ? { cause } : undefined); }
+      catch (cause) { keychainMutationFailed(cause); }
     }
     if (!privateEqual(read(metadata).key, source.key)) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");
     return metadata;
@@ -104,7 +114,7 @@ export function createCredentialKeyCustody(store: CredentialSecretStore = {
     if (current === null) return;
     if (digest(keyBytes(current)) !== metadata.keyDigest) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_MISMATCH");
     try { store.delete(account(metadata)); }
-    catch (cause) { throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN", hasUnprovedSourceClosure(cause) ? { cause } : undefined); }
+    catch (cause) { keychainMutationFailed(cause); }
     if (get(metadata) !== null) throw new CredentialKeyCustodyError("CREDENTIAL_KEYCHAIN_UNCERTAIN");
   }
   function resumeUnpublishedCreation(input: unknown): KeyMetadata {

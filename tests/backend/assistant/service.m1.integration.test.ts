@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { z } from "zod";
+import { Hono } from "hono";
+import type { DashboardApp } from "../../../src/backend/transports/http/routes/api-types.js";
+import { registerAssistantRoutes } from "../../../src/backend/transports/http/routes/assistant.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { createAssistantM1Service, type AssistantM1ServiceOptions } from "../../../src/backend/assistant/service.js";
 import { ChatGptResourceClosureUnprovedError } from "../../../src/backend/accounts/chatgpt-account-service.js";
 import { assistantPersonBinding, resolveAssistantReply } from "../../../src/backend/assistant/replies.js";
@@ -23,6 +27,7 @@ import { sessionAuthorizationFixture } from "../../support/helpers/assistant-ses
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
+import { ASSISTANT_PROVIDER_EFFORTS, type AssistantModelPreference } from "../../../src/models/config/assistant-model-preference.js";
 
 const usage = { input_tokens: 4, output_tokens: 2, total_tokens: 6 };
 const message = (text: string, tokens: unknown = usage) => completedResponseStream([{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text }] }], "gpt-6.1-sol", randomUUID(), tokens === null ? undefined : tokens);
@@ -35,7 +40,8 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   const timeline = debugTimelineFixture(), writer = createDebugEventWriter({ repository: timeline.repository, clock: account.clock, build: "test", development: true, writeStderr() {} });
   account.service.setDebugEvents(writer);
   const script: Step[] = [], bodies: z.infer<typeof Wire>[] = [], tokens = new Set<string>();
-  let current = true, profileId = storage.profileId(), personLabel = `Person ${EXECUTOR_EID}`, onPost: (() => void) | undefined, onBindings: (() => void) | undefined;
+  let current = true, profileId = storage.profileId(), personLabel = `Person ${EXECUTOR_EID}`, onPost: (() => void) | undefined, onBindings: (() => void | Promise<void>) | undefined;
+  let effort: AssistantModelPreference["effort"] = "medium";
   let editTool: AssistantChangeTool | undefined;
   let sessions: AssistantM1Sessions | undefined, sessionTools = false, typed = typedProposalFixture(storage, timestamp);
   let failLog: Error | undefined, usageAttempts = 0, tools = 0, facts = 0, catalogs = 0, refuseTool = false, historyFault: "read" | "write" | undefined, failIssue = false;
@@ -58,9 +64,15 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
     } };
   const options: AssistantM1ServiceOptions = { account: account.service, proposals: { open: id => typed.owner.open(id), supersede: id => typed.owner.supersede(id), issue: (...args) => { if (failIssue) throw new Error("PRIVATE_ISSUE_CANARY"); return typed.owner.issue(...args); }, answer: (...args) => typed.owner.answer(...args), needsYou: () => typed.owner.needsYou() }, history: () => history, atomic: storage.outer, clock: account.clock, actorId: "local-operator",
     owner: () => ({ profileId, epoch: storage.epoch() }), assertComposition() { if (profileId !== storage.profileId()) throw new AssistantToolRefusal("ASSISTANT_CONTEXT_STALE"); },
-    selectedModel: () => ({ preference: { slug: "gpt-6.1-sol", effort: "medium" }, assertCurrent() { if (!current) throw new Error("model changed"); } }),
+    selectedModel() {
+      const preference = { slug: "gpt-6.1-sol", effort };
+      return { preference, assertCurrent() { if (!current || preference.effort !== effort) throw new Error("model changed"); } };
+    },
     facts: () => { facts++; return fixtureFacts ?? assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => ["person-lookup", "separations"].includes(descriptor.id))); }, runReferenceLabel: () => "Lookup",
-    tools: () => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])], ...(sessions === undefined ? {} : { sessions }), bindings(table) { onBindings?.(); return [...tokens].map(token => assistantPersonBinding(table, token, row)); } }),
+    tools: () => ({ plugins: [{ domain: "fixture", tools: [tool, ...(editTool === undefined ? [] : [editTool])] }, typed.owner.plugin, ...(sessionTools ? [sessionsPlugin()] : [])], ...(sessions === undefined ? {} : { sessions }), bindings(table) {
+      const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
+      return held === undefined ? collect() : held.then(collect);
+    } }),
     debugEvents: { emit(event) { if (event.area === "assistant-usage") usageAttempts++; if (failLog !== undefined) throw failLog; writer.emit(event); } } };
   let service = createAssistantM1Service(options);
   const create = () => { const id = randomUUID(); assert.equal(service.history({ operation: "create", conversationId: id, title: "Chat" }).state, "saved"); return id; };
@@ -70,10 +82,10 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   return { account, storage, script, bodies, tool, create, request, send, usageEvents, run: () => row, service: () => service,
     counts: () => ({ catalogs, posts: bodies.length, tools, facts, usageAttempts }), restart() { service = createAssistantM1Service(options); },
     typed: () => typed, restartOwner() { typed = typedProposalFixture(storage, timestamp); service = createAssistantM1Service(options); },
-    onPost(hook: () => void) { onPost = hook; }, onBindings(hook: () => void) { onBindings = hook; },
+    onPost(hook: () => void) { onPost = hook; }, onBindings(hook: () => void | Promise<void>) { onBindings = hook; },
     failHistory(operation: "read" | "write") { historyFault = operation; }, failIssue() { failIssue = true; },
     offerEdit(candidate: AssistantChangeTool) { editTool = candidate; },
-    changeModel() { current = false; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
+    changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
     personLabel(value: string) { personLabel = value; },
     logFailure(error: Error) { failLog = error; }, changeRevision() { row = RunRecordSchema.parse({ ...row, version: row.version + 1 }); },
     foreignInput() { const value = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed);
@@ -147,6 +159,62 @@ it.each(["Check the queue", "Check the status of the run"])("answers %s without 
 });
 
 function result(envelope: AssistantM1RespondEnvelope) { assert.equal(envelope.kind, "result"); if (envelope.kind !== "result") assert.fail(); return envelope.result; }
+
+it.each([false, true])("serves the edited FIFO across reload and drains it once after the active turn ends (Stop: %s)", async stop => {
+  const w = await world(), entered = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
+  const conversationId = w.create(), service = w.service();
+  const app: DashboardApp = new Hono(), baseUrl = "http://127.0.0.1:3938";
+  registerAssistantRoutes(app, service);
+  const loadClient = () => createDashboardClient({ baseUrl, fetchImpl: async (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("host", "127.0.0.1:3938"); headers.set("origin", baseUrl);
+    return app.request(url, { ...init, headers });
+  } });
+  const client = loadClient();
+  const change: NonNullable<typeof client.assistantChangeTurn> = (operation, signal) => {
+    if (client.assistantChangeTurn === undefined) assert.fail("missing served queue mutation");
+    return client.assistantChangeTurn(operation, signal);
+  };
+  const read = (id: string) => {
+    if (client.assistantConversation === undefined) assert.fail("missing served conversation read");
+    return client.assistantConversation(id);
+  };
+  w.onBindings(() => { entered.resolve(); return held.promise; });
+  const active = w.request(conversationId, "Active"), followup = w.request(conversationId, "First draft"), removed = w.request(conversationId, "Removed"), tail = w.request(conversationId, "Tail");
+  const submit = (request: typeof active, expectedQueueRevision: number) => change({ operation: "enqueue", request, expectedQueueRevision });
+  try {
+    w.script.push(message("First answer"), message("Follow-up answer"), message("Tail answer"));
+    assert.deepEqual(await submit(active, 0), { state: "updated" });
+    await entered.promise;
+    w.pickEffort("high");
+    assert.deepEqual(await submit(followup, 1), { state: "updated" });
+    assert.deepEqual(await submit(followup, 1), { state: "updated" });
+    assert.deepEqual(await submit(removed, 2), { state: "updated" });
+    assert.deepEqual(await submit(w.request(conversationId, "yes"), 3), { state: "refused", code: "ASSISTANT_CONVERSATION_BUSY" });
+    assert.deepEqual(await change({ operation: "edit", conversationId, messageId: followup.messageId, expectedQueueRevision: 3, message: "Edited follow-up" }), { state: "updated" });
+    assert.deepEqual(await change({ operation: "remove", conversationId, messageId: removed.messageId, expectedQueueRevision: 4 }), { state: "updated" });
+    assert.deepEqual(await submit(tail, 5), { state: "updated" });
+    const observed = (await read(conversationId)).turnQueue;
+    assert.equal(observed?.activeId, active.messageId);
+    assert.deepEqual(observed?.items.map(row => row.message), ["Edited follow-up", "Tail"]);
+    assert.deepEqual((await loadClient().assistantConversation?.(conversationId))?.turnQueue, observed);
+    assert.equal(w.counts().posts, 1);
+    assert.deepEqual(await change({ operation: "stop", conversationId, messageId: followup.messageId }), { state: "refused", code: "ASSISTANT_CONVERSATION_STALE" });
+    if (stop) assert.deepEqual(await change({ operation: "stop", conversationId, messageId: active.messageId }), { state: "updated" });
+    w.pickEffort("light");
+    held.resolve();
+    await vi.waitFor(async () => {
+      const chat = await read(conversationId);
+      assert.equal(chat?.turnQueue?.activeId, null);
+      assert.deepEqual(chat?.turnQueue?.items, []);
+      assert.deepEqual(chat?.messages.filter(row => row.role === "operator").map(row => [row.id, row.delivery]),
+        [[active.messageId, stop ? "refused" : "answered"], [followup.messageId, "answered"], [tail.messageId, "answered"]]);
+    });
+    assert.deepEqual(w.bodies.map(body => body.input.at(-1)), ["Active", "Edited follow-up", "Tail"].map(content => ({ role: "user", content })));
+    assert.deepEqual(w.bodies.map(body => body.reasoning.effort), [ASSISTANT_PROVIDER_EFFORTS.medium, ASSISTANT_PROVIDER_EFFORTS.high, ASSISTANT_PROVIDER_EFFORTS.high]);
+    assert.equal(w.counts().posts, 3);
+  } finally { held.resolve(); await service.closeQueuedTurns(); await w.close(); }
+});
 it("settles measured serial/deduplicated calls and canonical run-backed parts, then reads repeats without effects", async () => {
   const w = await world(); try {
     const input = w.request();
@@ -550,6 +618,31 @@ it("answers a typed yes with Relay's own run parts, two commands and no provider
     assert.equal(w.typed().submitted.length, 2); assert.equal(w.counts().posts, posts);
     assert.equal(w.typed().owner.open(chat), undefined);
   } finally { await w.close(); }
+});
+
+it.each([false, true])("requires live authority before draining a queued typed yes (restarted: %s)", async restarted => {
+  const w = await world();
+  try {
+    const { chat, sent } = propose(w);
+    await sent;
+    const yes = yesIn(w, chat), posts = w.counts().posts;
+    const enqueue = { operation: "enqueue" as const, request: yes, expectedQueueRevision: 0 };
+    if (restarted) {
+      // Persist the admission at the point immediately before the service takes it from the queue.
+      w.storage.history.changeQueue(enqueue, w.account.clock.now().toISOString(), { slug: "gpt-6.1-sol", effort: "medium" }, true);
+      w.restartOwner();
+    }
+    assert.deepEqual(w.service().changeTurn(enqueue), { state: "updated" });
+    await vi.waitFor(() => {
+      const view = w.service().conversation(chat);
+      assert.deepEqual(view?.turnQueue?.items, []);
+      const turn = view?.messages.find(row => row.id === yes.messageId);
+      assert.equal(turn?.delivery, restarted ? "refused" : "answered");
+      assert.equal(turn?.code, restarted ? "ASSISTANT_PROPOSAL_EXPIRED" : null);
+    });
+    assert.equal(w.typed().submitted.length, restarted ? 0 : 2);
+    assert.equal(w.counts().posts, posts);
+  } finally { await w.service().closeQueuedTurns(); await w.close(); }
 });
 
 it("sends a changed answer to the model and supersedes the proposal so a later yes dispatches nothing", async () => {
