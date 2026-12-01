@@ -49,7 +49,9 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop", maxWorkers?: number) {
+type DashboardFixtureMode = "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "unclaimed-worker";
+
+async function startDashboard(processGroup = false, fault?: DashboardFixtureMode, maxWorkers?: number, capturedAt?: string) {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
@@ -71,9 +73,14 @@ async function startDashboard(processGroup = false, fault?: "stream-close" | "st
     } finally { database.close(); }
   }
   await f.closeController();
+  return launchDashboard(f, processGroup, fault, capturedAt);
+}
+
+async function launchDashboard(f: Awaited<ReturnType<typeof createBoundProfileFixture>>, processGroup = false, fault?: DashboardFixtureMode, capturedAt?: string) {
   const barrier = mkdtempSync(join(tmpdir(), "relay-signal-barrier-"));
   cleanups.push(() => { rmSync(barrier, { recursive: true, force: true }); });
-  const child: ChildProcess = spawn(process.execPath, ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier, ...(fault ? [fault] : [])],
+  const child: ChildProcess = spawn(process.execPath, ["--conditions=development", "--import", testProcessImport(), CHILD, f.workspace, barrier,
+    fault ?? "normal", ...(capturedAt === undefined ? [] : [capturedAt])],
     { detached: processGroup, cwd: process.cwd(), env: credentialKeychainTestEnvironment(process.env), stdio: ["ignore", "pipe", "pipe"] });
   cleanups.push(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
   let output = "";
@@ -186,6 +193,44 @@ it("Ctrl+C stops the worker at its parked run: the next queued run is never clai
   const { runs, diagnostics } = await interruptMidRun([EXECUTOR_EID, String(Number(EXECUTOR_EID) + 1)]);
   assert.deepEqual(runs.map(({ state, outcome, owner, generation, pause }) => ({ state, outcome, owner, generation, pause })).toSorted((left, right) => left.generation - right.generation),
     [{ state: "queued", outcome: null, owner: null, generation: 0, pause: "paused" }, { state: "queued", outcome: null, owner: null, generation: 1, pause: "paused" }], diagnostics);
+}, 180_000);
+
+it("starts a worker for a same-day unclaimed run after a dashboard crash and restart", async () => {
+  const now = systemClock.now().toISOString();
+  const first = await startDashboard(false, "unclaimed-worker", undefined, now);
+  const plan = StartPlanWireSchema.parse(await (await first.post("start-plans", {
+    workflowId: "person-lookup", submissions: [{ emplId: EXECUTOR_EID }], dryRun: false,
+  }, first.credential)).json());
+  assert.deepEqual(plan.refused, []);
+  const started = CommandResultSchema.parse(await (await first.post("commands", {
+    commandId: randomUUID(), family: "start", type: "start-run", requestedAt: now, requestedBy: "local-operator", source: "run-start",
+    target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints,
+  }, first.credential)).json());
+  assert.ok(started.state === "applied", JSON.stringify(started));
+  const run = started.affectedTargets.find(target => target.family === "run");
+  assert.ok(run?.family === "run");
+  await until(() => first.output().includes("UNCLAIMED FIXTURE WORKER") || undefined, "the original worker to spawn", first.diagnostics);
+  assert.equal(first.child.kill("SIGKILL"), true);
+  assert.deepEqual(await first.exited, { code: null, signal: "SIGKILL" }, first.diagnostics());
+
+  const standing = () => {
+    const db = new DatabaseSync(first.f.path, { readOnly: true });
+    try {
+      const row = db.prepare("SELECT state, pause_state, claim_generation, owner_worker_id FROM runs WHERE id=?").get(run.runId);
+      assert.ok(row);
+      return { ...row };
+    } finally { db.close(); }
+  };
+  assert.deepEqual(standing(), { state: "queued", pause_state: null, claim_generation: 0, owner_worker_id: null });
+  const restarted = await launchDashboard(first.f, false, undefined, now);
+  try {
+    await until(() => restarted.markers().find(name => name.startsWith("entered-")), "the replacement worker to enter the retained run", restarted.diagnostics);
+    assert.deepEqual(standing(), { state: "running", pause_state: null, claim_generation: 1, owner_worker_id: "person-lookup-worker-1" });
+  } finally {
+    writeFileSync(join(restarted.barrier, "release"), "");
+    restarted.child.kill("SIGINT");
+    assert.deepEqual(await restarted.exited, { code: 0, signal: null }, restarted.diagnostics());
+  }
 }, 180_000);
 
 async function startIdleWorkers(post: Awaited<ReturnType<typeof startDashboard>>["post"], credential: string, count: number) {

@@ -10,11 +10,13 @@ import { RunQueueProjection } from "../../../src/backend/runs/projections/run-qu
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireDashboardEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
+import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
 // The dashboard entry as secure bootstrap runs it, on a fixture workspace with OS-assigned ports and fixture pool workers; it owns the real SIGINT/SIGTERM.
-const [workspace, barrier, fault] = process.argv.slice(2);
+const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
 if (fault === "stream-handoff") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the projection receiver.
@@ -49,8 +51,9 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
   });
 }
 const lifetime = await RuntimeLifetimeLock.acquire(0);
+const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
-  await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null });
+  await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
   const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
@@ -62,10 +65,15 @@ try {
         ? new TypeError("private synthetic shutdown detail") : null)));
     } };
   };
+  const spawnUnclaimed = scriptedWorkerSpawner([]);
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
     dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
-      backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      workerProcess: { launch: fixtureWorkerLaunch(lifetime, barrier), spawn: observeStop } }) }).catch((error: unknown) => {
+      backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
+      workerProcess: { launch: fixtureWorkerLaunch(lifetime, barrier), spawn: fault === "unclaimed-worker" ? request => {
+        const child = spawnUnclaimed(request);
+        process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
+        return child;
+      } : observeStop } }) }).catch((error: unknown) => {
     if (fault === "stream-close-unproved" && error instanceof RuntimeCustodyUncertainError) {
       admission.assertLive();
       lifetime.assertHeld();

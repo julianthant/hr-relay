@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { copyFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import type { DashboardComposeInput } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
@@ -18,10 +17,8 @@ import { composeDashboardApplication } from "../../../../../src/backend/app/comp
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
-import { createBoundProfileFixture, syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
+import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
 import { publicProfileShellFixture, readyPublicSignUp } from "../../../../support/helpers/backend/public-profile-shell.js";
-
-import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 
 vi.mock("../../../../../src/backend/app/composition/dashboard/runtime-startup.js", { spy: true });
 vi.mock("../../../../../src/backend/storage/configuration/verifier-store.js", { spy: true });
@@ -42,58 +39,6 @@ function tabStorage() {
     removeItem: (key: string) => values.delete(key),
   };
 }
-
-const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
-
-it("starts a worker for a same-day unclaimed run after a dashboard restart", async () => {
-  const now = "2026-11-04T12:00:00.000Z";
-  const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(now));
-  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-  let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, origin = "", port = 0;
-  const children: ScriptedWorkerChild[] = [];
-  const spawn = scriptedWorkerSpawner(children);
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: (url, init) =>
-    fetch(`${origin}${new URL(url).pathname}`, { ...init, headers: { ...init?.headers, origin } }) });
-  const start = async () => {
-    const running = await composeDashboardApplication({ admission: machine, lifetimeLock: f.lifetime, repoRoot: f.workspace,
-      isolation: rebuildRuntimeIsolation, backendPortOverride: port, frontendPortOverride: 0, clock, env: {},
-      preflightRunnerFactory: healthyRuntimePreflightRunners, workerProcess: { spawn } });
-    port = running.port; origin = `http://127.0.0.1:${port}`;
-    return running;
-  };
-  const standing = (runId: string) => {
-    const database = new DatabaseSync(f.path, { readOnly: true });
-    try { return database.prepare("SELECT state, claim_generation FROM runs WHERE id = ?").get(runId); }
-    finally { database.close(); }
-  };
-  try {
-    app = await start();
-    assert.equal((await client.signInProfile(login)).state, "active");
-    assert.equal(children.length, 0);
-    const plan = await client.submitStartPlan({ workflowId: "person-lookup", submissions: [{ emplId: "10873698" }],
-      dryRun: false, browserMode: "headless", captureBrowserScreenshots: false });
-    assert.deepEqual(plan.refused, []);
-    const accepted = await client.executeCommand({ commandId: crypto.randomUUID(), requestedAt: now, requestedBy: "local-operator", source: "run-start",
-      family: "start", type: "start-run", target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
-      payload: plan.fingerprints });
-    assert.ok(accepted.state === "applied");
-    const queued = accepted.affectedTargets.find(target => target.family === "run");
-    assert.ok(queued?.family === "run");
-    await vi.waitFor(() => { assert.equal(children.length, 1); }, { timeout: 5_000 });
-    await app.stop(); app = undefined;
-    assert.ok(children[0]?.exited);
-    const before = standing(queued.runId);
-    assert.equal(before?.state, "queued");
-    assert.equal(before.claim_generation, 0);
-
-    machine = acquireEntrypointAdmission(f.workspace, "shared", f.lifetime);
-    app = await start();
-    assert.equal((await client.resumeProfile()).state, "active");
-    await vi.waitFor(() => { assert.equal(children.length, 2); }, { timeout: 5_000 });
-    assert.equal(children[1]?.workerId, children[0]?.workerId);
-    assert.deepEqual(standing(queued.runId), before);
-  } finally { await app?.stop(); await f.close(); }
-});
 
 it("completes authenticated onboarding without sending a host cookie", async () => {
   const fixture = await publicProfileShellFixture();
@@ -126,6 +71,7 @@ it("completes authenticated onboarding without sending a host cookie", async () 
     assert.deepEqual(await fresh.readProfileSession(), { state: "signed-out", signUpRequired: false });
     assert.deepEqual(await fresh.resumeProfile(), { state: "refused", code: "PROFILE_SIGN_IN_REFUSED" });
     await assert.rejects(fresh.bootstrap());
+    const login = { email: "fixture@ucsd.edu", password: "disposable-fixture-password" };
     assert.equal((await fresh.signInProfile({ ...login, password: "incorrect-fixture-password" })).state, "refused");
     assert.equal((await fresh.signInProfile(login)).state, "active");
     assert.equal((await fresh.resumeProfile()).state, "active");
