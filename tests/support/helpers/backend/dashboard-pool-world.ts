@@ -155,20 +155,23 @@ export function createDashboardPoolTestWorld() {
     return harness.database.authority.workerSlots.active(WORKFLOW).map(workerPoolMember);
   }
 
-  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number } = {}) {
+  function dashboardLaunch(harness: ControlHarness, eid = "10873698", options: { items?: number; workflowId?: "person-lookup" | "separations" } = {}) {
     const active = harness.database.authority.runtimeConfig.get(); assert.ok(active);
     const planner = createStartPlanService({ authority: harness.database, authorityRead: harness.database,
       descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId) }, clock: harness.clock,
       ids: { uuid: nextCommandId }, planTtlMs: 600_000, configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId, plannedBy: "local-operator" });
-    const plan = planner.plan({ workflowId: WORKFLOW, submissions: Array.from({ length: options.items ?? 1 }, (_, index) => ({ emplId: String(Number(eid) + index) })), dryRun: false });
+    const workflowId = options.workflowId ?? WORKFLOW;
+    const submissions = workflowId === "separations" ? [{ documentNumber: "4510" }]
+      : Array.from({ length: options.items ?? 1 }, (_, index) => ({ emplId: String(Number(eid) + index) }));
+    const plan = planner.plan({ workflowId, submissions, dryRun: workflowId === "separations" });
     assert.deepEqual(plan.refused, []);
     const request = { commandId: nextCommandId(), requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
-      family: "start", type: "start-run", target: { workflowId: WORKFLOW, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
+      family: "start", type: "start-run", target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints };
     return { plan, request };
   }
 
   function launchCommands(harness: ControlHarness) {
-    const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority, running: harness.workers.running,
+    const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority,
       nextRosterSize: harness.workers.nextRosterSize, ensureRunning: harness.workers.ensureRunning,
       own: harness.workers.own, reportDetachedFailure: error => { harness.detachedStartupFailures.push(error); },
       startupPendingChanged: () => { harness.startupPending.push(capacity.startupPending(WORKFLOW)); } });

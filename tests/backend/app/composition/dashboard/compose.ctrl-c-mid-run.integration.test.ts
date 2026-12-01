@@ -6,8 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
+import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
+import { executeSettingsCommand } from "../../../../../src/backend/runs/commands/settings-command.js";
+import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
+import { hostConfigFacts } from "../../../../../src/models/config/host-display.js";
+import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { ApplicationLifecycleSchema } from "../../../../../src/models/dashboard/application-lifecycle.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
@@ -15,8 +20,10 @@ import { PublicProfileStateSchema } from "../../../../../src/models/profiles/pub
 import { CommandResultSchema } from "../../../../../src/rules/commands/commands.js";
 import { localDatePart, systemClock } from "../../../../../src/rules/time/clock.js";
 import { testProcessImport } from "../../../../support/compiled-process.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
+import { boundProfileCredentials, createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../../../../support/helpers/credential-keychain-fake.js";
+import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
+import { seedInitialSettingsRuntimeConfig } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 
@@ -42,10 +49,26 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop") {
+async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop", maxWorkers?: number) {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
+  if (maxWorkers !== undefined) {
+    const credentials = boundProfileCredentials(f.admission);
+    const database = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "signal-test" }, systemClock,
+      undefined, undefined, undefined, credentials);
+    try {
+      seedInitialSettingsRuntimeConfig(database, systemClock);
+      const patch = { "concurrency.defaultWorkers": { set: maxWorkers } };
+      const settings = createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, hostConfigFacts({}), systemClock), credentials);
+      const result = executeSettingsCommand({ authority: database, settings, clock: systemClock, ids: { uuid: randomUUID } }, {
+        commandId: randomUUID(), family: "settings", type: "apply-settings", requestedAt: systemClock.now().toISOString(),
+        requestedBy: "local-operator", source: "settings-surface", target: { expectedRevision: 1 },
+        payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+      });
+      assert.equal(result.state, "applied", JSON.stringify(result));
+    } finally { database.close(); }
+  }
   await f.closeController();
   const barrier = mkdtempSync(join(tmpdir(), "relay-signal-barrier-"));
   cleanups.push(() => { rmSync(barrier, { recursive: true, force: true }); });
@@ -90,7 +113,7 @@ function verifiedShutdownBackup(stateRoot: string) {
 /** The dashboard process with one fixture worker whose first UCPath search holds on the barrier; Ctrl+C arrives while that run is inside its step.
  * Shutdown holds admission and pauses every live run before it stops the worker; the pause cancels the held step, so the run parks while its search is still pending. */
 async function interruptMidRun(emplIds: readonly string[]) {
-  const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard();
+  const { f, barrier, child, exited, markers, diagnostics, post, credential, output, lockPort } = await startDashboard(false, undefined, 1);
   const plan = StartPlanWireSchema.parse(await (await post("start-plans", { workflowId: "person-lookup", submissions: emplIds.map(emplId => ({ emplId })), dryRun: false }, credential)).json());
   assert.deepEqual(plan.refused, []);
   const started = CommandResultSchema.parse(await (await post("commands", { commandId: randomUUID(), family: "start", type: "start-run", requestedAt: systemClock.now().toISOString(),

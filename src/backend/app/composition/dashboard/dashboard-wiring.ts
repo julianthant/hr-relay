@@ -284,7 +284,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const kernel = samples?.guard(nativeKernel) ?? nativeKernel;
 
 
-  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, running: workers.running, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning, setupRefusal: workers.setupRefusal,
+  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
     own: workers.own, reportDetachedFailure: reportSupervisorFault, startupPendingChanged: () => { projection.reconcileWorkerAuthority(); } });
   startupPending = startWorkerCapacity.startupPending;
   const commands = createDashboardCommandService({
@@ -586,6 +586,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
   }));
   dashboardPreflightRunners.markBackendOwned(server.port);
+  startWorkerCapacity.restore(workers.queuedWorkflows(DESCRIPTORS.map(descriptor => descriptor.id)), configSnapshotId, clock.now());
   const gateParkTimer = startNotificationPolling(database, clock, notificationObserver, notifications.pollList);
   startupCleanups.push(() => clearInterval(gateParkTimer));
   const historyTimer = startAssistantHistoryCleanup(() => { database.authority.assistantHistory.reclaimExpired(clock.now().toISOString()); }, error => {

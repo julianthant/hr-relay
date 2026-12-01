@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { it, vi } from "vitest";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/profile-session-routes.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
@@ -21,6 +22,7 @@ import { PublicProfileStateSchema } from "../../../../../src/models/profiles/pub
 import { createCredentialStore } from "../../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../../src/backend/storage/source-closure.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema, type ProtectedSettingsApplyInput } from "../../../../../src/models/config/protected-settings.js";
+import { scriptedWorkerSpawner, type ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
 
 const fields = { email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-11-04T12:00:00.000Z" };
 
@@ -166,6 +168,54 @@ it("traces the no-password restart sequence across two checkouts without clearin
       trace(`clean Ctrl+C stop ${index + 1}`);
       machine.release();
     }
+  } finally { await app?.stop(); await f.close(); }
+});
+
+it("starts a worker for a same-day unclaimed run after a dashboard restart", async () => {
+  const f = await createBoundProfileFixture({ sharedMachine: true }), clock = manualClock(new Date(fields.at));
+  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
+  let machine = f.machine, app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, origin = "";
+  const children: ScriptedWorkerChild[] = [];
+  const spawn = scriptedWorkerSpawner(children);
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: (url, init) =>
+    fetch(`${origin}${new URL(url).pathname}`, { ...init, headers: { ...init?.headers, origin } }) });
+  const start = async () => {
+    const running = await composeDashboardApplication({ admission: machine, lifetimeLock: f.lifetime, repoRoot: f.workspace,
+      isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, clock, env: {},
+      preflightRunnerFactory: healthyRuntimePreflightRunners, workerProcess: { spawn } });
+    origin = `http://127.0.0.1:${running.port}`;
+    return running;
+  };
+  const standing = (runId: string) => {
+    const database = new DatabaseSync(f.path, { readOnly: true });
+    try { return database.prepare("SELECT state, claim_generation FROM runs WHERE id = ?").get(runId); }
+    finally { database.close(); }
+  };
+  try {
+    app = await start();
+    assert.equal((await client.signInProfile({ email: fields.email, password: fields.password })).state, "active");
+    assert.equal(children.length, 0);
+    const plan = await client.submitStartPlan({ workflowId: "person-lookup", submissions: [{ emplId: "10873698" }], dryRun: true });
+    assert.deepEqual(plan.refused, []);
+    const accepted = await client.executeCommand({ commandId: randomUUID(), requestedAt: fields.at, requestedBy: "local-operator", source: "run-start",
+      family: "start", type: "start-run", target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion },
+      payload: plan.fingerprints });
+    assert.ok(accepted.state === "applied");
+    const queued = accepted.affectedTargets.find(target => target.family === "run");
+    assert.ok(queued?.family === "run");
+    await vi.waitFor(() => { assert.equal(children.length, 1); });
+    await app.stop(); app = undefined;
+    assert.ok(children[0]?.exited);
+    const before = standing(queued.runId);
+    assert.equal(before?.state, "queued");
+    assert.equal(before.claim_generation, 0);
+
+    machine = acquireEntrypointAdmission(f.workspace, "shared", f.lifetime);
+    app = await start();
+    assert.equal((await client.resumeProfile()).state, "active");
+    await vi.waitFor(() => { assert.equal(children.length, 2); });
+    assert.equal(children[1]?.workerId, children[0]?.workerId);
+    assert.deepEqual(standing(queued.runId), before);
   } finally { await app?.stop(); await f.close(); }
 });
 

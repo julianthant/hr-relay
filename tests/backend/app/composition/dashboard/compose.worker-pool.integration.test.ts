@@ -77,13 +77,78 @@ describe("the composed worker pool through the kernel", () => {
     assert.deepEqual([...a.faults, ...b.faults], []);
   });
 
-  it("shares one cold worker between two concurrent starts", async () => {
-    const h = await openControlHarness(), commands = launchCommands(h);
+  it("shares one cold worker between two concurrent starts at a limit of one", async () => {
+    const h = await openControlHarness({}, undefined, { maxWorkers: 1 }), commands = launchCommands(h);
     const results = await Promise.all([commands.submit(dashboardLaunch(h).request), commands.submit(dashboardLaunch(h, "10203373").request)]);
     await settleMicrotasks();
     assert.deepEqual(results.map(result => result.state), ["applied", "applied"]);
     assert.equal(h.children.length, 1);
     assert.equal(h.database.authority.runs.listByWorkflow(WORKFLOW).length, 2);
+  });
+
+  it("starts two workers for one cold batch at a limit of two", async () => {
+    const h = await openControlHarness({}, undefined, { maxWorkers: 2 }), commands = launchCommands(h);
+    const batch = await commands.submit(dashboardLaunch(h, "10873690", { items: 3 }).request);
+    assert.ok(batch.state === "applied");
+    await settleMicrotasks();
+    assert.equal(h.children.length, 2);
+    const claims = h.children.map(child => h.database.authority.runs.claimNext({
+      workflow: WORKFLOW, workerId: child.workerId, now: h.clock.now().toISOString(),
+    }));
+    const claimedIds = claims.map(claim => {
+      assert.ok(claim.state === "claimed");
+      return claim.run.envelope.runId;
+    });
+    assert.equal(new Set(claimedIds).size, 2);
+    assert.ok(claimedIds.every(runId => batch.affectedTargets.some(target => target.family === "run" && target.runId === runId)));
+    assert.equal(h.database.authority.runs.listByWorkflow(WORKFLOW).filter(run => run.lifecycle.state === "queued").length, 1);
+    assert.deepEqual(h.detachedStartupFailures, []);
+  });
+
+  it("keeps other workflows queued at the runtime limit and starts them after an idle exit settles", async () => {
+    const h = await openControlHarness({ exitOnStop: false }, undefined, { maxWorkers: 1 }), commands = launchCommands(h);
+    try {
+      const first = await commands.submit(dashboardLaunch(h).request);
+      assert.ok(first.state === "applied");
+      await settleMicrotasks();
+      const child = h.children[0]; assert.ok(child);
+
+      const other = "separations";
+      const second = await commands.submit(dashboardLaunch(h, undefined, { workflowId: other }).request);
+      assert.ok(second.state === "applied");
+      await settleMicrotasks();
+      assert.equal(h.children.length, 1);
+      assert.deepEqual(h.detachedStartupFailures, []);
+      const [slot] = h.database.authority.workerSlots.active(other); assert.ok(slot);
+      const explicit = await h.kernel.executeWorkerPool({ ...envelope(h), type: "spawn-worker",
+        target: { workflowId: other, expectedVersion: h.database.authority.workerPools.get(other)?.version },
+        payload: { workerId: slot.workerId } });
+      assert.ok(explicit.state === "rejected" && explicit.message === "worker-concurrency-limit-reached");
+      assert.equal(h.children.length, 1);
+
+      const queued = first.affectedTargets.find(target => target.family === "run");
+      assert.ok(queued?.family === "run");
+      const run = h.database.authority.runs.get(queued.runId);
+      assert.ok(run?.lifecycle.state === "queued");
+      assert.equal((await commands.submit({ commandId: envelope(h).commandId, requestedAt: h.clock.now().toISOString(),
+        requestedBy: "local-operator", source: "dashboard", family: "run", type: "cancel",
+        target: { runId: queued.runId, expectedVersion: run.version } })).state, "applied");
+      h.clock.advanceMonotonic(300_000);
+      const deadline = h.scheduler.pending().find(timer => timer.deadlineMonotonicMs === 300_000); assert.ok(deadline);
+      deadline.fire();
+      assert.equal(view(h).state, "stopping");
+      assert.equal(h.children.length, 1);
+
+      child.exit(0, null);
+      await settleMicrotasks();
+      assert.deepEqual(h.settled, [WORKER_1]);
+      assert.deepEqual(h.children.map(entry => entry.workerId), [WORKER_1, slot.workerId]);
+      const claim = h.database.authority.runs.claimNext({ workflow: other, workerId: slot.workerId, now: h.clock.now().toISOString() });
+      assert.ok(claim.state === "claimed" && second.affectedTargets.some(target => target.family === "run" && target.runId === claim.run.envelope.runId));
+      assert.deepEqual(h.faults, []);
+    } finally {
+      for (const child of h.children) child.exit(0, null);
+    }
   });
 
   it("cold-starts only when needed and waits for idle stop settlement before claiming a new run", async () => {

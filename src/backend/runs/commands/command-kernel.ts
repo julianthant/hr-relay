@@ -91,7 +91,7 @@ export interface CommandKernel {
   execute(input: unknown, parentCommandId?: string): CommandResult;
 
   executeStart(input: unknown): Promise<CommandResult>;
-  executeWorkerPool(input: unknown): Promise<CommandResult>;
+  executeWorkerPool(input: unknown, planOnly?: boolean): Promise<CommandResult>;
   executeAssistantModelPreference(input: unknown): Promise<CommandResult>;
 }
 
@@ -484,7 +484,7 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       }
       return result;
     },
-    async executeWorkerPool(input: unknown): Promise<CommandResult> {
+    async executeWorkerPool(input: unknown, planOnly = false): Promise<CommandResult> {
       const request = CommandAdmissionRequestSchema.parse(input);
   if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");
       if (request.family !== "worker-browser") {
@@ -498,7 +498,7 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
           `pool:${workerPoolSerializationKey(request)}`,
           () => {
             dependencies.assistantRevalidate?.(request);
-            return executeWorkerPoolCommand(dependencies, pool, request);
+            return executeWorkerPoolCommand(dependencies, pool, request, planOnly);
           },
         );
       } catch (error) {

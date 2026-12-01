@@ -1,9 +1,8 @@
 import type { CommandKernel } from "./command-kernel.js";
 import { type CapacityRequest, type CommandRequest, type CommandResult, type RunWorkerStartupFailure } from "../../../rules/commands/commands.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema } from "../../../rules/identity/ids.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import type { WorkerSetupRefusalCode } from "../../../models/run/worker-control.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
-import { WorkerSetupRefusedError } from "../../runtime/workers/worker-pool.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 
@@ -31,20 +30,20 @@ function fail(detail: string, state: RunWorkerStartupFailure["state"], cause?: u
     cause === undefined ? undefined : { cause });
 }
 
-/** A command that queues work requests capacity once per workflow; replay can restore an existing worker. */
+type CapacitySource = Pick<CommandRequest, "commandId" | "requestedAt" | "requestedBy" | "source">;
+
+/** Plans durable slots for queued work before asking the runtime to fill them. */
 export function createRunWorkerCapacity(deps: {
   kernel: CommandKernel;
   authority: AuthorityRepositories;
-  running(workflowId: string): boolean;
   nextRosterSize(workflowId: string): number;
-  setupRefusal?(workflowId: string): WorkerSetupRefusalCode | undefined;
   ensureRunning(workflowId: string): Promise<void>;
   /** The worker pool's owner of startup work no caller waits for. */
   own: (work: Promise<void>) => void;
   reportDetachedFailure: (error: Error) => void;
   /** The served worker cards read `startupPending`; this republishes them when it changes. */
   startupPendingChanged: () => void;
-}): RunWorkerCapacity {
+}) {
   const workflowOf = (request: CapacityRequest) => request.family === "start" ? request.target.workflowId : deps.authority.runs.get(request.target.runId)?.envelope.workflow;
   const pending = new Map<string, number>();
   const countPending = (workflowId: string, delta: 1 | -1): void => {
@@ -65,39 +64,40 @@ export function createRunWorkerCapacity(deps: {
     }
     return [...workflows].sort();
   };
-  const start = async (workflowId: string, request: CommandRequest, planIndex: number, replay: boolean): Promise<void> => {
+  const start = async (workflowId: string, request: CapacitySource, planIndex: number, replay: boolean): Promise<void> => {
     const activeCount = deps.authority.workerSlots.active(workflowId).length;
     const desiredWorkers = replay && activeCount > 0 ? activeCount : deps.nextRosterSize(workflowId);
     if (desiredWorkers > activeCount) {
       const outcome = await deps.kernel.executeWorkerPool({ commandId: runCapacityCommandId(request.commandId, "plan-worker-count", planIndex),
         requestedAt: request.requestedAt, requestedBy: request.requestedBy, source: request.source, family: "worker-browser", type: "plan-worker-count",
-        target: { workflowId, expectedVersion: deps.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers } });
+        target: { workflowId, expectedVersion: deps.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers } }, true);
       if (outcome.state !== "applied" && outcome.state !== "already-applied") fail(`worker plan did not apply: ${JSON.stringify(outcome)}`, "refused");
-      // The plan already preflighted and started its member; a refused or failed start leaves the workflow without a live member.
-      if (!deps.running(workflowId)) {
-        const code = deps.setupRefusal?.(workflowId);
-        const refusal = code === undefined ? undefined : new WorkerSetupRefusedError(code);
-        fail(refusal?.message ?? "the planned worker did not start", "refused", refusal);
-      }
-      return;
     }
     try { await deps.ensureRunning(workflowId); }
     catch (error) { fail(error instanceof Error ? error.message : String(error), "refused", error); }
   };
-  const ensureContinuation = async (workflowId: string, request: CommandRequest, planIndex: number, replay = false): Promise<void> => {
+  const ensureContinuation = async (workflowId: string, request: CapacitySource, planIndex: number, replay = false): Promise<void> => {
     countPending(workflowId, 1);
     try { await start(workflowId, request, planIndex, replay); }
     finally { countPending(workflowId, -1); }
+  };
+  const detach = (work: Promise<void>): void => {
+    deps.own(work.catch((error: unknown) => {
+      deps.reportDetachedFailure(error instanceof Error ? error : new Error("worker capacity failed", { cause: error }));
+    }));
   };
   return Object.freeze({
     workflowOf,
     queuedWorkflows,
     ensureContinuation,
     startupPending: (workflowId: string) => pending.has(workflowId),
-    detach(work: Promise<void>): void {
-      deps.own(work.catch((error: unknown) => {
-        deps.reportDetachedFailure(error instanceof Error ? error : new Error("worker capacity failed", { cause: error }));
-      }));
+    detach,
+    restore(workflows: readonly string[], runtimeId: string, now: Date): void {
+      const requestedAt = IsoInstantSchema.parse(now.toISOString()), source = SourceSurfaceIdSchema.parse("dashboard");
+      for (const workflowId of workflows) {
+        const commandId = lifecycleCommandId("startup-worker-capacity", [runtimeId, workflowId]);
+        detach(ensureContinuation(workflowId, { commandId, requestedAt, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source }, 1));
+      }
     },
     async ensure(request: CapacityRequest, result: CommandResult): Promise<void> {
       if (result.state !== "applied" && result.state !== "already-applied") return;

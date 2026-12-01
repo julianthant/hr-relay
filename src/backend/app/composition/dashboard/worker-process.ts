@@ -4,6 +4,7 @@ import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
+import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
 import { workerPoolMember } from "../../../../models/run/worker-slot.js";
 import { PreflightAdmissionRefusal, type PreflightAdmission, type PreflightAdmissionScope } from "../../../../rules/preflight/preflight-admission.js";
@@ -85,6 +86,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   seam: WorkerPoolRuntimeSeam;
   running(workflowId: string): boolean;
   setupRefusal(workflowId: string): WorkerSetupRefusalCode | undefined;
+  queuedWorkflows(workflowIds: readonly string[]): readonly string[];
   nextRosterSize(workflowId: string): number;
   ensureRunning(workflowId: string): Promise<void>;
   /** Takes startup work no caller waits for; `pool.stopAll` waits for it, so it never outlives the pool. */
@@ -94,6 +96,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const children = new Map<string, ChildProcess>();
   const fault = (error: unknown): Error => error instanceof Error ? error : new Error("worker pool fault", { cause: error });
   const respawned = new Set<string>();
+  const waiting = new Set<string>();
   let respawnOpen = true;
   const poolRef: { current?: WorkerPool } = {};
   // Stopping the pool closes starts: a pending preflight aborts and no member starts after it.
@@ -101,19 +104,25 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   const owned = new Set<Promise<void>>(), ownedFailures: unknown[] = [];
   const assertStartsOpen = (): void => { if (starts.signal.aborted) throw new WorkerControlRefusal("worker-starts-closed"); };
   const releaseRespawn = (workerId: string): void => { respawned.delete(workerId); };
-  const queuedWork = (workflowId: string): boolean => input.database.authority.runs.listNonTerminal()
-    .some(run => run.lifecycle.state === "queued" && run.pause === undefined && authenticateDescendantHome(input.database.authority, run, workflowId));
+  const queued = (run: RunRecord, workflowId: string): boolean => run.lifecycle.state === "queued" && run.pause === undefined
+    && authenticateDescendantHome(input.database.authority, run, workflowId);
+  const queuedWork = (workflowId: string): boolean => input.database.authority.runs.listNonTerminal().some(run => queued(run, workflowId));
+  const openSlots = (views: readonly WorkerMemberView[]): number => input.maxWorkers
+    - views.filter(view => view.state !== "exited" || view.exit === undefined).length;
   const onMemberChange = (view: WorkerMemberView): void => {
     input.onChange?.(view);
     const current = poolRef.current;
     if (current === undefined || !respawnOpen || view.state !== "exited" || view.exit?.settlement !== "settled") return;
     const idleStop = view.exit.outcome === "stopped" && view.exit.reason === "idle";
-    if (!idleStop && view.exit.outcome !== "crashed") return;
-    if (idleStop && (view.directive !== "run" || running(view.member.workflowId))) return;
-    if ((!idleStop && respawned.has(view.member.workerId)) || !queuedWork(view.member.workflowId)) return;
-    if (!idleStop) respawned.add(view.member.workerId);
-    // onChange runs after settleExit, including when new work arrived during an idle stop.
-    void current.start(view.member).catch((error: unknown) => { input.onFault(fault(error), { workerId: view.member.workerId }); });
+    const { workflowId, workerId } = view.member;
+    if (idleStop && view.directive === "run" && queuedWork(workflowId)) waiting.add(workflowId);
+    if (view.exit.outcome === "setup-refused" || view.exit.outcome === "crashed") waiting.delete(workflowId);
+    if (view.exit.outcome === "crashed" && !respawned.has(workerId) && queuedWork(workflowId)) {
+      respawned.add(workerId);
+      own(current.start(view.member).then(() => undefined, (error: unknown) => { input.onFault(fault(error), { workerId }); }));
+    }
+    // Reset retains its capacity for the replacement started by the command.
+    if (view.exit.outcome !== "stopped" || view.exit.reason !== "reset") serviceWaiting();
   };
   const pool = createWorkerPool({
     profileId, sessionGeneration: input.sessionGeneration, clock: input.clock, scheduler: input.scheduler, ids: input.ids,
@@ -121,8 +130,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     hasQueuedWork: queuedWork,
     spawn: member => {
       assertStartsOpen();
-      const liveCount = poolRef.current?.snapshot().filter(view => view.member.workflowId === member.workflowId && view.state !== "exited").length ?? 0;
-      if (liveCount >= input.maxWorkers) throw new WorkerControlRefusal("worker-concurrency-limit-reached");
+      if (openSlots(poolRef.current?.snapshot() ?? []) <= 0) throw new WorkerControlRefusal("worker-concurrency-limit-reached");
       input.admission.assertProfileRuntime();
       const port = input.spawn({ command: input.launch.command, cwd: input.launch.cwd, environment: input.launch.environment,
         args: [...input.launch.prefixArgs, "worker", member.workflowId, "--pool-index", String(member.poolIndex), "--worker-id", member.workerId,
@@ -206,7 +214,11 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
       }
       return view?.state ?? "absent";
     },
-    async start(member) { assertStartsOpen(); releaseRespawn(member.workerId); await pool.start(member); },
+    async start(member) {
+      assertStartsOpen(); releaseRespawn(member.workerId);
+      try { await pool.start(member); }
+      finally { serviceWaiting(); }
+    },
     // A failed member start shows on its card and as a worker fault, whichever command asked for it.
     ensure: member => ensure(member).catch((error: unknown) => { input.onFault(fault(error), { workerId: member.workerId }); throw error; }),
     stop,
@@ -237,52 +249,65 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     },
   };
 
-  const activeMembers = (workflowId: string): readonly WorkerPoolMember[] => input.database.authority.workerSlots.active(workflowId).map(workerPoolMember);
   const available = (workflowId: string) => {
     const slots = input.database.authority.workerSlots.active(workflowId);
-    const views = new Map(pool.snapshot().filter(view => view.member.workflowId === workflowId).map(view => [view.member.workerId, view]));
+    const snapshot = pool.snapshot();
+    const views = new Map(snapshot.map(view => [view.member.workerId, view]));
     const candidates = slots.filter(slot => !slot.paused);
-    const free = candidates.some(slot => {
+    const free = candidates.filter(slot => {
       const view = views.get(slot.workerId);
       return view?.state === "starting" || view?.state === "running" && view.directive === "run"
         && view.activity?.state === "idle" && input.database.authority.runs.listByWorker(slot.workerId).length === 0;
+    }).length;
+    const stopped = candidates.filter(slot => {
+      const view = views.get(slot.workerId);
+      return view === undefined || view.state === "exited" && view.exit !== undefined;
     });
-    const stopped = candidates.find(slot => !live(views.get(slot.workerId)));
-    const stopping = candidates.find(slot => views.get(slot.workerId)?.state === "stopping" && pool.waitForIdleStop(slot.workerId) !== undefined);
-    const liveCount = [...views.values()].filter(live).length;
-    return { size: slots.length, free, stopped, stopping, liveCount };
+    const closing = candidates.filter(slot => {
+      const view = views.get(slot.workerId);
+      return view?.state === "exited" && view.exit === undefined
+        || view?.state === "stopping" && pool.waitForIdleStop(slot.workerId) !== undefined;
+    }).length;
+    const demand = input.database.authority.runs.listNonTerminal().filter(run => queued(run, workflowId)).length;
+    return { size: slots.length, shortfall: Math.max(0, demand - free), stopped, closing, open: openSlots(snapshot) };
   };
+  const running = (workflowId: string) => pool.snapshot().some(view =>
+    view.member.workflowId === workflowId && (view.state === "starting" || view.state === "running"));
   const setupRefusal = (workflowId: string): WorkerSetupRefusalCode | undefined => {
-    for (const member of activeMembers(workflowId)) {
-      const exit = viewOf(member.workerId)?.exit;
+    for (const slot of input.database.authority.workerSlots.active(workflowId)) {
+      const exit = viewOf(slot.workerId)?.exit;
       if (exit?.outcome === "setup-refused" && exit.settlement === "settled") return exit.failureCode;
     }
     return undefined;
   };
-  const running = (workflowId: string) => activeMembers(workflowId).some(member => {
-    const state = viewOf(member.workerId)?.state;
-    return state === "starting" || state === "running";
-  });
   const ensureRunning = async (workflowId: string): Promise<void> => {
     pool.wakeForWork(workflowId);
     let capacity = available(workflowId);
-    if (capacity.free || capacity.liveCount >= input.maxWorkers && capacity.stopping === undefined && running(workflowId)) return;
-    await preflight();
-    capacity = available(workflowId);
-    if (capacity.free) return;
-    if (capacity.stopping !== undefined && (capacity.stopped === undefined || capacity.liveCount >= input.maxWorkers)) {
-      await pool.waitForIdleStop(capacity.stopping.workerId);
+    if (capacity.shortfall > 0 && capacity.stopped.length > 0 && capacity.open > 0) {
+      await preflight();
       capacity = available(workflowId);
-      if (capacity.free) return;
     }
-    if (capacity.stopped !== undefined && capacity.liveCount < input.maxWorkers) {
-      await seam.ensure(workerPoolMember(capacity.stopped));
-      if (running(workflowId)) return;
-    }
-    if (running(workflowId)) return;
+    const members = capacity.stopped.slice(0, Math.min(capacity.shortfall, Math.max(0, capacity.open)));
+    const deferred = members.length < capacity.shortfall && members.length < capacity.stopped.length + capacity.closing;
+    if (deferred) waiting.add(workflowId); else waiting.delete(workflowId);
+    const outcomes = await Promise.allSettled(members.map(slot => seam.ensure(workerPoolMember(slot))));
+    if (deferred || capacity.shortfall === 0 || running(workflowId)) return;
+    const failed = outcomes.find(result => result.status === "rejected");
+    if (failed !== undefined) throw failed.reason;
     const refusal = setupRefusal(workflowId);
     if (refusal !== undefined) throw new WorkerSetupRefusedError(refusal);
     throw new WorkerControlRefusal("worker-start-failed");
+  };
+  const own = (work: Promise<void>): void => {
+    owned.add(work);
+    void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });
+  };
+  const serviceWaiting = (): void => {
+    if (!respawnOpen || openSlots(pool.snapshot()) <= 0) return;
+    for (const workflowId of [...waiting]) {
+      waiting.delete(workflowId);
+      own(ensureRunning(workflowId).catch((error: unknown) => { input.onFault(fault(error)); }));
+    }
   };
   return Object.freeze({
     pool: Object.freeze({
@@ -300,16 +325,17 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     seam: Object.freeze(seam),
     running,
     setupRefusal,
+    queuedWorkflows: (workflowIds: readonly string[]) => {
+      const runs = input.database.authority.runs.listNonTerminal();
+      return workflowIds.filter(workflowId => runs.some(run => queued(run, workflowId)));
+    },
     nextRosterSize: (workflowId: string) => {
-      const { size, free, stopped, stopping } = available(workflowId);
-      return !free && stopped === undefined && stopping === undefined && size < input.maxWorkers
-        && PlannedWorkerCountSchema.safeParse(size + 1).success ? size + 1 : size;
+      const { size, shortfall, stopped, closing } = available(workflowId);
+      const limit = Math.min(input.maxWorkers, PlannedWorkerCountSchema.maxValue ?? input.maxWorkers);
+      return Math.max(size, Math.min(limit, size + shortfall - stopped.length - closing));
     },
     ensureRunning,
-    own: (work: Promise<void>) => {
-      owned.add(work);
-      void work.then(() => { owned.delete(work); }, (error: unknown) => { owned.delete(work); ownedFailures.push(error); });
-    },
+    own,
   });
 }
 
