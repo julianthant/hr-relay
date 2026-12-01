@@ -396,6 +396,8 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
       FROM (${RUN_STATE_FACTS_BACKFILL_SELECT})`);
     archive.exec(RUN_SEARCH_ADMISSION_BACKFILL_SQL);
   },
+  54: () => undefined, // Change-log capture triggers live in the person database.
+  55: () => undefined, // Assistant turn queues and replies live in the person database.
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 

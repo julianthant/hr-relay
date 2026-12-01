@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { it } from "vitest";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it, vi } from "vitest";
 import { createCredentialKeyCustody, CredentialKeyCustodyError, type CredentialSecretStore } from "../../../../src/backend/storage/configuration/credential-key-custody.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../../src/backend/storage/configuration/duo-signing.js";
 import { credentialKeychainTestEnvironment, FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
 function fixture() {
@@ -75,6 +79,34 @@ it("passes only the fake keychain into a child with a stripped environment", () 
     assert.equal(child.error, undefined); assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stdout, "matched");
   } finally { entry.deletePassword(); }
+});
+
+it("lets a disposable copy read the source key but refuses write and delete attempts", async () => {
+  const workspace = mkdtempSync(join(realpathSync(tmpdir()), "relay-upgrade-keychain-test-"));
+  const { identity } = fixture();
+  const account = `development:${identity.installationId}:${identity.profileId}`;
+  const entry = new FakeKeyringEntry("Relay", account);
+  const original = Buffer.alloc(32, 7).toString("base64");
+  entry.setPassword(original);
+  try {
+    writeFileSync(join(workspace, DISPOSABLE_PROFILE_CLONE_MARKER), "", { mode: 0o600 });
+    vi.stubEnv("RELAY_RUNTIME_PROFILE", "development");
+    vi.stubEnv("RELAY_DISPOSABLE_PROFILE_WORKSPACE", workspace);
+    vi.resetModules();
+    const { credentialKeyCustody, selectedCredentialSecretStore } = await import("../../../../src/backend/storage/configuration/credential-key-custody.js");
+    const store = selectedCredentialSecretStore();
+    const metadata = { ...identity, schemaVersion: 2, keyDigest: createHash("sha256").update(Buffer.from(original, "base64")).digest("hex") };
+    assert.equal(store.get(account), original);
+    assert.throws(() => store.set(account, "replacement"), { code: "CREDENTIAL_KEYCHAIN_READ_ONLY" });
+    assert.throws(() => credentialKeyCustody.delete(metadata), { code: "CREDENTIAL_KEYCHAIN_READ_ONLY" });
+    assert.equal(store.get(account), original);
+    assert.equal(entry.getPassword(), original);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    entry.deletePassword();
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });
 
 it("isolates identical credential identities across all runtime profiles", () => {

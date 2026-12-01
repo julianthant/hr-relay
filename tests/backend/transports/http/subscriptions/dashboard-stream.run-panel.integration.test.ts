@@ -18,7 +18,7 @@ import type { DashboardStreamEnvelope, RunPanel, StreamRow } from "../../../../.
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../../support/helpers/admission-fixture.js";
 import {
-  claimEventOf,
+  claimRunOf,
   DAY,
   makeWorld,
   queuedEventOf,
@@ -146,8 +146,8 @@ const R = RunIdSchema.parse(uuidOf(2));
 function seedTwoRuns(w: DashboardWorld): void {
   queuedEventOf(w, { seed: 1 });
   queuedEventOf(w, { seed: 2 });
-  claimEventOf(w, 1);
-  claimEventOf(w, 2);
+  claimRunOf(w, 1);
+  claimRunOf(w, 2);
 }
 
 function cursorNumberOf(cursor: string): number {
@@ -290,21 +290,27 @@ describe("dashboard stream run panel rows", () => {
     assert.equal(replayed.after, held);
     assert.deepEqual(replayed.rows, [], "row values are never replayed");
 
-    // A live change to R is published while R's handoff panel is being read.
+    // A live change to R is published while R's handoff panel is being read:
+    // its span's log notice, then the row patch from its step fact.
     taskEventsOf(w, 2, "searching");
-    assert.equal(reader.reads.length, 1, "R's live read waits behind its handoff read");
+    assert.equal(reader.reads.length, 1, "R's live reads wait behind its handoff read");
     reader.reads[0]?.resolve(3);
     await vi.waitFor(() => assert.equal(reader.reads.length, 2));
     reader.reads[1]?.resolve(4);
+    await vi.waitFor(() => assert.equal(reader.reads.length, 3));
+    reader.reads[2]?.resolve(5);
 
-    const [handoff, live] = await take(resumed, 2);
+    const [handoff, logs, live] = await take(resumed, 3);
     assert.equal(changeOf(handoff).after, replayed.cursor);
     assert.equal(changeOf(handoff).day, undefined);
     assert.deepEqual(panelRevisions(changeOf(handoff).rows), [3]);
-    assert.equal(changeOf(live).after, changeOf(handoff).cursor);
-    assert.equal(cursorNumberOf(changeOf(live).cursor), cursorNumberOf(changeOf(handoff).cursor) + 1);
+    assert.equal(changeOf(logs).after, changeOf(handoff).cursor);
+    assert.equal(changeOf(logs).day, undefined);
+    assert.deepEqual(panelRevisions(changeOf(logs).rows), [4]);
+    assert.equal(changeOf(live).after, changeOf(logs).cursor);
+    assert.equal(cursorNumberOf(changeOf(live).cursor), cursorNumberOf(changeOf(logs).cursor) + 1);
     assert.equal(changeOf(live).day?.target.runId, R);
-    assert.deepEqual(panelRevisions(changeOf(live).rows), [4]);
+    assert.deepEqual(panelRevisions(changeOf(live).rows), [5]);
     assert.deepEqual(gaps, []);
   });
 
@@ -373,13 +379,13 @@ describe("dashboard stream run panel rows", () => {
     await vi.waitFor(() => assert.equal(reader.reads.length, 1));
     const before = rowOf(w.projection.buildDashboardDayWire(DAY), R);
 
-    taskEventsOf(w, 2, "searching"); // H+1 replaces R's row
+    taskEventsOf(w, 2, "searching"); // H+1 R's log notice, H+2 replaces R's row
     const replaced = rowOf(w.projection.buildDashboardDayWire(DAY), R);
     w.authority.records.delete(R);
-    w.projection.refreshRun(R); // H+2: the whole day, R gone
+    w.projection.refreshRun(R); // H+3: the whole day, R gone
     assert.equal(days.length, 0, "nothing reaches the client while the handoff read is held");
 
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 4; index += 1) {
       await vi.waitFor(() => assert.equal(reader.reads.length, index + 1));
       reader.reads[index]?.resolve(5);
     }
@@ -456,9 +462,13 @@ describe("dashboard stream run panel rows", () => {
     assert.deepEqual({ code: refused.error.code, retryable: refused.error.retryable }, { code: "SECTION_UNAVAILABLE", retryable: false });
     assert.equal(timers.live(), 0, "a refusal the read returned is not retried");
 
-    taskEventsOf(w, 2, "a");
-    reader.reads[1]?.reject(new Error("store unavailable"));
-    const [change] = await take(connection, 1);
+    taskEventsOf(w, 2, "a"); // the span's log notice reads first, then the row patch
+    await vi.waitFor(() => assert.equal(reader.reads.length, 2));
+    reader.reads[1]?.resolve(1);
+    await vi.waitFor(() => assert.equal(reader.reads.length, 3));
+    reader.reads[2]?.reject(new Error("store unavailable"));
+    const [logs, change] = await take(connection, 2);
+    assert.equal(changeOf(logs).day, undefined);
     assert.deepEqual(panelRevisions(changeOf(change).rows), ["INTERNAL_FAILURE"]);
     assert.notEqual(changeOf(change).day, undefined, "the day part is sent as usual");
     assert.equal(timers.live(), 1, "a thrown read is read again");
@@ -470,7 +480,7 @@ describe("dashboard stream run panel rows", () => {
     const connection = await hub.connect({ day: DAY, run: R });
     const waiting = connection.next();
     taskEventsOf(w, 2, "a");
-    w.projection.rebuildFromTimeline();
+    w.projection.rebuildFromAuthority();
     const reset = await waiting;
     assert.equal(reset?.type, "reset-required");
     assert.equal(reset?.type === "reset-required" ? reset.reason : undefined, "generation-changed");
@@ -638,7 +648,7 @@ describe("dashboard stream run panel rows", () => {
     w.authority.records.delete(R);
     assert.throws(() => w.projection.refreshRun(R), /synthetic day build failure/u);
     spy.mockImplementation(build);
-    w.projection.rebuildFromTimeline();
+    w.projection.rebuildFromAuthority();
 
     const started = reader.reads.slice(before);
     assert.deepEqual(started.map(read => read.signal.aborted), started.map(() => true), "no read started for the failed snapshot outlives the reset");
