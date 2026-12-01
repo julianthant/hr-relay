@@ -39,17 +39,13 @@ it.each([
   assert.ok(section.section === "logs");
   const fields = section.payload.rows?.flatMap(row => row.kind === "observed" ? row.displayFields ?? [] : []) ?? [];
   assert.deepEqual(fields.map(field => [field.label, "value" in field ? field.value : "unread"]), [
-    ["Employee ID", "10000001"], ["Employee ID", "10000002"], ...(crm === "Not checked" ? [] : [["CRM", crm], ["How found", "No match"]]),
+    ["Employee ID", "10000001"], ["Employee ID", "10000002"], ...(crm === "Not checked" ? [] : [["CRM", crm]]),
     ["UCPath", "Found"], ["CRM", crm], ...(reason === "" ? [] : [["Status note", reason]]),
   ]);
-  assert.doesNotMatch(JSON.stringify(fields), /multiple-matches|no-match|datesEid/u);
+  assert.doesNotMatch(JSON.stringify(fields), /multiple-matches|no-match|datesEid|How found/u);
 });
 
 it.each([
-  ...["search-identity", "crm-identity"].flatMap(nodeId => [
-    ["ucpath", "UCPath search"], ["eid-match", "Employee ID agrees with CRM"], ["date-match", "Start dates within one week"],
-    ["crm-only", "CRM only"], ["multiple-matches", "Multiple matches"], ["no-match", "No match"], ["match", "UCPath Match"],
-  ].map(([value, text]) => ({ nodeId, taskId: "workflow:person-lookup/read-resolved-identity", field: "method", label: "How found", value, text }))),
   ...[["active", "Active"], ["inactive", "Inactive"], ["crm-only", "CRM only"], ["multiple-matches", "Multiple matches"], ["not-found", "Not found"], ["undetermined", "Undetermined"], ["found", "Found"], ["not-found-in-ucpath", "Not found in UCPath"]].map(([value, text]) => ({ nodeId: "active-status", taskId: "workflow:person-lookup/read-active-status", field: "state", label: "Employment status", value, text })),
   { nodeId: "active-status", taskId: "workflow:person-lookup/read-active-status", field: "hdh", label: "HDH department", value: true, text: "Yes" },
   { nodeId: "active-status", taskId: "workflow:person-lookup/read-active-status", field: "hdh", label: "HDH department", value: false, text: "No" },
@@ -64,13 +60,10 @@ it.each([
   assert.deepEqual(fields.map(field=>[field.label,"value" in field?field.value:"unread"]),text===null?[]:[[label,text]]);
 });
 it.each([
- {field:"method",value:"unknown-method",redacted:false,refused:true},
- {field:"method",value:null,redacted:false,refused:false},
- {field:"method",value:"unknown-method",redacted:true,refused:false},
  {field:"hdh",value:"true",redacted:false,refused:true},
 ])("preserves PL null/redaction and refuses unmapped typed values $field=$value",async ({field,value,redacted,refused})=>{
  const w=await world();queuedEventOf(w,{seed:87,descriptor:personLookupModule.descriptor});const run=w.authority.records.get(uuidOf(87));assert.ok(run);
- const nodeId=field==="method"?"search-identity":"active-status",taskId=field==="method"?"workflow:person-lookup/read-resolved-identity":"workflow:person-lookup/read-active-status";
+ const nodeId="active-status",taskId="workflow:person-lookup/read-active-status";
  const at=w.clock.now().toISOString();
  w.writer.emit({t:"data.observed",ts:at,observedAt:at,workflow:"person-lookup",runId:run.envelope.runId,attempt:1,traceId:run.envelope.traceId,spanPath:`${run.envelope.traceId}/${nodeId}#1.1`,nodeId,taskId,points:[{direction:"read",field,values:[redacted?{key:field,state:"redacted",classification:"sensitive-hr",transform:"drop"}:{key:field,state:"allowed",classification:"safe-diagnostic",transform:"allow",value}]}]});
  w.projection.ingestFromTimeline();

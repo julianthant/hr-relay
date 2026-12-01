@@ -353,6 +353,9 @@ Task contract modules follow each task ID suffix: Emergency Contact uses `models
 
 `src/backend/storage/sqlite/run-settlement-row.ts` owns the physical result settlement columns, retained terminal context and current settlement selection shared by native reads, summaries and search. Results and receipts retain immutable applied-version identities; active runs expose no earlier settlement as their current output.
 
+`src/backend/storage/sqlite/run-state-facts.ts` owns confirmed admission, claim and step records.
+`src/backend/runs/projections/run-state-presentation.ts` joins those records for Queue, worker cards and notifications.
+
 `src/backend/storage/sqlite/delegation-refresh.ts` owns same-row read-only parent refresh admission, accepted retry cohorts and their native wakeup evidence. The workflow factory also proves aggregate accounting boundaries for parents with writing children and no own effects. `delegation-authority.ts` authenticates envelope-preserving manual Resume, current member accounting and strict unwritten-member Retry. The run service admits descriptor authority and reports synchronous parent version changes through the command audit; dependency reconciliation settles the cohort. The native journal reads Resume separately from continuation issuance. The executor reuses retained upstream evidence and publishes fresh accounting at the current claim generation.
 
 `src/backend/storage/sqlite/delegation-authority.ts` owns current and retained membership selection, revision/reuse custody and scoped authentication proofs. `src/rules/commands/lifecycle-command-id.ts` owns deterministic initial and revised invocation identities shared by factories and native admission.

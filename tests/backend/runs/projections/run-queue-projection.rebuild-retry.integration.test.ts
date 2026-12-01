@@ -25,10 +25,10 @@ import { personLookupDescriptor } from "../../../support/helpers/registered-work
 const { world, cleanup } = createRunQueueProjectionTestWorld();
 afterEach(cleanup);
 
-it("retries a failed rebuild on the next poll and resumes tail ingestion", async () => {
+it("retries a failed log rebuild while Queue remains available from authority", async () => {
   const w = await world();
   queuedEventOf(w, { seed: 1 });
-  let failuresRemaining = 2;
+  let failuresRemaining = 1;
   const projection = createRunQueueProjection({
     timeline: {
       ...w.timeline,
@@ -50,16 +50,19 @@ it("retries a failed rebuild on the next poll and resumes tail ingestion", async
     descriptors: { resolve: () => undefined },
   });
 
-  projection.ingestFromTimeline();
-  assert.equal(projection.health().state, "degraded");
-  assert.match(projection.health().lastError ?? "", /timeline rebuild failed/);
-  assert.throws(() => projection.buildDashboardDayWire(DAY), /projection is degraded/);
+  projection.rebuildFromAuthority();
+  projection.rebuildFromTimeline();
+  assert.equal(projection.logHealth().state, "degraded");
+  assert.match(projection.logHealth().lastError ?? "", /timeline rebuild failed/);
+  assert.throws(() => projection.runLogSnapshot(uuidOf(1)), /log projection is degraded/);
+  assert.deepEqual(projection.buildDashboardDayWire(DAY).queueSurfaces.map(row => row.runId), [uuidOf(1)]);
 
   projection.ingestFromTimeline();
-  assert.equal(projection.health().state, "live");
+  assert.equal(projection.logHealth().state, "live");
   assert.ok(projection.runFold(uuidOf(1)));
 
   queuedEventOf(w, { seed: 2 });
+  projection.ingestAuthority();
   projection.ingestFromTimeline();
   assert.deepEqual(projection.buildDashboardDayWire(DAY).queueSurfaces.map(row => row.runId), [uuidOf(1), uuidOf(2)]);
 });
@@ -85,6 +88,7 @@ it("keeps a connected day cursor contiguous across a log-only poll", async () =>
     assert.deepEqual(w.projection.runLogSnapshot(runId).entries.map(({ event }) => event.t), ["data.observed", "transaction.fenced"]);
 
     writer.emit({ ...task, t: "span.started", kind: "task", name: "searching" });
+    w.projection.ingestAuthority();
     w.projection.ingestFromTimeline();
     const change = await connection.next();
     assert.equal(change?.type, "change");
@@ -127,7 +131,7 @@ it("advances a replica past filtered log spans and folds subsequent Queue spans"
   assert.ok(replica.runFold(uuidOf(2)));
 });
 
-it.each(["data.observed", "transaction.fenced"] as const)("refreshes a warm notice when %s changes its run evidence without rebuilding the day", async type => {
+it.each(["data.observed", "transaction.fenced"] as const)("ignores %s log evidence for state-backed notifications and Queue", async type => {
   const w = await world();
   const descriptor = personLookupDescriptor;
   const retained = { ...descriptor, version: descriptor.version - 1 };
@@ -153,7 +157,7 @@ it.each(["data.observed", "transaction.fenced"] as const)("refreshes a warm noti
       descriptors: { resolve: workflow => workflow === descriptor.id ? descriptor : undefined },
       workerMembers: () => [],
     });
-    projection.rebuildFromTimeline();
+    projection.rebuildFromAuthority();
     assert.equal(projection.health().state, "live");
     return projection;
   };
@@ -167,15 +171,16 @@ it.each(["data.observed", "transaction.fenced"] as const)("refreshes a warm noti
         ] },
       ] });
   };
-  const evidence = w.database.trackAuthorityRuns(["timeline_events"]);
+  const evidence = w.database.trackAuthorityRuns(["run_state_facts"]);
   const read = runReader.read.bind(runReader);
   const noticeDisplay = createNotificationDisplayContext({
     read, descriptor: workflow => workflow === descriptor.id ? descriptor : undefined,
     receipt: id => w.database.authority.evidenceReceipts.findByRun(id),
-    presentation: { timeline: w.database.authority.timelineEvents, authority: {
+    runStateFacts: w.database.authority.runStateFacts,
+    presentation: {
       listCheckpoints: (workflow, item) => w.database.authority.runCheckpoints.listByItem(workflow, item),
       listGateResults: id => w.database.authority.gateResults.listByRun(id),
-    } },
+    },
     checkpoints: { listByAttempt: (workflow, item, node, attempt) => w.database.authority.runCheckpoints.listByAttempt(workflow, item, node, attempt) },
     command: id => w.database.authority.commands.get(id),
   });
@@ -218,10 +223,14 @@ it.each(["data.observed", "transaction.fenced"] as const)("refreshes a warm noti
   append(relevant);
   projection.ingestFromTimeline();
   assert.equal(projection.cursor(), cursor);
-  const hidden = { state: "workflow-only", workflow: descriptor.label };
-  assert.deepEqual(noticeContext(), hidden, "a warm cache withholds the incompatible subject");
+  assert.deepEqual(noticeContext(), visible, "a diagnostic log cannot change state evidence");
   projection.buildDashboardDayWire(DAY);
   assert.equal(queueReads, 2, "notice display evidence does not invalidate the day");
+
+  const { workflow, runId, traceId, attempt, ts } = relevant;
+  w.writer.emit({ t: "span.started", kind: "task", workflow, runId, traceId, attempt, ts,
+    spanPath: `${traceId}/removed-node#1.1`, parentSpanPath: traceId, name: "Removed step" });
+  assert.deepEqual(noticeContext(), { state: "workflow-only", workflow: descriptor.label }, "a recorded incompatible step invalidates the cached subject");
 });
 
 it.each(["empty", "previous claim"] as const)("refreshes a worker's %s lookup before polling an off-month claim", async previous => {
@@ -235,8 +244,7 @@ it.each(["empty", "previous claim"] as const)("refreshes a worker's %s lookup be
     return workerSlots.allocate({ workflow: older.workflow, poolIndex: 1, now: older.ts });
   });
   if (previous === "previous claim") {
-    const writer = createTimelineEmitter({ repository: w.database.authority.timelineEvents, clock: w.clock });
-    writer.emit({ t: "run.claimed", workflow: older.workflow, ts: older.ts, runId: older.runId, traceId: older.traceId,
+    w.writer.emit({ t: "run.claimed", workflow: older.workflow, ts: older.ts, runId: older.runId, traceId: older.traceId,
       attempt: older.attempt, spanPath: older.traceId, workerId: slot.workerId });
   }
   const unexpected = (): never => { throw new Error("unexpected queue publication"); };
@@ -252,7 +260,7 @@ it.each(["empty", "previous claim"] as const)("refreshes a worker's %s lookup be
       stateRoot: w.stateRoot, clock: w.clock, appVersion: APP_VERSION, descriptorSetHash: DESCRIPTOR_SET_HASH,
       ledger: createTransactionHistory(w.database.authority), descriptors: { resolve: () => undefined }, workerMembers: () => [worker],
     });
-    projection.rebuildFromTimeline();
+    projection.rebuildFromAuthority();
     assert.equal(projection.health().state, "live");
     return projection;
   };

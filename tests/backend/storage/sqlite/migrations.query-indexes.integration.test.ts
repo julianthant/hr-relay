@@ -38,9 +38,9 @@ function migrateTo36(database: DatabaseSync): void {
 }
 
 describe("query index migration 37", () => {
-  it("is schema version 37, under the current schema 53, and changes no table", () => {
+  it("is schema version 37, under the current schema 54, and changes no table", () => {
     assert.equal(QUERY_INDEX_SCHEMA_VERSION, 37);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 53);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 54);
     assert.deepEqual(migrationTableNames(37), migrationTableNames(36));
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });
@@ -56,7 +56,7 @@ describe("query index migration 37", () => {
       const laterObjectChanges = new Set(["delegation_dependencies", "run_search", "assistant_messages_settle_only", "write_intents_activity_confirmed_idx",
         "run_search_fts_insert", "run_search_fts_delete", "run_search_fts_update", "assistant_run_watches_observe"]);
       const laterTables = new Set(["workbook_payloads", "debug_events", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits",
-        ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", ...RUN_SEARCH_FTS_TABLES]);
+        ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts", ...RUN_SEARCH_FTS_TABLES]);
       const conversationUpdate = ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS.find(sql => sql.startsWith("CREATE TRIGGER assistant_conversations_change_update "));
       assert.ok(conversationUpdate);
       assert.deepEqual(after.filter(object => !(object.name in QUERY_INDEXES) && !(object.name in LIST_INDEXES)

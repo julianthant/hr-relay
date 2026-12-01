@@ -22,11 +22,12 @@ const {executorHarness, enqueueAndClaim, SIGNAL, ACTION_BINDING_WORKFLOW_ID, act
 
 afterEach(cleanup);
 
-it("fails the execution boundary on a missing log acknowledgment before advancing the claim", async () => {
+it("retains the validating transition when the log acknowledgment times out", async () => {
   const harness = await executorHarness();
   const { database, clock } = harness.authority;
   const { run, claim } = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
-  const child = createWorkerLogChannel();
+  const stop = new AbortController();
+  const child = createWorkerLogChannel(error => stop.abort(error));
   const unbind = database.bindLogPublisher(child.publish);
   child.attach(() => {});
   try {
@@ -36,11 +37,15 @@ it("fails the execution boundary on a missing log acknowledgment before advancin
       level: "step", message: "Waiting for log durability",
     });
     vi.useFakeTimers();
-    const result = assert.rejects(executeClaimedRun({ ...harness.deps, beforeConfirmedWrite: child.flush }, { run, claim, signal: SIGNAL }),
-      /worker-log-flush-deadline/u);
+    let lifecycleAtFlush: string | undefined;
+    const result = executeClaimedRun({ ...harness.deps, flushDiagnostics() {
+      lifecycleAtFlush ??= database.authority.runs.get(run.envelope.runId)?.lifecycle.state;
+      return child.flush();
+    } }, { run, claim, signal: stop.signal });
     await vi.advanceTimersByTimeAsync(5000);
-    await result;
-    assert.deepEqual(database.authority.runs.get(run.envelope.runId), run);
+    assert.deepEqual(await result, { state: "abandoned", runId: run.envelope.runId, reason: "worker-log-flush-deadline" });
+    assert.equal(lifecycleAtFlush, "validating");
+    assert.deepEqual(database.authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId), []);
   } finally {
     vi.useRealTimers();
     unbind();
@@ -66,14 +71,19 @@ it("writes no timeline rows after an acknowledgement timeout at the task checkpo
   try {
     vi.useFakeTimers();
     const writer = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
-    const executed = assert.rejects(executeClaimedRun({ ...harness.deps, beforeConfirmedWrite: child.flush, taskNotes: writer },
-      { ...claimed, signal: stop.signal }), /worker-log-flush-deadline/u);
+    const executed = executeClaimedRun({ ...harness.deps, flushDiagnostics: child.flush, taskNotes: writer },
+      { ...claimed, signal: stop.signal });
     const prior = await reached.promise;
+    const { runId, workflow, itemId } = claimed.run.envelope;
+    const checkpoints = database.authority.runCheckpoints.listByItem(workflow, itemId);
+    assert.equal(checkpoints.length, 1);
+    assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) =>
+      fact.kind === "step-finished" && fact.outcome === "done"));
     await vi.advanceTimersByTimeAsync(5000);
-    await executed;
+    assert.deepEqual(await executed, { state: "abandoned", runId, reason: "worker-log-flush-deadline" });
     assert.ok(stop.signal.aborted);
     assert.deepEqual(database.authority.timelineEvents.page({}), prior);
-    assert.deepEqual(database.authority.runCheckpoints.listByItem(claimed.run.envelope.workflow, claimed.run.envelope.itemId), []);
+    assert.deepEqual(database.authority.runCheckpoints.listByItem(workflow, itemId), checkpoints);
   } finally {
     vi.useRealTimers();
     unbind();

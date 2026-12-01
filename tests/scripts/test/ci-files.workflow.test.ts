@@ -179,9 +179,15 @@ describe("development task push", () => {
     expect(body).toContain("-f tests/support/helpers/dashboard/smoke/verify-shard.jq");
     const condition = body.match(/^ {4}if: (.+)$/mu)?.[1];
     assert.ok(condition);
-    for (const smoke of ["true", "false"]) {
-      const plan = selectUsingAdapter("fast", "push", "", taskBranch, { ...filters, smoke });
-      expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(plan) } } }, {}, "fast")).toBe(smoke === "true");
+    for (const [file, expected] of [
+      ["src/backend/runtime/workers/worker-ipc-router.ts", false],
+      ["src/dashboard/index.html", true],
+      ["tests/support/helpers/dashboard/smoke/smoke-fixtures.ts", true],
+      ["src/backend/transports/http/routes/shell.ts", true],
+    ] as const) {
+      const plan = selectUsingAdapter("fast", "push", "", taskBranch, { ...filters, smoke: String(matches(file)) });
+      expect(plan.smoke, file).toBe(expected);
+      expect(expression(condition, { changes: { outputs: { plan: JSON.stringify(plan) } } }, {}, "fast"), file).toBe(expected);
     }
   });
 

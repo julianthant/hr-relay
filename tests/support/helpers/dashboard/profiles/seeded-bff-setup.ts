@@ -176,6 +176,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
         queueParents: envelopes => database.authority.dependencies.parents(envelopes),
         listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
         listGateResults: runId => database.authority.gateResults.listByRun(runId),
+        runStateFacts: database.authority.runStateFacts,
         listWorkerSlots: () => database.authority.workerSlots.list(),
         listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
         workerMembers: () => database.authority.workerSlots.list().flatMap(slot => { const activity = workers.get(slot.workerId); return activity === undefined ? [] : [runningWorkerView(slot, { activity })]; }),
@@ -213,21 +214,25 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       if (source === undefined) throw new Error("date-proof-source-run-missing");
       seedDateNavigation(database, source);
     }
-
     const selectionServices = await input.prepareSelection?.({database,clock,root});
     const services = composeFixtureServices({database,clock,stateRoot,root,projection,spans,descriptors,runIds,selectionServices,productWorkflows:input.productApp===true,liveSettings:input.liveSettings===true,
       scripting: input.scriptedRuns === true ? { profilePath: profile.path, reportWorker: (workerId, activity) => { workers.set(workerId, activity); } } : undefined});
     held.services = services;
     const { app, hub, scripted, notificationInbox } = services;
-    // What the production poll does after a commit: fold the timeline, then reconcile authority no span reports.
+    // Refresh the Queue and process facts after the drive commits.
     const settle = <Result>(result: Result): Result => {
+      projection.ingestAuthority();
       projection.ingestFromTimeline();
       projection.reconcileWorkerAuthority();
       return result;
     };
     const drive: SeededDrive = Object.freeze({
       startQueuedRun: () => settle(startQueuedRun(world)),
-      startQueuedRunAheadOfItsRow: () => startQueuedRun(world),
+      startQueuedRunAheadOfItsRow: () => {
+        const runId = startQueuedRun(world);
+        projection.ingestAuthority();
+        return runId;
+      },
       finishRunningStep: () => settle(finishRunningStep(world)),
       parkRunningRunAtGate: () => settle(parkRunningRunAtGate(world)),
       addRunningNote: (message: string) => settle(addRunningNote(world, message)),
@@ -241,7 +246,7 @@ seedDateNavigation: typeof DateNavigationServerTypes.seedDateNavigation;
       composeDashboardTimeline({ database, clock, projection, startupCleanups: watcherCleanups, admission: profile.admission,
         lifecycle: services.lifecycle, loggingRepository: database.authority.timelineEvents,
         debugEvents: createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" }) });
-    }
+    } else projection.rebuildFromAuthority();
 
     const server: Server = createServer((req, res) => {
       void (async (): Promise<void> => {

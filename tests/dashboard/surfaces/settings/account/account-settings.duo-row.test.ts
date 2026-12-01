@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { AccountSettings, type AccountPage } from "../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import type { DuoKeyChangeResult } from "../../../../../src/models/profiles/public-profile.js";
 import { IsoInstantSchema } from "../../../../../src/rules/identity/ids.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -25,12 +26,21 @@ async function mount(over: Partial<AccountPage>): Promise<void> {
     login: { changePassword: async () => ({ state: "changed" }), changeUsername: async () => ({ state: "changed" }) }, ...over };
   await act(async () => root?.render(createElement(ToastProvider, { children: createElement(AccountSettings, { page, username: "jordan.lee@ucsd.edu", ucpath: null, deleteAccount: null }) })));
 }
-const button = (name: string) => [...document.body.querySelectorAll("button")].find(item => item.textContent === name);
+const button = (name: string) => document.body.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+const duoRow = () => [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Duo")?.closest(".ds-result-row");
+const text = () => document.body.textContent ?? "";
+
+async function confirmRemoval(name = "Relay Work Key"): Promise<void> {
+  await act(async () => { button(`Remove ${name}`)?.click(); });
+  await act(async () => { [...document.body.querySelectorAll("button")].find(item => item.textContent === "Remove")?.click(); });
+}
 
 describe("Settings > Account Security group", () => {
-  it("shows the served Duo state and Set up again", async () => {
+  it("offers Set up again as an icon with no status text", async () => {
     await mount({});
-    assert.match(document.body.textContent ?? "", /DuoReadySet up again/u);
+    assert.equal(duoRow()?.textContent, "Duo");
+    assert.equal(button("Set up again")?.textContent, "");
+    assert.equal(button("Set up again")?.getAttribute("title"), "Set up again");
   });
 
   it("runs the served re-enrolment from Set up again", async () => {
@@ -43,21 +53,73 @@ describe("Settings > Account Security group", () => {
   it("shows a refusal as a failure with the backend's text and leaves the row as it was", async () => {
     await mount({ onDuoSetup: async () => "Duo setup is still open for this profile. Finish or cancel it." });
     await act(async () => { button("Set up again")?.click(); });
-    assert.match(document.body.textContent ?? "", /Duo setup not opened/u);
-    assert.match(document.body.textContent ?? "", /Duo setup is still open for this profile/u);
-    assert.match(document.body.textContent ?? "", /DuoReadySet up again/u);
+    assert.match(text(), /Duo setup not opened/u);
+    assert.match(text(), /Duo setup is still open for this profile/u);
+    assert.ok(button("Set up again"));
   });
 
   it("offers no Set up again where no served re-enrolment exists", async () => {
     await mount({ onDuoSetup: undefined });
-    assert.equal(button("Set up again") === undefined, true);
+    assert.equal(button("Set up again") === null, true);
+  });
+
+  it("shows a removal at once, then restores the key with a toast when it is refused", async () => {
+    let settle: (result: DuoKeyChangeResult) => void = () => {};
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: () => new Promise(resolve => { settle = resolve; }) } });
+    await confirmRemoval();
+    assert.equal(document.querySelector('[role="dialog"], [role="alertdialog"]') === null, true);
+    assert.equal(button("Remove Relay Work Key") === null, true);
+    await act(async () => { settle({ state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" }); });
+    assert.ok(button("Remove Relay Work Key"));
+    assert.match(text(), /Security key not removed/u);
+    assert.match(text(), /Duo credentials could not be read or saved safely/u);
+  });
+
+  it("sends a second change after the first, expecting the revision the first left", async () => {
+    const other = { ...key, id: "b".repeat(64), name: "Spare Key" };
+    const sent: number[] = [];
+    let settle: (result: DuoKeyChangeResult) => void = () => {};
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key, other] }), change: change => { sent.push(change.expectedRevision); return new Promise(resolve => { settle = resolve; }); } } });
+    await confirmRemoval();
+    await confirmRemoval("Spare Key");
+    assert.deepEqual(sent, [1]);
+    await act(async () => { settle({ state: "changed", snapshot: { revision: 2, keys: [other] } }); });
+    assert.deepEqual(sent, [1, 2]);
+    assert.equal(button("Remove Spare Key") === null, true);
+    await act(async () => { settle({ state: "changed", snapshot: { revision: 3, keys: [] } }); });
+    assert.match(text(), /Security key removed/u);
+    assert.ok(button("Set up"));
+  });
+
+  it("offers icon-only key actions and names only known facts", async () => {
+    await mount({});
+    for (const label of ["Rename Relay Work Key", "Remove Relay Work Key"]) {
+      const action = document.querySelector(`button[aria-label="${label}"]`);
+      assert.ok(action); assert.equal(action.textContent, ""); assert.equal(action.getAttribute("title"), label);
+    }
+    assert.match(document.body.textContent ?? "", /Added /u);
+    assert.doesNotMatch(document.body.textContent ?? "", /Last used|Duo name unrecorded/u);
+  });
+
+  it("adds the last use once it is known, also for a key with no Duo name", async () => {
+    const { name: _name, ...unnamed } = key;
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [{ ...unnamed, lastUsedAt: "2026-11-02T10:00:00.000Z" }] }), change: async () => { throw new Error("unexpected Duo key change"); } } });
+    assert.match(document.body.textContent ?? "", /Key aB12cd34Added [^·]+ · Last used /u);
+    assert.doesNotMatch(document.body.textContent ?? "", /Duo name unrecorded/u);
+  });
+
+  it("puts the last sign-in date alone at the row edge", async () => {
+    await mount({});
+    const label = [...document.querySelectorAll(".ds-field-label")].find(node => node.textContent === "Last signed in");
+    const value = label?.closest(".ds-result-row")?.querySelector(".ds-result-row-value");
+    assert.ok(value); assert.equal(value.querySelectorAll("*").length, 1);
   });
 
   it("names the key in confirmation and offers setup after the last key is removed", async () => {
     const change = vi.fn(async () => ({ state: "changed" as const, snapshot: { revision: 2, keys: [] } }));
     await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change } });
     assert.match(document.body.textContent ?? "", /Relay Work Key/u);
-    const remove = button("Remove");
+    const remove = document.querySelector<HTMLButtonElement>('button[aria-label="Remove Relay Work Key"]');
     assert.ok(remove);
     await act(async () => { remove.click(); });
     const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
@@ -70,8 +132,8 @@ describe("Settings > Account Security group", () => {
     assert.ok(confirm);
     await act(async () => { confirm.click(); });
     assert.equal(change.mock.calls.length, 1);
-    assert.match(document.body.textContent ?? "", /DuoSet up/u);
+    assert.equal(duoRow()?.textContent, "Duo");
     assert.ok(button("Set up"));
-    assert.doesNotMatch(document.body.textContent ?? "", /Relay Work Key/u);
+    assert.doesNotMatch(text(), /Relay Work Key/u);
   });
 });

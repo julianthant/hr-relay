@@ -1,5 +1,5 @@
 .hub-onboarding {
-  --form-width:440px; --stepper-gap:var(--ds-space-page); --button-bg:var(--ui-info); --button-ink:var(--ui-canvas);
+  --form-width:440px; --button-bg:var(--ui-info); --button-ink:var(--ui-canvas);
   position:absolute; inset:0; overflow:auto; background:var(--ui-canvas); color:var(--ui-primary);
   font-size:var(--ds-text-ui); line-height:1.5; -webkit-font-smoothing:antialiased;
 }
@@ -12,7 +12,7 @@
 .hub-onboarding .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .hub-onboarding .skip { position:absolute; top:var(--ds-space-cozy); left:var(--ds-space-cozy); padding:var(--ds-space-base) var(--ds-space-loose); transform:translateY(-200%); z-index:90; }
 .hub-onboarding .skip:focus-visible { transform:none; }
-.hub-onboarding :is(.skip,.step-link,.text-link):focus-visible { outline:var(--ds-focus-ring-w) solid var(--ds-focus-ring); outline-offset:var(--ds-focus-ring-offset); }
+.hub-onboarding :is(.skip,.text-link):focus-visible { outline:var(--ds-focus-ring-w) solid var(--ds-focus-ring); outline-offset:var(--ds-focus-ring-offset); }
 .hub-onboarding .ds-secret-input input:focus-visible { background-color:var(--ui-hover); }
 .hub-onboarding .brand { position:absolute; top:var(--ds-space-section); left:var(--ds-space-page); display:flex; align-items:center; gap:var(--ds-space-base); font-size:var(--ds-text-section); line-height:1.5; font-weight:500; }
 .hub-onboarding .brand svg { display:block; width:24px; height:24px; }
@@ -20,20 +20,11 @@
 .hub-onboarding .auth-layout { position:relative; width:var(--form-width); max-width:100%; }
 .hub-onboarding .stack { display:flex; flex-direction:column; gap:var(--ds-space-section); min-width:0; }
 .hub-onboarding .heading p { margin-top:var(--ds-space-tight); color:var(--ui-secondary); }
-.hub-onboarding .progress { position:absolute; top:0; right:calc(100% + var(--stepper-gap)); list-style:none; padding:0; display:flex; flex-direction:column; gap:var(--ds-space-loose); font-size:var(--ds-text-body); color:var(--ui-secondary); }
-.hub-onboarding .progress li { display:flex; align-items:center; gap:var(--ds-space-base); white-space:nowrap; }
-.hub-onboarding .progress [aria-current],.hub-onboarding .progress [data-complete="true"] { color:var(--ui-primary); }
-.hub-onboarding .progress-marker { display:flex; align-items:center; justify-content:center; width:24px; height:24px; flex:none; border:1px solid var(--ui-stroke-control); border-radius:50%; }
-.hub-onboarding .progress [aria-current] .progress-marker { background:var(--button-bg); color:var(--button-ink); border-color:transparent; }
-.hub-onboarding .progress .icon { width:16px; height:16px; }
-.hub-onboarding .step-link { display:flex; align-items:center; gap:var(--ds-space-base); flex:1; padding:var(--ds-space-tight) var(--ds-space-base); margin:calc(-1 * var(--ds-space-tight)) calc(-1 * var(--ds-space-base)); border:0; border-radius:var(--ds-radius-md); background:transparent; color:inherit; font:inherit; text-align:start; text-decoration:none; white-space:nowrap; }
-.hub-onboarding .step-link:disabled,.hub-onboarding .step-link[aria-disabled="true"] { opacity:.55; cursor:default; }
 .hub-onboarding .readiness { color:var(--ui-secondary); font-size:var(--ds-text-body); line-height:1.5; }
 .hub-onboarding .auth-form { display:flex; flex-direction:column; gap:var(--ds-space-loose); }
 .hub-onboarding .name-row { display:grid; grid-template-columns:1fr 1fr; gap:var(--ds-space-cozy); }
 .hub-onboarding .text-link { display:inline-flex; align-items:center; gap:var(--ds-space-snug); color:var(--ui-primary); text-decoration:underline; text-decoration-color:var(--ui-stroke-control); text-underline-offset:3px; background:transparent; border:0; padding:var(--ds-space-hair) 0; border-radius:var(--ds-radius-xs); font-size:inherit; }
 @media(hover:hover) and (pointer:fine) {
-  .hub-onboarding .step-link:hover:not(:disabled):not([aria-disabled="true"]) { background:var(--ui-hover); }
   .hub-onboarding .text-link:hover { text-decoration-color:currentColor; }
 }
 .hub-onboarding .text-link[aria-disabled="true"] { opacity:.55; pointer-events:none; }
