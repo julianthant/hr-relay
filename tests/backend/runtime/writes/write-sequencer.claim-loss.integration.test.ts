@@ -101,4 +101,29 @@ describe("write fence claim admission", () => {
     assert.equal(intentByKey(h.database), undefined);
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
   });
+
+  it("propagates an unrelated step-fact failure unchanged when the claim is gone by the time it fails", async () => {
+    const unrelated = new Error("synthetic step-fact failure");
+    let release: (() => void) | undefined;
+    const h = await harness({ authority: database => {
+      const authority = { ...database.authority, runStateFacts: { ...database.authority.runStateFacts,
+        step: () => { release?.(); release = undefined; throw unrelated; } } };
+      return new Proxy(database, { get: (target, key) => {
+        if (key === "authority") return authority;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      } });
+    } });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    release = () => {
+      const current = h.database.authority.runs.get(run.envelope.runId);
+      assert.ok(current);
+      assert.equal(h.database.authority.runs.requeue({ runId: run.envelope.runId,
+        expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
+    };
+
+    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error === unrelated);
+    assert.equal(release, undefined);
+    assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
+  });
 });

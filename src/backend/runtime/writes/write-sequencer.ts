@@ -44,6 +44,7 @@ import {
 } from "../../../rules/identity/ids.js";
 import type { ActorId, BrowserSystemId, Fingerprint, TaskId } from "../../../rules/identity/ids.js";
 import { runClaim, RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
+import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repeatProofDigest } from "../../../models/run/rerun.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -1051,9 +1052,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         ? { kind: "step-started", ...identity, name: role }
         : { kind: "step-finished", ...identity, outcome, notRunReason: null });
     } catch (error) {
-      const current = deps.authority.authority.runs.get(envelope.runId);
-      const held = current === undefined ? undefined : runClaim(current);
-      if (held === undefined || held.workerId !== context.claim.workerId || held.claimGeneration !== context.claim.claimGeneration) {
+      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") {
         throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
       }
       throw error;

@@ -4332,9 +4332,12 @@ export class AuthorityDatabase implements Disposable {
         const run = runRecordFromRow(raw);
         const owner = fact.kind === "admitted" ? undefined : runClaim(run);
         if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
-          : fact.attempt !== run.envelope.attempt || owner === undefined || claim === undefined
-            || claim.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration) {
+          : fact.attempt !== run.envelope.attempt || claim === undefined) {
           throw new Error("run-state-fact-owner-mismatch");
+        }
+        if (fact.kind !== "admitted" && (owner === undefined
+          || claim?.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
+          throw new WorkerControlRefusal("worker-execution-lost");
         }
         return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
       });

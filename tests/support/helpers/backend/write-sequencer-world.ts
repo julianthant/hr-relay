@@ -52,6 +52,7 @@ export function createWriteSequencerTestWorld() {
     commitHooks?: AuthorityWriteCommitHooks;
     emitterThrowsOn?: "data.observed" | "failed-task-span" | "transaction.fenced" | "verify-start";
     beforeSpanDelivery?: (event: Parameters<ReturnType<typeof recordingEmitter>["emitter"]["emit"]>[0], database: AuthorityDatabase) => void;
+    authority?: (database: AuthorityDatabase) => AuthorityDatabase;
   }> = {}): Promise<Harness> {
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error } = {};
     retainedWriteSequencerOwners.add(held);
@@ -124,7 +125,7 @@ export function createWriteSequencerTestWorld() {
     const sequencer = createWriteSequencer({
       lifecycle: testRunLifecycle(database, clock),
       stores: registry,
-      authority: database,
+      authority: options.authority?.(database) ?? database,
       sessions: manager,
       emitter: spanSink,
       clock,
