@@ -1,4 +1,5 @@
 import { AssistantActivityWireSchema, type AssistantActivityWire, type AssistantDataTarget } from "../../models/dashboard/assistant.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { createActivityDatePartReader } from "../../models/dashboard/activity-volume.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { AssistantActionRecord } from "../../models/profiles/assistant-authorization.js";
@@ -25,15 +26,16 @@ export function createAssistantActivityQuery(options: Readonly<{
   database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot" | "getMeta">;
   clock: Clock;
   assertCurrent(): void;
-  workflowLabel(workflowId: string): string;
+  workflowLabel(workflowId: string): string | undefined;
 }>) {
   const dayOf = createActivityDatePartReader(PACIFIC_TIME_ZONE);
+  const workflowLabel = (id: string) => options.workflowLabel(id) ?? UNAVAILABLE_WORKFLOW_LABEL;
   const runLabel = (action: keyof typeof runVerbs, run: RunRecord | undefined) => run === undefined
     ? action === "rerun" ? "Rerun a run" : COMMAND_ASSISTANT_METADATA[action]
-    : `${runVerbs[action]} ${options.workflowLabel(run.envelope.workflow)}`;
+    : `${runVerbs[action]} ${workflowLabel(run.envelope.workflow)}`;
   const actionLabel = (action: AssistantActionRecord, run: RunRecord | undefined) => {
     const command = action.command;
-    if (command.family === "start") return `Start ${options.workflowLabel(command.target.workflowId)}`;
+    if (command.family === "start") return `Start ${workflowLabel(command.target.workflowId)}`;
     if (command.family === "run" && (command.type === "pause" || command.type === "resume" || command.type === "cancel")) {
       return runLabel(command.type, run);
     }
@@ -84,7 +86,7 @@ export function createAssistantActivityQuery(options: Readonly<{
           const action = operation.kind === "workflow-start" ? "start-run" : operation.kind === "rerun" ? "rerun" : operation.action;
           const source = operation.kind === "workflow-start" ? undefined : runs.get(operation.runId);
           const label = (run: RunRecord | undefined) => {
-            const caption = operation.kind === "workflow-start" ? `Start ${options.workflowLabel(operation.workflowId)}`
+            const caption = operation.kind === "workflow-start" ? `Start ${workflowLabel(operation.workflowId)}`
               : runLabel(operation.kind === "rerun" ? "rerun" : operation.action, run);
             const dryRun = snapshot.chainSteps?.find(step => step.rowIds.includes(id))?.dryRun ?? snapshot.dryRun;
             return dryRun && operation.kind !== "run-action" ? `${caption} (dry run)` : caption;
@@ -123,7 +125,7 @@ export function createAssistantActivityQuery(options: Readonly<{
       for (const { claim, outcome } of assistantProposals.sessions.startedForActivity(day, now)) {
         if (outcome.state !== "started") continue;
         const workflowId = claim.command.target.workflowId;
-        const label = `Started ${options.workflowLabel(workflowId)}${claim.dryRun ? " dry run" : ""}`;
+        const label = `Started ${workflowLabel(workflowId)}${claim.dryRun ? " dry run" : ""}`;
         for (const runId of outcome.runIds) {
           const run = runs.get(runId);
           if (run !== undefined && run.envelope.workflow !== workflowId) throw new Error("assistant-activity-session-workflow-mismatch");

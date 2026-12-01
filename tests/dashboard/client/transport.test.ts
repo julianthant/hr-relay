@@ -259,6 +259,26 @@ describe("expected refusals", () => {
     await assert.rejects(transport.requestJson("/api/v1/preflight/rerun", { method: "POST", body: "{}" }));
     assert.deepEqual(failures, []);
   });
+  it("does not report a profile wait, and reports the same routes' other failures and stale answers", async () => {
+    const counts = { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 };
+    const refused = (code: string, busyCounts?: typeof counts) => ({ state: "refused", code, ...(busyCounts === undefined ? {} : { busyCounts }) });
+    for (const [method, path, status, body, reported] of [
+      ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_DUO_REENROL_BUSY", counts), 0],
+      ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_TRANSITION_BLOCKED"), 0],
+      ["POST", "/api/v1/profile/logout", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
+      ["POST", "/api/v1/profile/logout", 200, refused("PROFILE_LOGOUT_BLOCKED"), 0],
+      ["GET", "/api/v1/profile/state", 409, refused("PROFILE_LOGOUT_BLOCKED", counts), 0],
+      ["GET", "/api/v1/profile/state", 409, refused("PROFILE_SESSION_STALE"), 1],
+      ["POST", "/api/v1/profile/duo/reenrol/read", 409, refused("PROFILE_SESSION_STALE"), 1],
+      ["POST", "/api/v1/profile/duo/reenrol/commit", 409, refused("PROFILE_AUTHORITY_UNAVAILABLE"), 1],
+      ["POST", "/api/v1/profile/duo/reenrol/commit", 500, { state: "error", code: "INTERNAL_FAILURE", message: "failed", retryable: false }, 1],
+    ] as const) {
+      const failures: unknown[] = [];
+      const transport = createDashboardTransport({ baseUrl: "http://relay.test", onFailure: failure => { failures.push(failure); }, fetchImpl: async () => Response.json(body, { status }) });
+      await transport.requestJsonResponse(path, method === "GET" ? undefined : { method, body: "{}" }).catch(() => undefined);
+      assert.equal(failures.length, reported, `${method} ${path} ${String(status)} ${body.code}`);
+    }
+  });
   it("reports every other failure of the same route or status", async () => {
     for (const [path, method, status] of [["/api/v1/preflight/rerun", "POST", 500], ["/api/v1/settings/editable", "GET", 429]] as const) {
       const failures: unknown[] = [];

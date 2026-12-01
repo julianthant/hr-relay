@@ -19,7 +19,7 @@ import { type NoteTimelineWriter } from "../../../storage/events/note-timeline-w
 import { composeProfileRuntime,type ShutdownBackup } from "../storage-compose.js";
 import { startDashboardHttpServer,type DashboardHttpListener,type DashboardHttpServer } from "../../../transports/http/http-server.js";
 
-export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop"; cause: unknown }>;
+export type DashboardStopFailure = Readonly<{ step: "transport-close" | "stream-close" | "loop-monitor-stop" | "worker-stop" | "read-lane-force-terminated"; cause: unknown }>;
 
 export interface DashboardRuntime {
   readonly shutdownRequested?: Promise<void>;

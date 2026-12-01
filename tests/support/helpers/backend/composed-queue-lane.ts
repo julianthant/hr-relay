@@ -52,6 +52,8 @@ export async function composedQueueLane(cleanups: (() => unknown)[]) {
     descriptors: { resolve: (workflowId: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor },
     reader: servedReader, workerMembers: () => [...members] };
   const main = createOperatorProjection({ ...options, readLanes: lanes });
+  // As the composition's startup does: a lane day waits for main's fold to reach the lane's authority position.
+  main.rebuildFromAuthority();
   /** The running member view of the worker that claimed `runId`, as main's pool reports it. */
   const memberOf = (runId: string, version: number): WorkerMemberView => {
     const run = f.db.authority.runs.get(runId);

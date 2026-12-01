@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { LocalDateSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
@@ -43,7 +44,7 @@ export function* queryFailurePatterns(database: PatternPageReader, input: Failur
       const key = JSON.stringify([workflow, category?.key ?? null, code, mode]);
       let entry = groups.get(key);
       if (entry === undefined) {
-        entry = { group: { workflow, workflowLabel: descriptor?.label ?? workflow, step: category?.label ?? "Step unavailable",
+        entry = { group: { workflow, workflowLabel: descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, step: category?.label ?? "Step unavailable",
           code, dryRun, count: 0, runs: [] }, examples: [] };
         groups.set(key, entry);
       }

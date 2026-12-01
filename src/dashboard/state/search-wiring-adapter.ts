@@ -1,4 +1,5 @@
 import { DISPLAY_STATUS_LABELS, displayStatusOf } from "../../models/dashboard/status-vocabulary.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import type { QueueStatus } from "../surfaces/shared/status/status-model.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CrossDateSearchQuerySchema, CrossDateSearchStateFacetSchema, compareCrossDateSearchResults, currentCorpusSearchQuery, type CrossDateSearchPage, type CrossDateSearchQueryInput } from "../../models/dashboard/search.js";
@@ -59,7 +60,7 @@ const SEARCH_STATE_TO_QUEUE: Readonly<Record<CrossDateSearchPage["results"][numb
 export function searchResults(snapshot: Pick<SearchSnapshot, "results">): readonly NavbarSearchResult[] {
   return snapshot.results.map(row => ({ id: row.runId,
     subject: row.displayTitle ?? (row.metadata.subject.state === "available" ? row.metadata.subject.value : searchMessage("SEARCH_SUBJECT_UNAVAILABLE")),
-    workflow: row.registration.state === "registered" ? row.registration.label : "Unregistered workflow",
+    workflow: row.registration.state === "registered" ? row.registration.label : UNAVAILABLE_WORKFLOW_LABEL,
     day: row.partitionDay, state: DISPLAY_STATUS_LABELS[displayStatusOf(SEARCH_STATE_TO_QUEUE[row.state])],
     ...(row.runNumber.state === "present" ? { publicId: String(row.runNumber.value) } : {}),
     destination: { kind: "run", runId: row.runId, day: row.partitionDay },

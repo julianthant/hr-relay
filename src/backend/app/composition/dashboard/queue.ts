@@ -45,8 +45,10 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {
       const current = input.reader.read(runId);
       if (current.state !== "present" || current.disposition !== "live") return false;
+      if (descriptors.resolve(current.run.envelope.workflow) === undefined) return false;
       const ocr = current.run.envelope.workflow === "ocr" ? current.run : hostedOcrRun(database.authority, current.run);
-      return ocr !== undefined && !endedUnfinished(current.run) && offeredOcrReview(database.authority, input.reader, ocr) !== undefined;
+      return ocr !== undefined && !endedUnfinished(current.run)
+        && offeredOcrReview(database.authority, input.reader, ocr, id => descriptors.resolve(id)) !== undefined;
     }),
     listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
     listGateResults: runId => database.authority.gateResults.listByRun(runId),

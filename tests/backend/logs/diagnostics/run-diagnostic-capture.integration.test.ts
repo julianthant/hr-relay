@@ -560,7 +560,7 @@ describe("task screenshot persistence before checkpoint", () => {
         assert.deepEqual(warnings[0]?.fields?.map(field => ({ key: field.key, value: field.value })), [{ key: "code", value: "BROWSER_SCREENSHOT_CAPTURE_FAILED" }, { key: "boundary", value: "step" },
           ...["reason", "captureFailure"].map(key => ({ key, value: failure === "unavailable" ? "secret-controls-present" : failure === "persist" ? "TypeError" : "Error" }))]);
         assert.doesNotMatch(JSON.stringify(warnings), /private/);
-        const section = buildRunLogsSection({ timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => undefined } } as unknown as RunDetailQueryDeps,
+        const section = buildRunLogsSection({ timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
           claimed.run.envelope.runId, undefined, settledRun);
         assert.ok(section.section === "logs");
         const warningRows = section.payload.rows?.filter(row => row.kind === "note" && row.note.level === "warning");
@@ -599,7 +599,7 @@ it("persists a task screenshot into Logs without operation proof", async () => {
     assert.equal(stored.length, 1);
     assert.ok(stored[0].payload.kind === "note");
     assert.equal(stored[0].payload.note.action?.operation, undefined);
-    const section = buildRunLogsSection({ timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => undefined } } as unknown as RunDetailQueryDeps,
+    const section = buildRunLogsSection({ timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: (id: string) => id === claimed.run.envelope.workflow ? harness.deps.descriptor : undefined } } as unknown as RunDetailQueryDeps,
       claimed.run.envelope.runId, undefined, claimed.run);
     assert.ok(section.section === "logs");
     const row = section.payload.rows?.[0];

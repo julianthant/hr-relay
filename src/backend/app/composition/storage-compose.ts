@@ -8,6 +8,7 @@ import type { DebugEvent } from "../../../models/events/timeline.js";
 import type { HostConfigFacts } from "../../../models/config/host-display.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
 import { LogoutOperationSchema,type LogoutOperation } from "../../../models/profiles/profile.js";
+import type { ProfileBusyCounts } from "../../../models/profiles/public-profile.js";
 import { runClaim } from "../../../models/run/record.js";
 import { createChatGptAccountService } from "../../accounts/chatgpt-account-service.js";
 import type { ProfileOnboardingDuoProvider } from "../../profiles/onboarding-duo.js";
@@ -58,7 +59,7 @@ import { reclaimStartupArtifactStages } from "../../storage/artifacts/content-ad
 import { takeCanonicalCredentialStartupStageRepairs } from "../../storage/configuration/canonical-credential-store.js";
 import { reconcileStartupAuthorityStages } from "../../storage/sqlite/backup-service.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { AuthorityFormatUnsupportedError } from "../../storage/sqlite/authority-errors.js";
+import { AuthorityFormatUnsupportedError, AuthorityWriterBusyError } from "../../storage/sqlite/authority-errors.js";
 import { doctorAuthorityStorage, OfflineAuthorityRestoreService, summarizeSpanAuthorityReconciliation } from "../../storage/sqlite/index.js";
 
 import { resumeAutomaticAuthorityRestore } from "../../storage/sqlite/offline-restore.js";
@@ -808,20 +809,19 @@ export class RuntimeCustodyUncertainError extends AggregateError {
 }
 bindErrorOrigin(RuntimeCustodyUncertainError, "runtime-custody-uncertain");
 
-type CustodyHolds = Record<"runs" | "writes" | "duo" | "artifacts" | "children" | "commands", number>;
 /** Counts, never values, of each custody kind that holds a person's closure open; any count above zero is busy. */
-function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>): CustodyHolds {
+function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>): ProfileBusyCounts {
   return { runs: before.runs.filter(run => run.lifecycle.state !== "terminal" && run.pause?.state !== "paused").length,
     writes: before.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present").length,
     duo: before.duoLeases.filter(lease => lease.state === "held").length, artifacts: before.pendingArtifacts.length, children: 0, commands: 0 };
 }
 
-function profileResourceCustodyBusy(before: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>): boolean {
-  return Object.values(profileResourceCustodyHolds(before)).some(count => count > 0);
+function activeCustodyCounts(holds: ProfileBusyCounts): ProfileBusyCounts | undefined {
+  return Object.values(holds).some(count => count > 0) ? holds : undefined;
 }
 
 /** A boot-log reason token naming only the kinds that hold the closure open, e.g. busy-runs-1-artifacts-2. */
-export function custodyHoldsReason(holds: CustodyHolds): string {
+export function custodyHoldsReason(holds: ProfileBusyCounts): string {
   const named = Object.entries(holds).filter(([, count]) => count > 0).map(([kind, count]) => `${kind}-${String(count)}`);
   return (named.length === 0 ? "busy-none" : `busy-${named.join("-")}`).slice(0, 128).replace(/-+$/u, "");
 }
@@ -844,23 +844,34 @@ export function composeProfileActivity(input: Readonly<{
   const profileId = input.admission.profileBinding.profileId;
   let shutdown = false;
   let drain: { state: "pending"; completion: Promise<void> } | { state: "complete" } | { state: "failed"; error: unknown } | undefined;
-  const observe = (includeCommands = true) => {
+  const observe = (includeCommands = true, workerCustody: "all" | "claimed" = "all") => {
     input.admission.assertLive();
     const before = input.database.readProfileResourceCustody();
     const holds = profileResourceCustodyHolds(shutdown ? { ...before, runs: before.runs.filter(run => run.pause?.state !== "paused" && run.lifecycle.state !== "parked-write"),
       writeIntents: before.writeIntents.filter(intent => intent.status === "attempting" && !("runId" in intent && before.runs.some(run => run.envelope.runId === intent.runId && run.lifecycle.state === "parked-write"))) } : before);
-    if (!("state" in input.supervisor)) holds.children = input.supervisor.snapshot().filter(member => member.state !== "exited").length;
+    if (!("state" in input.supervisor)) holds.children = input.supervisor.snapshot().filter(member => member.state !== "exited"
+      && (workerCustody === "all" || member.activity?.runId !== undefined)).length;
     const after = input.database.readProfileResourceCustody();
     if (canonicalJsonStringify(before) !== canonicalJsonStringify(after)) throw new Error("profile-resource-custody-changed");
     if (includeCommands) for (const activity of input.commandActivities ?? []) if (activity.hasUnquiescedWork(profileId)) holds.commands++;
     return holds;
   };
-  const busy = (includeCommands = true) => Object.values(observe(includeCommands)).some(count => count > 0);
+  const busy = (includeCommands = true) => activeCustodyCounts(observe(includeCommands)) !== undefined;
   return Object.freeze({
     /** The same holds hasUnquiescedWork tests, under the shutdown filter once shutdown is requested. */
     busyReason(requestedProfileId: string): string {
       if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
       return drain?.state === "pending" ? "busy-drain-pending" : custodyHoldsReason(observe());
+    },
+    busyCounts(requestedProfileId: string): ProfileBusyCounts | undefined {
+      if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
+      return activeCustodyCounts(observe());
+    },
+    assertDuoSwitchIdle(requestedProfileId: string): void {
+      if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
+      if (drain?.state === "failed") throw drain.error;
+      const busyCounts = activeCustodyCounts(observe(true, "claimed"));
+      if (drain?.state === "pending" || busyCounts !== undefined) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts });
     },
     hasUnquiescedWork(requestedProfileId: string): boolean {
       if (requestedProfileId !== profileId) throw new Error("profile-resource-owner-mismatch");
@@ -1058,17 +1069,35 @@ export function composeProfileRuntime(input: Readonly<{
   type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
   type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
     | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> }
+    | { state: "busy"; commandId: string }
     | { state: "failed"; error: unknown });
   type Supervisor = ProfileWorkerPool;
   type Supervision = { state: "not-constructed" } | { state: "constructing" } | { state: "bound"; owner: Supervisor };
   type LogoutClosure = { epoch: number; source: ReturnType<AuthorityDatabase["capturePendingLogoutSource"]>;
     custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
-    operationId?: string; busy?: boolean; stopped?: Awaited<ReturnType<AuthorityDatabase["settlePendingLogout"]>> };
+    operationId?: string; busy?: ProfileBusyCounts | false; stopped?: Awaited<ReturnType<AuthorityDatabase["settlePendingLogout"]>> };
   type Owned = { commandActivities?: Set<ProfileCommandActivity>; logoutDrain?: LogoutDrain; logout?: LogoutClosure; supervision: Supervision; admission: RuntimeAdmission; credentials: CredentialStore; context?: Context; activity?: ReturnType<typeof composeProfileActivity>;
     inventory?: ReturnType<typeof composeProfileClosureInventory>; preparation?: Preparation; state: "open" | "closing" | "closed" };
   const completedLogouts = new Map<string, Readonly<{ profileId: string; epoch: number }>>();
-  const coldLogouts = new Map<string, { operationId: string; completion: Promise<void>; state: "pending" | "ready" | "failed"; busy?: boolean; error?: unknown }>();
+  type ColdLogout = { operationId: string; completion: Promise<void>; state: "pending" | "ready" | "failed"; busy?: ProfileBusyCounts | false; error?: unknown };
+  const coldLogouts = new Map<string, ColdLogout>();
   const resources = new Map<string, { ordinary?: Owned; settlement?: Pick<Owned, "admission" | "credentials"> }>();
+  const createActivity = (entry: Owned, context: Context) => {
+    if (entry.supervision.state === "constructing") throw new RuntimeCustodyUncertainError([new Error("profile-supervisor-construction-unproved")]);
+    return composeProfileActivity({ commandActivities: entry.commandActivities ??= new Set(), admission: entry.admission, database: context.database,
+      clock: input.clock, supervisor: entry.supervision.state === "bound" ? entry.supervision.owner : entry.supervision,
+      lifecycle: new RunRecordService({ database: context.database, clock: input.clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("profile custody cannot enqueue runs"); } }) });
+  };
+  const busyCounts = (profileId: string): ProfileBusyCounts | undefined => {
+    const entry = resources.get(profileId)?.ordinary;
+    if (entry?.logout !== undefined) return entry.logout.busy || undefined;
+    const cold = coldLogouts.get(profileId);
+    if (cold !== undefined) return cold.busy || undefined;
+    if (entry?.context !== undefined && entry.state !== "closed" && entry.supervision.state !== "constructing") {
+      return (entry.activity ?? createActivity(entry, entry.context)).busyCounts(profileId);
+    }
+    return undefined;
+  };
   const contextFor = (expected?: RuntimeAdmission): Context => {
     const selected = captureSelectedProfileStorage(machine), entry = resources.get(selected.profileId)?.ordinary;
     if (entry === undefined || expected !== undefined && expected !== entry.admission) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
@@ -1087,10 +1116,7 @@ export function composeProfileRuntime(input: Readonly<{
   const initializeOwners = (profileId: string, expected: RuntimeAdmission): Owned => {
     const context = contextFor(expected), entry = resources.get(profileId)?.ordinary;
     if (entry === undefined) throw new Error("profile-authority-unavailable");
-    if (entry.supervision.state === "constructing") throw new RuntimeCustodyUncertainError([new Error("profile-supervisor-construction-unproved")]);
-    if (entry.activity === undefined) entry.activity = composeProfileActivity({ commandActivities: entry.commandActivities ??= new Set(), admission: entry.admission, database: context.database,
-      clock: input.clock, supervisor: entry.supervision.state === "bound" ? entry.supervision.owner : entry.supervision,
-      lifecycle: new RunRecordService({ database: context.database, clock: input.clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("profile custody cannot enqueue runs"); } }) });
+    entry.activity ??= createActivity(entry, context);
     entry.inventory ??= composeProfileClosureInventory({ admission: entry.admission, database: context.database, hostFacts: input.hostFacts, clock: input.clock });
     return entry;
   };
@@ -1134,7 +1160,7 @@ export function composeProfileRuntime(input: Readonly<{
         const operation = pendingLogout(profileId, entry);
         const stopped = await entry.context!.database.settlePendingLogout(machine, operation, pendingLogoutServices);
         entry.logout.stopped = stopped;
-        entry.logout.busy = profileResourceCustodyBusy(stopped.facts);
+        entry.logout.busy = activeCustodyCounts(profileResourceCustodyHolds(stopped.facts)) ?? false;
         if (!entry.logout.busy) {
           await stopped.complete();
           completedLogouts.set(operation.operationId, { profileId, epoch: operation.sessionGeneration + 1 });
@@ -1168,7 +1194,7 @@ export function composeProfileRuntime(input: Readonly<{
       return;
     }
     machine.assertColdPendingLogout(inputOperation);
-    const job: { operationId: string; completion: Promise<void>; state: "pending" | "ready" | "failed"; busy?: boolean; error?: unknown } = {
+    const job: ColdLogout = {
       operationId: inputOperation.operationId, state: "pending", completion: Promise.resolve(),
     };
     coldLogouts.set(inputOperation.profileId, job);
@@ -1179,7 +1205,7 @@ export function composeProfileRuntime(input: Readonly<{
       const operation = LogoutOperationSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
       machine.assertColdPendingLogout(operation);
       const stopped = await AuthorityDatabase.resumePendingLogout(machine, operation, pendingLogoutServices, input.clock);
-      job.busy = profileResourceCustodyBusy(stopped.facts);
+      job.busy = activeCustodyCounts(profileResourceCustodyHolds(stopped.facts)) ?? false;
       if (!job.busy) {
         await stopped.complete();
       }
@@ -1196,15 +1222,23 @@ export function composeProfileRuntime(input: Readonly<{
     ...(input.onboardingDuo === undefined ? {} : { onboardingDuo: input.onboardingDuo }),
     idleFence: { withIdleProfile: (profileId, body) => {
       const entry = resources.get(profileId)?.ordinary;
+      // A log out still draining this profile is a wait, not a lost session.
+      if (entry?.logoutDrain?.state === "pending" || entry?.logoutDrain?.state === "busy") throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY", { busyCounts: busyCounts(profileId) });
       if (entry === undefined || entry.state !== "open" || entry.preparation !== undefined) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       const owned = initializeOwners(profileId, entry.admission), context = owned.context, activity = owned.activity;
       if (context === undefined || activity === undefined) throw new RuntimeCustodyUncertainError([new Error("profile-resource-custody-unavailable")]);
       // The proof and body's hold share one write transaction, so no claim, enqueue or lease commits between them. The swap runs
       // after this commits, synchronously and under the hold, which every session, context and guarded transaction refuses.
-      return context.database.withAuthorityTransaction(() => {
-        if (activity.hasUnquiescedWork(profileId)) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY");
-        return body();
-      });
+      try {
+        return context.database.withAuthorityTransaction(() => {
+          activity.assertDuoSwitchIdle(profileId);
+          return body();
+        });
+      } catch (error) {
+        // A held writer lock refuses before the proof runs, so nothing changed and the switch can retry.
+        if (error instanceof AuthorityWriterBusyError) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY");
+        throw error;
+      }
     } },
     credentialsFor: (admission, purpose) => {
       const profileId = admission.profileBinding.profileId, entry = resources.get(profileId) ?? {};
@@ -1226,15 +1260,21 @@ export function composeProfileRuntime(input: Readonly<{
     sessionChange: profileId => {
       const held = startupStandings.get(machine.lifetime)?.get(profileId);
       if (held?.standing === "held") throw new ProfileSessionRefusedError(held.code, { cause: held.cause });
-      return resources.get(profileId)?.ordinary?.context !== undefined && resources.get(profileId)?.ordinary?.state !== "closed"
-      ? { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", message: ERROR_CATALOG.PROFILE_TRANSITION_BLOCKED.text } : { state: "closed" };
+      const entry = resources.get(profileId)?.ordinary;
+      return entry?.context !== undefined && entry.state !== "closed"
+        ? { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", message: ERROR_CATALOG.PROFILE_TRANSITION_BLOCKED.text, busyCounts: busyCounts(profileId) }
+        : { state: "closed" };
     },
     prepareLogout: (profileId, admission) => {
       const entry = resources.get(profileId)?.ordinary, drain = entry?.logoutDrain;
       if (entry === undefined || entry.admission !== admission || entry.context === undefined || drain?.state !== "ready"
-        || machine.readProfileRegistry().sessionGeneration !== drain.epoch
-        || canonicalJsonStringify(entry.context.database.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
-        throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+        || machine.readProfileRegistry().sessionGeneration !== drain.epoch) {
+        throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
+      }
+      if (canonicalJsonStringify(entry.context.database.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
+        // Custody changed after the idle proof: the admission hold stays and the next log out proves idle again.
+        entry.logoutDrain = { state: "busy", epoch: drain.epoch, commandId: drain.commandId }; entry.state = "open";
+        throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
       }
       admission.assertProfileRuntime();
       const heldAdmission = entry.context.database.authority.runs.admission();
@@ -1248,6 +1288,7 @@ export function composeProfileRuntime(input: Readonly<{
       } };
     },
     activity: {
+      busyCounts,
       hasUnquiescedWork: profileId => {
         const resource = resources.get(profileId), entry = resource?.ordinary;
         if (entry === undefined) {
@@ -1327,7 +1368,24 @@ export function composeProfileRuntime(input: Readonly<{
       }
     } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
   };
-  return Object.freeze({ session, beginClose,
+  /** Proves the held drain idle, or records it busy with its admission hold kept and refuses with its counts. */
+  const settleLogoutDrain = (entry: Owned, profileId: string, epoch: number, commandId: string): void => {
+    entry.admission.assertProfileRuntime();
+    const current = machine.readProfileRegistry();
+    if (current.sessionGeneration !== epoch || current.activeProfileId !== profileId) throw new Error("profile-logout-drain-owner-changed");
+    const heldAdmission = entry.context!.database.authority.runs.admission();
+    if (heldAdmission.state !== "draining" || heldAdmission.commandId !== commandId) throw new Error("profile-logout-admission-changed");
+    const counts = entry.activity!.busyCounts(profileId);
+    if (counts !== undefined) {
+      // The session stays usable while its admission hold keeps new work out; the next log out proves idle again.
+      entry.logoutDrain = { state: "busy", epoch, commandId }; entry.state = "open";
+      throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: counts });
+    }
+    entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.readProfileResourceCustody() }; entry.state = "closing";
+  };
+  return Object.freeze({ session, beginClose, busyCounts,
+    /** A log out whose drain found counted work: its admission hold is kept and the session is not revoked. */
+    logoutHeld: (profileId: string): boolean => resources.get(profileId)?.ordinary?.logoutDrain?.state === "busy",
     async drainForLogout(token: string): Promise<void> {
       const available = session.prepareCurrentStorage(token);
       if (available.state !== "available") throw new ProfileSessionRefusedError(available.code);
@@ -1338,11 +1396,14 @@ export function composeProfileRuntime(input: Readonly<{
         if (held.logoutDrain.epoch !== selected.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
         if (held.logoutDrain.state === "failed") throw held.logoutDrain.error;
         if (held.logoutDrain.state === "pending") await held.logoutDrain.completion;
+        // A busy drain keeps its admission hold; only the idle proof runs again.
+        if (held.logoutDrain.state === "busy") settleLogoutDrain(initializeOwners(profileId, held.admission), profileId, selected.epoch, held.logoutDrain.commandId);
         return;
       }
       assertCurrent(token);
       const entry = initializeOwners(profileId, held.admission), epoch = selected.epoch;
       entry.state = "closing";
+      let admissionHeld = false;
       const completion = (async () => {
         const commandId = randomUUID();
         entry.context!.database.withAuthorityTransaction(repositories => {
@@ -1350,6 +1411,7 @@ export function composeProfileRuntime(input: Readonly<{
           if (runtime === undefined) throw new Error("application-runtime-unavailable");
           repositories.runs.holdAdmission({ commandId, runtimeGeneration: runtime.generation, reason: "logout" });
         });
+        admissionHeld = true;
         entry.activity!.requestCancellation(profileId);
         await entry.activity!.awaitCancellation();
         const lifetime = machine.lifetime;
@@ -1357,14 +1419,14 @@ export function composeProfileRuntime(input: Readonly<{
         await lifetime.awaitOwnedChildrenClosed();
         await entry.context!.account.signOut();
         await entry.context!.account.close();
-        entry.admission.assertProfileRuntime();
-        const current = machine.readProfileRegistry();
-        if (current.sessionGeneration !== epoch || current.activeProfileId !== profileId) throw new Error("profile-logout-drain-owner-changed");
-        const heldAdmission = entry.context!.database.authority.runs.admission();
-        if (heldAdmission.state !== "draining" || heldAdmission.commandId !== commandId) throw new Error("profile-logout-admission-changed");
-        if (entry.activity!.hasUnquiescedWork(profileId)) throw new Error("profile-logout-work-unsettled");
-        entry.logoutDrain = { state: "ready", epoch, commandId, custody: entry.context!.database.readProfileResourceCustody() };
+        settleLogoutDrain(entry, profileId, epoch, commandId);
       })().catch((error: unknown) => {
+        if (entry.logoutDrain?.state === "busy") throw error;
+        if (!admissionHeld && error instanceof AuthorityWriterBusyError) {
+          // A held writer lock refuses before the hold is written, so nothing changed and the log out can retry.
+          delete entry.logoutDrain; entry.state = "open";
+          throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
+        }
         if (hasUnprovedSourceClosure(error)) { machine.retainSourceClosure(error); entry.admission.retainSourceClosure(error); }
         const failure = error instanceof RuntimeCustodyUncertainError ? error : new RuntimeCustodyUncertainError([error]);
         entry.logoutDrain = { state: "failed", epoch, error: failure };

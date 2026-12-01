@@ -15,7 +15,7 @@ export const CHANGE_LOG_SCHEMA_VERSION = 31;
  * reference was derived from; the others find the rows whose validator reads the changed row.
  */
 export const DependencyKeySchema = z.union([
-  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "family", "source"]), ":", z.string().min(1)]),
+  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch", "family", "source"]), ":", z.string().min(1)]),
   z.enum(["profile", "search-publication"]),
 ]);
 export type DependencyKey = z.infer<typeof DependencyKeySchema>;
@@ -67,7 +67,7 @@ export function currentRowKey(table: AuthorityTableName | "timeline_events" | "d
 }
 
 type Image = "OLD" | "NEW";
-const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim"] as const;
+const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch"] as const;
 type KeyColumns = Readonly<Partial<Record<typeof KEY_COLUMN_KINDS[number], string>>>;
 
 /** SQL for the keys a column emits: a text value becomes `<kind>:<value>`; anything else emits NULL, which readers drop. */
@@ -215,6 +215,13 @@ export const ASSISTANT_CHAIN_OWNERS = deepFreeze([
 export const ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS = deepFreeze(ASSISTANT_CHAIN_OWNERS.flatMap(([table, kind, id]) => [
   `DROP TRIGGER ${table}_change_update`,
   captureTriggers(table, { [kind]: id })[1],
+]));
+
+/** Run-watch messages and their watches link by id; an update names the old id too, so the closure finds the other side of a renamed link by key. */
+export const WATCH_LINK_CAPTURE_SCHEMA_VERSION = 55;
+export const WATCH_LINK_UPDATE_STATEMENTS = deepFreeze((["assistant_messages", "assistant_run_watches"] as const).flatMap(table => [
+  `DROP TRIGGER ${table}_change_update`,
+  captureTriggers(table, { watch: "id" })[1],
 ]));
 
 function runReferenceTriggers(table: RunReferenceSource): string[] {

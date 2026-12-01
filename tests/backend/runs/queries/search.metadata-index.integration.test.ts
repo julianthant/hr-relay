@@ -11,7 +11,7 @@ import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixt
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { createCrossDateSearchService } from "../../../../src/backend/runs/queries/search.js";
-import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import { SearchPersonOrgOutputSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveDiagnosticContentDigest } from "../../../../src/models/trust/diagnostic-capture.js";
 import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.js";
@@ -52,7 +52,10 @@ it("searches registered and historical workflow metadata without exposing raw in
     assert.deepEqual(all.coverage, { matched: 4, subjectUnavailable: 4, actorUnavailable: 4, candidateLimit: 10000 });
     assert.equal(search.search({ q: "PRIVATE SUBJECT" }).totalMatches, 0);
     assert.equal(search.search({ q: "", facets: { workflow: "historical-workflow", shape: "preview", state: "queued", dryRun: true, version: 1, evidence: "none" } }).totalMatches, 1);
-    assert.equal(search.search({ q: "historical" }).results[0]?.registration.state, "unregistered");
+    const historical = search.search({ q: "historical" });
+    assert.deepEqual(historical.results[0]?.registration, { state: "unregistered", reason: "Unavailable workflow" });
+    assert.ok(all.results.every(row => row.workflowId === "unavailable-workflow"));
+    assert.doesNotMatch(JSON.stringify([all.results, historical.results]), /historical-workflow|person-lookup|separations/u);
     assert.ok(all.results.every(row => row.metadata.actor.state === "unavailable"));
   } finally { await f.dispose(); }
 });
@@ -145,6 +148,8 @@ it("publishes declared subject names, authentic recorded actors and typed failur
     const { descriptor } = createSubjectTitleTestWorld();
     const queued = runRecordOf({ seed: 4801, descriptor, enqueuedAt: NOW });
     f.db.authority.runs.enqueue(queued);
+    f.db.authority.runStateFacts.admit(queued.envelope.runId, { kind: "admitted", actorId: ActorIdSchema.parse("synthetic-operator"),
+      title: "Ingress must not be indexed", subtitle: null });
     const { workerId } = testAdmittedWorker(f.db, f.clock, { path: f.path, workflow: "person-lookup", poolIndex: 1, browserSystems: ["ucpath"] });
     const claimMember1 = f.db.authority.workerSlots.get(workerId);
     if (claimMember1 === undefined) throw new Error("fixture-claim-member-required");
@@ -159,12 +164,6 @@ it("publishes declared subject names, authentic recorded actors and typed failur
     assert.ok(running.state === "applied");
     const run = running.run, e = run.envelope;
     f.db.registerRunSearchDeclarations([{ workflow: e.workflow, version: e.descriptorVersion, contractFingerprint: e.contractFingerprint, subjectProjection: descriptor.subjectProjection }]);
-    createTimelineEmitter({ repository: f.db.authority.timelineEvents, clock: f.clock, pid: 4242 }).emit({
-      t: "run.queued", kind: "run", ts: NOW, workflow: e.workflow, runId: e.runId, attempt: e.attempt,
-      traceId: e.traceId, spanPath: e.traceId, itemId: e.itemId, shape: e.shape, priority: e.priority, dryRun: e.dryRun,
-      actorId: "synthetic-operator", title: "Ingress must not be indexed", descriptorVersion: e.descriptorVersion,
-      contractFingerprint: e.contractFingerprint, resolvedInstance: e.resolvedInstance, configFingerprint: e.configFingerprint, configSnapshotId: e.configSnapshotId,
-    });
     const selected = { emplId: "10000000", name: "Synthetic Resolved Subject 10800001", department: "Synthetic Department", jobTitle: "Synthetic Role", employeeStatus: "active", hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
 hdh: true };
     const value = SearchPersonOrgOutputSchema.parse({ results: [selected], selection: { status: "resolved", selected, candidateEids: [selected.emplId] } });
@@ -295,7 +294,7 @@ it("counts only the requested scope toward the 10000 metadata bound", async () =
     const scoped = f.service().search({ q: "4000", scope: "workflow" });
     assert.equal(scoped.totalMatches, 1);
     assert.deepEqual(scoped.results.map(({ workflowId, match }) => ({ workflowId, match })), [
-      { workflowId: "needle-4000", match: { field: "workflow", strength: "contains" } },
+      { workflowId: "unavailable-workflow", match: { field: "workflow", strength: "contains" } },
     ]);
   } finally {await f.dispose();}
 });

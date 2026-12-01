@@ -10,7 +10,7 @@ import { CommandRequestSchema, ParkedWriteCheckTargetSchema, type CommandRequest
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { requireParkedWriteCheckTarget } from "../../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
-import { readTimelineRecords } from "../../../storage/events/timeline-reader.js";
+import { readStoredGateRecords, readStoredParkedWriteChecks, readStoredRunTimeline, readStoredRunWorkflow } from "../stored-run-read.js";
 import { employeeIdFromLookupComparison, protectIdentityEvidencePacket } from "../../../../rules/separations/identity-evidence.js";
 import {
   retainedRunProtectedBindings,
@@ -46,7 +46,7 @@ import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { correctionStartRequest } from "./receipts-failures.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
-import { availableSections } from "./availability.js";
+import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { descriptorRuntimeNodes, runtimeNodeLabel } from "../../../../workflow-kit/workflow.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import { checkpointLookupKey } from "../../../../models/workflow/checkpoint.js";
@@ -329,7 +329,14 @@ export function buildRunGate(
 ): unknown {
   const run = requireTrustRun(deps.runReader, runId);
   if (run.version !== authority.version) throw new Error(`TRUST_RUN_CHANGED: ${runId}`);
-  const stored = deps.authority.listGateResults(runId);
+  const workflow = readStoredRunWorkflow(deps, run);
+  if (workflow.state === "unavailable") {
+    return run.lifecycle.state === "parked-gate" ? {
+      state: "open", gateId: deterministicUuid(`gate:${runId}:${run.lifecycle.gateId}`),
+      label: workflow.label, openedAt: run.lifecycle.parkedAt, revision: 1,
+    } : { state: "absent", reason: workflow.label };
+  }
+  const stored = readStoredGateRecords(deps, run);
   for (const result of stored) {
     if (result.runId !== runId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: gate for ${runId}`);
   }
@@ -385,9 +392,7 @@ function parkedWriteProofContract(
   const descriptor = deps.descriptors.resolve(workflow);
   if (descriptor === undefined) {
     return unavailable(
-      `workflow ${workflow} has no registered descriptor in this build, so the proof this write would `
-      + "have to carry cannot be stated. Recording it PRESENT is unavailable until the build that "
-      + "declares this workflow is running (ref write-safety §4.1).",
+      "This build has no registered descriptor for this workflow. Its write resolution is unavailable.",
     );
   }
   const contract = (descriptor.writeContracts ?? [])
@@ -602,7 +607,7 @@ function readIdentityGate(
     maskedEid: maskedEid(eid),
     origin: eid === packet.emplId ? origin[source] : eid === nameSearchEid ? origin["name-search"] : origin.manual,
   }));
-  const nativeEvents = readTimelineRecords(deps.timeline, 0, runId).records.filter(record =>
+  const nativeEvents = readStoredRunTimeline(deps, authority).filter(record =>
     record.payload.kind === "span" && record.payload.event.t === "gate.opened"
     && record.payload.event.gate === gate.nodeId && record.payload.event.attempt === authority.envelope.attempt);
   if (nativeEvents.length > 1) throw new LogIdentityRefusedError("RUN_LOG_GATE_NATIVE_IDENTITY_DUPLICATE");
@@ -849,7 +854,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   const repositories = deps.canonical?.database?.authority;
   const attempt = repositories?.writeAttempts.get(intent.currentAttemptId);
   const readBack = isFailedReadBack(attempt?.outcome.state === "parked" ? attempt.outcome.authorityReason.code : intent.authorityReason.code);
-  const nativeEvents = readTimelineRecords(deps.timeline, 0, runId).records.flatMap(record => {
+  const nativeEvents = readStoredRunTimeline(deps, authority).flatMap(record => {
     const { payload } = record;
     return payload.kind === "write-parked" && payload.writeIntentId === intent.writeIntentId
       && payload.generation === intent.generation ? [{ record, payload }] : [];
@@ -867,6 +872,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   const nativeEvent = latestPark?.record;
   const native = latestPark?.payload;
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
+  const workflowAvailable = (deps.canonical === undefined ? deps.descriptors.resolve(authority.envelope.workflow) : descriptor) !== undefined;
   const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
@@ -874,7 +880,7 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
       && node.commit.uses.id === intent.taskId && acceptsRecheckTransactionId(node.commit.uses.writeSafety.completion));
   let check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" }
     = { state: "unavailable", code: "PARKED_CHECK_UNAVAILABLE" };
-  if (repositories !== undefined && deps.authorityIdentity !== undefined && native !== undefined
+  if (descriptor !== undefined && repositories !== undefined && deps.authorityIdentity !== undefined && native !== undefined
     && intent.bindingProof.kind === "subject-match" && ["ucpath/create-termination", "ucpath/delete-pending-terminations", "kuali/save-separation-finalization"].includes(intent.taskId)) {
     // The check runs on an idle running member of the run's workflow; its card fence is the pool's lifetime and version.
     const worker = repositories.workerSlots.list(authority.envelope.workflow).filter(slot => slot.retiredAt === null)
@@ -889,12 +895,12 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
         writeIntentId: intent.writeIntentId, intentVersion: intent.version, intentGeneration: intent.generation,
         writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest });
       try {
-        requireParkedWriteCheckTarget(repositories, target, deps.canonical?.descriptors.resolve(authority.envelope.workflow));
+        requireParkedWriteCheckTarget(repositories, target, descriptor);
         check = { state: "available", target: publicWriteTarget(target) };
       } catch (error) { if (!(error instanceof WorkerControlRefusal)) throw error; }
     }
   }
-  const latest = repositories?.commandAudits.parkedWriteChecks(runId).findLast(({ request }) => request.type === "check-parked-write"
+  const latest = readStoredParkedWriteChecks(deps, authority, repositories?.commandAudits).findLast(({ request }) => request.type === "check-parked-write"
     && request.requestedBy === "local-operator" && request.source === "run-detail"
     && request.target.installationId === deps.authorityIdentity?.installationId && request.target.profileId === deps.authorityIdentity?.profileId
     && request.target.workflowId === authority.envelope.workflow && request.target.itemId === authority.envelope.itemId
@@ -909,8 +915,11 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     && evaluateWriteResolutionBinding({ arm: "operator-confirmed-absent", descriptor, run: authority, intent, repositories }).state !== "incompatible");
   const canMarkFailed = readBack && descriptor !== undefined && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint;
-  const actions = ActionDescriptorWireSchema.array().parse(parkedWriteActionsWithCheck(authority, intent, check, canFileAgain, canMarkFailed, readBack));
-  return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(lastCheck === undefined ? {} : { lastCheck: { ...lastCheck, target: publicWriteTarget(lastCheck.target) } }),
+  const actions = workflowAvailable
+    ? ActionDescriptorWireSchema.array().parse(parkedWriteActionsWithCheck(authority, intent, check, canFileAgain, canMarkFailed, readBack))
+    : [];
+  return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(workflowAvailable ? {} : { workflowUnavailable: true }),
+    ...(lastCheck === undefined ? {} : { lastCheck: { ...lastCheck, target: publicWriteTarget(lastCheck.target) } }),
     ...(intent.taskId === "ucpath/create-termination" ? { ucpathFindings: retainedUcpathFindings(deps, authority, intent, latest) } : {}),
     ...(native === undefined || nativeEvent === undefined ? {} : { native: {
       eventId: nativeEvent.eventId, order: nativeEvent.cursor, runId: native.runId,
@@ -928,12 +937,13 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
     parkedAt: lifecycle.parkedAt,
     parkedCode: intent.parkedCode,
     parkedMessage: `Write intent ${intent.writeIntentId} is parked (${intent.parkedCode}) for `
-      + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(authority))}. Verify the target system, then use one typed resolution.`,
-    subject: parkedWriteSubject(intent.bindingProof),
+      + `${idempotencyKeyDigestReference(intent.idempotencyKeyDigest, hasProtectedTransactionInput(authority))}.`
+      + (workflowAvailable ? " Verify the target system, then use one typed resolution." : ""),
+    subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
     decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
-      ...(hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
+      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
   });
 }
 
@@ -944,7 +954,6 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
     : [{ id, send: { via: "action" as const, actionKey: action.key }, ...text, ...(input === undefined ? {} : { input }),
       ...(action.kind === "command" && action.confirm !== undefined ? { confirm: action.confirm } : {}) }];
-  // A task no longer registered keeps both typed resolutions in the catalog's general wording.
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
   if (parked.readBack) {
@@ -1004,7 +1013,7 @@ export function buildGateParkSection(
   section: GateParkSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(undefined, authority, deps.trust);
+  const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust);
   if (!served.includes(section)) {
     throw new SectionUnavailableError(
       `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,

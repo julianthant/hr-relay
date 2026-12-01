@@ -193,8 +193,9 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
       || row.spanPath !== identity.spanPath || row.producer.nodeId !== identity.nodeId) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_MISMATCH");
   }
   if (rowIds.size !== rows.length) throw new RunLogIdentityError("RUN_LOG_ROW_IDENTITY_DUPLICATE");
-  const categories = detail.timeline.steps;
-  if (categories === undefined) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
+  const retainedWorkflow = detail.header.workflowUnavailable === true;
+  if (detail.timeline.steps === undefined && !retainedWorkflow) throw new RunLogIdentityError("RUN_LOG_CATEGORY_IDENTITY_MISSING");
+  const categories = detail.timeline.steps ?? [];
   const resolveOwner = runTimelineOwnerResolver(categories);
   const categoryOf = (nodeId: string | undefined) => {
     const owner = resolveOwner(nodeId);
@@ -214,10 +215,11 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
   for (const event of detail.timeline.events) {
     const identity = native(event.native);
     if (identity.nodeId === undefined || event.categoryKey !== categoryOf(identity.nodeId)?.key
-      || event.categoryKey === undefined || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_TIMELINE_IDENTITY_MISMATCH");
+      || event.categoryKey === undefined && !retainedWorkflow || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_TIMELINE_IDENTITY_MISMATCH");
     eventIds.add(identity.eventId); orders.add(identity.order);
   }
-  for (const row of rows) if (row.native?.nodeId !== undefined && categoryOf(row.native.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
+  const missingCategory = (nodeId: string | undefined) => !retainedWorkflow && nodeId !== undefined && categoryOf(nodeId) === undefined;
+  for (const row of rows) if (missingCategory(row.native?.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
   for (const section of snapshot.sections) {
     if (section.section === "workbook-writes") {
       for (const operation of section.payload.operations) {
@@ -229,8 +231,7 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
       for (const choice of section.payload.referenceChoices ?? []) {
         const identity = native(choice.native);
         const timelineOwner = workbookReferenceTimelineEvent(choice, detail);
-        if (identity.spanPath !== detail.header.traceId
-          || identity.nodeId !== undefined && categoryOf(identity.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_REFERENCE_IDENTITY_MISMATCH");
+        if (identity.spanPath !== detail.header.traceId || missingCategory(identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_REFERENCE_IDENTITY_MISMATCH");
         if (timelineOwner === undefined) {
           if (eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_DECISION_IDENTITY_DUPLICATE");
           eventIds.add(identity.eventId); orders.add(identity.order);
@@ -260,7 +261,7 @@ function validateRunLogSnapshot(snapshot: RunLogSnapshot) {
     if (detail.timeline.events.some(event => event.native?.eventId === identity.eventId)
       || eventIds.has(identity.eventId) || orders.has(identity.order)) throw new RunLogIdentityError("RUN_LOG_DECISION_IDENTITY_DUPLICATE");
     eventIds.add(identity.eventId); orders.add(identity.order);
-    if (identity.nodeId !== undefined && categoryOf(identity.nodeId) === undefined) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
+    if (missingCategory(identity.nodeId)) throw new RunLogIdentityError("RUN_LOG_NODE_CATEGORY_MISSING");
     if (section.section === "parked-write" && (section.payload.runId !== identity.runId
       || section.payload.runAttempt !== identity.attempt || identity.nodeId === undefined)) throw new RunLogIdentityError("RUN_LOG_WRITE_IDENTITY_MISMATCH");
     if (section.section === "failure" && section.payload.state === "available"
@@ -286,7 +287,7 @@ function entryWithSystem(entry: LogEntry, system: string): LogEntry {
 
 const WRITE_STATE_NOTE = {
   "not-attempted": "No changes were made.", prepared: "A change was prepared but not sent.",
-  attempting: "A change was being sent. Check the result before retrying.", committed: "The change was saved but not read back. Check the result before retrying.",
+  attempting: "The change may not have been sent.", committed: "The change was saved but not confirmed.",
   verified: "The change was saved and read back.", unknown: "The result is unknown. Check the system before continuing.",
 } as const;
 
@@ -454,7 +455,7 @@ export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardC
       order.set(write.writeIntentId, requireNative(write.native).order); node.set(write.writeIntentId, requireNative(write.native).nodeId);
       steps.push({ id: write.writeIntentId, time: formatTimeWithSeconds(write.parkedAt), title: "Write parked", system: write.system,
         entries: [{ kind: "decision", id: write.writeIntentId, time: formatTimeWithSeconds(write.parkedAt), decision: { title: write.decision?.title ?? "Write parked", state: "parked",
-          message, ...(write.decision === undefined ? {} : { served: write.decision }) } }] });
+          message, ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }) } }] });
     } else if (section.section === "failure" && section.payload.state === "available") {
       const failure = section.payload.value;
       const message = (failure.code === "CRM_SIGN_IN_FAILED" ? failure.display?.observation : undefined)
@@ -763,6 +764,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   commandRef.current = command;
   const gate = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "identity-gate") : undefined;
   const detail = value.snapshot?.detail;
+  const workflowAvailable = row.workflowUnavailable !== true && detail?.header.workflowUnavailable !== true;
   const batchRetry = batchMemberRetryAction(row);
   const detailGate = detail?.gate;
   const parked = value.state === "loaded" ? value.snapshot?.sections.find(section => section.section === "parked-write") : undefined;
@@ -784,6 +786,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
     && detailGate?.state === "open" && detailGate.nodeId?.valueOf() === envelope.target.gateId.valueOf() && gate.payload.value.expectedVersion === envelope.target.expectedVersion
     && row.rowRevision.valueOf() === envelope.target.expectedVersion.valueOf(), [gate, detailGate, row.rowRevision]);
   const matchesDecision = useCallback((envelope: DashboardCommandRequest) => {
+    if (!workflowAvailable) return false;
     if (envelope.family === "gate") return matchesGate(envelope);
     if (envelope.family === "run" && envelope.type === "retry" && detail?.childRetry?.kind === "command") {
       const composed = composeCommandRequest(detail.childRetry, { runId: row.runId, expectedVersion: row.rowRevision }, {
@@ -842,7 +845,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
         commandId: envelope.commandId, requestedAt: envelope.requestedAt,
         ...(envelope.type === "recheck-write" ? { transactionId: envelope.payload.transactionId } : {}) }) : undefined;
     return composed?.state === "ready" && canonicalJsonStringify(composed.request) === canonicalJsonStringify(envelope);
-  }, [matchesGate, gate, parked, failure, correctionCommand, row.runId, row.rowRevision, row.parent, row.actions, workbookWrites, detail, batchRetry]);
+  }, [workflowAvailable, matchesGate, gate, parked, failure, correctionCommand, row.runId, row.rowRevision, row.parent, row.actions, workbookWrites, detail, batchRetry]);
   const commandApplies = useCallback((attempt: NonNullable<typeof command>) => attempt.state === "pending" || attempt.state === "uncertain"
     || matchesDecision(attempt.envelope) || (attempt.state === "settled" && attempt.envelope.family === "run" && attempt.envelope.type !== "resolve-workbook-reference-row" && parked === undefined
       && row.rowRevision > attempt.envelope.target.expectedVersion) || (attempt.state === "settled" && attempt.envelope.family === "gate" && detailGate?.state === "resolved"
@@ -862,9 +865,11 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   currentReferenceChoices.current = workbookWrites?.section === "workbook-writes" ? workbookWrites.payload.referenceChoices ?? [] : [];
   const currentDetail = useRef(detail);
   currentDetail.current = detail;
+  const currentWorkflowAvailable = useRef(workflowAvailable);
+  currentWorkflowAvailable.current = workflowAvailable;
   const send = useCallback(async (envelope: DashboardCommandRequest, replay = false) => {
     const replayDetail = currentDetail.current;
-    if (!mounted.current || currentCommandOwner.current !== commandOwner || binding === undefined
+    if (!mounted.current || !currentWorkflowAvailable.current || currentCommandOwner.current !== commandOwner || binding === undefined
       || binding.scope.client !== client || bindingRef.current?.scope !== binding.scope
       || envelope.requestedBy !== binding.scope.actorId
       || envelope.family === "run" && envelope.type === "retry" && bindingRef.current.authority.dayState.day.state !== "loaded") return;
@@ -916,7 +921,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   // display-only row, and the stream delivers a panel before the day it came with. A panel ahead of the queue row is
   // shown, but every answer is checked against the row's revision. In either case no answer is offered, and a
   // confirmation opened earlier sends nothing.
-  const answerable = value.state === "loaded" && value.snapshot?.detail.rowRevision.valueOf() === row.rowRevision.valueOf()
+  const answerable = workflowAvailable && value.state === "loaded" && value.snapshot?.detail.rowRevision.valueOf() === row.rowRevision.valueOf()
     && binding?.authority.dayState.day.state === "loaded";
   const currentAnswerable = useRef(answerable);
   currentAnswerable.current = answerable;
@@ -1142,7 +1147,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const visibleCommand = command?.owner === commandOwner && command !== undefined && commandApplies(command)
     && (command.state !== "refused" || newest === undefined || newest.request.commandId === command.envelope.commandId) ? command : retainedCommand;
   const currentCommand = visibleCommand?.envelope.commandId === sampleRefusedId ? undefined : visibleCommand;
-  const replayEnvelope = currentCommand?.state === "uncertain" ? currentCommand.envelope : undefined;
+  const replayEnvelope = workflowAvailable && currentCommand?.state === "uncertain" ? currentCommand.envelope : undefined;
   const replay = useCallback(() => { if (replayEnvelope !== undefined) void send(replayEnvelope, true); }, [replayEnvelope, send]);
   return { ...value, onDecision: answerable && binding !== undefined && (currentCommand === undefined || !commandBlocksDecision(currentCommand)) ? onDecision : undefined,
     onChildRetry: answerable && binding?.authority.dayState.day.state === "loaded" && detail?.childRetry !== undefined

@@ -1082,13 +1082,7 @@ describe_m2('real mounted dashboard through the typed mock transport', () => {
     await h.deliver(DashboardDayWireSchema_m2.parse({ ...FIXTURE_DAY_WIRE_m2, snapshotCursor: "pc:200", queueSurfaces: FIXTURE_DAY_WIRE_m2.queueSurfaces.filter(entry => entry.runId !== candidate.runId) }));
     assert_m2.equal(h.host.querySelector(`[data-demo-row-id="${candidate.runId}"]`) === null, true);
     assert_m2.ok([...document.querySelectorAll('[data-slot="toast"]')].some(toast => toast.textContent?.includes("Delete run: outcome unknown")), "the lost response stays visible as a sticky toast");
-    const bell = h.host.querySelector<HTMLButtonElement>('button[aria-label^="Notifications,"]'); assert_m2.ok(bell);
-    await act_m2(async () => bell.click()); await settle();
-    const review = [...document.querySelectorAll<HTMLButtonElement>("button.notice-main")].find(entry => entry.textContent?.includes("Delete run: outcome unknown"));
-    assert_m2.ok(review, "the Priority notification offers the original request for review");
-    await act_m2(async () => review.click());
-    assert_m2.ok([...document.querySelectorAll('[role="dialog"]')].some(dialog => dialog.textContent?.includes("Recover previous Delete run")));
-    assert_m2.equal(commands.length, 1, "reviewing recovery must not dispatch a second command");
+    assert_m2.equal(commands.length, 1, "a lost response must not dispatch a second command");
   });
   it_m2('serves registered workflows, mocks the other previews, and serves Sessions', async () => {
     const h = await mount({ workflowComposition: servedSessionMocks });

@@ -203,7 +203,7 @@ describe("driver gesture notes", () => {
       timeline: database.authority.timelineEvents,
       stateRoot: _stateRoot,
       projection: { runLogSnapshot: () => ({ entries: [] }) },
-      descriptors: { resolve: () => undefined },
+      descriptors: { resolve: () => actionBindingCompiled.descriptor },
     } as unknown as RunDetailQueryDeps, UUID_5, undefined, terminal);
     if (page.section !== "logs") throw new Error("expected action log page");
     assert.deepEqual(page.payload.rows?.map((row) => row.sequence), [0, 1, 2]);

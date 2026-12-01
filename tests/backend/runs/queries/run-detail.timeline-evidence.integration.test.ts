@@ -18,6 +18,7 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { timelineEventDuration } from "../../../../src/models/dashboard/run-detail.js";
 import { DAY } from "../../../support/helpers/backend/dashboard-harness.js";
+import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -760,7 +761,10 @@ afterEach(cleanup);
     });
     w.clock.advanceWall(600_000);
 
-    const event = detailOf(w).timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
+    // Gate labels name the node only for a registered workflow.
+    const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection,
+      authority: w.authority, descriptors: { resolve: () => personLookupDescriptor } }, uuidOf(1));
+    const event = detail.timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
     assert.equal(measured.state, "absent");
     // A park's ten minutes is a real fact about a HUMAN, and putting it under

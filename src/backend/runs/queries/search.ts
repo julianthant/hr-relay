@@ -18,6 +18,7 @@ import { ReadLaneReadError } from "../../storage/sqlite/dashboard-read-host.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -389,12 +390,9 @@ function resultOf(
     runId: record.envelope.runId,
     traceId: record.envelope.traceId,
     ...(displayTitle === undefined ? {} : { displayTitle }),
-    workflowId: record.envelope.workflow,
+    workflowId: descriptor === undefined ? UNAVAILABLE_WORKFLOW_ID : record.envelope.workflow,
     registration: descriptor === undefined
-      ? {
-        state: "unregistered",
-        reason: `workflow ${record.envelope.workflow} is not registered in this build`,
-      }
+      ? { state: "unregistered", reason: UNAVAILABLE_WORKFLOW_LABEL }
       : {
         state: "registered",
         label: descriptor.label,

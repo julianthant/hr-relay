@@ -2,6 +2,7 @@ import type {
   ActivityPeopleTotal,
   ActivityReportWire,
 } from "../../../models/dashboard/activity.js";
+import { activityWorkflowLabel } from "../../../models/dashboard/activity.js";
 import { plural } from "../shared/status/format.js";
 
 /** The activity report's range vocabulary — the one shape the URL carries. */
@@ -47,7 +48,7 @@ export function resolveActivityWho(
   return {
     runId,
     name: { state: "present", value: row.displayName.state === "present" ? row.displayName.value : row.title },
-    workflowLabel: registration?.state === "registered" ? registration.label : row.workflowId,
+    workflowLabel: activityWorkflowLabel(registration),
     traceId: row.traceId,
   };
 }
