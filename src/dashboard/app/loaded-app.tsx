@@ -611,7 +611,7 @@ export function LoadedApp({
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && (attempt.request.family === "run" || attempt.request.family === "gate")
       && attempt.request.target.runId === target.runId && attempt.request.type === action.command);
-    if (retained !== undefined) { setPendingRecovery(retained.request.commandId); return Promise.resolve(); }
+    if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return Promise.resolve(); }
     const composed = composeCommandRequest(action, target, { actorId: commandScope.actorId, source: answers.source ?? "queue",
       commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(),
       ...(answers.renameAnswer === undefined ? {} : { renameAnswer: answers.renameAnswer }) });
@@ -642,7 +642,7 @@ export function LoadedApp({
         }
         const existingUncertain = unresolvedRunAction(target.runId, action.command);
         if (existingUncertain !== undefined) {
-          setPendingRecovery(existingUncertain.request.commandId);
+          toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." });
           return;
         }
         const commandId = crypto.randomUUID();
@@ -655,7 +655,7 @@ export function LoadedApp({
         const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === target.runId);
         const existingUncertain = unresolvedRunAction(target.runId, action.command);
         if (existingUncertain !== undefined) {
-          setPendingRecovery(existingUncertain.request.commandId);
+          toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." });
           return;
         }
         const commandId = crypto.randomUUID();
@@ -699,12 +699,12 @@ export function LoadedApp({
   const setBatchGrouping = useCallback(async (batch: QueueBatch, groupInQueue: boolean): Promise<void> => {
     const retained = executor.retainedAttempts().find(attempt => attempt.scope.actorId === commandScope.actorId && attemptUnresolved(attempt)
       && !("targets" in attempt.request) && attempt.request.family === "workflow-batch" && attempt.request.target.batchId === batch.id);
-    if (retained !== undefined) { setPendingRecovery(retained.request.commandId); return; }
+    if (retained !== undefined) { toast({ tone: "warning", key: "command-unconfirmed", title: "Still unconfirmed", description: "The earlier request has no result yet." }); return; }
     const request = WorkflowBatchCommandRequestSchema.parse({ commandId: crypto.randomUUID(), requestedAt: clock.now(),
       requestedBy: boot.actor.id, source: "dashboard", family: "workflow-batch", type: "set-batch-grouping",
       target: { batchId: batch.id, expectedVersion: batch.version }, payload: { groupInQueue } });
     await executeShell(request, "Queue grouping");
-  }, [boot.actor.id, clock, executeShell, executor, commandScope.actorId]);
+  }, [boot.actor.id, clock, executeShell, executor, commandScope.actorId, toast]);
 
   const renameQueueTitle = useCallback((runId: string, name: string) => {
     const surface = dayWire?.queueSurfaces.find((row) => String(row.runId) === runId);
