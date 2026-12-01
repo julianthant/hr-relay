@@ -55,13 +55,19 @@ const strictOwners = new Map<string, readonly string[]>([
   ["buildRunWorkbookSection", ["src/backend/runs/workbooks.ts", "src/backend/runs/queries/run-sections.ts"]],
 ]);
 
+// Dashboard wiring hands the authority gate port to the stored-run boundary; it serves nothing itself.
+const gatePortWiring = [
+  "src/backend/app/composition/dashboard/notification-wiring.ts",
+  "src/backend/app/composition/dashboard/queue.ts",
+  "src/backend/app/composition/dashboard/run-detail.ts",
+];
 const payloadOwners = new Map<string, readonly string[]>([
   ["readTimelineRecords", [storedRunReader, timelineCompatibility, queueProjection]], // Compatibility and Queue fold native timeline identity.
   ["runLogSnapshot", [storedRunReader, queueProjection]],
   ["searchStepNotes", [storedRunReader]],
   ["projectNoteForOperator", []],
-  ["listGateResults", [storedRunReader, timelineCompatibility, queueProjection, "src/backend/runs/queries/run-detail-types.ts", "src/backend/runs/queries/run-detail.ts"]],
-  ["gateResults", []],
+  ["listGateResults", [storedRunReader, timelineCompatibility, queueProjection, "src/backend/runs/queries/run-detail-types.ts", "src/backend/runs/queries/run-detail.ts", ...gatePortWiring]],
+  ["gateResults", gatePortWiring],
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
 ]);
@@ -71,7 +77,7 @@ function strictResolverViolations(file: string, content: string): string[] {
   if (!strictWord.test(content)) return [];
   const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
   const violations = new Set<string>();
-  const projection = /^src\/backend\/runs\/(?:queries|projections)\//u.test(file);
+  const projection = /^src\/backend\/(?:runs\/(?:queries|projections)|app\/composition\/dashboard)\//u.test(file);
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
       const owners = strictOwners.get(node.text) ?? (projection ? payloadOwners.get(node.text) : undefined);
@@ -124,4 +130,13 @@ it("rejects raw timeline, gate and Activity payload access from a new projector"
     `${reader}:1 uses readTimelineRecords`, `${reader}:2 uses runLogSnapshot`, `${reader}:3 uses gateResults`,
     `${reader}:4 uses searchStepNotes`, `${reader}:5 uses readActivityEvidence`,
   ]);
+});
+
+it("rejects raw stored payload reads from a dashboard composition reader", () => {
+  const reader = "src/backend/app/composition/dashboard/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(reader, [
+    'const gates = database.authority.gateResults.listByRun(runId);',
+    'const records = readTimelineRecords(database.authority.timelineEvents, 0, runId);',
+    'const log = projection.runLogSnapshot(runId);',
+  ].join("\n")), [`${reader}:1 uses gateResults`, `${reader}:2 uses readTimelineRecords`, `${reader}:3 uses runLogSnapshot`]);
 });
