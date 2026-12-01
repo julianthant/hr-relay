@@ -8,7 +8,7 @@ import { ASSISTANT_EFFORT_SCALE_MIGRATION } from "./assistant-effort-migration.j
 import { FAILURE_NOTE_REMOVAL_MIGRATION } from "./failure-note-removal-migration.js";
 import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION, ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS } from "./assistant-attachments.js";
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
-import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
+import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LINK_CAPTURE_SCHEMA_VERSION, WATCH_LINK_UPDATE_STATEMENTS, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
@@ -1285,6 +1285,9 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     ...RUN_STATE_FACTS_MIGRATION_STATEMENTS,
     ...changeLogTriggers("run_state_facts"),
   ] },
+  { version: WATCH_LINK_CAPTURE_SCHEMA_VERSION, statements: WATCH_LINK_UPDATE_STATEMENTS },
+  // Existing rows are valid in the new format without rewriting their contents.
+  { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
