@@ -101,10 +101,14 @@ export const RUN_EVIDENCE_PAYLOAD_KINDS = [
 export const RUN_EVIDENCE_SPAN_KINDS = ["run.queued", "gate.opened", "gate.resolved", "transaction.fenced", "data.observed"] as const;
 export const RUN_EVIDENCE_KINDS = [...RUN_EVIDENCE_PAYLOAD_KINDS, ...RUN_EVIDENCE_SPAN_KINDS] as const;
 const RunEvidenceKindSchema = z.enum(RUN_EVIDENCE_KINDS);
+/** A row of run evidence, as SQL over a timeline row's columns: the evidence kinds, and the run's own span end (one per attempt). */
+export const RUN_EVIDENCE_SQL = `(kind IN (${RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",")})
+  OR (kind='span.ended' AND json_extract(payload_json,'$.payload.event.kind')='run'))`;
 
 export function isRunEvidence(record: Pick<TimelineAppend, "payload">): boolean {
   const { payload } = record;
-  return RunEvidenceKindSchema.safeParse(payload.kind === "span" ? payload.event.t : payload.kind).success;
+  if (payload.kind === "span") return RunEvidenceKindSchema.safeParse(payload.event.t).success || (payload.event.t === "span.ended" && payload.event.kind === "run");
+  return RunEvidenceKindSchema.safeParse(payload.kind).success;
 }
 
 /** Proves every predecessor log row in `state` is present, by event id and content, in its log file. */
@@ -178,6 +182,17 @@ function timelineBaseColumns(record: z.infer<typeof TimelineAppendSchema>) {
 
 export function timelineEventColumns(record: TimelineEventRecord) {
   return { ...timelineBaseColumns(record), cursor: record.cursor, payload_json: canonicalJsonStringify(record) };
+}
+
+/** Offline repair of a store below the log cutover, whose run evidence still lives among its timeline rows. */
+export function appendPredecessorTimelineEvent(database: DatabaseSync, input: TimelineAppend): void {
+  const record = TimelineAppendSchema.parse(input);
+  if (!isRunEvidence(record)) throw new Error("predecessor-timeline-append-not-evidence");
+  database.prepare(`
+    INSERT INTO timeline_events(id,workflow,run_id,worker_id,kind,occurred_at,recorded_at,retention_date,
+      retention_class,operation_id,operation_generation,confirmed_at,system,payload_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,json_set(?,'$.cursor',COALESCE((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0)+1))
+  `).run(...Object.values(timelineBaseColumns(record)), canonicalJsonStringify(record));
 }
 
 export type LogPruning = Readonly<{ timelineBefore?: string; debugBefore?: string }>;

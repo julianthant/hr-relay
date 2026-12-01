@@ -10,7 +10,7 @@ import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERS
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LINK_CAPTURE_SCHEMA_VERSION, WATCH_LINK_UPDATE_STATEMENTS, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
-import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_KINDS } from "./timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_SQL } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-library-repository.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -99,21 +99,21 @@ export const LOG_DATABASE_CUTOVER_VERSION = LOG_DATABASE_CUTOVER_AUTHORITY_SCHEM
 export const RETIRED_STATE_LOG_TABLES = ["timeline_events", "debug_events"] as const;
 /** The stopped upgrade proves both log files hold every retired log row before the drop statements that follow it. */
 export const LOG_DATABASE_CUTOVER_ID = "log-database-cutover:v1";
-const runEvidenceKindsSql = RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",");
 /** Migration 57 keeps the evidence that decides run state as `run_evidence` and drops both log tables from `state.db`. */
 const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSION, statements: [
   `CREATE TABLE run_evidence (
     cursor INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
     workflow TEXT, run_id TEXT REFERENCES runs(id), worker_id TEXT,
-    kind TEXT NOT NULL CHECK(kind IN (${runEvidenceKindsSql})),
+    kind TEXT NOT NULL,
     occurred_at TEXT NOT NULL, recorded_at TEXT NOT NULL, retention_date TEXT NOT NULL,
     retention_class TEXT NOT NULL CHECK(retention_class IN ('ordinary','confirmed-operation','protected')),
     operation_id TEXT REFERENCES write_intents(id), operation_generation INTEGER, confirmed_at TEXT, system TEXT,
     payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+    CHECK(${RUN_EVIDENCE_SQL}),
     CHECK((retention_class='confirmed-operation')=(kind='operation-confirmed')),
     CHECK(kind<>'operation-confirmed' OR (run_id IS NOT NULL AND operation_id IS NOT NULL AND operation_generation>0 AND confirmed_at IS NOT NULL AND system IS NOT NULL))
   ) STRICT`,
-  `INSERT INTO run_evidence SELECT * FROM timeline_events WHERE kind IN (${runEvidenceKindsSql}) ORDER BY cursor`,
+  `INSERT INTO run_evidence SELECT * FROM timeline_events WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`,
   // Evidence cursors continue past every cursor the timeline issued.
   `INSERT INTO sqlite_sequence(name,seq) SELECT 'run_evidence',seq FROM sqlite_sequence
     WHERE name='timeline_events' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='run_evidence')`,

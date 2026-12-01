@@ -24,7 +24,7 @@ import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
 import { backfillRunSearchOcrSubjects, copySeedSearchColumns } from "./run-search-index.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { convertSettingsRecordRow } from "./settings-record-conversion.js";
-import { isRunEvidence, RUN_EVIDENCE_KINDS, timelineEventColumns } from "./timeline-repository.js";
+import { isRunEvidence, RUN_EVIDENCE_SQL, timelineEventColumns } from "./timeline-repository.js";
 import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
@@ -430,7 +430,7 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
     const columns = archive.prepare("SELECT * FROM timeline_events LIMIT 0").columns().map(column => Column.parse(column.name));
     createHistoryTable(archive, "run_evidence", columns);
     archive.exec(`INSERT INTO run_evidence SELECT ${columns.join(",")} FROM timeline_events
-      WHERE kind IN (${RUN_EVIDENCE_KINDS.map(kind => `'${kind}'`).join(",")}) ORDER BY cursor`);
+      WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`);
   },
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });

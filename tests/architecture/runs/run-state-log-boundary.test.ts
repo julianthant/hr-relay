@@ -67,6 +67,10 @@ it("writes no log row to state.db", () => {
   assert.deepEqual(writers.filter(path => !logTableWriters.has(path)), []);
   // Run evidence is the only timeline table state.db keeps, and its schema admits evidence kinds alone.
   const migrations = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/migrations.ts"), "utf8");
-  assert.match(migrations, /kind TEXT NOT NULL CHECK\(kind IN \(\$\{runEvidenceKindsSql\}\)\)/u);
+  assert.match(migrations, /CHECK\(\$\{RUN_EVIDENCE_SQL\}\)/u);
+  const repository = readFileSync(join(REPO_ROOT, "src/backend/storage/sqlite/timeline-repository.ts"), "utf8");
+  // Task spans stay log rows: the only span.ended state keeps is the run's own.
+  assert.match(repository, /kind='span\.ended' AND json_extract\(payload_json,'\$\.payload\.event\.kind'\)='run'/u);
+  assert.match(repository, /payload\.event\.t === "span\.ended" && payload\.event\.kind === "run"/u);
   assert.match(migrations, /"DROP TABLE timeline_events",\s*"DROP TABLE debug_events",/u);
 });
