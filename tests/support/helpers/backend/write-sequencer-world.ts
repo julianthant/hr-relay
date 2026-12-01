@@ -52,6 +52,8 @@ export function createWriteSequencerTestWorld() {
     commitHooks?: AuthorityWriteCommitHooks;
     emitterThrowsOn?: "data.observed" | "failed-task-span" | "transaction.fenced" | "verify-start";
     beforeSpanDelivery?: (event: Parameters<ReturnType<typeof recordingEmitter>["emitter"]["emit"]>[0], database: AuthorityDatabase) => void;
+    authority?: (database: AuthorityDatabase) => AuthorityDatabase;
+    onLeaseEndCapture?: (outcome: string) => void;
   }> = {}): Promise<Harness> {
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error } = {};
     retainedWriteSequencerOwners.add(held);
@@ -85,6 +87,7 @@ export function createWriteSequencerTestWorld() {
     const sessions = writeFixtureSessions(world);
     const manager = await writeFixtureSessionManager(sessions, registry, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)), {
       capture: async context => {
+        if (context.trigger.kind === "lease-end") options.onLeaseEndCapture?.(context.trigger.outcome);
         if (context.trigger.kind !== "task-point") return;
         await options.onCapture?.(context.trigger.boundary);
         if (options.captureFailure !== undefined) world.events.push(`capture:${context.trigger.boundary}`);
@@ -124,7 +127,7 @@ export function createWriteSequencerTestWorld() {
     const sequencer = createWriteSequencer({
       lifecycle: testRunLifecycle(database, clock),
       stores: registry,
-      authority: database,
+      authority: options.authority?.(database) ?? database,
       sessions: manager,
       emitter: spanSink,
       clock,
