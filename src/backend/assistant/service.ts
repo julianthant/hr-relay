@@ -5,6 +5,7 @@ import type { AssistantM1Acceptance, AssistantM1HistoryRepository, AssistantQueu
 import type { createAssistantRunWatcher } from "./run-watcher.js";
 import { assistantFailurePart, assistantNavigation, assistantSessionPart, readAssistantSession, resolveAssistantReply, type ServerReplyBinding } from "./replies.js";
 import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
+import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
 import { emitFaultWithCauses } from "../logs/debug-events.js";
 import { AuthoritySourceClosureUnprovedError } from '../storage/source-closure.js';
@@ -128,6 +129,7 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
+  readonly startedRunLabel?: (run: RunRecord) => string;
   readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;
   /** A session chip's run and its current queue row; a chat read shows the chip's status and Stop from these. */
@@ -501,13 +503,21 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           if ("code" in assembled) return { reason: assembled.code };
           const { input } = assembled;
           const outcomes = new Map<string, Readonly<{ output: string; code?: AssistantFailureCode }>>(), callIds = new Set<string>(), unrecovered = new Map<string, AssistantFailureCode>();
+          const startedLinks = new Map<string, ServerReplyBinding>();
           const startSession = async (tool: AssistantSessionTool, parameters: unknown) => {
             if (reads.sessions === undefined) throw new AssistantToolRefusal("ASSISTANT_UNAVAILABLE");
             const request = tool.request(parameters, context);
             effectful = true;
             const runs = await reads.sessions.start(acceptance.acceptedTurn, request, approvalMode, signal, assertAuthority);
             sessionParts.push(...runs.map(run => assistantSessionPart(run, workflowLabel(run.envelope.workflow))));
-            return { runs: runs.map(run => table.issue("R", run.envelope.runId, options.runReferenceLabel(run.envelope.runId, run.version), run.envelope.runId, run.version)) };
+            return { runs: runs.map(run => {
+              const { runId, enqueuedAt } = run.envelope;
+              const value = options.startedRunLabel?.(run) ?? options.runReferenceLabel(runId, run.version);
+              const reference = table.issue("R", runId, value, runId, run.version);
+              startedLinks.set(reference, { kind: "target", reference, entry: table.resolve(reference, ["R"]), value, run,
+                target: { kind: "run", runId, day: searchPartitionDay(new Date(enqueuedAt)), section: "logs" } });
+              return reference;
+            }) };
           };
           let proposal: AssistantProposalDraft | undefined;
           const propose = async (tool: AssistantProposalTool, parameters: JsonValue) => {
@@ -542,7 +552,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
               const bindings = await reads.bindings(table, acceptance.acceptedTurn);
               assertAuthority();
               const navigation = assistantNavigation(context);
-              return { modelText, parts: [...resolveAssistantReply(modelText, table, bindings), ...sessionParts,
+              return { modelText, parts: [...resolveAssistantReply(modelText, table, [...bindings.filter(binding => !startedLinks.has(binding.reference)), ...startedLinks.values()]), ...sessionParts,
                 ...(proposal === undefined ? [] : assistantProposalParts(proposal))], assertCurrent: assertAuthority, ...(proposal === undefined ? {} : { proposal }),
                 ...(navigation === undefined ? {} : { navigation }) };
             }
@@ -658,7 +668,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         ...(watches === undefined ? {} : { watchEvents: [...watches.events] }) };
     },
     conversation(id: string): AssistantM1ConversationWire | undefined {
-      const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), read = options.readSession;
+      const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), readSession = options.readSession;
       if (view === undefined) return undefined;
       const parts = new Map(view.messages.flatMap(message => message.payload.parts.flatMap(part => part.kind === "session" ? [[part.runId, part] as const] : [])));
       const latest = options.chains?.latest(id);
@@ -672,11 +682,18 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       })();
       const chainSessions = new Map<string, string>();
       for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
+      const interrupted = new Set<string>();
+      const read = readSession === undefined ? undefined : (runId: string) => {
+        const current = readSession(runId), lifecycle = current?.run.lifecycle;
+        if (lifecycle?.state === "terminal" && lifecycle.outcome === "interrupted") interrupted.add(runId);
+        return current;
+      };
       // A chip whose run is gone or changed shows its stored label without status or Stop.
       const sessions = read === undefined ? [] : [...parts.values()].flatMap(part => {
         try { return [readAssistantSession(part, read)]; } catch (error) { if (error instanceof AssistantToolRefusal) return []; throw error; }
       });
-      return { ...view, turnQueue: history.queueView(id, instant), sessions: sessions.map(session => ({ ...session, meta: chainSessions.get(session.runId) ?? session.meta })),
+      return { ...view, turnQueue: history.queueView(id, instant), sessions: sessions.map(session => interrupted.has(session.runId) ? { ...session, state: "cancelled" as const, meta: "cancelled" }
+        : { ...session, meta: chainSessions.get(session.runId) ?? session.meta }),
         ...(chain === undefined ? {} : { chain }) };
     },
     history(input: unknown): AssistantHistoryResult {

@@ -31,7 +31,7 @@ async function lookupFixture() {
 }
 
 function readMembers(f: Fixture) {
-  return readOcrQueueMembers(f.database.authority, f.canonical.lifecycle, f.run.envelope.runId, id => f.resolve(id)?.label ?? id);
+  return readOcrQueueMembers(f.database.authority, f.canonical.lifecycle, f.run.envelope.runId, f.resolve);
 }
 
 /** Counts the reads of each given command row while `read` runs. */

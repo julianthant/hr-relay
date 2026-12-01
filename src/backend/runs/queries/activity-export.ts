@@ -3,6 +3,7 @@ import {
   activityErrorRatePercent,
   activityReportCaveats,
   activityStatusRuns,
+  activityWorkflowLabel,
   type ActivityReportWire,
 } from "../../../models/dashboard/activity.js";
 
@@ -88,9 +89,7 @@ export function activityReportCsv(report: ActivityReportWire): string {
       workflow.workflowId,
       // Export short code as its own sortable column instead of embedding it in the workflow label.
       workflow.registration.state === "registered" ? workflow.registration.code : "",
-      // Never an id dressed as a label: an unregistered workflow exports the
-      // reason the report gives on screen.
-      workflow.registration.state === "registered" ? workflow.registration.label : workflow.registration.reason,
+      activityWorkflowLabel(workflow.registration),
       workflow.registration.state === "registered" ? workflow.registration.categoryId : "",
       workflow.runs,
       workflow.completion.readBack,
@@ -135,7 +134,7 @@ export function activityReportCsv(report: ActivityReportWire): string {
       ? [row(["No run in this range settled with a structured failure."])]
       : report.failures.map((failure) => row([
         failure.code, failure.runs, failure.transient, failure.sample.join(" "), failure.workflowId,
-        failure.registration.state === "registered" ? failure.registration.label : failure.registration.reason,
+        activityWorkflowLabel(failure.registration),
         failure.sentence,
       ]))),
   ]);

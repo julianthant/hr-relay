@@ -1,5 +1,5 @@
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
-import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema, UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -177,13 +177,11 @@ describe("the queue row's ordinal, class, links and outcome", () => {
     }]);
     // A childless row's empty list is a real answer, exactly as `actions` is.
     assert.deepEqual(linked.linkedRuns, []);
-    // A build that cannot resolve the descriptor labels the chip with what the
-    // run IS, never with a guessed pretty name.
     const unregistered = await world();
     queuedEventOf(unregistered, { seed: 1, shape: "operation" });
     queuedEventOf(unregistered, { seed: 4, shape: "single", parentSeed: 1 });
     const bare = unregistered.projection.queueSurface(uuidOf(1));
-    assert.equal(bare?.linkedRuns[0]?.label, "person-lookup");
+    assert.equal(bare?.linkedRuns[0]?.label, UNAVAILABLE_WORKFLOW_LABEL);
     // And the group names its members rather than only counting them.
     assert.deepEqual(group.memberPreview, { state: "present", value: "Ada Lovelace, Grace Hopper" });
   });

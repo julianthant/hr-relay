@@ -4,6 +4,7 @@ import { it } from "vitest";
 import { queryFailurePatterns, type FailurePatternInput } from "../../../../src/backend/runs/queries/failure-patterns.js";
 import { readFailurePatternPage } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 
@@ -88,5 +89,14 @@ it("counts all groups across pages and returns the ten largest with three exampl
     const result = db.read({ workflow: null, range: 30 });
     assert.deepEqual([result.live, result.dry, result.groups.length, result.more], [runs, 0, 10, true]);
     assert.ok(result.groups.every(group => group.count === 10 && group.runs.length === 3));
+  } finally { db.close(); }
+});
+
+it("labels a retained workflow with the shared unavailable label", () => {
+  const db = store();
+  try {
+    db.seed(1, "2026-11-08T10:00:00Z", { workflow: "retired-workflow" });
+    const result = db.read({ workflow: null, range: "today" });
+    assert.deepEqual(result.groups.map(group => [group.workflowLabel, group.step]), [[UNAVAILABLE_WORKFLOW_LABEL, "Step unavailable"]]);
   } finally { db.close(); }
 });

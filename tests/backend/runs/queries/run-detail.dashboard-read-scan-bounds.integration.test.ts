@@ -162,6 +162,7 @@ describe("a logs GET opens only its run partitions", () => {
     assert.deepEqual(section.payload.rows.map((row) => row.kind), ["observed", "transaction-fenced", "observed"]);
     const data = buildRunSection(deps, uuidOf(1), "context-data");
     assert.equal(data.section, "context-data");
+    assert.equal(data.payload.reason, "checkpoint-reader-unavailable");
     assert.equal(data.payload.observations?.length, 2);
     const observed = data.payload.observations?.[0];
     assert.ok(observed !== undefined && observed.kind === "observed");

@@ -337,8 +337,9 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
 
     const queued = await world();
     seed(queued, { lifecycle: { state: "queued" } });
+    assert.ok(queued.projection.runFold(RUN_ID));
     assert.ok(!availableSections(
-      queued.projection.runFold(RUN_ID) ?? (() => { throw new Error("no fold"); })(),
+      true,
       queued.authority.getRun(RUN_ID) ?? (() => { throw new Error("no run"); })(),
     ).includes("identity-gate"));
 
