@@ -133,10 +133,10 @@ it("refuses commit with the retryable PROFILE_DUO_REENROL_BUSY while another wri
     const f = await stagedRuntime();
     const transaction = f.context.database.withAuthorityTransaction.bind(f.context.database);
     let calls = 0;
-    const spy = vi.spyOn(f.context.database, "withAuthorityTransaction").mockImplementation(((...args: Parameters<typeof transaction>) => {
+    const spy = vi.spyOn(f.context.database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
       if (++calls === check) throw new AuthorityWriterBusyError({ cause: new Error("database is locked") });
       return transaction(...args);
-    }) as typeof transaction);
+    });
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: undefined }, `check ${String(check)}`);
     assertCommittable(f);
     assert.equal(f.runtime.session.duoReenrolCommitHeld(f.active.profileId), false);
