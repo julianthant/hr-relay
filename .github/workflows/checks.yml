@@ -259,6 +259,8 @@ jobs:
         if: matrix.files != null
         env:
           FILES: ${{ toJSON(matrix.files) }}
+          # The plan names only Linux-approved native files, which Vitest runs only when opted in.
+          RELAY_TEST_NATIVE: "1"
         run: |
           mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
           npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3

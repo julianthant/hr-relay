@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
-import { NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
+import { LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES } from "./ci-files.js";
 import { isDirectExecution } from "./scope-files.js";
 
 const shardSeconds = 300;
@@ -33,6 +33,10 @@ const schemaPredecessorTests = [
   "tests/backend/runs/lifecycle/run-record-service.authority-journal-and-settlement.integration.test.ts",
   "tests/backend/runs/queries/search.metadata-index.integration.test.ts",
   "tests/backend/runtime/writes/write-sequencer.claim-loss.integration.test.ts",
+  "tests/backend/storage/maintenance/upgrade.ready-bound.custody.integration.test.ts",
+  "tests/backend/storage/maintenance/upgrade.ready-bound.schema-matrix.integration.test.ts",
+  "tests/backend/storage/maintenance/upgrade.ready-bound.workbook-schema-18.integration.test.ts",
+  "tests/backend/storage/maintenance/upgrade.ready-bound.workbook-schema-24.integration.test.ts",
   "tests/backend/storage/maintenance/upgrade.worker-custody-boot.integration.test.ts",
   "tests/backend/storage/maintenance/upgrade.worker-custody-matrix.integration.test.ts",
   "tests/backend/storage/sqlite/authority-database.check-closure-store.integration.test.ts",
@@ -48,7 +52,9 @@ const schemaPredecessorTests = [
   "tests/models/events/timeline.integration.test.ts",
   "tests/rules/write-safety/write-safety.integration.test.ts",
 ];
-const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES]);
+// Ubuntu shards run the Linux-approved native files too (selectCiFiles); serial and macOS-only files stay out.
+const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES].filter(file =>
+  !LINUX_NATIVE_FILES.includes(file) || SERIAL_FILES.includes(file) || SERIAL_STORAGE_FILES.includes(file)));
 
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
