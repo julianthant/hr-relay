@@ -25,6 +25,24 @@ const excludedTests = new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORA
 type FileTree = ReadonlyMap<string, string>;
 type Importers = ReadonlyMap<string, readonly string[]>;
 
+// Queue and Run Detail projection tests read run state through shared harnesses; rank them first so the shard limit keeps them.
+const runStateSources = new Set([
+  "src/backend/runs/projections/run-queue-projection.ts",
+  "src/backend/runs/projections/run-state-presentation.ts",
+  "src/backend/storage/events/timeline-reader.ts",
+  "src/backend/storage/sqlite/run-state-facts.ts",
+  "src/backend/storage/sqlite/run-summaries.ts",
+  "src/backend/storage/sqlite/timeline-repository.ts",
+]);
+const runStateProjectionTests = [
+  "tests/backend/runs/projections/run-queue-projection.served-queue-state.integration.test.ts",
+  "tests/backend/runs/projections/run-queue-projection.the-queue-row-s-ordinal-class-links.integration.test.ts",
+  "tests/backend/runs/queries/ocr-record-members.integration.test.ts",
+  "tests/backend/runs/queries/queue-summaries.integration.test.ts",
+  "tests/backend/runs/queries/run-detail.checkpoint-read-bounds.integration.test.ts",
+  "tests/backend/runs/queries/run-detail.run-queue-projection.integration.test.ts",
+];
+
 export type AffectedTestsPlan = {
   core: boolean;
   // Count before the task shard limit, so replay can measure the full workload.
@@ -184,6 +202,9 @@ export function createAffectedTestsPlanner(root: string): (base: string, head: s
       for (const [file, distance] of distancesFrom(removed, reverseImports(before, tree(before)))) {
         if (distance < (distances.get(file) ?? Infinity)) distances.set(file, distance);
       }
+    }
+    if (changed.some(file => runStateSources.has(file))) {
+      for (const file of runStateProjectionTests) if (files.has(file)) distances.set(file, 0);
     }
     // Explorer and committed-facts tests assert whole workflow definitions but import them many hops away; rank them first so the shard limit keeps them.
     if (changed.some(file => file.startsWith("src/workflows/"))) {

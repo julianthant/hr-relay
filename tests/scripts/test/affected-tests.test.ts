@@ -172,6 +172,24 @@ describe("affected integration tests", () => {
     });
   });
 
+  it("ranks the run-state projection tests first when a run-state or timeline source changes", () => {
+    const projection = "tests/backend/runs/queries/queue-summaries.integration.test.ts";
+    const { root, write, commit } = fixture({ [projection]: 300, "tests/a.integration.test.ts": 300 });
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 1;");
+    write("src/other.ts", "export const value = 1;");
+    write("src/harness.ts", 'export { value } from "./backend/storage/sqlite/run-state-facts.js";');
+    write("tests/a.integration.test.ts", 'import "../src/backend/storage/sqlite/run-state-facts.js"; import "../src/other.js";');
+    write(projection, 'import "../../../../src/harness.js";');
+    const base = commit();
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 2;");
+    const facts = commit();
+    write("src/other.ts", "export const value = 2;");
+    const other = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, facts, 1)).toEqual({ core: true, shardCount: 2, shards: [[projection]] });
+    expect(createAffectedTestsPlanner(root)(facts, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
+  });
+
   it("selects a changed integration test with no imports", () => {
     const { root, write, commit } = fixture();
     write("tests/changed.integration.test.ts", "");
