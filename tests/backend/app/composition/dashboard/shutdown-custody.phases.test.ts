@@ -8,8 +8,8 @@ import type { DashboardHttpListener } from "../../../../../src/backend/transport
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 
 const { events } = vi.hoisted(() => ({ events: [] as string[] }));
-vi.mock("../../../../../src/backend/app/composition/storage-compose.js", async importOriginal => ({
-  ...await importOriginal<typeof import("../../../../../src/backend/app/composition/storage-compose.js")>(),
+vi.mock("../../../../../src/backend/app/composition/shutdown-backup.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../../src/backend/app/composition/shutdown-backup.js")>(),
   backupRegisteredPeopleAtCleanShutdown: async () => { events.push("backup"); },
 }));
 
