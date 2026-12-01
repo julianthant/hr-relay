@@ -55,11 +55,15 @@ it("serves run routes and the stream panel through the composed navigation lane"
     return deps;
   });
   const inPanel = new AsyncLocalStorage<boolean>();
+  let probePanel: (() => void) | undefined;
   const createHub = streams.createDashboardStreamHub;
   vi.spyOn(streams, "createDashboardStreamHub").mockImplementation(deps => {
     const panels = deps.runPanels;
     assert.ok(panels);
-    return createHub({ ...deps, runPanels: { read: (id, signal) => inPanel.run(true, () => panels.read(id, signal)) } });
+    return createHub({ ...deps, runPanels: { read: (id, signal) => inPanel.run(true, () => {
+      probePanel?.();
+      return panels.read(id, signal);
+    }) } });
   });
   const clock = manualClock(new Date(NOW));
   const profile = await dashboard.createProfileFixture(clock);
@@ -292,9 +296,12 @@ it("serves run routes and the stream panel through the composed navigation lane"
   };
   const readSnapshot = database.withAuthorityReadSnapshot.bind(database);
   vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(read => {
-    if ((guardHttp || inPanel.getStore() === true) && inCapture.getStore() !== true && inBackgroundFold.getStore() !== true) refuse();
+    // A panel read is guarded even when a background fold started it.
+    const guarded = inPanel.getStore() === true || (guardHttp && inBackgroundFold.getStore() !== true);
+    if (guarded && inCapture.getStore() !== true) refuse();
     return readSnapshot(read);
   });
+  const transact = database.withAuthorityTransaction.bind(database);
   vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
   vi.spyOn(database, "listItemAttemptHistorySources").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runFold").mockImplementation(refuse);
@@ -321,6 +328,30 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(measured.panel.value.detail.runId, runId);
   assert.equal(measured.panel.value.logs.rows?.length, 201);
   assert.deepEqual(measured.panel.value.sections.map(section => section.section), ["workbook-writes"]);
+  const panelRefusedBefore = refused;
+  const stream = new AbortController();
+  const events = await fetch(`${origin}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day},run:${runId}`)}`, { signal: stream.signal });
+  assert.ok(events.ok && events.body !== null);
+  const reader = events.body.getReader();
+  const decoder = new TextDecoder();
+  let seen = "";
+  while (!seen.includes("\"run-panel\"")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "the stream closed before the first run panel");
+    seen += decoder.decode(chunk.value, { stream: true });
+  }
+  probePanel = () => { database.withAuthorityReadSnapshot(() => undefined); };
+  // A new run on the open day: main's background fold publishes a snapshot, which re-reads the open run panel.
+  const admittedId = randomUUID();
+  transact(({ runs, runStateFacts }) => {
+    runs.enqueue(RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: admittedId, itemId: admittedId, traceId: "pl-170000-2224" } }));
+    runStateFacts.admit(admittedId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Later run", subtitle: null });
+  });
+  main.ingestAuthority();
+  await vi.waitFor(() => { assert.ok(refused > panelRefusedBefore, "a panel read started by a background fold must still be refused"); }, { timeout: 15_000 });
+  probePanel = undefined;
+  stream.abort();
+  await reader.cancel().catch(() => undefined);
   // No request-triggered fold was refused above; the one below degrades main, so it runs last.
   assert.notEqual(main.health().state, "degraded");
   guardHttp = true;
