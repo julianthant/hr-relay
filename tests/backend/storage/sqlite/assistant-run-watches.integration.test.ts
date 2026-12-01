@@ -72,7 +72,7 @@ it("delivers one seeded park from schema 52 after the run resumes and the profil
     }
     clock.advanceWall(1000);
     assert.deepEqual(await upgradeProfileAtStartup(profileBrowserClosure, profile.machine, profileId, { primaryDisplay: null }, clock),
-      { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: 54, credentials: "unchanged" });
+      { state: "upgraded", fromSchemaVersion: 52, toSchemaVersion: 55, credentials: "unchanged" });
 
     const admission = profile.machine.admitProfile(profileId);
     try {
