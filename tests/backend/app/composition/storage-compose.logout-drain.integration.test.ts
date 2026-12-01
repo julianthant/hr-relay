@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
@@ -168,7 +169,8 @@ it("retains a genuine UNKNOWN submit and its exact attempt without revoking the 
     assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("genuine retained profile required");
     context = runtime.selectedContext(active.token);
     runtime.beginSupervisorConstruction(active.token); runtime.bindSupervisor(active.token, { snapshot: () => [], stopAll: async () => [] });
-    const contains = (error: unknown): boolean => error instanceof Error && error.message === "profile-logout-work-unsettled"
+    const contains = (error: unknown): boolean => error instanceof ProfileSessionRefusedError && error.code === "PROFILE_LOGOUT_BLOCKED"
+      && isDeepStrictEqual(error.busyCounts, { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 })
       || error instanceof AggregateError && error.errors.some(contains);
     await assert.rejects(runtime.drainForLogout(active.token), contains);
     assert.equal(h.profile.machine.readProfileRegistry().sessionGeneration, active.epoch);

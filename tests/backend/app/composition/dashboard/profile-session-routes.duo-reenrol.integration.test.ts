@@ -5,8 +5,10 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
+import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
+import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { DuoReenrolStateSchema, PublicProfileStateSchema } from "../../../../../src/models/profiles/public-profile.js";
+import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { syntheticOnboardingDuo } from "../../../../support/helpers/admission-fixture.js";
@@ -48,6 +50,16 @@ async function signedIn(base: string) {
 
 it("refuses every Duo re-enrolment route without the session credential or the mutation guard, then returns the session result", async () => {
   let generation = 0;
+  let database: AuthorityDatabase | undefined;
+  const compose = storageCompose.composeProfileRuntime;
+  using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
+    const profile = compose(input);
+    return { ...profile, selectedContext(token) {
+      const context = profile.selectedContext(token);
+      database = context.database;
+      return context;
+    } };
+  });
   const synthetic = syntheticOnboardingDuo();
   const started = await boot({ ...synthetic,
     browserState() { return { state: "closed", generation }; },
@@ -89,10 +101,9 @@ it("refuses every Duo re-enrolment route without the session credential or the m
     const confirmed = DuoReenrolStateSchema.parse(await (await post("/api/v1/profile/duo/reenrol/confirm", {
       operationId: fresh.operationId, method: "key", attemptId: startedKey.methods.key.attemptId, operatorConfirmed: true }, credential)).json());
     assert.deepEqual([confirmed.methods.key.state, confirmed.step], ["complete", "ready"]);
-    const observe = AuthorityDatabase.prototype.readProfileResourceCustody;
-    const custody = vi.spyOn(AuthorityDatabase.prototype, "readProfileResourceCustody").mockImplementation(function (this: AuthorityDatabase) {
-      return { ...observe.call(this), runs: [QUEUED_RUN] };
-    });
+    assert.ok(database);
+    const observe = database.readProfileResourceCustody.bind(database), queued = RunRecordSchema.parse(QUEUED_RUN);
+    const custody = vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => ({ ...observe(), runs: [queued] }));
     try {
       const refusal = await post("/api/v1/profile/duo/reenrol/commit", { operationId: fresh.operationId }, credential);
       assert.equal(refusal.status, 409);
