@@ -286,7 +286,7 @@ function entryWithSystem(entry: LogEntry, system: string): LogEntry {
 
 const WRITE_STATE_NOTE = {
   "not-attempted": "No changes were made.", prepared: "A change was prepared but not sent.",
-  attempting: "A change was being sent. Check the result before retrying.", committed: "The change was saved but not read back. Check the result before retrying.",
+  attempting: "The change may not have been sent.", committed: "The change was saved but not confirmed.",
   verified: "The change was saved and read back.", unknown: "The result is unknown. Check the system before continuing.",
 } as const;
 

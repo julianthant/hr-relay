@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowUp, ChevronDown, Hand, Paperclip, Mic, Plus, ShieldAlert, Square, X } from 'lucide-react';
-import { Button, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
+import { Button, FailureNotice, Skeleton, InputGroup, InputGroupTextarea, InputGroupAddon, InputGroupButton, DropdownMenu, DropdownMenuTrigger,
   DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator } from '../../ds/ui.js';
 import { ASSISTANT_APPROVALS, ASSISTANT_MODEL, composerEnterAction, useComposer, type ComposerMenu, type ComposerValue, type ComposerDraftPort } from './composer-model.js';
@@ -108,6 +108,6 @@ export function ComposerInput({ onSend, onStop, onAttachFile, disabled = false, 
       const file = event.target.files?.[0]; event.target.value = '';
       if (file) void attach(() => onAttachFile ? onAttachFile(file) : readAssistantAttachment(file), file);
     }} />
-    {error ? <p className="hub-composer-error" role="alert">{error}</p> : null}
+    {error ? <FailureNotice className="hub-composer-error mt-2" sentence={error} /> : null}
   </div>;
 }
