@@ -1042,9 +1042,18 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     const spanPath = transactionTaskSpanPath(context, role);
     const at = instant();
     const identity = { attempt: envelope.attempt, execution: spanPath, at };
-    deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
-      ? { kind: "step-started", ...identity, name: role }
-      : { kind: "step-finished", ...identity, outcome, notRunReason: null });
+    try {
+      deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
+        ? { kind: "step-started", ...identity, name: role }
+        : { kind: "step-finished", ...identity, outcome, notRunReason: null });
+    } catch (error) {
+      const current = deps.authority.authority.runs.get(envelope.runId);
+      const held = current === undefined ? undefined : runClaim(current);
+      if (held === undefined || held.workerId !== context.claim.workerId || held.claimGeneration !== context.claim.claimGeneration) {
+        throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
+      }
+      throw error;
+    }
     return ExecutorSpanEventSchema.parse({
       t: outcome === undefined ? "span.started" : "span.ended",
       kind: "task",
