@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { expect, it } from "vitest";
-import { bindG4LogPush } from "../../../scripts/bench/read-lanes-log-push.js";
+import { bindG4LogPush, requireG4LogPanel } from "../../../scripts/bench/read-lanes-log-push.js";
+import { bindG4WorkerExitDiagnostics, g4WorkerLogFailure, withG4WorkerDiagnostics } from "../../../scripts/bench/read-lanes-worker-diagnostics.js";
 import { admitG2Evidence, summarizeG4 } from "../../../scripts/bench/read-lanes.js";
+import { WorkerLogChannelError } from "../../../src/backend/storage/events/log-mutations.js";
 
 const commit = "a".repeat(40);
 const receipt = {
@@ -64,6 +66,36 @@ it("binds both G4 log probe seams in compact output without semicolons", () => {
   expect(instrumented).toContain("globalThis.probe.registerLogPush(");
   expect(instrumented).toContain("globalThis.probe.observeLogPush(notes,");
   expect(() => transformSync(instrumented, { loader: "js", format: "esm" })).not.toThrow();
+});
+
+it("distinguishes a missing G4 log panel from the requested run's refusal", () => {
+  expect(() => requireG4LogPanel(null)).toThrow("read-lanes-g4-log-panel-unavailable state=missing");
+  expect(() => requireG4LogPanel({ state: "refused", code: "DASHBOARD_READ_FAILED" }))
+    .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=DASHBOARD_READ_FAILED");
+  expect(() => requireG4LogPanel({ state: "refused", code: "private value" }))
+    .toThrow("read-lanes-g4-log-panel-unavailable state=refused code=invalid");
+  expect(() => requireG4LogPanel({ state: "available" })).not.toThrow();
+});
+
+it("reports the G4 worker log cause using only safe diagnostic detail", () => {
+  const failure = new WorkerLogChannelError(new Error("worker-log-flush-deadline: private value"));
+  const report = g4WorkerLogFailure(new AggregateError([failure], "private root message"));
+  expect(report?.causes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: "WorkerLogChannelError", token: "worker-log-flush-deadline" }),
+    expect.objectContaining({ name: "Error", token: "worker-log-flush-deadline" }),
+  ]));
+  expect(JSON.stringify(report)).not.toContain("private");
+  expect(g4WorkerLogFailure(new Error("unrelated error"))).toBeUndefined();
+});
+
+it("installs worker exit diagnostics in the compiled G4 worker launch and bootstrap", () => {
+  const compiled = (path: string) => transformSync(readFileSync(new URL(path, import.meta.url), "utf8"),
+    { loader: "ts", format: "esm", target: "esnext", minifyWhitespace: true }).code;
+  const launch = withG4WorkerDiagnostics(compiled("../../../src/backend/app/composition/dashboard/worker-process.ts"));
+  expect(launch).toMatch(/"--import","tsx","--import","file:[^"]+read-lanes-worker-diagnostics\.ts",join\(/u);
+  const bootstrap = bindG4WorkerExitDiagnostics(compiled("../../../src/backend/app/bootstrap/secure-env-bootstrap.ts"));
+  expect(bootstrap).toContain("reportG4WorkerLogFailure(error);");
+  expect(() => transformSync(bootstrap, { loader: "js", format: "esm" })).not.toThrow();
 });
 
 it("refuses overlap counts contributed by different clicks", () => {

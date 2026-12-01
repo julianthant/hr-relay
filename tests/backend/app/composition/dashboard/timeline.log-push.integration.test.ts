@@ -19,7 +19,7 @@ import { DESCRIPTOR_SET_HASH } from "../../../../support/helpers/backend/dashboa
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
-it("delivers a committed worker note within 500 ms and resumes to the same rows as a fresh Logs read", async () => {
+it.each(["queued", "terminal"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
   const fixture = await trustWorld();
   const { database, profile, world: { clock } } = fixture;
   const faults: Error[] = [];
@@ -30,7 +30,11 @@ it("delivers a committed worker note within 500 ms and resumes to the same rows 
   child.attach(message => receiver.receive(message));
   const unbind = database.bindLogPublisher(child.publish);
   try {
-    const { envelope: { runId, traceId, attempt, workflow } } = fixture.create(824);
+    const queued = fixture.create(824);
+    const run = state === "terminal" ? fixture.cancel(queued, 825) : queued;
+    assert.equal(run.lifecycle.state, state);
+    assert.equal(run.envelope.dryRun, true);
+    const { runId, traceId, attempt, workflow } = run.envelope;
     const day = searchPartitionDay(clock.now());
     const projection = createOperatorProjection({ database, reader: fixture.service, clock, stateRoot: profile.stateRoot,
       appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },

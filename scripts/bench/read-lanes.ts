@@ -17,6 +17,7 @@ import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { sanitizeDebugText } from "../../src/rules/redaction/redaction.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { bindG4LogPush, G4LogPushRequestSchema, G4LogRunSchema, readG4LogPush, type G4LogPushRequest } from "./read-lanes-log-push.js";
+import { withG4WorkerDiagnostics } from "./read-lanes-worker-diagnostics.js";
 
 /** G2: each shape passes on its own when every run is ready within this time and adds at most this RSS. */
 const READY_LIMIT_MS = 5_000;
@@ -149,13 +150,15 @@ function withG4Routes(shape: Shape, workspace: string, logPush: boolean) {
   const config = new URL("../../src/backend/app/config/runtime-isolation.ts", import.meta.url).href;
   const cli = new URL("../../src/cli.ts", import.meta.url).href;
   const wiring = new URL("../../src/backend/app/composition/dashboard/dashboard-wiring.ts", import.meta.url).href;
+  const workerProcess = new URL("../../src/backend/app/composition/dashboard/worker-process.ts", import.meta.url).href;
   const probe = 'globalThis[Symbol.for("relay.read-lanes.g4")]';
   return registerHooks({ load(url, context, next) {
     const loaded = next(url, context);
-    if (url !== target && url !== config && url !== cli && !(logPush && url === wiring)) return loaded;
+    if (url !== target && url !== config && url !== cli && !(logPush && (url === wiring || url === workerProcess))) return loaded;
     if (typeof loaded.source !== "string") throw new Error("read-lanes-g4-loader-source-refused");
     const source = loaded.source;
     if (url === wiring) return { ...loaded, source: bindG4LogPush(source, probe) };
+    if (url === workerProcess) return { ...loaded, source: withG4WorkerDiagnostics(source) };
     if (url === config) {
       const owner = /host\s*\?\?=\s*currentApplicationDataHostFacts\(\);/u;
       if (source.split(owner).length !== 2) throw new Error("read-lanes-g4-workspace-seam-changed");
