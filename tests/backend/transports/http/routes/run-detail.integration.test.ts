@@ -267,11 +267,18 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const readCaptures = captures.readRunCaptureAvailability;
   vi.spyOn(captures, "readRunCaptureAvailability").mockImplementation((...args) =>
     inCapture.run(true, () => readCaptures(...args)));
+  // Main's own fold of run-state changes reads authority on this thread by design; only request reads are guarded.
+  const inFold = new AsyncLocalStorage<boolean>();
+  const main = detailDeps.projection;
+  for (const fold of ["ingestAuthority", "rebuildFromAuthority", "reconcileWorkerAuthority"] as const) {
+    const original = main[fold].bind(main);
+    vi.spyOn(main, fold).mockImplementation(() => { inFold.run(true, original); });
+  }
   let guardHttp = true;
   const refuse = () => { throw new Error("request-thread run read touched authority"); };
   const readSnapshot = database.withAuthorityReadSnapshot.bind(database);
   vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(read => {
-    if ((guardHttp || inPanel.getStore() === true) && inCapture.getStore() !== true) refuse();
+    if ((guardHttp || inPanel.getStore() === true) && inCapture.getStore() !== true && inFold.getStore() !== true) refuse();
     return readSnapshot(read);
   });
   vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
