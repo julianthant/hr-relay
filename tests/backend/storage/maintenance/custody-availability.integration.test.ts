@@ -27,7 +27,8 @@ import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/sto
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { initializeRegisteredPersonStores, backupRegisteredPeopleAtCleanShutdown, upgradeRegisteredPersonStores, AutomaticPersonRepairRefusedError, composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
+import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
+import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores, AutomaticPersonRepairRefusedError, composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";

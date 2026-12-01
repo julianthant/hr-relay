@@ -65,7 +65,8 @@ import { FakeKeyringEntry } from "../../../../support/helpers/credential-keychai
 import { runCredentialSourceRetentionCase } from "../../../../support/helpers/credential-source-retention.js";
 
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
-import { backupRegisteredPeopleAtCleanShutdown,initializeRegisteredPersonStores,RegisteredPersonUpgradeRefusedError,upgradeRegisteredPersonStores } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { backupRegisteredPeopleAtCleanShutdown } from "../../../../../src/backend/app/composition/shutdown-backup.js";
+import { initializeRegisteredPersonStores,RegisteredPersonUpgradeRefusedError,upgradeRegisteredPersonStores } from "../../../../../src/backend/app/composition/storage-compose.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { migrationTableNames } from "../../../../../src/backend/storage/sqlite/migrations.js";
 
