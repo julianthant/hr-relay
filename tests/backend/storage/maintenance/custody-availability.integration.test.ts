@@ -28,12 +28,14 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
-import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores, AutomaticPersonRepairRefusedError, composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { AutomaticPersonRepairRefusedError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import assert from "node:assert/strict";

@@ -14,7 +14,8 @@ import { composeDashboardApplication,composeDashboardRuntime } from "../../../..
 import * as notificationHealthOwner from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import * as notificationOwner from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import * as credentialInventoryOwner from "../../../../../src/backend/app/composition/profile-credential-inventory.js";
-import { prepareApplicationDataWorkspace,composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";
 import { requireLifecycleApplied } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -66,7 +67,8 @@ import { runCredentialSourceRetentionCase } from "../../../../support/helpers/cr
 
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../../src/backend/app/composition/shutdown-backup.js";
-import { initializeRegisteredPersonStores,RegisteredPersonUpgradeRefusedError,upgradeRegisteredPersonStores } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../../src/backend/app/composition/startup-person-stores.js";
+import { RegisteredPersonUpgradeRefusedError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityBackupService } from "../../../../../src/backend/storage/sqlite/backup-service.js";
 import { migrationTableNames } from "../../../../../src/backend/storage/sqlite/migrations.js";
 

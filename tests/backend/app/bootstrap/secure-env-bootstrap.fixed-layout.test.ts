@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { afterEach,it,vi } from "vitest";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { AutomaticPersonRepairRefusedError,prepareApplicationDataWorkspace,RegisteredPersonUpgradeRefusedError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { prepareApplicationDataWorkspace } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { probePrimaryDisplay } from "../../../../src/backend/app/host/primary-display.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../../../../src/models/config/host-display.js";
 
-vi.mock("../../../../src/backend/app/composition/storage-compose.js", { spy: true });
+vi.mock("../../../../src/backend/app/composition/startup-person-stores.js", { spy: true });
 vi.mock("../../../../src/backend/app/host/primary-display.js", { spy: true });
 afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
