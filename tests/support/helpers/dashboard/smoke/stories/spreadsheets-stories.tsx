@@ -136,7 +136,7 @@ const KNOWN_BREAKS = {
     "outcome/cloned": ["named-and-focusable"],
    "outcome/deleted": ["named-and-focusable"],
    "outcome/linked": ["named-and-focusable"],
-   "outcome/pending": ["named-and-focusable", "word-limits"],
+   "outcome/pending": ["named-and-focusable"],
    "outcome/refused": ["named-and-focusable"],
    "outcome/renamed": ["named-and-focusable"],
    "outcome/version-used": ["named-and-focusable"],
