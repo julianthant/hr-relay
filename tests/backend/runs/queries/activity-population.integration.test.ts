@@ -247,16 +247,14 @@ describe("selected Analytics population", () => {
     readActivityRuns.mockClear();
     expect(selected.population).toHaveLength(9);
     expect(selected.successfulTiming).toEqual([
-      { workflowId: "missing-timing", totalMs: null, measured: 0, unmeasured: 1 },
-      { workflowId: "no-success", totalMs: null, measured: 0, unmeasured: 0 },
       { workflowId: "person-lookup", totalMs: 1200, measured: 2, unmeasured: 1 },
       { workflowId: "separations", totalMs: null, measured: 0, unmeasured: 0 },
+      { workflowId: "unavailable-workflow", totalMs: null, measured: 0, unmeasured: 1 },
     ]);
     expect(selected.report.workflows.map(row => ({ workflowId: row.workflowId, typicalTime: row.typicalTime, needsAttention: row.needsAttention }))).toEqual([
-      { workflowId: "missing-timing", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 1, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
-      { workflowId: "no-success", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 0, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
       { workflowId: "person-lookup", needsAttention: 1, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 2, unmeasuredRuns: 1, meanMs: { state: "present", value: 600 } } },
       { workflowId: "separations", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 0, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
+      { workflowId: "unavailable-workflow", needsAttention: 0, typicalTime: { measure: "successful-root-run-mean", measuredRuns: 0, unmeasuredRuns: 1, meanMs: { state: "absent", reason: "no successful root run in range carries a duration" } } },
     ]);
     expect(selected.report.failures[0].sentence).toBe("Relay did not recognize this failure. Open the run in Logs.");
     expect(selected.report.durations.totalMs).toBe(106200);

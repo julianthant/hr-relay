@@ -762,7 +762,7 @@ afterEach(cleanup);
 
     // Gate labels name the node only for a registered workflow.
     const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection,
-      authority: w.authority, descriptors: { resolve: () => ({ details: [] }) } }, uuidOf(1));
+      authority: w.authority, descriptors: { resolve: () => ({}) } }, uuidOf(1));
     const event = detail.timeline.events.find((candidate) => candidate.label === "gate:identity-approval");
     const measured = timelineEventDuration({ durationMs: event?.durationMs });
     assert.equal(measured.state, "absent");

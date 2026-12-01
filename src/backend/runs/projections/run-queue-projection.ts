@@ -52,6 +52,7 @@ import {
   ProjectionCursorSchema,
   IsoInstantSchema,
   RunIdSchema,
+  WorkflowIdSchema,
   type Fingerprint,
   type BrowserSystemId,
   type IsoInstant,
@@ -1507,7 +1508,7 @@ export class RunQueueProjection {
     const stored = context.runs.get(surface.runId)?.envelope.workflow
       ?? patch?.previous.sources.relationships.find(source => source.runId === surface.runId)?.workflowId;
     if (stored === undefined) throw new ProjectionDegradedError("run-summary-source-missing");
-    return stored;
+    return WorkflowIdSchema.parse(stored);
   }
 
   #runLink(context: QueueReadContext, run: RunRecord): LinkedRunView {
