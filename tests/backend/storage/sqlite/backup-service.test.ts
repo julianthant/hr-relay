@@ -245,7 +245,7 @@ describe("native authority backup", () => {
     const f = await fixture(), report = await f.service.request({ trigger: "schema-migration", requiredGeneration: 0 });
     const manifest = report.manifests[0];
     expect(AuthorityBackupManifestSchema.safeParse({ ...manifest, manifestVersion: 1 }).success).toBe(false);
-    expect(AuthorityBackupManifestSchema.safeParse({ ...manifest, schemaVersion: 56 }).success).toBe(false);
+    expect(AuthorityBackupManifestSchema.safeParse({ ...manifest, schemaVersion: CURRENT_AUTHORITY_SCHEMA_VERSION + 1 }).success).toBe(false);
     f.database.close();
     const raw = new DatabaseSync(f.path);
     try { raw.exec("PRAGMA user_version=56"); } finally { raw.close(); }
