@@ -228,9 +228,11 @@ function fixture(lines: number, functionLines = 200, methods = 35): string {
 describe("source-size ceilings", () => {
   it("keeps the checkout within its budgets and checks ceilings for development", () => {
     const baseline = baselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, "utf8")));
+    const target = git(["config", "--local", "--default", "development", "--get", "relay.sizeCeilingsBase"])
+      .toString("utf8").trim();
     const violations = [
       ...auditSizes(checkoutSizes(), baseline),
-      ...auditTargetRatchet(baseline, process.env.RELAY_SIZE_CEILINGS_BASE),
+      ...auditTargetRatchet(baseline, target),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
   });
@@ -256,7 +258,7 @@ describe("source-size ceilings", () => {
     "#handler = function () { return 0; };",
     "static handler = (() => 0) satisfies () => number;",
   ])("counts a callable class field as a method (%s)", (field) => {
-    const source = fixture(800, 197).replace("  method30() {}", `  data = 0;\n  method30() {} ${field}`);
+    const source = fixture(799, 197).replace("  method30() {}", `  data = 0;\n  method30() {} ${field}`);
     assert.deepEqual(auditSizes(measureSizes([[FILE, source]]), emptyBaseline()), [
       `${FILE}#Counter: 36 methods exceeds the budget of 35 methods. ${REMEDY}`,
     ]);

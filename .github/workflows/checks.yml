@@ -222,7 +222,7 @@ jobs:
         env:
           BASE: ${{ github.base_ref || (inputs.kind == 'release' && 'main' || 'development') }}
         run: |
-          printf 'RELAY_SIZE_CEILINGS_BASE=%s\n' "$BASE" >> "$GITHUB_ENV"
+          git config --local relay.sizeCeilingsBase "$BASE"
           if [ "$BASE" = development ]; then
             git fetch --no-tags --depth=1 origin +refs/heads/development:refs/remotes/origin/development
           fi
