@@ -76,6 +76,7 @@ import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeStorage } from "./storage.js";
 import { startNotificationPolling } from "./notifications.js";
 import { composeDashboardTimeline } from "./timeline.js";
+import { openTimelineLogReader } from "../../../storage/sqlite/profile-local-databases.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
 import { composeWorkerPool,productionWorkerLaunch,realWorkerProcessSpawner } from "./worker-process.js";
 import { composeWriteSafety,prepareWriteSafety } from "./write-safety.js";
@@ -206,7 +207,16 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     admission,
   });
   await artifactReader.ready;
-  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes,
+  // One read-only timeline.db connection for main-thread run detail, opened on first read because the writer thread creates the file.
+  let openedTimelineLog: ReturnType<typeof openTimelineLogReader> | undefined;
+  const timelineReader = () => openedTimelineLog ??= openTimelineLogReader(stateRoot, admission.profileBinding, 250);
+  const timelineLog: Pick<ReturnType<typeof openTimelineLogReader>, "page" | "highWaterMark" | "withReadSnapshot"> = {
+    page: (...args) => timelineReader().page(...args),
+    highWaterMark: () => timelineReader().highWaterMark(),
+    withReadSnapshot: read => timelineReader().withReadSnapshot(read),
+  };
+  startupCleanups.push(requiredClosure(() => { openedTimelineLog?.close(); }));
+  const { intakeParser, intakeProjections, trustReads, runDetailDeps } = composeWriteSafety({ database, lifecycle, history, reader, stateRoot, projection, workerMembers, artifacts, artifactReader, readLanes, timelineLog,
     waitForLogBatch: logWriter.waitForPending,
     operatorName: () => { assertCurrent(); return readAdmittedProfileIdentity(machineAdmission, admission).displayName; } });
 

@@ -1,4 +1,5 @@
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
+import type { openTimelineLogReader } from "../../../storage/sqlite/profile-local-databases.js";
 import { createIntakeParser } from "../../../processing/spreadsheet/intake-parser.js";
 import { type WriteResolutionExecutor } from "../../../runs/commands/write-resolution-command.js";
 import { runContinuationPort } from "../../../runs/lifecycle/run-record-service.js";
@@ -33,7 +34,9 @@ export function prepareWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
 
 export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "lifecycle" | "stateRoot"> & { history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>; workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string; artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
   /** Seam for the run detail, logs and run panel lane reads. */
-  readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void> }) {
+  readLanes?: DashboardReadLanes; waitForLogBatch?: () => Promise<void>;
+  /** Read-only timeline.db reader for main-thread run detail; task spans and notes live only in the log file. */
+  timelineLog?: Pick<ReturnType<typeof openTimelineLogReader>, "page" | "highWaterMark" | "withReadSnapshot"> }) {
   const { database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
   const intakeParser = createIntakeParser({ artifacts });
   const intakeProjections = {
@@ -52,7 +55,9 @@ export function composeWriteSafety(input: Pick<ReturnType<typeof prepareDashboar
       return receipt;
     },
   };
-  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust, captures: historicalReads.captures });
+  const log = input.timelineLog;
+  const timeline = log === undefined ? undefined : { ...history.authority.timelineEvents, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
+  const runDetailDeps = createOperatorRunDetail({ stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }), workerMembers, operatorName, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: detailTrust, captures: historicalReads.captures });
   if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForLogBatch);
 
   return { intakeParser, intakeProjections, trustReads, runDetailDeps };
