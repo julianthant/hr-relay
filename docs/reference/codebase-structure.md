@@ -162,6 +162,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/` | Root-level TypeScript modules for task and workflow declaration, flow construction, compilation, sessions, providers, artifacts, and capabilities. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |
+| `src/workflow-kit/workflow-terminal.ts` | Terminal and preview dependency resolution and run-result authorization for workflow descriptors. |
 | `src/workflow-kit/validation/` | Workflow roles, source paths, implementation bindings, scenario coverage, and the build manifest. |
 
 ### Workflow ownership and imports
