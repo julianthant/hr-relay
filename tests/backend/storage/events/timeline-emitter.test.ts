@@ -19,7 +19,7 @@ it.each(["failed", "interrupted"] as const)("publishes the complete native task 
     writer.emit({ ...common, t: "span.ended", outcome });
     terminalizeFixtureFailure(f, run, failure());
     const before = f.db.authority.timelineEvents.page({ runId: run.envelope.runId });
-    assert.deepEqual(logs.timeline().filter(record => record.payload.kind === "span" && record.payload.event.kind === "task")
+    assert.deepEqual(logs.timeline().filter(record => record.payload.kind === "span" && "kind" in record.payload.event && record.payload.event.kind === "task")
       .map(record => record.payload.kind === "span" ? record.payload.event.t : undefined), ["span.started", "span.ended"]);
     f.db.authority.timelineEvents.pruneLogs({ timelineBefore: "2027-01-01" });
     assert.deepEqual(logs.prunes(), [{ kind: "prune", timelineBefore: "2027-01-01" }]);

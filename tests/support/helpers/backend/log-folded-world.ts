@@ -16,14 +16,15 @@ const publishers = new WeakMap<DashboardWorld, (mutation: LogMutation) => void>(
  */
 function logFold() {
   let source: TimelineRepository | undefined;
-  const view: TimelineRepository = Object.freeze({
+  const view: TimelineRepository = {
     withReadSnapshot: read => source === undefined ? read() : source.withReadSnapshot(read),
     append: input => { if (source === undefined) throw new Error("log-fold-unattached"); return source.append(input); },
     get: id => source?.get(id),
     page: input => source === undefined ? [] : source.page(input),
     highWaterMark: () => source === undefined ? 0 : source.highWaterMark(),
     pruneLogs: pruning => { if (source === undefined) throw new Error("log-fold-unattached"); source.pruneLogs(pruning); },
-  });
+  };
+  Object.freeze(view);
   const attach = (world: DashboardWorld): DashboardWorld => {
     const { installationId, profileId } = world.database.getMeta();
     if (installationId === undefined || profileId === undefined) throw new Error("log-fold-unbound-profile");
