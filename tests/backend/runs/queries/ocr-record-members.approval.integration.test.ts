@@ -53,13 +53,13 @@ function authorityState(f: Fixture, database = f.database) {
   });
 }
 
-function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lifecycle) {
+function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lifecycle, resolve = f.resolve) {
   const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader),
     withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader), summaries: { ...composeQueueSummaries(database),
       activity: () => { throw new Error("Unexpected activity read in OCR approval proof"); } } };
   const projection = createOperatorProjection({ database, stateRoot: f.harness.authority.stateRoot, clock: f.clock,
     reader: servedReader, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
-    ledger: createTransactionHistory(database.authority), descriptors: { resolve: f.resolve } });
+    ledger: createTransactionHistory(database.authority), descriptors: { resolve } });
   projection.ingestFromTimeline();
   assert.equal(projection.health().state, "live");
   const wire = projection.buildDashboardDayWire(f.clock.todayLocal());
@@ -67,9 +67,29 @@ function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lif
   const ocr = wire.queueSurfaces.find(row => row.runId === f.run.envelope.runId);
   assert.ok(parent?.surfaceKind === "operation" && ocr?.surfaceKind === "operation");
   const deps = createOperatorRunDetail({ database, stateRoot: f.harness.authority.stateRoot, projection, runReader: reader,
-    canonical: { database, reader, descriptors: { resolve: f.resolve } } });
+    canonical: { database, reader, descriptors: { resolve } } });
   return { projection, wire, parent, ocr, deps };
 }
+
+it("withholds OCR Queue members and direct review when either the review owner or its host is undeclared", async () => {
+  const f = await world.fixture({ coordinator: true, record: true });
+  const registered = servedQueue(f);
+  const review = buildOcrReviewSection(registered.deps, registered.parent.runId);
+  assert.ok(review.section === "review" && review.payload.ocr?.approval !== undefined);
+  assert.ok(review.payload.records.length > 0);
+  assert.ok(registered.ocr.recordMembers?.members.length);
+
+  for (const unavailableId of [f.run.envelope.workflow, f.parentRun.envelope.workflow]) {
+    const { parent, ocr, deps } = servedQueue(f, f.database, f.canonical.lifecycle,
+      id => id === unavailableId ? undefined : f.resolve(id));
+    for (const row of [parent, ocr]) {
+      assert.equal(row.recordMembers, undefined);
+      assert.equal(row.availableSections.includes("review"), false);
+      assert.equal(buildRunDetail(deps, row.runId).availableSections.includes("review"), false);
+      assert.throws(() => buildOcrReviewSection(deps, row.runId), /Unavailable workflow/u);
+    }
+  }
+});
 
 function served(f: Fixture, database = f.database, reader = f.canonical.lifecycle, verifyMemberTargets = false) {
   return database.withAuthorityReadSnapshot(() => {

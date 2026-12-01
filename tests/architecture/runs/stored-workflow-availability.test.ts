@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+import ts from "typescript";
+import { it } from "vitest";
+import { REPO_ROOT, walkFiles } from "../support/helpers/guard-files.js";
+
+const commandContext = "src/backend/runs/commands/run-command-context.ts";
+const commands = [
+  commandContext,
+  "src/backend/runs/commands/command-kernel.ts",
+  "src/backend/runs/commands/gate-command.ts",
+  "src/backend/runs/commands/intake-commands.ts",
+  "src/backend/runs/commands/run-lifecycle-commands.ts",
+  "src/backend/runs/commands/start-command.ts",
+  "src/backend/runs/commands/worker-pool-commands.ts",
+];
+const receiptService = "src/backend/runs/trust/receipt-service.ts";
+const strictOwners = new Map<string, readonly string[]>([
+  ["workflowSource", [
+    "src/dashboard/app/workflow-sources.ts",
+    "src/dashboard/app/loaded-app.tsx",
+    "src/dashboard/surfaces/workflows/workflow-catalog-model.ts",
+  ]],
+  ["requireWorkflowDescriptor", [commandContext]],
+  ["resolveDescriptorOrReject", commands],
+  ["requireStoredRunWorkflow", [...commands, "src/backend/runs/commands/write-resolution-command.ts"]],
+  ["requireDescriptorMatchesEnvelope", commands],
+  ["workflowModuleOf", ["src/backend/app/registries/workflow-registry.ts"]],
+  ["childWorkflowModuleOf", ["src/backend/app/registries/workflow-registry.ts", "src/backend/app/composition/worker-compose.ts"]],
+  ["descriptorFor", [receiptService]],
+  ["producerOf", ["src/backend/runs/queries/run-logs.ts"]],
+  ["ensureReceipt", [
+    receiptService,
+    "src/backend/runs/commands/command-kernel.ts",
+    "src/backend/runs/commands/run-lifecycle-commands.ts",
+    "src/backend/runs/queries/run-detail-types.ts",
+    "src/backend/runs/queries/run-detail/receipts-failures.ts",
+    "src/backend/app/composition/dashboard/dashboard-wiring.ts",
+    "src/backend/app/composition/dashboard/run-detail.ts",
+    "src/backend/app/composition/dashboard/trust.ts",
+    "src/backend/app/composition/dashboard/write-safety.ts",
+    "src/backend/app/composition/explain-compose.ts",
+  ]],
+  ["resolveDashboardRunReceipt", ["src/backend/app/composition/dashboard/trust.ts", "src/backend/app/composition/dashboard/write-safety.ts"]],
+  ["buildRunWorkbookSection", ["src/backend/runs/workbooks.ts", "src/backend/runs/queries/run-sections.ts"]],
+]);
+
+const strictWord = new RegExp(`\\b(?:${[...strictOwners.keys()].join("|")})\\b`, "u");
+
+function strictResolverViolations(file: string, content: string): string[] {
+  if (!strictWord.test(content)) return [];
+  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+  const violations = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      const owners = strictOwners.get(node.text);
+      if (owners !== undefined && !owners.includes(file)) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        violations.add(`${file}:${line + 1} uses ${node.text}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return [...violations];
+}
+
+it("keeps strict workflow resolution in its catalog, execution and availability boundaries", () => {
+  const violations = walkFiles(`${REPO_ROOT}/src`, { extensions: [".ts", ".tsx"] }).flatMap(path =>
+    strictResolverViolations(relative(REPO_ROOT, path).replaceAll("\\", "/"), readFileSync(path, "utf8")));
+  assert.deepEqual(violations, [], "stored run readers must treat absent workflows as unavailable");
+});
+
+it("rejects aliased strict imports and receipt derivation from a new reader", () => {
+  const reader = "src/backend/runs/queries/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(reader, [
+    'import { workflowSource as resolve } from "../../../dashboard/app/workflow-sources.js";',
+    'export const read = (run: RunRecord) => [resolve(run.envelope.workflow), trust["ensureReceipt"](run.envelope.runId)];',
+  ].join("\n")), [`${reader}:1 uses workflowSource`, `${reader}:2 uses ensureReceipt`]);
+});

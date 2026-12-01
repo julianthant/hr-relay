@@ -1006,7 +1006,7 @@ export function buildGateParkSection(
   section: GateParkSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(undefined, authority, deps.trust);
+  const served = availableSections(deps.descriptors.resolve(authority.envelope.workflow) !== undefined, authority, deps.trust);
   if (!served.includes(section)) {
     throw new SectionUnavailableError(
       `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,

@@ -407,7 +407,9 @@ describe("selected Analytics population", () => {
       f.add(seed, { workflow, lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
     }
     f.publish();
-    const report = createActivityPopulationService({ ...f.input, descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } }).read(range).report;
+    const { report, population } = createActivityPopulationService({ ...f.input,
+      descriptors: { resolve: workflow => workflow === "person-lookup" ? personLookupDescriptor : undefined } }).read(range);
+    expect(population.find(row => row.workflowId === "retired-workflow")?.title).toBe("Unavailable workflow");
     expect(report.failures).toEqual(["person-lookup", "retired-workflow"].map((workflowId, index) => ({ workflowId,
       code: "INTERNAL_FAILURE", sentence: "Relay could not complete this request. Try again.", runs: 1, transient: 0,
       sample: [uuidOf(index + 20)], registration: workflowId === "person-lookup"

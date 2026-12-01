@@ -36,6 +36,7 @@ import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types
 import { requireTrustRun, assertTrustEvidenceIdentity } from "../../trust/run-reader.js";
 import { DiagnosticBundleCorruptError } from "../../commands/refusals.js";
 import { availableSections } from "./availability.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -45,12 +46,13 @@ export function buildReceiptFailureSection(
   section: ReceiptFailureSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(undefined, authority, deps.trust);
+  const registered = deps.descriptors.resolve(authority.envelope.workflow) !== undefined;
+  const served = availableSections(registered, authority, deps.trust);
   if (!served.includes(section)) {
     if (section === "receipt") {
       return RunDetailSectionResponseSchema.parse({
         section,
-        payload: { state: "missing", reason: receiptAbsenceReason(authority, deps.trust) },
+        payload: { state: "missing", reason: registered ? receiptAbsenceReason(authority, deps.trust) : UNAVAILABLE_WORKFLOW_LABEL },
       });
     }
     return RunDetailSectionResponseSchema.parse({

@@ -1,7 +1,8 @@
 import { ReviewPageSchema, type RunDetailSectionResponse } from "../../../models/dashboard/run-detail.js";
 import { readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
-import { hostedOcrRun } from "./ocr-record-members.js";
+import { hostedOcrRun, ocrReadDescriptor } from "./ocr-record-members.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { deterministicUuid } from "../lifecycle/support.js";
 import { ocrIdentityHolds, ocrRecordName } from "../../../models/ocr/review.js";
@@ -14,13 +15,18 @@ export function buildOcrReviewSection(deps: RunDetailQueryDeps, requestedRunId: 
   if (canonical === undefined) throw new SectionUnavailableError("OCR review authority is unavailable");
   return canonical.database.withAuthorityReadSnapshot(() => {
     const requested = canonical.reader.read(requestedRunId);
-    const runId = (requested.state === "present" ? hostedOcrRun(canonical.database.authority, requested.run) : undefined)?.envelope.runId ?? requestedRunId;
+    if (requested.state !== "present") throw new SectionUnavailableError("OCR review has no published source reading");
+    const resolve = (id: string) => canonical.descriptors.resolve(id);
+    if (resolve(requested.run.envelope.workflow) === undefined) throw new SectionUnavailableError(UNAVAILABLE_WORKFLOW_LABEL);
+    const owner = hostedOcrRun(canonical.database.authority, requested.run) ?? requested.run;
+    const descriptor = ocrReadDescriptor(canonical.database.authority, owner, resolve);
+    if (descriptor === undefined) throw new SectionUnavailableError(UNAVAILABLE_WORKFLOW_LABEL);
+    const runId = owner.envelope.runId;
     const review = readOcrReviewAuthority(canonical.database.authority, canonical.reader, runId);
     if (review === undefined) throw new SectionUnavailableError("OCR review has no published source reading");
     const snapshots = readOcrSnapshotsAuthority(canonical.database.authority, review);
     const { run } = review;
-    const descriptor = canonical.descriptors.resolve(run.envelope.workflow);
-    const current = descriptor?.contractFingerprint === run.envelope.contractFingerprint && descriptor.version === run.envelope.descriptorVersion;
+    const current = descriptor.contractFingerprint === run.envelope.contractFingerprint && descriptor.version === run.envelope.descriptorVersion;
     const busy = runClaim(run) !== undefined || run.cancelRequested === true || run.lifecycle.state === "parked-write"
       || run.lifecycle.state === "queued" && run.delegationRefresh !== undefined
       || run.lifecycle.state === "terminal" && ["cancelled", "discarded", "superseded"].includes(run.lifecycle.outcome);

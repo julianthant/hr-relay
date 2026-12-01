@@ -335,11 +335,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     edits: { apply: (context, work) => composedAssistant.applyEdit(context, work),
       notification: notificationId => database.authority.notifications.get(notificationId), workbooks: () => workbookLibrary } });
   database.bindAssistantEpoch(() => context.profileEpoch);
-  const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent, workflowLabel: workflowId => {
-    const descriptor = descriptors.resolve(workflowId);
-    if (descriptor === undefined) throw new Error(`assistant-activity-workflow-missing:${workflowId}`);
-    return descriptor.label;
-  } });
+  const assistantActivity = createAssistantActivityQuery({ database, clock, assertCurrent,
+    workflowLabel: workflowId => readableDescriptors.resolve(workflowId)?.label });
   const composedAssistant: ReturnType<typeof composeAssistant> = composeAssistant({ database, workbooks: () => workbookLibrary, executeEditCommand: command => commands.execute(command),
     chainStore: database.authority.assistantChains,
     watchStore: database.authority.assistantRunWatches,

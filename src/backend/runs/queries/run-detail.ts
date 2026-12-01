@@ -472,9 +472,10 @@ export function buildRunDetail(
       outcome: requestedBy === "parent" ? "This run was cancelled when its parent was stopped."
         : requestedBy === "operator" ? "You cancelled this run." : "This run was cancelled." };
   }
-  const review = canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
+  const review = descriptorView === undefined || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
     const ocr = authority.envelope.workflow === "ocr" ? authority : hostedOcrRun(canonical.database.authority, authority);
-    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr);
+    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr,
+      id => canonical.descriptors.resolve(id));
   });
   const reviewAvailable = review !== undefined;
   const childRetry = descriptorView === undefined || canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
@@ -552,7 +553,7 @@ export function buildRunDetail(
     ...(captures === undefined ? {} : { captures }),
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
-    availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
+    availableSections: availableSections(descriptorView !== undefined, authority, deps.trust, captures, reviewAvailable),
   }, authority, id => deps.authority.getRun(id));
 }
 

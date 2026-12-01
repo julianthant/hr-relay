@@ -3,6 +3,10 @@ import { default as assert } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
+import { Hono } from "hono";
+import { registerTrustRoutes } from "../../../../src/backend/transports/http/routes/trust.js";
+import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
+import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { projectFailureResolution } from "../../../../src/backend/runs/queries/failure-resolution.js";
 import { buildRunSection } from "../../../../src/backend/runs/queries/run-detail.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -108,6 +112,23 @@ function inbox(value: Awaited<ReturnType<typeof trustWorld>>) {
 
 describe("canonical trust linkage", () => {
 afterEach(_afterEachFixture0);
+
+  it("serves explicit receipt unavailability for a settled run without a declared workflow", async () => {
+    const f = await fixture();
+    f.world.clock.setWall(new Date(EXIT_TERMINAL_AT));
+    testWorkerPorts(f.database, f.world.clock, { path: f.profile.path, descriptor: personLookupDescriptor, poolIndex: 1 });
+    const { run } = seedPersonLookupExitRun(f.database);
+    const runId = run.envelope.runId;
+    const trust = createReceiptService({ database: f.database, runReader: f.reader, descriptors: [] });
+    const app: DashboardApp = new Hono();
+    registerTrustRoutes(app, { runDetail: { ...f.deps, descriptors: { resolve: () => undefined }, trust } });
+
+    assert.equal(f.database.authority.evidenceReceipts.findByRun(runId), undefined);
+    const response = await app.request(`/api/v1/runs/${runId}/receipt`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { section: "receipt", payload: { state: "missing", reason: "Unavailable workflow" } });
+    assert.equal(f.database.authority.evidenceReceipts.findByRun(runId), undefined);
+  });
 
   it("serves a real derived receipt and Explain by run or trace without any span fold", async () => {
     const f = await fixture();
