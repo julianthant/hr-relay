@@ -3,7 +3,7 @@ import { MOCK_DIST_DIR } from "../served-fixtures/bundle.js";
 import { startSeededServer, type SeededServer } from "../served-fixtures/seeded-bff.js";
 import { expect, test as base } from "./smoke-fixtures.js";
 
-export const test = base.extend<{ seeded: SeededServer }>({
+export const test = base.extend<{ seeded: SeededServer; settleScriptedReads: void }>({
   seeded: async ({ page }, use) => {
     const server = await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true, scriptedRuns: true });
     try {
@@ -13,6 +13,11 @@ export const test = base.extend<{ seeded: SeededServer }>({
       finally { await server.close(); }
     }
   },
+  settleScriptedReads: [async ({ dashboard }, use, testInfo) => {
+    await use();
+    // This fixture tears down before seeded closes the page and its event stream.
+    if (testInfo.status === "passed" && !dashboard.page.isClosed()) await dashboard.settleReads();
+  }, { auto: true }],
 });
 
 export { expect };
