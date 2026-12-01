@@ -7,7 +7,8 @@ import { startDashboardHttpServer } from "../../../../../src/backend/transports/
 import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { readFileSync } from "node:fs";
-import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { ChatGptSignInStartSchema } from "../../../../../src/models/dashboard/chatgpt-account.js";

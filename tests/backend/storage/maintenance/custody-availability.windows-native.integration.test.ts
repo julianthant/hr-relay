@@ -11,7 +11,8 @@ import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/author
 import { AuthorityBackupService, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectOpenDatabase, openAuthorityBackupSourceReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StorageMaintenanceCustodyUnavailableError, type StorageMaintenanceOperation } from "../../../../src/backend/storage/maintenance/custody-availability.js";
-import { initializeRegisteredPersonStores, RegisteredPersonUpgradeRefusedError, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { RegisteredPersonUpgradeRefusedError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";

@@ -24,13 +24,13 @@ import { createProfileOnboardingDuoProvider, duoScreenSnapshot, ProfileOnboardin
 import type { DraftDuoBrowserOwner } from "../../../../src/backend/profiles/onboarding-duo.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { openDashboardLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { assertChildFrameCaptureMasks } from "../../../support/helpers/browser/full-page-capture.js";
-
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const FORM = `<!doctype html><form action="${SSO}" method="post"><label for="ssousername">Username</label><input id="ssousername" name="username"><label for="ssopassword">Password</label><input id="ssopassword" name="password" type="password"><button name="_eventId_proceed">Sign in</button></form>`;
 

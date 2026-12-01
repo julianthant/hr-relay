@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import type { BrowserContext } from "playwright";
 import { it, vi } from "vitest";
 import { copyDisposableProfile, copyWorkspace, rebindControlWorkspace } from "../../../../scripts/verify/prelogin-rehearsal.js";
-import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";

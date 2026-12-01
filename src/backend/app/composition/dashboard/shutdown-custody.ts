@@ -11,7 +11,7 @@ import type { DashboardHttpListener } from "../../../transports/http/http-server
 import { type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import type { composeProfileRuntime } from "../storage-compose.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../shutdown-backup.js";
-import { RuntimeCustodyUncertainError } from "../storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";
 import { type DashboardRuntime,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
 import type { prepareDashboardRuntime } from "./runtime-resources.js";

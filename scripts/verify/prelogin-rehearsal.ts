@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Entry } from "@napi-rs/keyring";
 import { z } from "zod";
-import { initializeRegisteredPersonStores, prepareApplicationDataWorkspace } from "../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores, prepareApplicationDataWorkspace } from "../../src/backend/app/composition/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { probePrimaryDisplay } from "../../src/backend/app/host/primary-display.js";
 import { createDashboardPreflight } from "../../src/backend/app/preflight/dashboard-runners.js";

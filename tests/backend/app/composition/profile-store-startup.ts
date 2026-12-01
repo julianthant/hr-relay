@@ -160,7 +160,7 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
   const { composeDashboardApplication } = await import("../../../../src/backend/app/composition/dashboard/compose.js");
   const { StartupObservationSchema, startupObservations } = await import("../../../../src/backend/app/composition/dashboard/startup-observation.js");
   const { completePendingShutdownBackup } = await import("../../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
-  const storage = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const storage = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../../../../src/backend/app/composition/shutdown-backup.js");
   const { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } =
     await import("../../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
