@@ -27,7 +27,7 @@ import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
 import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
-import { lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, requireStoredRunWorkflow, resolveDescriptorOrReject, type WorkflowDescriptorResolver } from "./run-command-context.js";
+import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
 import { executeBump, executeCancel, executeDelete, executePresentation, executeRetry } from "./run-lifecycle-commands.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, readStartPlan, type RunConfigIdentity } from "./start-command.js";
@@ -162,8 +162,7 @@ function dispatchActive(
       if (request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
       const current = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);
       if (current === undefined) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-      const descriptors = dependencies.readableDescriptors ?? dependencies.descriptors;
-      const descriptor = resolveDescriptorOrReject({ ...dependencies, descriptors }, request, current.run.envelope.workflow);
+      const descriptor = requireOcrReviewDescriptor(dependencies, repositories, request, current.run);
       requireDescriptorMatchesEnvelope(request, descriptor, current.run);
       if (readOcrSnapshotsAuthority(repositories, current).length > 0) throw new OcrReviewRefusedError();
       if (current.revision.revision !== request.target.expectedRevision) conflict(request, current.revision.revision, ERROR_CATALOG.OCR_REVIEW_REFUSED.text);

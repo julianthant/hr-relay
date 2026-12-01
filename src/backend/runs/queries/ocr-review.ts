@@ -1,7 +1,7 @@
 import { ReviewPageSchema, type RunDetailSectionResponse } from "../../../models/dashboard/run-detail.js";
-import { readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
+import { ocrReviewDescriptor, readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
-import { hostedOcrRun, ocrReadDescriptor } from "./ocr-record-members.js";
+import { hostedOcrRun } from "./ocr-record-members.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { deterministicUuid } from "../lifecycle/support.js";
@@ -19,7 +19,7 @@ export function buildOcrReviewSection(deps: RunDetailQueryDeps, requestedRunId: 
     const resolve = (id: string) => canonical.descriptors.resolve(id);
     if (resolve(requested.run.envelope.workflow) === undefined) throw new SectionUnavailableError(UNAVAILABLE_WORKFLOW_LABEL);
     const owner = hostedOcrRun(canonical.database.authority, requested.run) ?? requested.run;
-    const descriptor = ocrReadDescriptor(canonical.database.authority, owner, resolve);
+    const descriptor = ocrReviewDescriptor(canonical.database.authority, owner, resolve);
     if (descriptor === undefined) throw new SectionUnavailableError(UNAVAILABLE_WORKFLOW_LABEL);
     const runId = owner.envelope.runId;
     const review = readOcrReviewAuthority(canonical.database.authority, canonical.reader, runId);

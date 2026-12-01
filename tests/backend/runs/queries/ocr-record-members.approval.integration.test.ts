@@ -27,6 +27,7 @@ import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
+import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { healthyCrmDriver, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import contactPage from "../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { assertMemberLogsServed } from "../../../support/helpers/backend/member-log-targets.js";
@@ -79,7 +80,7 @@ function servedQueue(f: Fixture, database = f.database, reader = f.canonical.lif
   return { ...served, parent, ocr };
 }
 
-it("withholds OCR Queue members and direct review when either the review owner or its host is undeclared", async () => {
+it("withholds OCR review and refuses review commands when the owner or host is undeclared", async () => {
   const f = await world.fixture({ coordinator: true, record: true });
   const registered = servedQueue(f);
   const review = buildOcrReviewSection(registered.deps, registered.parent.runId);
@@ -88,13 +89,32 @@ it("withholds OCR Queue members and direct review when either the review owner o
   assert.ok(registered.ocr.recordMembers?.members.length);
 
   for (const unavailableId of [f.run.envelope.workflow, f.parentRun.envelope.workflow]) {
-    const { parent, ocr, deps } = servedQueueRows(f, f.database, f.canonical.lifecycle,
-      id => id === unavailableId ? undefined : f.resolve(id));
+    const resolve = (id: string) => id === unavailableId ? undefined : f.resolve(id);
+    const { parent, ocr, deps } = servedQueueRows(f, f.database, f.canonical.lifecycle, resolve);
     for (const row of [parent, ocr]) {
       assert.equal(row.surfaceKind === "operation" ? row.recordMembers : undefined, undefined);
       assert.equal(row.availableSections.includes("review"), false);
       assert.equal(buildRunDetail(deps, row.runId).availableSections.includes("review"), false);
       assert.throws(() => buildOcrReviewSection(deps, row.runId), /Unavailable workflow/u);
+    }
+    const { kernel } = canonicalChildExecution(f.harness.deps, f.database, f.path, resolve);
+    const repositories = f.database.authority;
+    const current = () => ({
+      child: repositories.runs.get(ocr.runId),
+      host: repositories.runs.get(parent.runId),
+      review: repositories.ocrReviews.latest(ocr.runId),
+      snapshots: repositories.ocrReviews.snapshots(ocr.runId),
+      gate: repositories.gateResults.get(`${ocr.runId}:approve-records`),
+    });
+    const before = current();
+    assert.equal(before.child?.lifecycle.state, "parked-gate");
+    assert.equal(before.gate, undefined);
+    for (const command of [f.approval(), f.command("correct-ocr-record", 1)]) {
+      const result = kernel.execute(command);
+      assert.deepEqual(result, {
+        state: "rejected", commandId: command.commandId, code: "target-not-found", message: "Unavailable workflow",
+      });
+      assert.deepEqual(current(), before);
     }
   }
 });

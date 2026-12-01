@@ -26,7 +26,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { childTerminalSettlement, readDelegationInvocationEvidence, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
-import { authenticateOcrOperator, readOcrReviewAuthority, readOcrReviewCheckpointSeed, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
+import { authenticateOcrOperator, ocrReviewDescriptor, readOcrReviewAuthority, readOcrReviewCheckpointSeed, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -223,7 +223,7 @@ export function endedUnfinished(run: RunRecord): boolean {
  * revision is re-verified only when its review is opened, and a refusal there never fails the queue. */
 export function offeredOcrReview(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   ocr: RunRecord, resolve: WorkflowResolver): ReturnType<typeof readOcrReviewAuthority> {
-  return endedUnfinished(ocr) || ocrReadDescriptor(repositories, ocr, resolve) === undefined
+  return endedUnfinished(ocr) || ocrReviewDescriptor(repositories, ocr, resolve) === undefined
     ? undefined : readOcrReviewAuthority(repositories, reader, ocr.envelope.runId);
 }
 
@@ -232,7 +232,7 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
   const existence = reader.read(runId);
   if (existence.state !== "present" || existence.disposition !== "live") throw new OcrReviewRefusedError();
   const owner = existence.run;
-  if (owner.envelope.workflow !== "ocr" || ocrReadDescriptor(repositories, owner, resolve) === undefined) return undefined;
+  if (owner.envelope.workflow !== "ocr" || ocrReviewDescriptor(repositories, owner, resolve) === undefined) return undefined;
   authenticateOcrOperator(repositories, reader, owner);
   const reviewAuthority = endedUnfinished(owner) ? undefined : readOcrReviewAuthority(repositories, reader, runId);
   const workflowLabel = (id: string) => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL;
@@ -444,14 +444,6 @@ export function ocrHostRun(repositories: AuthorityRepositories, ocr: RunRecord):
   const hostId = ocr.envelope.workflow === "ocr" ? ocr.envelope.parent?.runId : undefined;
   const host = hostId === undefined ? undefined : repositories.runs.get(hostId);
   return host !== undefined && hostedOcrRun(repositories, host)?.envelope.runId === ocr.envelope.runId ? host : undefined;
-}
-
-export function ocrReadDescriptor(repositories: AuthorityRepositories, owner: RunRecord, resolve: WorkflowResolver): AnyWorkflowDescriptor | undefined {
-  const descriptor = resolve(owner.envelope.workflow);
-  if (descriptor === undefined) return undefined;
-  const parent = owner.envelope.workflow === "ocr" ? owner.envelope.parent : undefined;
-  const host = parent === undefined ? undefined : repositories.runs.get(parent.runId);
-  return host === undefined || resolve(host.envelope.workflow) !== undefined ? descriptor : undefined;
 }
 
 export function readQueueRecordMembers(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
