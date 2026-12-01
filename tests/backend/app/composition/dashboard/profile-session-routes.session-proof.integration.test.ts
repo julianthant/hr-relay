@@ -559,16 +559,15 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   });
   // Holds the next registry proof, once, until the test releases it.
   let proofHold: PromiseWithResolvers<undefined> | undefined;
-  const proving = Promise.withResolvers<undefined>();
-  // The admission is sealed, so the proof is held on its class.
-  const admission = Object.getPrototypeOf(fixture.machine) as typeof fixture.machine;
-  // eslint-disable-next-line @typescript-eslint/unbound-method
-  const prove = admission.withDashboardRegistryProof;
-  const proof = vi.spyOn(admission, "withDashboardRegistryProof").mockImplementation(async function (this: typeof fixture.machine, check) {
-    const hold = proofHold; proofHold = undefined;
-    if (hold !== undefined) { proving.resolve(undefined); await hold.promise; }
-    return prove.call(this, check);
+  const proving = Promise.withResolvers<undefined>(), registryPath = join(fixture.machine.stateRoot, "machine", "profiles.json");
+  // A warmed registry proof observes the registry through an asynchronous lstat, which is where it is held.
+  const lstat = fs.promises.lstat;
+  const proof = vi.spyOn(fs.promises, "lstat").mockImplementation(async (...args) => {
+    const hold = args[0] === registryPath ? proofHold : undefined;
+    if (hold !== undefined) { proofHold = undefined; proving.resolve(undefined); await hold.promise; }
+    return Reflect.apply(lstat, fs.promises, args) as never;
   });
+  syncBuiltinESMExports();
   try {
     runtime = await start(fixture);
     const origin = `http://127.0.0.1:${runtime.port}`;
@@ -630,6 +629,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       return () => { delayed.end(JSON.stringify(body)); return answered.promise; };
     };
     // A session read admitted before the log out whose registry proof ends after the drain starts.
+    assert.equal(PublicProfileStateSchema.parse(await (await readState()).json()).state, "active");
     proofHold = Promise.withResolvers<undefined>();
     const releaseRead = proofHold.resolve, delayedRead = readState();
     await proving.promise;
@@ -667,7 +667,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.deepEqual(PublicProfileStateSchema.parse(await (await last).json()), { state: "signed-out", signUpRequired: false });
   } finally {
     draining?.resolve(undefined); resuming?.resolve(undefined); proofHold?.resolve(undefined);
-    settlement.mockRestore(); proof.mockRestore();
+    settlement.mockRestore(); proof.mockRestore(); syncBuiltinESMExports();
     await runtime?.stop();
     fixture.machine.release();
     rmSync(fixture.root, { recursive: true, force: true });
