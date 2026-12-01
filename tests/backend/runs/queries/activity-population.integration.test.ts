@@ -404,7 +404,8 @@ describe("selected Analytics population", () => {
     const f = await fixture();
     for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"]] as const) {
       const failure = failureRecordOf({ seed, code: "FIXTURE_FAILURE" });
-      f.add(seed, { workflow, lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
+      f.add(seed, { workflow, ...(workflow === "retired-workflow" ? { displayName: undefined } : {}),
+        lifecycle: { state: "terminal", outcome: "failed", endedAt: at, failureId: failure.failureId } }, "INTERNAL_FAILURE");
     }
     f.publish();
     const { report, population } = createActivityPopulationService({ ...f.input,

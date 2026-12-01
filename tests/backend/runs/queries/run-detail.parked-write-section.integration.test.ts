@@ -373,7 +373,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.ok(record);
       const row = w.projection.runFold(RUN_ID);
       assert.ok(row);
-      assert.ok(!availableSections(row, record).includes("parked-write"));
+      assert.ok(!availableSections(true, record).includes("parked-write"));
       assert.throws(
         () => buildRunSection(depsOf(w), RUN_ID, "parked-write"),
         /is not available for run/,
