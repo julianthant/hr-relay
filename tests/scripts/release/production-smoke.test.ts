@@ -1,20 +1,42 @@
-import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { probeProductionDashboard } from "../../../scripts/release/production-smoke.js";
 
-const chromium = vi.hoisted(() => ({ launch: vi.fn() }));
-vi.mock("playwright", () => ({ chromium }));
+const chromium = { launch: vi.fn() };
+Reflect.set(globalThis, "__relayReleaseSmokeChromium", chromium);
 
 const origin = "http://127.0.0.1:3938";
 const signIn = `${origin}/?onboarding=login`;
 const target = { tag: "v2026.11.30", commit: "a".repeat(40) };
-const checkout = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
+const tooling = realpathSync(fileURLToPath(new URL("../../../", import.meta.url)));
 const privateDiagnostic = "private\ndiagnostic";
+const targets: string[] = [];
 
-function production(gitOverrides: ReadonlyMap<string, string> = new Map()) {
+afterEach(() => {
+  for (const target of targets.splice(0)) rmSync(target, { recursive: true, force: true });
+});
+
+function targetCheckout({ missing, stager = true }: { missing?: string; stager?: boolean } = {}): string {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "relay-release-smoke-test-"));
+  targets.push(root);
+  cpSync(join(tooling, "fast-duo"), join(root, "fast-duo"), {
+    recursive: true,
+    filter: source => basename(source) !== "node_modules" && basename(source) !== missing,
+  });
+  if (stager) symlinkSync(join(tooling, "src"), join(root, "src"), "dir");
+  const playwright = join(root, "node_modules", "playwright");
+  mkdirSync(playwright, { recursive: true });
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "relay-release-target", private: true }));
+  writeFileSync(join(playwright, "package.json"), JSON.stringify({ name: "playwright", main: "index.js" }));
+  writeFileSync(join(playwright, "index.js"),
+    "module.exports = { chromium: { launch: (...args) => globalThis.__relayReleaseSmokeChromium.launch(...args) } };\n");
+  return root;
+}
+
+function production(gitOverrides: ReadonlyMap<string, string> = new Map(), checkout = targetCheckout()) {
   const heading = vi.fn(async () => {});
   const getByRole = vi.fn(() => ({ waitFor: heading }));
   const goto = vi.fn(async (): Promise<{ ok: () => boolean; url: () => string }> => ({ ok: () => true, url: () => signIn }));
@@ -90,20 +112,32 @@ describe("production dashboard smoke", () => {
   });
 
   it.each(["workflow-manifest.json", "relay-manifest.json"])("stops the dashboard when %s is missing", async (manifest) => {
-    const { input, report } = production();
-    const incomplete = mkdtempSync(join(realpathSync(tmpdir()), "relay-release-smoke-test-"));
-    try {
-      cpSync(join(checkout, "fast-duo"), join(incomplete, "fast-duo"), {
-        recursive: true,
-        filter: source => basename(source) !== "node_modules" && basename(source) !== manifest,
-      });
-      await expect(probeProductionDashboard({ ...input, checkout: incomplete }, report)).rejects.toThrow("failed at Fast Duo files");
-      expect(input.stop).toHaveBeenCalledOnce();
-      expect(chromium.launch).not.toHaveBeenCalled();
-      expect(report).not.toHaveBeenCalled();
-    } finally {
-      rmSync(incomplete, { recursive: true, force: true });
-    }
+    const { input, report } = production(new Map(), targetCheckout({ missing: manifest }));
+
+    await expect(probeProductionDashboard(input, report)).rejects.toThrow("failed at Fast Duo files");
+    expect(input.stop).toHaveBeenCalledOnce();
+    expect(chromium.launch).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("stages Fast Duo files with the release checkout's stager, not the release tooling's", async () => {
+    const { input, report } = production(new Map(), targetCheckout({ stager: false }));
+
+    await expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at Fast Duo files\.$/u);
+    expect(input.stop).toHaveBeenCalledOnce();
+    expect(chromium.launch).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("launches Chromium with the release checkout's Playwright, not the release tooling's", async () => {
+    const checkout = targetCheckout();
+    rmSync(join(checkout, "node_modules"), { recursive: true });
+    const { input, report } = production(new Map(), checkout);
+
+    await expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at full Chromium launch\.$/u);
+    expect(chromium.launch).not.toHaveBeenCalled();
+    expect(input.stop).toHaveBeenCalledOnce();
+    expect(report).not.toHaveBeenCalled();
   });
 
   it("stops the dashboard if full Chromium cannot launch", async () => {

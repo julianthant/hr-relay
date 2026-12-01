@@ -1,8 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
-import { stageFastDuoExtension } from "../../src/backend/runtime/browser/fast-duo-extension.js";
+import { pathToFileURL } from "node:url";
+import type { BrowserType } from "playwright";
+import type { stageFastDuoExtension } from "../../src/backend/runtime/browser/fast-duo-extension.js";
 import { PROFILE_ENROLLMENT_EXTENSION_MODE } from "../../src/models/config/duo-credential-store.js";
 import { PROFILE_ONBOARDING_ROUTE_KEY } from "../../src/models/profiles/public-profile.js";
 
@@ -35,12 +37,24 @@ async function probe<T>(check: string, run: () => T | Promise<T>): Promise<T> {
   catch { throw new ProductionSmokeError(check); }
 }
 
-function checkFastDuoFiles(checkout: string): void {
+function isFastDuoStager(value: unknown): value is { stageFastDuoExtension: typeof stageFastDuoExtension } {
+  return typeof value === "object" && value !== null && "stageFastDuoExtension" in value && typeof value.stageFastDuoExtension === "function";
+}
+
+function isPlaywright(value: unknown): value is { chromium: Pick<BrowserType, "launch"> } {
+  return typeof value === "object" && value !== null && "chromium" in value
+    && typeof value.chromium === "object" && value.chromium !== null
+    && "launch" in value.chromium && typeof value.chromium.launch === "function";
+}
+
+async function checkFastDuoFiles(checkout: string): Promise<void> {
+  const stager: unknown = await import(pathToFileURL(join(checkout, "src/backend/runtime/browser/fast-duo-extension.ts")).href);
+  if (!isFastDuoStager(stager)) throw new Error("The release checkout has no Fast Duo stager.");
   const source = join(checkout, "fast-duo");
   const directory = mkdtempSync(join(tmpdir(), "relay-release-duo-"));
   try {
-    stageFastDuoExtension(source, join(directory, "workflow"), "workflow");
-    stageFastDuoExtension(source, join(directory, "enrollment"), PROFILE_ENROLLMENT_EXTENSION_MODE);
+    stager.stageFastDuoExtension(source, join(directory, "workflow"), "workflow");
+    stager.stageFastDuoExtension(source, join(directory, "enrollment"), PROFILE_ENROLLMENT_EXTENSION_MODE);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -63,7 +77,11 @@ export async function probeProductionDashboard(input: ProductionSmokeInput, repo
       }
     });
     await probe("Fast Duo files", () => checkFastDuoFiles(checkout));
-    const browser = await probe("full Chromium launch", () => chromium.launch({ channel: "chromium", headless: true, timeout: browserTimeoutMs }));
+    const browser = await probe("full Chromium launch", () => {
+      const playwright: unknown = createRequire(join(checkout, "package.json"))("playwright");
+      if (!isPlaywright(playwright)) throw new Error("The release checkout has no Playwright.");
+      return playwright.chromium.launch({ channel: "chromium", headless: true, timeout: browserTimeoutMs });
+    });
     try {
       await probe("sign-in route", async () => {
         const context = await browser.newContext({ serviceWorkers: "block" });
