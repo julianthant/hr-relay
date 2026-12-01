@@ -45,6 +45,56 @@ it("keeps the state readers and Queue invalidation independent of timeline logs"
   assert.doesNotMatch(queuedTitle.getText(search), timelineAccess);
 });
 
+// Readers of timeline.db and dashboard.db: presentation, the log writer and the lanes that serve Logs. No state decision opens one.
+const logDatabaseAccess = /\b(?:openTimelineLogReader|openDashboardLogReader|openLogDatabases|readLaneLogSources|readLogFiles)\b|\b(?:timeline|dashboard)\.db\b|\blogs\.(?:timeline|dashboard)\(/u;
+const logDatabaseReaders = new Set([
+  "backend/app/composition/dashboard/activity.ts",
+  "backend/app/composition/dashboard/dashboard-wiring.ts",
+  "backend/app/composition/dashboard/run-detail.ts",
+  "backend/app/composition/dashboard/timeline.ts",
+  "backend/app/composition/explain-compose.ts",
+  "backend/app/composition/profile-credential-inventory.ts",
+  "backend/runs/queries/run-detail.ts",
+  "backend/storage/events/log-writer-thread.ts",
+  "backend/storage/maintenance/isolated-library-import.ts",
+  "backend/storage/sqlite/authority-database.ts",
+  "backend/storage/sqlite/dashboard-background-read-worker.ts",
+  "backend/storage/sqlite/dashboard-read-host.ts",
+  "backend/storage/sqlite/profile-local-databases.ts",
+  "backend/storage/sqlite/read-lane-admission.ts",
+]);
+// Run-state decisions read run_evidence and run_state_facts in state.db only.
+const decisionReaders = [
+  ...stateReaders,
+  "backend/runs/start/rerun.ts",
+  "backend/runs/start/rerun-source.ts",
+  "backend/runs/start/rerun-values.ts",
+  "backend/runs/lifecycle/delegation-admission.ts",
+  "backend/runs/workbooks.ts",
+  "backend/runs/recovery/span-root-repair.ts",
+];
+const srcFiles = () => walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts", ".tsx"] })
+  .map(path => relative(join(REPO_ROOT, "src"), path).split(sep).join("/"));
+const logDatabaseViolations = (files: readonly string[], read: (path: string) => string) => files
+  .filter(path => !logDatabaseReaders.has(path) && logDatabaseAccess.test(read(path)));
+// Comments may name the log files; only code is matched.
+const readSource = (path: string) => readFileSync(join(REPO_ROOT, "src", path), "utf8")
+  .replace(/\/\*[\s\S]*?\*\//gu, "").replace(/^\s*\/\/.*$/gmu, "");
+
+it("opens the log databases only in the reviewed log readers, never from a state decision", () => {
+  for (const path of decisionReaders) assert.doesNotMatch(readSource(path), logDatabaseAccess, path);
+  assert.deepEqual(logDatabaseViolations(srcFiles(), readSource), []);
+  for (const path of logDatabaseReaders) assert.ok(srcFiles().includes(path), `${path} is listed but missing`);
+});
+
+it("fails a decision reader that opens a log database", () => {
+  const injected = "\nconst log = openTimelineLogReader(stateRoot, binding, 250);\n";
+  for (const path of decisionReaders) {
+    assert.deepEqual(logDatabaseViolations([path], file => readSource(file) + injected), [path], path);
+  }
+  assert.deepEqual(logDatabaseViolations(["backend/runs/start/rerun.ts"], () => 'readFileSync(join(root, "timeline.db"))'), ["backend/runs/start/rerun.ts"]);
+});
+
 it("does not route log mutations through the state authority", () => {
   const state = source("backend/storage/sqlite/authority-database.ts");
   assert.doesNotMatch(state.text, /#authorityWrite\(\s*["'](?:timeline_events|debug_events)["']/u);
