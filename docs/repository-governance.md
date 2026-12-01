@@ -35,10 +35,12 @@ on pushes to `main`. Pull request runs are titled with their pull request title.
 
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
-eight five-minute shards). Browser-facing Task changes also run smoke. Non-Task drafts keep plan,
-static, privacy and selected unit shards. Path filters may omit unit and architecture suites,
-including all suites for Markdown-only changes. The `development` result verifies successful
-selected shards, exactly skipped omitted work and all mandatory checks.
+eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
+selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
+Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
+shards. Path filters may omit unit and architecture suites, including all suites for Markdown-only
+changes. The `development` result verifies successful selected shards, exactly skipped omitted work
+and all mandatory checks.
 
 On each development pull request, the independent `PR metadata` job checks the head name, title
 and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
@@ -48,15 +50,15 @@ Non-Task PRs get the `development` result from fast checks on open, synchronizat
 ready for review. Edits and label changes rerun metadata alone.
 
 The scheduled or dispatched Full workflow runs `decide` only on `development`. It reads GitHub
-through `scripts/ci/full-run.ts` and starts the full checks only when the development head has no
-green full run and either no other run is queued or in progress or no full run started in the last
-six hours. A running full run keeps CI
-busy, so full runs never overlap; a failed head retries on the next idle tick. Otherwise nothing
-else runs. The full run, titled `Full run <sha>`, runs the
-`full` plan (every unit, architecture and integration shard, lint, static, privacy, perf, smoke
-and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`. Its `full`
-job folds those results and writes the SHA and verdict to the run summary. A green full run is
-that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
+through `scripts/ci/full-run.ts`. A passed or failed full run is final for that commit. A cancelled
+attempt remains eligible. For an eligible commit, full checks start when no other run is queued or
+in progress or when no full run started in the last six hours. A skipped decision succeeds and
+reports `Full run not started` in the run summary.
+
+A started run uses the `full` plan (every unit, architecture and integration shard, lint, static,
+privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
+Its `full` job folds those results and writes the SHA and verdict to the run summary. A green full
+run is that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
 
 Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
 integration shards, lint, static, privacy, perf and smoke. Ready Staging and Production pull
@@ -66,8 +68,10 @@ Draft Staging and Production pull requests run lint, static, privacy and affecte
 Manual releases omit perf and smoke and select all routine and native suites.
 No workflow runs coverage; `npm run test:coverage` stays local with unchanged floors.
 
-Staging pull requests from `development` pass `full-proof` only when their head commit has a green
-full run. Task pull requests merge straight into `development`; unfinished work merges unwired (no
+For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
+`full-proof` passes only when the pull request's head commit has a green full run.
+
+Task pull requests merge straight into `development`; unfinished work merges unwired (no
 nav entry or route until the feature's last task) and no flag framework exists. When the full run
 on `development` is red, nothing else merges into it until the failing task is reverted or fixed
 forward. A staging-to-main release passes `full-proof` only when the staging head, or one of its
@@ -116,6 +120,20 @@ owns membership, timing seeds and selection details.
 Playwright caches are keyed by runner OS, architecture, browser set and lockfile digest, plus the
 image on macOS. Exact macOS hits skip installation; misses install browsers without partial-key
 restores. CI never uploads HR evidence.
+
+## Live staging verification
+
+After the `development`-to-`staging` pull request merges, the operator runs the live end-to-end
+pass on the isolated staging copy before opening the `staging`-to-`main` pull request. This is a
+manual release step outside GitHub Actions and required status checks.
+
+Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
+`npm run profile:staging -- --source-person <production profile UUID>`. See the
+[staging copy setup](../scripts/profiles/README.md).
+
+Follow the run and evidence instructions in the
+[staging pass in the verify feature map](../.agents/skills/verify/features/README.md#staging-pass).
+Repair failures through pull requests into `development`. Keep production data unchanged.
 
 ## Privacy check
 

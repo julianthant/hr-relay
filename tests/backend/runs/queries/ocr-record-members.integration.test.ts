@@ -221,7 +221,8 @@ it("presents the hosted OCR run through its host: one visible row, the host serv
   const generation = database.getMeta().authorityGeneration;
   projection.onChange(change => database.withAuthorityTransaction(() => { publications.push(change.kind); }));
   projection.ingestFromTimeline();
-  assert.deepEqual(publications, ["snapshot"]);
+  // One coherent log notice for the whole batch; Queue state publishes from authority, not these spans.
+  assert.deepEqual(publications, ["runs"]);
   assert.equal(database.getMeta().authorityGeneration, generation);
   const wire = projection.buildDashboardDayWire(clock.todayLocal());
   const parentRow = wire.queueSurfaces.find(row => row.runId === f.parentRun.envelope.runId);
