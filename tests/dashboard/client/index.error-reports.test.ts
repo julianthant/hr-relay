@@ -17,13 +17,13 @@ describe("handled dashboard failure reports", () => {
         if (url.endsWith("/debug/errors")) { const body = init?.body; assert.ok(typeof body === "string"); reports.push(JSON.parse(body)); return Response.json({ state: "recorded" }); }
         if (kind === "network" || kind === "settings-network") throw new Error("PRIVATE_NAME PRIVATE_EID PRIVATE_CREDENTIAL");
         if (kind === "schema" || kind === "workbook-schema") return Response.json({ state: "PRIVATE_PAGE_TEXT" });
-        if (kind === "refused") return Response.json({ state: "refused", code: "PROFILE_SESSION_STALE" });
+        if (kind === "refused") return Response.json({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
         return Response.json({ state: "error", code: "PROFILE_SESSION_STALE", message: "PRIVATE_NAME", retryable: false }, { status: 503 });
       } });
     await client.readProfileSession();
     const operation = kind === "http" || kind === "settings-network" ? client.editableSettings()
       : kind === "preflight-http" ? client.readPreflight() : kind === "workbook-schema" ? client.workbookCatalog() : client.readProfileSession();
-    if (kind === "refused") assert.deepEqual(await operation, { state: "refused", code: "PROFILE_SESSION_STALE" });
+    if (kind === "refused") assert.deepEqual(await operation, { state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" });
     else await assert.rejects(operation);
     await vi.waitFor(() => assert.equal(reports.length, 1));
     const serialized = JSON.stringify(reports);
