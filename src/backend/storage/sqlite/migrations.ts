@@ -124,6 +124,10 @@ const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSIO
   "CREATE INDEX run_evidence_transactions_idx ON run_evidence(confirmed_at,id)",
   "CREATE INDEX run_evidence_run_transactions_idx ON run_evidence(run_id,confirmed_at,id)",
   "CREATE UNIQUE INDEX run_evidence_confirmation_idx ON run_evidence(operation_id,operation_generation) WHERE kind='operation-confirmed'",
+  `CREATE TRIGGER run_evidence_no_replace BEFORE INSERT ON run_evidence
+    WHEN EXISTS(SELECT 1 FROM run_evidence WHERE id=NEW.id OR cursor=NEW.cursor
+      OR (NEW.kind='operation-confirmed' AND kind='operation-confirmed' AND operation_id=NEW.operation_id AND operation_generation=NEW.operation_generation))
+    BEGIN SELECT RAISE(ABORT,'timeline-identity-conflict'); END`,
   `CREATE TRIGGER run_evidence_immutable BEFORE UPDATE ON run_evidence
     BEGIN SELECT RAISE(ABORT,'run-evidence-immutable'); END`,
   `CREATE TRIGGER run_evidence_retained BEFORE DELETE ON run_evidence
