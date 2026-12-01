@@ -231,6 +231,12 @@ export function readRuntimeProfile(env: NodeJS.ProcessEnv = process.env) {
   return RuntimeProfileSchema.default("production").parse(env[RUNTIME_PROFILE_ENV]);
 }
 
+export const DISPOSABLE_PROFILE_WORKSPACE_ENV = "RELAY_DISPOSABLE_PROFILE_WORKSPACE";
+
+export function readDisposableProfileWorkspace(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env[DISPOSABLE_PROFILE_WORKSPACE_ENV];
+}
+
 export const PARENT_BUILD_ID_ENV = "RELAY_PARENT_BUILD_ID";
 
 export function parentBuildId(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -246,9 +252,15 @@ export function workerBootstrapEnvironment(env: NodeJS.ProcessEnv = process.env)
   }
   const profile = readRuntimeProfile(env);
   if (profile !== "production") result[RUNTIME_PROFILE_ENV] = profile;
+  const disposable = readDisposableProfileWorkspace(env);
+  if (disposable !== undefined) {
+    result[DISPOSABLE_PROFILE_WORKSPACE_ENV] = disposable;
+    const localAppData = windowsLocalApplicationData(env);
+    if (localAppData !== undefined) result.LOCALAPPDATA = localAppData;
+  }
   return Object.freeze(result);
 }
 
-export function windowsLocalApplicationData(): string | undefined {
-  return process.env.LOCALAPPDATA;
+export function windowsLocalApplicationData(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.LOCALAPPDATA;
 }

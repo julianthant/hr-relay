@@ -87,8 +87,19 @@ function restoreSchema53ActorSources(database: DatabaseSync): void {
     WHERE EXISTS (SELECT 1 ${queued})`);
 }
 
+/** Before schema 55 an update of a run-watch message or watch logged only its new id. */
+export function restoreSchema54WatchLinks(database: DatabaseSync): void {
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  for (const table of ["assistant_messages", "assistant_run_watches"] as const) {
+    database.exec(`DROP TRIGGER ${table}_change_update`);
+    database.exec(changeLogTriggers(table)[1]);
+  }
+  database.exec("UPDATE database_states SET schema_version=54; PRAGMA user_version=54");
+}
+
 export function restoreSchema52RunWatches(database: DatabaseSync): void {
-  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) {
+  if (database.prepare("PRAGMA user_version").get()?.user_version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema54WatchLinks(database);
+  if (database.prepare("PRAGMA user_version").get()?.user_version === 54) {
     restoreSchema53ActorSources(database);
     database.exec("DROP TABLE run_state_facts; UPDATE database_states SET schema_version=53; PRAGMA user_version=53");
   }
@@ -100,7 +111,7 @@ export function restoreSchema52RunWatches(database: DatabaseSync): void {
 
 export function restoreSchema51AssistantAttachments(database: DatabaseSync): void {
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
-  if (version === 53 || version === CURRENT_AUTHORITY_SCHEMA_VERSION) restoreSchema52RunWatches(database);
+  if (Number(version) >= 53) restoreSchema52RunWatches(database);
   const [create, ...objects] = ASSISTANT_ATTACHMENTS_MIGRATION.statements;
   assert.ok(create);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_attachments WHERE ordinal > 4").get()?.count, 0);
@@ -114,8 +125,7 @@ export function restoreSchema51AssistantAttachments(database: DatabaseSync): voi
 
 export function restoreSchema50AssistantExecution(database: DatabaseSync): void {
   const version = database.prepare("PRAGMA user_version").get()?.user_version;
-  if (version === ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION || version === 53 || version === CURRENT_AUTHORITY_SCHEMA_VERSION)
-    restoreSchema51AssistantAttachments(database);
+  if (Number(version) >= ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION) restoreSchema51AssistantAttachments(database);
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 51);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_chain_steps WHERE operation_json IS NOT NULL OR events_json<>'[]'").get()?.count, 0);
   assert.equal(database.prepare("SELECT count(*) AS count FROM assistant_proposals WHERE json_type(snapshot_json,'$.chainSteps') IS NOT NULL").get()?.count, 0);
