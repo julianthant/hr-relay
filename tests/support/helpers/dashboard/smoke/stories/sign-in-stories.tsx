@@ -139,7 +139,10 @@ const ACTION = {
 } satisfies Record<InFlight, Story>;
 
 /** The Duo setup window the browser opens, and setting Duo up again over a signed-in profile. */
-type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm" | "reenrol-switching" | "reenrol-cancelling";
+type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
+  | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling";
+const busySwitch = "Relay will switch to the new key when this profile is idle. Busy with 1 run, 2 artifacts.";
+const uncertainSwitch = "The Duo switch may not have finished. If the profile stays closed, restart Relay.";
 const SETUP = {
   "not-started": scene("Setup window, nothing started", { setup: "fast", draft: duoDraft("idle") }),
   "key-pending": scene("Setup window waiting for the security key", { setup: "fast", draft: duoDraft("pending") }),
@@ -149,6 +152,10 @@ const SETUP = {
   "duo-page": scene("Setup window on the Duo page", { setup: "duo", draft: duoDraft("pending") }),
   "duo-confirm": scene("Asked to confirm the device Duo added", { setup: "duo", draft: duoDraft("pending"), confirm: true }),
   "reenrol-switching": scene("Switching to the new key", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Use new key"] }, "Switching…"),
+  "reenrol-waiting": scene("Waiting for profile work before switching keys", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
+    reenrolSwitch: { waiting: true, switching: false, feedback: busySwitch } }, busySwitch),
+  "reenrol-uncertain": scene("The Duo switch outcome is uncertain", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
+    reenrolSwitch: { waiting: false, switching: false, feedback: uncertainSwitch } }, uncertainSwitch),
   "reenrol-cancelling": scene("Cancelling setting Duo up again", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Cancel setup"] }, "Cancelling…"),
 } satisfies Record<SetupWindow, Story>;
 

@@ -42,7 +42,7 @@ function pidAlive(pid: number): boolean {
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return false; throw error; }
 }
 
-async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop") {
+async function startDashboard(processGroup = false, fault?: "stream-close" | "stream-close-unproved" | "stream-handoff" | "transport-close" | "worker-stop" | "read-lane-stuck") {
   const f = await createBoundProfileFixture();
   cleanups.push(() => f.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
@@ -74,7 +74,7 @@ async function startDashboard(processGroup = false, fault?: "stream-close" | "st
   const signIn = await post("profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" });
   assert.equal(PublicProfileStateSchema.parse(await signIn.json()).state, "active");
   const credential = signIn.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
-  return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, lockPort, output: () => output };
+  return { f, barrier, child, exited, markers, diagnostics, post, origin, credential, port, lockPort, output: () => output };
 }
 
 function verifiedShutdownBackup(stateRoot: string) {
@@ -275,6 +275,29 @@ it("Ctrl+C cancels a stream awaiting its first projection fold, backs up and rel
   verifiedShutdownBackup(f.stateRoot);
   const released = await RuntimeLifetimeLock.acquire(lockPort);
   await released.close();
+}, 180_000);
+
+it("Ctrl+C cancels a held notification read, terminates the stuck navigation worker and releases both ports", async () => {
+  const { f, child, exited, output, diagnostics, port, lockPort } = await startDashboard(false, "read-lane-stuck");
+  await until(() => output().includes("Notification source read held") || undefined, "the pending notification read", diagnostics);
+  assert.equal(child.kill("SIGINT"), true);
+  let exit: Awaited<typeof exited> | undefined;
+  void exited.then(result => { exit = result; });
+  await until(() => output().includes("Navigation worker exit 1") || undefined, "forced navigation worker exit", diagnostics, 10_000);
+  assert.match(output(), /Navigation worker close held/u);
+  assert.deepEqual(await until(() => exit, "dashboard exit after terminating the navigation worker", diagnostics, 30_000),
+    { code: 1, signal: null }, diagnostics());
+  assert.deepEqual([...output().matchAll(/"message":"dashboard shutdown","phase":"([^"]+)"/gu)].map(match => match[1]),
+    ["closing transport", "stopping workers", "closing store", "backing up", "done"], diagnostics());
+  const spool = readFileSync(join(f.workspace, ".tracker", "data", "logs", "boot.jsonl"), "utf8");
+  assert.match(spool, /"reason":"read-lane-force-terminated"/u);
+  assert.doesNotMatch(spool + output(), /unhandled-rejection|uncaught-exception/iu);
+  verifiedShutdownBackup(f.stateRoot);
+  for (const releasedPort of [port, lockPort]) {
+    const released = await RuntimeLifetimeLock.acquire(releasedPort);
+    assert.equal(released.port, releasedPort);
+    await released.close();
+  }
 }, 180_000);
 
 it.each(["stream-close", "transport-close", "worker-stop"] as const)("Ctrl+C completes the verified backup before exiting 1 after %s fails", async fault => {

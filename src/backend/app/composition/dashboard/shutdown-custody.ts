@@ -64,7 +64,8 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
       }
       await Promise.all([timelineClosure, assistantClosure, notificationClosure, editorClosure, commandClosure]);
       // Lanes close after their readers stop and before restore, logout or shutdown closes the store they read.
-      try { await readLanes.close(); } catch (error) { failures.push(error); }
+      try { await readLanes.close(cause => stepFailures.push({ step: "read-lane-force-terminated", cause })); }
+      catch (error) { failures.push(error); }
       if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
       producersClosed = true;
     })();

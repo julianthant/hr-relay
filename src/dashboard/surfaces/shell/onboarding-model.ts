@@ -1,6 +1,7 @@
-import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE } from "../../../models/profiles/public-profile.js";
+import { ProfileOnboardingBrowserFailureCodeSchema, PROFILE_ONBOARDING_STATE, PROFILE_WAIT_CODES, profilePendingStep } from "../../../models/profiles/public-profile.js";
 import type { DashboardClient } from "../../client/index.js";
-import type { ConfirmProfileOnboardingDuoRequest, DuoReenrolState, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
+import { DashboardClientError } from "../../client/errors.js";
+import type { ConfirmProfileOnboardingDuoRequest, DuoReenrolState, ProfileBusyCounts, ProfileOnboardingState, ProfileOnboardingMethod, PublicProfileState } from "../../../models/profiles/public-profile.js";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -17,6 +18,7 @@ export interface ServedOnboardingPort {
   readonly unavailable?: boolean;
   /** Set when the draft is a re-enrolment of the signed-in profile: `complete` switches to the new key and `cancel` keeps the old ones. */
   readonly reenrol?: true;
+  readonly reenrolSwitch?: { readonly waiting: boolean; readonly switching: boolean; readonly feedback?: string | undefined };
   readonly authorityScope?: object;
   readonly readRevision?: number;
   /** Set only for the first profile read, so a later sign-in refusal stays on the form. */
@@ -107,6 +109,23 @@ const SIGN_IN_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
 /** Plain lines for sign-in and Duo setup; every other code keeps its catalog sentence. */
 export const signInSentence = (code: string): string => SIGN_IN_SENTENCES[code] ?? operatorFailureSentence(code);
 
+const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo lease"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
+function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined): string {
+  if (counts === undefined) return sentence;
+  const work = BUSY_LABELS.filter(([kind]) => counts[kind] > 0)
+    .map(([kind, label]) => `${counts[kind]} ${label}${counts[kind] === 1 ? "" : "s"}`);
+  return `${sentence} Busy with ${work.join(", ")}.`;
+}
+
+export function profileFailureSentence(state: Extract<PublicProfileState, { state: "refused" | "error" }>): string {
+  return withBusyCounts(signInSentence(state.code), state.busyCounts);
+}
+
+/** The session read refuses as stale while a log out is still moving; that says nothing about how the log out ends. */
+const staleRead = (value: PublicProfileState): boolean => value.state === "refused" && value.code === "PROFILE_SESSION_STALE";
+const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: ProfileBusyCounts | undefined): string =>
+  withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
+const waitError = (error: unknown): boolean => error instanceof Error && "code" in error && typeof error.code === "string" && PROFILE_WAIT_CODES.has(error.code);
 /** Log out is still settling: sign-in waits for the session to change. */
 const awaitingLogout = (state: PublicProfileState | undefined): boolean => state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED";
 /** The last browser was not proved closed: sign-in stays blocked until a session read settles it. */
@@ -116,12 +135,16 @@ const closureUncertain = (state: PublicProfileState | undefined): boolean => (st
  * Splits what the session says into `problem`, which still applies until the session changes (authority, log out, browser closure),
  * and `signInProblem`, the answer to the last sign-in, which the form clears on typing, resubmit and switching between Log in and Sign up.
  */
-export function signInProblems(state: PublicProfileState | undefined, authorityUnavailable: boolean): { problem: string | undefined; signInProblem: string | undefined } {
+export function signInProblems(state: PublicProfileState | undefined, authorityUnavailable: boolean,
+  signInRefusal?: Extract<PublicProfileState, { state: "refused" }>): { problem: string | undefined; signInProblem: string | undefined } {
   if (authorityUnavailable) return { problem: operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE"), signInProblem: undefined };
-  if (awaitingLogout(state)) return { problem: operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"), signInProblem: undefined };
+  if (state?.state === "cancelling" || state?.state === "refused" && state.code === "PROFILE_LOGOUT_BLOCKED") {
+    return { problem: withBusyCounts(operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"), state.busyCounts),
+      signInProblem: signInRefusal === undefined ? undefined : profileFailureSentence(signInRefusal) };
+  }
   if ((state?.state === "refused" || state?.state === "error") && closureUncertain(state)) return { problem: signInSentence(state.code), signInProblem: undefined };
   if (state?.state === "signed-out" && state.logoutIncomplete) return { problem: operatorFailureSentence("PROFILE_LOGOUT_INCOMPLETE"), signInProblem: undefined };
-  if (state?.state === "refused" || state?.state === "error") return { problem: undefined, signInProblem: signInSentence(state.code) };
+  if (state?.state === "refused" || state?.state === "error") return { problem: undefined, signInProblem: profileFailureSentence(state) };
   return { problem: undefined, signInProblem: undefined };
 }
 
@@ -156,7 +179,8 @@ const PAGE_REFUSALS = new Set<string>(["DASHBOARD_FRONTEND_NOT_OWNED", "PROFILE_
 
 export function usePublicProfileSession(client: DashboardClient, enabled: boolean) {
   const [readRevision, setReadRevision] = useState(0);
-  const [settlement, setSettlement] = useState<{ client: DashboardClient; state?: PublicProfileState; failure: boolean; gate?: boolean }>();
+  const [settlement, setSettlement] = useState<{ client: DashboardClient; state?: PublicProfileState; failure: boolean; gate?: boolean;
+    signInRefusal?: Extract<PublicProfileState, { state: "refused" }> }>();
   const state = enabled && settlement?.client === client ? settlement.state : undefined;
   const failure = enabled && settlement?.client === client && settlement.failure;
   const generation = useRef(0);
@@ -173,6 +197,20 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
     const gate = initialRead.current;
     initialRead.current = false;
     setSettlement(current => {
+      const pending = current?.client === client && awaitingLogout(current.state) ? current.state : undefined;
+      if (pending !== undefined && (pending.state === "cancelling" || pending.state === "refused")) {
+        // The lifecycle decides: a wait keeps the log out and its last counts, a sign-in answer shows beside it, and only a terminal reply ends it.
+        const step = profilePendingStep("logout", value);
+        const busyCounts = (step === "wait" && (value.state === "cancelling" || value.state === "refused") ? value.busyCounts : undefined) ?? pending.busyCounts;
+        const counted = <T extends PublicProfileState>(kept: T): T => busyCounts === undefined ? kept : { ...kept, busyCounts };
+        if (value.state === "refused" && step !== "terminal") {
+          return { ...current!, state: counted(value.code === "PROFILE_LOGOUT_BLOCKED" && pending.state === "refused" ? value : pending),
+            signInRefusal: step === "wait" ? current!.signInRefusal : value };
+        }
+        if (value.state === "cancelling" && (pending.state !== "cancelling" || value.operationId === pending.operationId)) {
+          return { client, state: counted(value), failure: false, gate: current!.gate, signInRefusal: current!.signInRefusal };
+        }
+      }
       const retained = current?.client === client && current.state?.state === PROFILE_ONBOARDING_STATE && (value.state === "refused" || value.state === "error");
       const parsedCode = ProfileOnboardingBrowserFailureCodeSchema.safeParse(value.state === "refused" || value.state === "error" ? value.code : undefined);
       const closureUnproved = (value.state === "refused" || value.state === "error") && value.code === "BROWSER_CLOSURE_UNPROVED";
@@ -237,6 +275,7 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
     return () => window.clearInterval(timer);
   }, [client, enabled, onboarding, settle, settleRead]);
   const loggingOut = awaitingLogout(state);
+  const pendingLogout = state?.state === "cancelling" ? state.operationId : undefined;
   const closureUnproved = closureUncertain(state);
   const recovering = Boolean(failure) && state === undefined || closureUnproved;
   const awaitingSession = recovering || loggingOut || state?.state === "refused" || state?.state === "error" || state?.state === "signed-out" && state.resumable === true;
@@ -247,12 +286,14 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
       if (busy.current || reading) return;
       reading = true;
       const request = generation.current;
-      void client.readProfileSession().then(value => {
-        if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && value.state !== "cancelling")) settle(value);
+      // A read that reports the log out held means the session is not revoked yet, so only asking again moves it on.
+      // Only a poll that is still current asks: a newer sign-in or a disposed page sends nothing.
+      void client.readProfileSession().then(value => live.current && generation.current === request && loggingOut && value.state === "refused" && value.code === "PROFILE_LOGOUT_BLOCKED" ? client.logOutProfile() : value).then(value => {
+        if (live.current && generation.current === request && (value.state === "active" || recovering && (value.state === PROFILE_ONBOARDING_STATE || value.state === "signed-out") || loggingOut && !staleRead(value) && (value.state !== "cancelling" || pendingLogout === undefined || value.operationId === pendingLogout))) settle(value);
       }, () => {}).finally(() => { reading = false; });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [client, enabled, awaitingSession, loggingOut, recovering, settle]);
+  }, [client, enabled, awaitingSession, loggingOut, pendingLogout, recovering, settle]);
   const unavailable = Boolean(failure) || closureUnproved;
   const scope = useMemo(() => ({ client, unavailable, operationId: onboarding?.operationId, profileId: onboarding?.profileId, failure }), [client, onboarding?.operationId, onboarding?.profileId, failure, unavailable]);
   const currentScope = useRef(scope); currentScope.current = scope;
@@ -290,7 +331,8 @@ export function usePublicProfileSession(client: DashboardClient, enabled: boolea
   }, [client, onboarding, scope, settle, settleRead, failure, readRevision, unavailable]);
   const refusal = settlement?.client === client && settlement.gate === true && state?.state === "refused" && PAGE_REFUSALS.has(state.code) ? state.code : undefined;
   const servedPort = useMemo<ServedOnboardingPort>(() => refusal === undefined ? port : Object.freeze({ ...port, refusal }), [port, refusal]);
-  return { state, failure, port: servedPort, accountDeletion,
+  const signInRefusal = enabled && settlement?.client === client ? settlement.signInRefusal : undefined;
+  return { state, failure, port: servedPort, accountDeletion, signInRefusal,
     deleteAccount: async (): Promise<void> => {
       if (!live.current || currentSelection.current !== selection || active?.duoState !== "ready" || busy.current || deletionRef.current?.selection === selection) return;
       const request = ++generation.current; busy.current = true;
@@ -379,48 +421,115 @@ const reenrolFailure = (error: unknown): string => {
 
 /** Drives Duo re-enrolment for the signed-in profile and exposes it as the setup window's served port. */
 export function useDuoReenrol(client: DashboardClient, enabled: boolean) {
-  const [state, setState] = useState<DuoReenrolState>();
+  const [loaded, setLoaded] = useState<{ client: DashboardClient; draft: DuoReenrolState }>();
+  const state = enabled && loaded?.client === client ? loaded.draft : undefined;
   const [unavailable, setUnavailable] = useState(false);
   const live = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  useEffect(() => { if (!enabled) setState(undefined); }, [enabled]);
-  const operationId = state?.operationId;
-  const scope = useMemo(() => ({ client, operationId }), [client, operationId]);
+  useEffect(() => { if (!enabled) setLoaded(undefined); }, [enabled]);
+  const operationId = state?.operationId, profileId = state?.profileId;
+  const scope = useMemo(() => ({ client, operationId, profileId, enabled, pending: undefined as "duo-switch" | "duo-cancel" | undefined, closing: false, closed: false, revision: 0, counts: undefined as ProfileBusyCounts | undefined }), [client, operationId, profileId, enabled]);
+  const currentScope = useRef(scope); currentScope.current = scope;
+  const current = useCallback(() => live.current && enabled && currentScope.current === scope && !scope.closed, [enabled, scope]);
+  const [switchState, setSwitchState] = useState<{ scope: typeof scope; feedback?: string | undefined; switching: boolean; waiting: boolean }>();
+  const finish = useCallback(async (action: "complete" | "cancel", automatic = false): Promise<PublicProfileState> => {
+    if (!current() || operationId === undefined || scope.closing) throw new Error("ONBOARDING_SCOPE_REPLACED");
+    const operation = action === "complete" ? "duo-switch" : "duo-cancel";
+    scope.closing = true;
+    scope.revision++;
+    // The click ends any earlier wait, so a cancel sends no further commit; the shown wait and its counts stay until this request settles.
+    scope.pending = undefined;
+    if (action === "complete") setSwitchState(previous => ({ scope, switching: true, waiting: previous?.scope === scope && previous.waiting, feedback: previous?.scope === scope ? previous.feedback : undefined }));
+    let feedback: string | undefined;
+    try {
+      const result = await (action === "complete" ? client.commitProfileDuoReenrol({ operationId }) : client.cancelProfileDuoReenrol({ operationId }));
+      if (!current()) throw new Error("ONBOARDING_SCOPE_REPLACED");
+      if (result.state === "refused" || result.state === "error") {
+        if (profilePendingStep(operation, result) === "wait") {
+          scope.pending = operation;
+          // A wait without counts keeps the last counted reason until a newer count or the operation ends.
+          scope.counts = result.busyCounts ?? scope.counts;
+          feedback = reenrolWait(operation, scope.counts);
+        } else if (action === "complete") feedback = profileFailureSentence(result);
+        throw Object.assign(new Error(result.code), { code: result.code });
+      }
+      if (result.state !== "active" || result.profileId !== profileId || result.duoState !== "ready") throw new Error("ONBOARDING_SCOPE_REPLACED");
+      scope.closed = true;
+      setLoaded(undefined);
+      return result;
+    } catch (error) {
+      // Only a terminal cancel reply clears the wait; a failed switch keeps its line. A retried cancel has no click to answer, so its terminal refusal is shown here.
+      if (current()) setSwitchState(scope.pending !== undefined || action === "complete" ? { scope, switching: false, waiting: scope.pending !== undefined, feedback: feedback ?? reenrolFailure(error) }
+        : automatic ? { scope, switching: false, waiting: false, feedback: `Duo setup not cancelled. ${reenrolFailure(error)}` } : undefined);
+      throw error;
+    } finally { scope.closing = false; }
+  }, [client, current, operationId, profileId, scope]);
   useEffect(() => {
     if (operationId === undefined) return;
     let reading = false;
-    const timer = window.setInterval(() => {
-      if (reading) return;
+    const endPending = (feedback?: string) => {
+      scope.pending = undefined;
+      setSwitchState(feedback === undefined ? undefined : { scope, switching: false, waiting: false, feedback });
+    };
+    const poll = async () => {
+      if (reading || scope.closing || !current()) return;
       reading = true;
-      void client.readProfileDuoReenrol({ operationId }).then(next => { if (live.current) { setState(next); setUnavailable(false); } }, () => { if (live.current) setUnavailable(true); }).finally(() => { reading = false; });
-    }, 1000);
+      const revision = scope.revision;
+      try {
+        // A waiting cancellation is asked again until it settles; no read or commit is sent for it.
+        if (scope.pending === "duo-cancel") { await finish("cancel", true).catch(() => {}); return; }
+        const next = await client.readProfileDuoReenrol({ operationId });
+        if (!current() || scope.revision !== revision) return;
+        if (next.profileId !== profileId) { endPending(); setUnavailable(true); return; }
+        setLoaded({ client, draft: next }); setUnavailable(false);
+        if (scope.pending === "duo-switch" && next.step === "ready") await finish("complete").catch(() => {});
+      } catch (error) {
+        if (!current() || scope.revision !== revision) return;
+        if (waitError(error)) {
+          // A waiting read carries the newest counts: the notice follows them and no commit is sent.
+          const counts = error instanceof DashboardClientError ? error.busyCounts : undefined;
+          if (scope.pending !== undefined && counts !== undefined) {
+            scope.counts = counts;
+            setSwitchState({ scope, switching: false, waiting: true, feedback: reenrolWait(scope.pending, counts) });
+          }
+          return;
+        }
+        // A refusal that is not a wait is terminal: the draft is gone, so no switch or cancellation follows it.
+        if (error instanceof Error && "kind" in error && error.kind === "http") endPending(reenrolFailure(error));
+        setUnavailable(true);
+      }
+      finally { reading = false; }
+    };
+    const timer = window.setInterval(() => { void poll(); }, 1000);
     return () => window.clearInterval(timer);
-  }, [client, operationId]);
+  }, [client, current, finish, operationId, profileId, scope]);
+  const reenrolSwitch = switchState?.scope === scope ? switchState : undefined;
   const port = useMemo<ServedOnboardingPort | undefined>(() => {
     if (state === undefined) return undefined;
-    const step = async (action: Promise<DuoReenrolState>) => { const next = await action; if (live.current) setState(next); return asDraft(next); };
-    const finish = async (action: Promise<PublicProfileState>) => {
-      const result = await action;
-      if (result.state === "refused" || result.state === "error") throw Object.assign(new Error(result.code), { code: result.code });
-      if (live.current) setState(undefined);
-      return result;
+    const step = async (action: () => Promise<DuoReenrolState>) => {
+      if (!current() || scope.closing) throw new Error("ONBOARDING_SCOPE_REPLACED");
+      const revision = ++scope.revision;
+      const next = await action();
+      if (!current() || scope.revision !== revision || next.profileId !== state.profileId) throw new Error("ONBOARDING_SCOPE_REPLACED");
+      setLoaded({ client, draft: next });
+      return asDraft(next);
     };
     const id = { operationId: state.operationId };
     const refused = () => Promise.reject(new Error("ONBOARDING_DRAFT_REQUIRED"));
-    return Object.freeze<ServedOnboardingPort>({ reenrol: true, validate: validateOnboarding, onboarding: asDraft(state), unavailable, authorityScope: scope,
-      complete: () => finish(client.commitProfileDuoReenrol(id)), cancel: () => finish(client.cancelProfileDuoReenrol(id)),
-      cancelDuo: (method, attemptId) => step(client.cancelProfileDuoReenrolAttempt({ ...id, method, attemptId })),
-      showBrowser: () => step(client.showProfileDuoReenrolBrowser(id)),
-      reopenBrowser: () => step(client.reopenProfileDuoReenrolBrowser({ ...id, generation: state.browser.generation })),
-      openPortal: () => step(client.openProfileDuoReenrolPortal(id)),
-      start: method => step(client.startProfileDuoReenrol({ ...id, method })),
-      confirmDuo: confirmation => step(client.confirmProfileDuoReenrol({ operationId: confirmation.operationId, method: confirmation.method, attemptId: confirmation.attemptId, operatorConfirmed: true })),
+    return Object.freeze<ServedOnboardingPort>({ reenrol: true, reenrolSwitch, validate: validateOnboarding, onboarding: asDraft(state), unavailable, authorityScope: scope,
+      complete: () => finish("complete"), cancel: () => finish("cancel"),
+      cancelDuo: (method, attemptId) => step(() => client.cancelProfileDuoReenrolAttempt({ ...id, method, attemptId })),
+      showBrowser: () => step(() => client.showProfileDuoReenrolBrowser(id)),
+      reopenBrowser: () => step(() => client.reopenProfileDuoReenrolBrowser({ ...id, generation: state.browser.generation })),
+      openPortal: () => step(() => client.openProfileDuoReenrolPortal(id)),
+      start: method => step(() => client.startProfileDuoReenrol({ ...id, method })),
+      confirmDuo: confirmation => step(() => client.confirmProfileDuoReenrol({ operationId: confirmation.operationId, method: confirmation.method, attemptId: confirmation.attemptId, operatorConfirmed: true })),
       resume: refused, submit: refused });
-  }, [client, state, unavailable, scope]);
+  }, [client, current, finish, reenrolSwitch, state, unavailable, scope]);
   return { port,
     /** Resolves to the backend's sentence when the re-enrolment could not open. */
     async begin(this: void): Promise<string | undefined> {
-      try { const next = await client.beginProfileDuoReenrol(); if (live.current) { setUnavailable(false); setState(next); } return undefined; }
+      try { const next = await client.beginProfileDuoReenrol(); if (current()) { setUnavailable(false); setLoaded({ client, draft: next }); } return undefined; }
       catch (error) { return reenrolFailure(error); }
     } };
 }

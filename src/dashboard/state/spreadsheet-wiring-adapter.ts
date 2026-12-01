@@ -146,7 +146,7 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       }
       try {
         const refreshed = authority === readAuthority ? await refreshCatalog() : undefined;
-        if (!refreshed?.types?.some(current => canonicalJsonStringify(current) === canonicalJsonStringify(type)) || authority !== readAuthority) return { state: 'uncertain', message: 'The type change is unconfirmed. Check its result before editing it again.' };
+        if (!refreshed?.types?.some(current => canonicalJsonStringify(current) === canonicalJsonStringify(type)) || authority !== readAuthority) return { state: 'uncertain', message: 'Type change not confirmed.' };
         typeIntents.delete(type.id); publish({ pendingTypes: [...typeIntents.values()] });
         return { state: 'confirmed' };
       } catch (error) { return { state: 'uncertain', message: `The type change is unconfirmed. ${message(error)}` }; }
@@ -158,7 +158,7 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
       try {
         if (record === undefined) {
           const status = await client.workbookLibraryActionStatus(libraryId, action.operationId);
-          if (status.state === 'absent') return { state: 'uncertain', message: 'The library change is not yet confirmed. Check its result before changing this file again.' };
+          if (status.state === 'absent') return { state: 'uncertain', message: 'Library change not confirmed.' };
           if (status.state === 'retired') return { state: 'refused', message: status.message };
           record = status.record;
         }
@@ -168,7 +168,7 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
           if (saved.version.id !== action.operationId || saved.libraryId !== libraryId || canonicalJsonStringify(saved.workbook) !== canonicalJsonStringify(action.change.from.workbook)) return { state: 'uncertain', message: 'The values-only version readback does not match the saved draft.' };
         }
         const refreshed = authority === readAuthority ? await refreshCatalog() : undefined;
-        if (refreshed === undefined || authority !== readAuthority) return { state: 'uncertain', message: 'Library authority changed. Check the result from the current library.' };
+        if (refreshed === undefined || authority !== readAuthority) return { state: 'uncertain', message: 'Library changed. Reload it to see the result.' };
         if (refreshed.state === 'failed') throw refreshed.error;
         const current = refreshed.catalog.find(entry => entry.libraryId === libraryId);
         const matches = record.result.removed ? current === undefined : current !== undefined && canonicalJsonStringify(current.state) === canonicalJsonStringify(record.result)
@@ -202,7 +202,7 @@ export function createSpreadsheetWiringAdapter(client: WorkbookLibraryQueries) {
             libraryIntents.delete(entry.libraryId); publish({ pendingLibraries: pendingLibraryIds() });
             await adapter.refreshCatalog();
             return { state: 'refused', message: message(error) };
-          } catch { return { state: 'uncertain', message: 'The library change is unconfirmed. Check its result before changing this file again.' }; }
+          } catch { return { state: 'uncertain', message: 'Library change not confirmed.' }; }
         }
         return adapter.settleLibrary(entry.libraryId);
       }
