@@ -266,8 +266,8 @@ it("publishes a retired workflow's gate notice neutral beside a registered one",
   const lifecycle = new RunRecordService({ database, clock, ids, publishQueued: () => undefined });
   const descriptors = { resolve: (id: string) => id === "person-lookup" ? personLookupDescriptor : undefined as never };
   const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: w.runReader, actorId: "local-operator" });
-  queuedEventOf(w, { seed: 7401, descriptor: personLookupDescriptor });
-  queuedEventOf(w, { seed: 7402, workflow: "retired-workflow" });
+  queuedEventOf(w, { seed: 74, descriptor: personLookupDescriptor });
+  queuedEventOf(w, { seed: 75, workflow: "retired-workflow" });
   const observer = {
     ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
     healthDueAt: () => Infinity,
@@ -279,8 +279,8 @@ it("publishes a retired workflow's gate notice neutral beside a registered one",
   const emitted: NotificationPublication[] = [];
   const unsubscribe = publications.subscribe(publication => emitted.push(publication));
   try {
-    await inbox.publish({ kind: "gate-opened", runId: uuidOf(7401), workflowId: "person-lookup", gateId: "registered-gate" });
-    await inbox.publish({ kind: "gate-opened", runId: uuidOf(7402), workflowId: "retired-workflow", gateId: "retired-gate" });
+    await inbox.publish({ kind: "gate-opened", runId: uuidOf(74), workflowId: "person-lookup", gateId: "registered-gate" });
+    await inbox.publish({ kind: "gate-opened", runId: uuidOf(75), workflowId: "retired-workflow", gateId: "retired-gate" });
     assert.equal(emitted.length, 2);
     const [registered, retired] = emitted.map(publication => publications.project(publication));
     assert.ok(registered !== undefined && retired !== undefined);
