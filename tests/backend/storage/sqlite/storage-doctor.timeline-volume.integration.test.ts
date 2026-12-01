@@ -51,12 +51,12 @@ function rootEvent(record: RunRecord) {
   };
 }
 
-/** A gate span, which `state.db` keeps as run evidence; task spans live in the timeline log. */
-function gateSpan(record: RunRecord, index: number, ts = NOW) {
+/** A gate span at the run root, which `state.db` keeps as run evidence; task spans live in the timeline log. */
+function gateSpan(record: RunRecord, ts = NOW) {
   const e = record.envelope;
   return {
     t: "gate.opened", ts, workflow: e.workflow, runId: e.runId, attempt: e.attempt, traceId: e.traceId,
-    spanPath: `${e.traceId}/gate#${String(index)}`, parentSpanPath: e.traceId, gate: "approval",
+    spanPath: e.traceId, gate: "approval",
   };
 }
 
@@ -167,8 +167,8 @@ describe("storage doctor on a long-lived timeline", () => {
     const record = run(0);
     const pairs = PAGE_ROWS / 2 + 10;
     const prepare = (outOfOrder: boolean) => store([record], (emit) => {
-      for (let index = 1; index <= pairs * 2; index += 1) emit(gateSpan(record, index));
-      if (outOfOrder) emit(gateSpan(record, pairs * 2 + 1, new Date(Date.parse(NOW) - 1000).toISOString()));
+      for (let index = 1; index <= pairs * 2; index += 1) emit(gateSpan(record));
+      if (outOfOrder) emit(gateSpan(record, new Date(Date.parse(NOW) - 1000).toISOString()));
       emit({ ...rootEvent(record), repair: AUTHORITY_RECONSTRUCTION });
     });
     const clean = await prepare(false);
@@ -184,7 +184,7 @@ describe("storage doctor on a long-lived timeline", () => {
     const record = run(0);
     const f = await store([record], (emit) => {
       emit(rootEvent(record));
-      emit(gateSpan(record, 1));
+      emit(gateSpan(record));
     });
     const raw = new DatabaseSync(f.authorityPath), eventId = randomUUID();
     try {

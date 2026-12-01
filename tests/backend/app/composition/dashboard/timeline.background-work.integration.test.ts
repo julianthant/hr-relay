@@ -20,6 +20,7 @@ import { createOperatorProjection } from "../../../../../src/backend/app/composi
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { openLogDatabases, openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import type { LogMutation } from "../../../../../src/backend/storage/events/log-mutations.js";
 import type { LogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { createWorkerLogChannel } from "../../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../../src/backend/runtime/workers/worker-ipc-router.js";
@@ -40,13 +41,14 @@ function bindFileLogs(f: Awaited<ReturnType<typeof trustWorld>>) {
   const files = openLogDatabases(profile.path, profile.stateRoot);
   const reader = openTimelineLogReader(profile.stateRoot, profile.admission.profileBinding, 500);
   let revision = 0;
-  const unbind = database.bindLogPublisher(mutation => {
+  const publish = (mutation: LogMutation) => {
     files.apply([mutation]);
     if (mutation.kind === "append" ? mutation.record.payload.kind !== "debug" : mutation.kind === "purge-runs" || mutation.timelineBefore !== undefined) revision += 1;
-  });
+  };
+  const unbind = database.bindLogPublisher(publish);
   const logs: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> = { ready: Promise.resolve(), committedRevision: () => revision,
     onTimelineCommitted: () => () => {} };
-  return { logs, reader, close: () => { unbind(); reader.close(); files.close(); } };
+  return { logs, reader, publish, close: () => { unbind(); reader.close(); files.close(); } };
 }
 
 it("closes the timeline on an operator-sized synthetic store without using its cold read", async () => {
@@ -661,6 +663,11 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
         db.close();
         if (changes !== 1) throw new Error("expected one peer observation");
       `, f.profile.path, peerId, eventId]);
+      // The peer's own log writer mirrors its observation into timeline.db.
+      const source = fileLogs.reader.page({ after: 0, limit: 500 }).find(record => record.eventId === eventId);
+      if (source === undefined) throw new Error("expected the observation in the timeline file");
+      const { cursor: _cursor, ...mirrored } = source;
+      fileLogs.publish({ kind: "append", record: { ...mirrored, eventId: peerId } });
       tick(250);
     } finally { release.resolve(); }
     await runtime.settled();

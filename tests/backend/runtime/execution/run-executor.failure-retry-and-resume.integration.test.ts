@@ -38,6 +38,7 @@ describe("failure, retry, and resume", () => {
     });
     const harness = await executorHarness({ sessions, stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
     const { database, clock } = harness.authority;
+    const logs = captureLogs(database);
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
 
     const outcome = await executeClaimedRun(harness.deps, { ...claimed, signal: SIGNAL });
@@ -54,7 +55,7 @@ describe("failure, retry, and resume", () => {
     assert.equal(run.lifecycle.errorSummary, failure.summary);
     assert.equal(run.lifecycle.diagnosticSafetyVersion, undefined);
 
-    const failedTaskSpan = harness.emitter.events().find((event) =>
+    const failedTaskSpan = logs.timeline().flatMap(({ payload }) => payload.kind === "span" ? [payload.event] : []).find((event) =>
       event.t === "span.ended" && event.kind === "task" && event.outcome === "failed");
     assert.ok(failedTaskSpan?.t === "span.ended" && failedTaskSpan.kind === "task");
     assert.equal(failedTaskSpan.diagnosticSafetyVersion, 1);
@@ -173,6 +174,7 @@ describe("failure, retry, and resume", () => {
   it("rolls back an ordinary checkpoint when its required timeline event cannot persist", async () => {
     const h = await executorHarness();
     const { database, clock, path } = h.authority;
+    const logs = captureLogs(database);
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
     const raw = new DatabaseSync(path);
     try {
@@ -181,8 +183,8 @@ describe("failure, retry, and resume", () => {
       assert.equal(outcome.state, "failed");
       assert.equal(database.authority.runCheckpoints.latest(WORKFLOW_ID, claimed.run.envelope.itemId, "searching"), undefined);
       assert.equal(database.authority.timelineEvents.page({ runId: RUN_ID }).some((row) => row.payload.kind === "checkpoint-recorded"), false);
-      assert.equal(h.emitter.events().some((event) => event.t === "span.ended" && event.kind === "task"
-        && event.spanPath.includes("/searching#") && event.outcome === "done"), false);
+      assert.equal(logs.timeline().some(({ payload }) => payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task"
+        && payload.event.spanPath.includes("/searching#") && payload.event.outcome === "done"), false);
       assert.equal(h.emitter.events().filter((event) => event.t === "span.ended" && event.kind === "run"
         && event.outcome === "failed").length, 1);
     } finally { raw.close(); }

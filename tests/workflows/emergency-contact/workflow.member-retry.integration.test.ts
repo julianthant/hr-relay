@@ -130,6 +130,7 @@ function assertAccounting(f: Fixture, expectedIds: readonly string[], previousGe
 
 for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable readable receipts and fresh accounting`, async () => {
   const f = fixture;
+  const logs = captureLogs(f.database);
   f.control.failAccounting = parentFailure;
   await f.canonical.execute(f.parentRun, signal());
   const original = f.current(); assert.ok(original.completion);
@@ -221,8 +222,8 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   assert.ok(f.database.authority.evidenceReceipts.listByRun(original.envelope.runId).length >= 2);
   assert.deepEqual(f.database.authority.evidenceReceipts.get(nextReceipt.receiptId), nextReceipt);
   const finalRows = originalBytes(f);
-  const notes = f.database.authority.timelineEvents.page({ runId: original.envelope.runId, limit: 1000 }).filter(row =>
-    row.payload.kind === "note" && row.payload.note.message === "Member retry updated this outcome. The earlier receipt is retained.");
+  const notes = logs.timeline().filter(row => row.scope.kind === "run" && row.scope.runId === original.envelope.runId
+    && row.payload.kind === "note" && row.payload.note.message === "Member retry updated this outcome. The earlier receipt is retained.");
   assert.equal(notes.length, 2);
   const members = readQueueRecordMembers(f.database.authority, f.canonical.lifecycle, f.current(),
     f.database.authority.runs.listChildren(original.envelope.runId), f.resolve); assert.ok(members);

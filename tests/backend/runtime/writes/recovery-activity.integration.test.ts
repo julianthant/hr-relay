@@ -175,11 +175,11 @@ describe("durable recovery activity authority", () => {
     while (f.events.filter(event => event === "closed").length < 2) await Promise.resolve();
     assert.equal(settled, false);
     assert.deepEqual(f.h.database.authority.timelineEvents.page({}).map(record => record.payload.kind), ["recovery-activity-started"]);
-    assert.deepEqual(logs.timeline(), []);
+    assert.deepEqual(logs.timeline().filter(record => record.payload.kind === "note"), []);
     release();
     await rejection;
     assert.deepEqual(f.h.database.authority.timelineEvents.page({}).map(record => record.payload.kind), ["recovery-activity-started", "recovery-activity-ended"]);
-    assert.deepEqual(logs.timeline(), []);
+    assert.deepEqual(logs.timeline().filter(record => record.payload.kind === "note"), []);
     assert.equal(f.h.database.authority.writeIntents.get(f.input.intent.writeIntentId)?.status, "attempting");
   });
 
