@@ -6,7 +6,7 @@ import { it } from "vitest";
 import { z } from "zod";
 import { REPO_ROOT, repoRelative, walkFiles } from "../support/helpers/guard-files.js";
 
-const PRODUCTION_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules", "scripts/dev", "scripts/release"];
+const PRODUCTION_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules", "scripts/dev", "scripts/release", "electron"];
 // The resolver names tsx for source runs only; the build id digests it as the source run's loader.
 const TSX_OWNERS = new Set(["src/backend/app/host/backend-entry.ts", "src/backend/runtime/build-id.ts"]);
 const RELAY_START = "scripts/dev/relay-start.ts";

@@ -5,6 +5,7 @@ import { createInterface } from "node:readline";
 import { app, BrowserWindow, dialog } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
+import { publishedGeneration } from "../scripts/dev/relay-start.ts";
 
 // Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
 const STOP_TIMEOUT_MS = 5 * 60_000;
@@ -54,7 +55,10 @@ function startBackend(): void {
   const { node, root } = sidecar();
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
-  const child = spawn(node, ["--import", "tsx", join(root, "scripts", "dev", "relay-backend.ts")],
+  // The sidecar runs the published backend generation under plain Node; npm run build:backend publishes it.
+  const generation = publishedGeneration(join(root, "dist", "backend"));
+  if (generation === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
+  const child = spawn(node, [join(generation, "relay-backend.js")],
     { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
   backend = child;
   child.stderr?.pipe(log, { end: false });
