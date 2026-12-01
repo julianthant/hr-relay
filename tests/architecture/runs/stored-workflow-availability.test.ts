@@ -16,6 +16,8 @@ const commands = [
   "src/backend/runs/commands/worker-pool-commands.ts",
 ];
 const receiptService = "src/backend/runs/trust/receipt-service.ts";
+const workflowRegistry = "src/backend/app/registries/workflow-registry.ts";
+const workerCompose = "src/backend/app/composition/worker-compose.ts";
 const strictOwners = new Map<string, readonly string[]>([
   ["workflowSource", [
     "src/dashboard/app/workflow-sources.ts",
@@ -26,8 +28,11 @@ const strictOwners = new Map<string, readonly string[]>([
   ["resolveDescriptorOrReject", commands],
   ["requireStoredRunWorkflow", [...commands, "src/backend/runs/commands/write-resolution-command.ts"]],
   ["requireDescriptorMatchesEnvelope", commands],
-  ["workflowModuleOf", ["src/backend/app/registries/workflow-registry.ts"]],
-  ["childWorkflowModuleOf", ["src/backend/app/registries/workflow-registry.ts", "src/backend/app/composition/worker-compose.ts"]],
+  ["workflowModuleOf", [workflowRegistry]],
+  ["childWorkflowModuleOf", [workflowRegistry, workerCompose]],
+  ["moduleOf", [workflowRegistry]],
+  ["childModuleOf", [workflowRegistry]],
+  ["resolveChild", [workflowRegistry, workerCompose, "src/workflows/registry.ts"]],
   ["descriptorFor", [receiptService]],
   ["producerOf", ["src/backend/runs/queries/run-logs.ts"]],
   ["ensureReceipt", [
@@ -40,7 +45,7 @@ const strictOwners = new Map<string, readonly string[]>([
     "src/backend/app/composition/dashboard/run-detail.ts",
     "src/backend/app/composition/dashboard/trust.ts",
     "src/backend/app/composition/dashboard/write-safety.ts",
-    "src/backend/app/composition/explain-compose.ts",
+    "src/backend/app/composition/explain-compose.ts", // The CLI diagnostic requires an exact registered graph before deriving a receipt.
   ]],
   ["resolveDashboardRunReceipt", ["src/backend/app/composition/dashboard/trust.ts", "src/backend/app/composition/dashboard/write-safety.ts"]],
   ["buildRunWorkbookSection", ["src/backend/runs/workbooks.ts", "src/backend/runs/queries/run-sections.ts"]],
@@ -78,4 +83,16 @@ it("rejects aliased strict imports and receipt derivation from a new reader", ()
     'import { workflowSource as resolve } from "../../../dashboard/app/workflow-sources.js";',
     'export const read = (run: RunRecord) => [resolve(run.envelope.workflow), trust["ensureReceipt"](run.envelope.runId)];',
   ].join("\n")), [`${reader}:1 uses workflowSource`, `${reader}:2 uses ensureReceipt`]);
+});
+
+it("rejects strict registry factory methods from a new reader", () => {
+  const reader = "src/backend/runs/queries/new-reader.ts";
+  assert.deepEqual(strictResolverViolations(reader, [
+    'const modules = createWorkflowRegistry(publicModules, childModules);',
+    'const descriptors = createWorkflowDescriptorRegistry(publicDescriptors, childDescriptors);',
+    'modules.moduleOf(run.envelope.workflow);',
+    'modules["childModuleOf"](parent.envelope.workflow, run.envelope.workflow);',
+    'const { resolveChild: resolve } = descriptors;',
+    'resolve(parent.envelope.workflow, run.envelope.workflow);',
+  ].join("\n")), [`${reader}:3 uses moduleOf`, `${reader}:4 uses childModuleOf`, `${reader}:5 uses resolveChild`]);
 });
