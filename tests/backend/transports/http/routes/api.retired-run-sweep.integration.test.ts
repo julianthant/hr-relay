@@ -9,6 +9,7 @@ import { createNoteTimelineWriter } from "../../../../../src/backend/storage/eve
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
+import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { RunRecordSchema, type RunRecord } from "../../../../../src/models/run/record.js";
 import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveDiagnosticContentDigest } from "../../../../../src/models/trust/diagnostic-capture.js";
@@ -247,7 +248,8 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   const notificationIds = [...JSON.stringify(notifications).matchAll(/"notificationId":"([^"]+)"/gu)].map(([, id]) => id);
   assert.ok(notificationIds.length >= notices.length, "the inbox lists every driven notice");
   const population: unknown = await (await fetch(`${origin}/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`)).json();
-  const populationToken = /"token":"([^"]+)"/u.exec(JSON.stringify(population))?.[1] ?? "absent";
+  // The population snapshot token, not the nested selection token.
+  const populationToken = /"(ap1\.[^"]+)"/u.exec(JSON.stringify(population))?.[1] ?? "absent";
 
   const parameters: Readonly<Record<string, readonly string[]>> = {
     runId: [retiredRunId, registered.envelope.runId],
@@ -296,6 +298,20 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     }
   }
 
+  // POST exports read the same search snapshot the GET served.
+  const searchPage = CrossDateSearchPageSchema.parse(JSON.parse(served.get("GET /api/v1/search?q=")?.body ?? "{}"));
+  const selection = { kind: "search", query: { q: "", facets: {} }, snapshot: { ...searchPage.snapshot, generatedAt: searchPage.generatedAt } };
+  for (const format of ["csv", "diagnostic"]) {
+    const response = await fetch(`${origin}/api/v1/exports/search`, { method: "POST", headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({ format, selection }) });
+    const body = await response.text();
+    inspect(`POST /api/v1/exports/search ${format}`, response.status, body);
+    assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
+  }
+  for (const download of ["selected", ".csv"]) {
+    const where = `GET /api/v1/reports/activity/population${download === "selected" ? "/selected" : ".csv"}?${range}&snapshot=${populationToken}`;
+    assert.equal(served.get(where)?.status, 200, `${where} answers with the population snapshot: ${served.get(where)?.body.slice(0, 300) ?? "unrequested"}`);
+  }
   assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${REGISTERED_BUNDLE}/manifest`)?.status, 200, "the registered run's bundle manifest is served");
   assert.equal(served.get(`GET /api/v1/diagnostic-bundles/${RETIRED_BUNDLE}/manifest`)?.status, 404, "the retired run's bundle manifest is refused");
 
