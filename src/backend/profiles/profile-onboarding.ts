@@ -436,7 +436,12 @@ export function createProfileOnboarding(input: {
     },
   };
   return { ...owner,
-    beginTransition(operationId: string): void { if (transition !== undefined || recovery !== undefined) return unavailable(); transition = operationId; },
+    beginTransition(operationId: string): void {
+      // The same draft already draining for another request (a switch and Cancel setup from two tabs) is a wait.
+      if (transition === operationId && recovery === undefined) throw new ProfileSessionRefusedError("PROFILE_DUO_REENROL_BUSY");
+      if (transition !== undefined || recovery !== undefined) return unavailable();
+      transition = operationId;
+    },
     endTransition(operationId: string): void { if (transition !== operationId) return unavailable(); transition = undefined; },
     hasLiveAttempt(attemptId: string): boolean { const lease = leases.get(attemptId); return lease !== undefined && !lease.revoked && !lease.closed; },
     async close(): Promise<void> {

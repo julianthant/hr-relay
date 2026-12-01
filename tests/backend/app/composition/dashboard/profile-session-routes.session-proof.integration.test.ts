@@ -18,7 +18,7 @@ import { createServedOnboardingPort } from "../../../../../src/dashboard/surface
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { PROFILE_PENDING_REPLIES, PublicProfileStateSchema, type ProfilePendingState, type ProfileRequestKind } from "../../../../../src/models/profiles/public-profile.js";
+import { DuoReenrolStateSchema, PROFILE_PENDING_REPLIES, PublicProfileStateSchema, type ProfilePendingState, type ProfileRequestKind } from "../../../../../src/models/profiles/public-profile.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
@@ -540,6 +540,8 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
   let profile: ReturnType<typeof storageCompose.composeProfileRuntime> | undefined, token: string | undefined, database: AuthorityDatabase | undefined;
   let draining: PromiseWithResolvers<undefined> | undefined, resuming: PromiseWithResolvers<undefined> | undefined;
+  // Set to change the profile's custody once between a proved-idle drain and its revocation.
+  let changeCustody: (() => void) | undefined;
   const entered = Promise.withResolvers<undefined>(), settling = Promise.withResolvers<undefined>();
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
@@ -548,7 +550,8 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
       selectedContext(selected) { const context = composed.selectedContext(selected); token = selected; database = context.database; return context; },
       async drainForLogout(selected) {
         if (draining !== undefined) { entered.resolve(undefined); await draining.promise; }
-        return composed.drainForLogout(selected);
+        await composed.drainForLogout(selected);
+        changeCustody?.(); changeCustody = undefined;
       } };
   });
   // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -585,12 +588,13 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     const counts = { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 };
     const logout = () => post("/api/v1/profile/logout", {}, credential);
     const switchPerson = () => post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" }, credential);
+    const signInAgain = () => post("/api/v1/profile/sign-in", { email: "fixture@ucsd.edu", password: "disposable-fixture-password" }, credential);
     const readState = () => fetch(`${origin}/api/v1/profile/state`, { headers: { origin, "x-relay-session": credential } });
     // What the session sends for each request kind of the lifecycle.
     const requests: Readonly<Record<ProfileRequestKind, readonly (() => Promise<Response>)[]>> = {
       logout: [logout],
       read: [readState],
-      "sign-in": [switchPerson],
+      "sign-in": [switchPerson, signInAgain],
       duo: ["read", "commit", "cancel"].map(step => () => post(`/api/v1/profile/duo/reenrol/${step}`, { operationId: OPERATION }, credential)),
     };
     const faults = () => {
@@ -654,11 +658,17 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.equal(faults(), before);
     assert.equal(store.authority.runs.admission().state, "draining");
     await cells("logout-held", counts);
-    // Served cells of the held state wait the same way: log out proves idle again, and a switch asks the busy profile.
+    // A served log out of the held state waits the same way: it proves idle again.
     await waits("logout-held: logout", logout, "PROFILE_LOGOUT_BLOCKED", counts);
-    await waits("logout-held: sign-in", switchPerson, "PROFILE_TRANSITION_BLOCKED", counts);
 
+    // Custody that changes after the drain proved idle keeps the admission hold for a fresh proof; the read and the retry stay current.
     holding = false;
+    const observe = store.readProfileResourceCustody.bind(store), queued = RunRecordSchema.parse(QUEUED_RUN);
+    changeCustody = () => { vi.spyOn(store, "readProfileResourceCustody").mockImplementationOnce(() => ({ ...observe(), runs: [queued] })); };
+    await waits("logout-ready: custody changed before revocation", logout, "PROFILE_LOGOUT_BLOCKED", undefined);
+    assert.equal(store.authority.runs.admission().state, "draining");
+    await cells("logout-held", undefined);
+
     resuming = Promise.withResolvers<undefined>();
     const last = logout();
     await settling.promise;
@@ -668,6 +678,52 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   } finally {
     draining?.resolve(undefined); resuming?.resolve(undefined); proofHold?.resolve(undefined);
     settlement.mockRestore(); proof.mockRestore(); syncBuiltinESMExports();
+    await runtime?.stop();
+    fixture.machine.release();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+it("answers Cancel setup from a second tab with the typed busy wait while an automatic switch drains the same draft, then the switch commits", async () => {
+  const fixture = await publicProfileShellFixture();
+  const synthetic = syntheticOnboardingDuo(), entered = Promise.withResolvers<undefined>();
+  let closing: PromiseWithResolvers<undefined> | undefined;
+  let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
+  try {
+    runtime = await start(fixture, { onboardingDuo: { ...synthetic, async closeBrowser(browser) {
+      if (closing !== undefined) { entered.resolve(undefined); await closing.promise; }
+      return synthetic.closeBrowser(browser);
+    } } });
+    const origin = `http://127.0.0.1:${runtime.port}`;
+    const enrolled = await (await readyPublicSignUp(origin)).finish();
+    const credential = enrolled.headers.get("x-relay-session") ?? undefined; assert.ok(credential);
+    // Both tabs carry the same session credential.
+    const post = (step: string, body: unknown) => fetch(`${origin}/api/v1/profile/duo/reenrol/${step}`, { method: "POST",
+      headers: { origin, "content-type": "application/json", "x-relay-session": credential }, body: JSON.stringify(body) });
+    const begun = DuoReenrolStateSchema.parse(await (await post("begin", {})).json()), operationId = begun.operationId;
+    assert.equal((await post("browser", { operationId })).status, 200);
+    const started = DuoReenrolStateSchema.parse(await (await post("start", { operationId, method: "key" })).json());
+    const confirmed = DuoReenrolStateSchema.parse(await (await post("confirm", { operationId, method: "key", attemptId: started.methods.key.attemptId, operatorConfirmed: true })).json());
+    assert.equal(confirmed.step, "ready");
+    const faults = () => {
+      const log = readLocalDebugLog(fixture.machine.stateRoot);
+      return log.state === "absent" ? 0 : log.records.filter(record => JSON.stringify(record).includes("\"profile-request\"")).length;
+    };
+
+    closing = Promise.withResolvers<undefined>();
+    const switching = post("commit", { operationId });
+    await entered.promise;
+    const before = faults(), cancel = await post("cancel", { operationId });
+    assert.deepEqual([cancel.status, await cancel.json()], [409, { state: "refused", code: "PROFILE_DUO_REENROL_BUSY" }]);
+    assert.equal(faults(), before, "the busy cancel wrote a fault");
+    closing.resolve(undefined);
+    const switched = PublicProfileStateSchema.parse(await (await switching).json());
+    assert.deepEqual([switched.state, switched.state === "active" && switched.duoState], ["active", "ready"]);
+    // The retried cancel meets the committed draft: a terminal answer, not another wait.
+    const retried = await post("cancel", { operationId });
+    assert.deepEqual([retried.status, await retried.json()], [409, { state: "refused", code: "PROFILE_SESSION_STALE" }]);
+  } finally {
+    closing?.resolve(undefined);
     await runtime?.stop();
     fixture.machine.release();
     rmSync(fixture.root, { recursive: true, force: true });

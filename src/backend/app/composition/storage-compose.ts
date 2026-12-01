@@ -1268,8 +1268,12 @@ export function composeProfileRuntime(input: Readonly<{
     prepareLogout: (profileId, admission) => {
       const entry = resources.get(profileId)?.ordinary, drain = entry?.logoutDrain;
       if (entry === undefined || entry.admission !== admission || entry.context === undefined || drain?.state !== "ready"
-        || machine.readProfileRegistry().sessionGeneration !== drain.epoch
-        || canonicalJsonStringify(entry.context.database.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
+        || machine.readProfileRegistry().sessionGeneration !== drain.epoch) {
+        throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
+      }
+      if (canonicalJsonStringify(entry.context.database.readProfileResourceCustody()) !== canonicalJsonStringify(drain.custody)) {
+        // Custody changed after the idle proof: the admission hold stays and the next log out proves idle again.
+        entry.logoutDrain = { state: "busy", epoch: drain.epoch, commandId: drain.commandId }; entry.state = "open";
         throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: busyCounts(profileId) });
       }
       admission.assertProfileRuntime();
