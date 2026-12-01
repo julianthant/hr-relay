@@ -1,7 +1,7 @@
 import { runIndex } from "./isolated-history-store.js";
 import { CURRENT_RUN_SETTLEMENT_SQL } from "./run-settlement-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
-import { timelineEventFromRow } from "./timeline-repository.js";
+import { assertRunStateFactOwner, runStateFactFromRow } from "./run-state-facts.js";
 import { failureResolutionFromRow } from "./failure-resolution.js";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { z } from "zod";
@@ -66,20 +66,18 @@ export function createRunSummaries(database: DatabaseSync, waitState: (run: RunR
     const failures=failureSources.grouped,resolutions=failureSources.resolutions;
     const events=new Map<string,{cursor:number;startedAt:string|null;queueTitle:string|null}>();
     const byRun=new Map(runs.map(run=>[String(run.envelope.runId),run]));
-    const eventFilter = "kind IN ('run.queued','run.claimed')";
-    const eventRows = selected === undefined
-      ? statements.prepare(`SELECT * FROM timeline_events WHERE ${eventFilter} ORDER BY cursor`).all()
-      : statements.prepare(`SELECT * FROM timeline_events WHERE run_id IN (SELECT value FROM json_each(?)) AND ${eventFilter} ORDER BY run_id,cursor`).all(ids);
-    for(const raw of eventRows) {
-      const event=timelineEventFromRow(raw);
-      if(event.scope.kind !== "run" || event.payload.kind !== "span"
-        || (event.payload.event.t !== "run.queued" && event.payload.event.t !== "run.claimed"))throw new Error("run-summary-span-kind-invalid");
-      const owner=byRun.get(event.scope.runId),span=event.payload.event;
-      if(owner === undefined || owner.envelope.workflow !== event.workflow || owner.envelope.traceId !== span.traceId
-        || owner.envelope.runId !== span.runId || span.attempt > owner.envelope.attempt)throw new Error("run-summary-span-owner-mismatch");
-      const prior=events.get(event.scope.runId) ?? {cursor:0,startedAt:null,queueTitle:null};
-      events.set(event.scope.runId,{cursor:event.cursor,startedAt:prior.startedAt ?? (span.t === "run.claimed" ? span.ts : null),
-        queueTitle:prior.queueTitle ?? (span.t === "run.queued" ? span.title ?? null : null)});
+    const stateFilter = "kind IN ('admitted','claimed')";
+    const stateRows = selected === undefined
+      ? statements.prepare(`SELECT * FROM run_state_facts WHERE ${stateFilter} ORDER BY cursor`).all()
+      : statements.prepare(`SELECT * FROM run_state_facts WHERE run_id IN (SELECT value FROM json_each(?)) AND ${stateFilter} ORDER BY run_id,cursor`).all(ids);
+    for (const raw of stateRows) {
+      const row = runStateFactFromRow(raw);
+      const owner = byRun.get(row.runId);
+      if (owner === undefined) throw new Error("run-summary-state-owner-missing");
+      assertRunStateFactOwner(owner, row);
+      const prior = events.get(row.runId) ?? { cursor: 0, startedAt: null, queueTitle: null };
+      events.set(row.runId, { cursor: row.cursor, startedAt: prior.startedAt ?? (row.fact.kind === "claimed" ? row.fact.at : null),
+        queueTitle: prior.queueTitle ?? (row.fact.kind === "admitted" ? row.fact.title : null) });
     }
     const children = new Map<string, { runId: string; state: string; outcome: string | null }[]>();
     const childRuns = selected === undefined ? runs : statements.prepare(`SELECT * FROM runs ${runIndex(database, "runs_parent_idx")} WHERE parent_id IN (SELECT value FROM json_each(?)) ORDER BY parent_id,id`).all(ids).map(runRecordFromRow);

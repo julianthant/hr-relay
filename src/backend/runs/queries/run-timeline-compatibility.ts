@@ -14,10 +14,47 @@ export type RunTimelineEvidenceSource = Pick<RunDetailQueryDeps, "timeline"> & {
 };
 type RecordedAction = NonNullable<NonNullable<NoteWire["action"]>["operation"]> | DeclaredActionOccurrence;
 
+export function assertRunStateTimelineCompatible(run: RunRecord, timeline: RunDetailDescriptorView["timeline"],
+  authority: RunTimelineEvidenceSource["authority"], steps: readonly { spanPath: string }[]) {
+  if (timeline === undefined) return;
+  const { node } = compatibleNodes(timeline, false);
+  for (const step of steps) node(nodeIdOfTaskSpanPath(step.spanPath));
+  assertStateNodes(run, authority, node);
+}
+
 export function hasRunDescriptorDrift(run: RunRecord,
   descriptor: Pick<RunDetailDescriptorView, "version" | "contractFingerprint"> | undefined): boolean {
   return descriptor?.version !== undefined && descriptor.contractFingerprint !== undefined
     && (descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint);
+}
+
+function compatibleNodes(timeline: NonNullable<RunDetailDescriptorView["timeline"]>, allowHistoricalNodes: boolean) {
+  const historicalNodes = new Set<string>();
+  if (timeline.some(category => category.key === undefined)) throw new LogIdentityRefusedError("timeline category identity is missing");
+  const resolveOwner = runTimelineOwnerResolver(timeline);
+  const node = (id: string | undefined) => {
+    const owner = resolveOwner(id);
+    if (id === undefined || owner.kind === "ambiguous" || !allowHistoricalNodes && owner.kind !== "owned") {
+      throw new LogIdentityRefusedError("timeline node has no unique declared category");
+    }
+    if (owner.kind !== "owned") historicalNodes.add(id);
+  };
+  return { node, historicalNodes };
+}
+
+function assertStateNodes(run: RunRecord, authority: RunTimelineEvidenceSource["authority"], node: (id: string | undefined) => void) {
+  for (const checkpoint of authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId)) {
+    if (checkpoint.runId === run.envelope.runId) node(checkpoint.nodeId);
+  }
+  for (const gate of authority.listGateResults(run.envelope.runId)) {
+    node(gate.nodeId);
+    node(gate.gateId);
+  }
+  if (run.lifecycle.state === "parked-gate") {
+    node(run.lifecycle.gateId);
+    node(run.lifecycle.resumeAt);
+  }
+  if (run.lifecycle.state === "running" && run.lifecycle.currentNodeId !== undefined) node(run.lifecycle.currentNodeId);
 }
 
 export function assertRunTimelineCompatible(
@@ -28,17 +65,8 @@ export function assertRunTimelineCompatible(
   records?: readonly TimelineEventRecord[],
   allowHistoricalNodes = false,
 ): ReadonlySet<string> {
-  const historicalNodes = new Set<string>();
-  if (timeline === undefined) return historicalNodes;
-  if (timeline.some(category => category.key === undefined)) throw new LogIdentityRefusedError("timeline category identity is missing");
-  const resolveOwner = runTimelineOwnerResolver(timeline);
-  const node = (id: string | undefined) => {
-    const owner = resolveOwner(id);
-    if (id === undefined || owner.kind === "ambiguous" || !allowHistoricalNodes && owner.kind !== "owned") {
-      throw new LogIdentityRefusedError("timeline node has no unique declared category");
-    }
-    if (owner.kind !== "owned") historicalNodes.add(id);
-  };
+  if (timeline === undefined) return new Set();
+  const { node, historicalNodes } = compatibleNodes(timeline, allowHistoricalNodes);
   const identity = (value: Readonly<{ runId: string; nodeId: string }> | undefined) => {
     if (value?.runId === run.envelope.runId) node(value.nodeId);
   };
@@ -67,18 +95,7 @@ export function assertRunTimelineCompatible(
   };
   for (const span of row?.taskSpans ?? []) node(nodeIdOfTaskSpanPath(span.spanPath));
   for (const gate of [...row?.openGates ?? [], ...row?.resolvedGates ?? []]) node(gate.gate);
-  for (const checkpoint of source.authority.listCheckpoints(run.envelope.workflow, run.envelope.itemId)) {
-    if (checkpoint.runId === run.envelope.runId) node(checkpoint.nodeId);
-  }
-  for (const gate of source.authority.listGateResults(run.envelope.runId)) {
-    node(gate.nodeId);
-    node(gate.gateId);
-  }
-  if (run.lifecycle.state === "parked-gate") {
-    node(run.lifecycle.gateId);
-    node(run.lifecycle.resumeAt);
-  }
-  if (run.lifecycle.state === "running" && run.lifecycle.currentNodeId !== undefined) node(run.lifecycle.currentNodeId);
+  assertStateNodes(run, source.authority, node);
   for (const record of records ?? readTimelineRecords(source.timeline, 0, run.envelope.runId).records) {
     const payload = record.payload;
     if (payload.kind === "span") {

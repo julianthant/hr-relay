@@ -1647,6 +1647,7 @@ function rebuildStagedProjections(
           queueParents: envelopes => staged.authority.dependencies.parents(envelopes),
           listCheckpoints: (workflowId, itemId) => staged.authority.runCheckpoints.listByItem(workflowId, itemId),
           listGateResults: runId => staged.authority.gateResults.listByRun(runId),
+          runStateFacts: staged.authority.runStateFacts,
           listWorkerPools: () => staged.authority.workerPools.list(),
           listRunBatches: () => staged.authority.runSessions.list(),
           getRunBatch: (id) => staged.authority.runSessions.get(id),
@@ -1660,7 +1661,7 @@ function rebuildStagedProjections(
         },
         descriptors: { resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor },
       });
-      projection.rebuildFromTimeline();
+      projection.rebuildFromAuthority();
       const health = projection.health();
       if (health.state === "degraded") {
         // A failed projection rebuild refuses restore instead of serving empty surfaces.

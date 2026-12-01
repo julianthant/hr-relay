@@ -20,6 +20,7 @@ import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import type { planStepOmissions } from "../../../models/workflow/step-omission.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import type { RunStepFact } from "../../storage/sqlite/run-state-facts.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
 import type { runSpanPath, SpanEmitter } from "../../logs/span-emitter.js";
 import type { RunMutationOutcome, WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
@@ -31,7 +32,7 @@ import type { WriteSequencer } from "./run-execution-write.js";
 /** The authority surface a run execution needs; `AuthorityDatabase` satisfies it. */
 export interface RunExecutionAuthority {
   readonly evidenceSchemaHash?: EvidenceSchemaReader;
-  readonly authority: Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "artifactOutbox" | "timelineEvents" | "runResults">
+  readonly authority: Pick<AuthorityRepositories, "runCheckpoints" | "gateResults" | "artifactOutbox" | "timelineEvents" | "runResults" | "runStateFacts">
     & { readonly runs: Pick<AuthorityRepositories["runs"], "get"> }
     & Partial<Pick<AuthorityRepositories, "configSnapshots">>;
   afterAuthorityCommit(publish: () => void): void;
@@ -61,11 +62,12 @@ export interface ChildRunExecutor {
   executeChildRuns(context: ChildRunBatchContext): Promise<unknown>;
 }
 export interface RunArtifactProjector {
-  projectOutbox(outboxIds: readonly string[]): Promise<Readonly<{ projected: number }>>;
+  /** For a nonempty batch, settle its authority state inside the final acknowledgement transaction. */
+  projectOutbox(outboxIds: readonly string[], settleBatch?: () => void): Promise<Readonly<{ projected: number }>>;
 }
 
 export interface RunExecutorDependencies {
-  readonly beforeConfirmedWrite?: () => Promise<void>;
+  readonly flushDiagnostics?: () => Promise<void>;
   readonly debugEvents?: Pick<ReturnType<typeof import("../../logs/debug-events.js").createDebugEventWriter>, "emit">;
   readonly publishCheckpoint?: (repositories: AuthorityRepositories, checkpoint: RunCheckpointRecord) => void;
   readonly lifecycle: WorkerRunLifecyclePort;
@@ -103,6 +105,13 @@ export interface ClaimedRunInput {
   readonly signal: AbortSignal;
 }
 
+type StartedStep = Extract<RunStepFact, { kind: "step-started" }>;
+type TaskStepOutcome = "done" | "failed" | "cancelled";
+type PendingTaskStep = Readonly<{
+  fact: StartedStep;
+  deliver?: (outcome: TaskStepOutcome, at: IsoInstant) => void;
+}>;
+
 export interface RunExecutionContext {
   readonly deps: RunExecutorDependencies;
   readonly input: ClaimedRunInput;
@@ -119,7 +128,11 @@ export interface RunExecutionContext {
   readonly requireOriginalClaim: (current: RunRecord) => void;
   readonly pauseAtBoundary: () => void;
   readonly workerTransition: (current: RunRecord, lifecycle: RunLifecycle) => RunMutationOutcome;
-  readonly transitionTo: (lifecycle: RunLifecycle) => Promise<RunRecord>;
+  readonly transitionTo: (lifecycle: RunLifecycle, step?: PendingTaskStep) => Promise<RunRecord>;
+  readonly retainTaskStep: (step: PendingTaskStep) => void;
+  readonly taskStepPending: () => boolean;
+  readonly finishTaskStep: (outcome: TaskStepOutcome) => void;
+  readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{
     runId: RunRecord["envelope"]["runId"];
