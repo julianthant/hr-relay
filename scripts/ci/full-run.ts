@@ -6,7 +6,8 @@ const SIX_HOURS = 6 * 60 * 60_000;
 const FULL_EVENTS = ["schedule", "workflow_dispatch"];
 export const START_STEP = "Start the full run";
 
-interface Run { id: number; event: string; path: string; head_sha: string; html_url: string; head_repository?: { full_name: string } | null }
+interface Run { id: number; event: string; path: string; head_sha: string; html_url: string; conclusion: string | null;
+  head_repository?: { full_name: string } | null }
 interface Job { id: number; run_id: number; name: string; conclusion: string | null; head_sha: string;
   steps?: { name: string; conclusion: string | null }[] }
 interface CheckRun { id: number; conclusion: string | null; app?: { slug: string } | null }
@@ -31,33 +32,44 @@ export interface GitHub {
 }
 export interface Context { repo: Repo; runId: number; sha: string; payload: { pull_request?: PullRequest } }
 
-// A green full run is the `full` job of a scheduled or dispatched full.yml run at exactly this commit.
-export async function greenFullRun(github: GitHub, repo: Repo, sha: string): Promise<Run | undefined> {
+async function findFullRun(github: GitHub, repo: Repo, sha: string, includeFailure: boolean) {
   const checks = await github.paginate<CheckRun>(github.rest.checks.listForRef,
     { ...repo, ref: sha, check_name: "full", filter: "all", per_page: 100 });
   for (const check of checks) {
-    if (check.conclusion !== "success" || check.app?.slug !== "github-actions") continue;
+    const { conclusion } = check;
+    if (conclusion !== "success" && (conclusion !== "failure" || !includeFailure)) continue;
+    if (check.app?.slug !== "github-actions") continue;
     const { data: job } = await github.rest.actions.getJobForWorkflowRun({ ...repo, job_id: check.id });
-    if (job.name !== "full" || job.conclusion !== "success" || job.head_sha !== sha) continue;
+    if (job.name !== "full" || job.conclusion !== conclusion || job.head_sha !== sha) continue;
     const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: job.run_id });
+    // The final job can report failure when an upstream job in a cancelled workflow was cancelled.
+    if (conclusion === "failure" && run.conclusion !== "failure") continue;
     if (FULL_EVENTS.includes(run.event) && run.path.split("@")[0] === WORKFLOW && run.head_sha === sha
-      && run.head_repository?.full_name === `${repo.owner}/${repo.repo}`) return run;
+      && run.head_repository?.full_name === `${repo.owner}/${repo.repo}`) return { run, conclusion };
   }
   return undefined;
+}
+
+// A green full run is the successful `full` job of a scheduled or dispatched full.yml run at exactly this commit.
+export async function greenFullRun(github: GitHub, repo: Repo, sha: string): Promise<Run | undefined> {
+  return (await findFullRun(github, repo, sha, false))?.run;
 }
 
 export async function decideFullRun({ github, context, now }: { github: GitHub; context: Context; now: number }):
   Promise<{ start: boolean; reason: string }> {
   const { repo, sha } = context;
-  const green = await greenFullRun(github, repo, sha);
-  if (green) return { start: false, reason: `Development ${sha} already passed its full run ${green.html_url}.` };
+  const completed = await findFullRun(github, repo, sha, true);
+  if (completed) {
+    const verdict = completed.conclusion === "success" ? "passed" : "failed";
+    return { start: false, reason: `Development ${sha} already ${verdict} its full run ${completed.run.html_url}.` };
+  }
   // A running full run keeps CI busy, so an idle tick never overlaps one.
   const busy: Run[] = [];
   for (const status of ["queued", "in_progress"]) {
     busy.push(...(await github.paginate<Run>(github.rest.actions.listWorkflowRunsForRepo, { ...repo, status, per_page: 100 }))
       .filter(run => run.id !== context.runId));
   }
-  if (busy.length === 0) return { start: true, reason: `Development ${sha} has no green full run and CI is idle.` };
+  if (busy.length === 0) return { start: true, reason: `Development ${sha} has no terminal full run and CI is idle.` };
   const recent: Run[] = [];
   for (const event of FULL_EVENTS) {
     recent.push(...(await github.paginate<Run>(github.rest.actions.listWorkflowRuns, { ...repo, workflow_id: WORKFLOW_FILE,
@@ -70,7 +82,7 @@ export async function decideFullRun({ github, context, now }: { github: GitHub; 
       return { start: false, reason: `CI has ${busy.length} queued or running runs and full run ${run.html_url} started in the last 6 hours.` };
     }
   }
-  return { start: true, reason: `Development ${sha} has no green full run and no full run started in the last 6 hours.` };
+  return { start: true, reason: `Development ${sha} has no terminal full run and no full run started in the last 6 hours.` };
 }
 
 // Staging and release pull requests pass only on a green full run of the exact content they carry.

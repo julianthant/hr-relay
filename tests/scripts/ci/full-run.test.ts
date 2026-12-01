@@ -10,7 +10,8 @@ const sha = "a".repeat(40);
 const now = Date.parse("2026-11-22T12:00:00Z");
 const hours = (count: number) => new Date(now - count * 3_600_000).toISOString();
 
-interface FakeRun { id: number; event: string; path: string; head_sha: string; created_at: string; started: boolean; full?: string; repo?: string }
+interface FakeRun { id: number; event: string; path: string; head_sha: string; created_at: string; started: boolean;
+  full?: string; conclusion?: string; repo?: string }
 interface Fake { runs?: FakeRun[]; busy?: Record<string, number[]>; foreignChecks?: { sha: string; id: number; conclusion: string; slug: string }[];
   commits?: Record<string, { tree: string; parents: string[] }> }
 
@@ -39,6 +40,7 @@ function fake({ runs = [], busy = {}, foreignChecks = [], commits = {} }: Fake) 
           const run = runFor(Number(run_id));
           if (!run) throw new Error("API 404");
           return Promise.resolve({ data: { ...run, html_url: `https://example.test/runs/${run.id}`,
+            conclusion: run.conclusion ?? run.full ?? null,
             head_repository: { full_name: run.repo ?? "owner/relay" } } });
         },
         listJobsForWorkflowRun: method("jobs", ({ run_id }) => {
@@ -97,7 +99,7 @@ describe("scheduled full-run decision", () => {
   });
 
   it("starts a changed head after a recent full run only when CI is idle", async () => {
-    const recent = scheduled(1, { head_sha: "b".repeat(40), created_at: hours(2) });
+    const recent = scheduled(1, { head_sha: "b".repeat(40), created_at: hours(2), full: "failure" });
     expect(await decide({ runs: [recent], busy: { in_progress: [99] } }))
       .toMatchObject({ start: true, reason: expect.stringContaining("CI is idle") as string });
     for (const busy of [{ queued: [5] }, { in_progress: [5] }] as Record<string, number[]>[]) {
@@ -105,13 +107,20 @@ describe("scheduled full-run decision", () => {
     }
   });
 
-  it("retries a failed same head on the next idle tick and waits six hours while CI is busy", async () => {
+  it("skips an exact head after a failed full run regardless of how long ago it failed", async () => {
+    const failed = scheduled(1, { event: "workflow_dispatch", full: "failure", created_at: hours(30) });
+    const skipped = scheduled(2, { started: false, full: "skipped", conclusion: "success" });
+    expect(await decide({ runs: [skipped, failed] })).toEqual({ start: false,
+      reason: `Development ${sha} already failed its full run https://example.test/runs/1.` });
+  });
+
+  it("retries a cancelled full run under the normal idle and six-hour rules", async () => {
     for (const full of ["failure", "cancelled"]) {
-      const failed = scheduled(1, { full, created_at: hours(1) });
-      expect(await decide({ runs: [failed] })).toMatchObject({ start: true, reason: expect.stringContaining("CI is idle") as string });
-      expect(await decide({ runs: [failed], busy: { in_progress: [5] } }))
+      const cancelled = scheduled(1, { full, conclusion: "cancelled" });
+      expect(await decide({ runs: [cancelled] })).toMatchObject({ start: true, reason: expect.stringContaining("CI is idle") as string });
+      expect(await decide({ runs: [cancelled], busy: { in_progress: [5] } }))
         .toMatchObject({ start: false, reason: expect.stringContaining("started in the last 6 hours") as string });
-      expect(await decide({ runs: [{ ...failed, created_at: hours(7) }], busy: { in_progress: [5] } })).toMatchObject({ start: true });
+      expect(await decide({ runs: [{ ...cancelled, created_at: hours(7) }], busy: { in_progress: [5] } })).toMatchObject({ start: true });
     }
   });
 
@@ -128,12 +137,12 @@ describe("scheduled full-run decision", () => {
     expect((await decideFullRun({ github, context: context(), now })).start).toBe(false);
   });
 
-  it("ignores success claims outside the standalone full workflow at this commit", async () => {
+  it("ignores verdicts outside the standalone full workflow at this commit", async () => {
     const forged = [
       scheduled(1, { event: "push", started: false }),
       scheduled(2, { path: ".github/workflows/staging.yml", started: false }),
       scheduled(3, { repo: "fork/relay", started: false }),
-      scheduled(4, { path: ".github/workflows/development.yml" }),
+      scheduled(4, { path: ".github/workflows/development.yml", full: "failure" }),
     ];
     const foreignChecks = [{ sha, id: 7, conclusion: "success", slug: "other-app" }];
     expect(await decide({ runs: forged, foreignChecks, busy: { in_progress: [5] } })).toMatchObject({ start: true });
