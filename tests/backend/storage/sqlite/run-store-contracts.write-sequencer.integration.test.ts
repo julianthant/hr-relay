@@ -69,10 +69,11 @@ describe("the seven-beat happy path", () => {
         ["span.started", "wf-090000-2222/submit-write/commit#1", ""],
         ["transaction.fenced", "wf-090000-2222/submit-write/commit#1", ""],
         ["data.observed", "wf-090000-2222/submit-write/commit#1", "ucpath/save-write-fixture"],
-        ["span.ended", "wf-090000-2222/submit-write/commit#1", ""],
         ["span.started", "wf-090000-2222/submit-write/verify#1", ""],
         ["data.observed", "wf-090000-2222/submit-write/verify#1", "ucpath/read-write-fixture-verify"],
         ["span.ended", "wf-090000-2222/submit-write/verify#1", ""],
+        // The commit end is delivered once the verified write settles.
+        ["span.ended", "wf-090000-2222/submit-write/commit#1", ""],
       ],
     );
 

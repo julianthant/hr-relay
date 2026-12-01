@@ -140,6 +140,15 @@ export class RunLifecycleRefusedError extends Error {
   }
 }
 
+export function isOwnerLost(error: unknown): error is RunLifecycleRefusedError {
+  return error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost";
+}
+
+/** After the owner check reports loss, the operation does nothing but cleanup: the same refusal goes on unchanged. */
+export function rethrowIfOwnerLost(error: unknown): void {
+  if (isOwnerLost(error)) throw error;
+}
+
 export function requireLifecycleApplied(outcome: RunMutationOutcome | RunExistence): RunRecord {
   if ((outcome.state === "applied" || outcome.state === "applied-already") && "run" in outcome) return outcome.run;
   throw new RunLifecycleRefusedError(outcome);

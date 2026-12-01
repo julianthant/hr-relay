@@ -14,7 +14,7 @@ import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validati
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { TransactionDryRunPreviewSchema, TransactionOutcomeSchema, type TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
 import { withBrowserActionNotes } from "../../systems/browser-shared/action-notes.js";
-import { GateIdSchema, TaskIdSchema, type NodeId } from "../../../rules/identity/ids.js";
+import { GateIdSchema, TaskIdSchema, type NodeId, type TaskId } from "../../../rules/identity/ids.js";
 import { RunLifecycleSchema, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
@@ -29,7 +29,7 @@ import { buildRunPreviewResult, buildRunResult } from "../../runs/lifecycle/run-
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import { AnyRunPreviewStepSchema, resolveDelegationEvidenceOutput, terminalGateDependencyRecord, type RunResultRecord, type TerminalDependencyEvidence } from "../../../models/run/result.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
-import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../runs/lifecycle/run-record-service.js";
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
 import { DelegationPendingSchema, resolveExecutableChildOutput } from "./durable-child-executor.js";
 import type { ChildRunRuntimeNode, RunExecutionContext, RunExecutionState } from "./run-execution-contract.js";
@@ -156,6 +156,17 @@ export async function walkRunPlan(
   const interruptBeforeFence = (nodeId: string): void => {
     if (input.signal.aborted) throw abortReason(`run ${runId} was aborted during ${nodeId}`);
     pauseAtBoundary();
+  };
+
+  // After owner loss the deferred action drain is skipped and the same refusal leaves unchanged.
+  const runTransactionOperation = async <T>(taskId: TaskId, operation: () => Promise<T>): Promise<T> => {
+    let lost: RunLifecycleRefusedError | undefined;
+    try {
+      return await withBrowserActionNotes(clock, async () => {
+        try { return await operation(); } catch (error) { if (isOwnerLost(error)) lost = error; throw error; }
+      }, (actions) => { if (lost === undefined) drainBrowserActions(runSpanIdentity.spanPath, actions.filter(action => action.kind !== "screenshot")); },
+      action => { if (action.kind === "screenshot") drainBrowserActions(runSpanIdentity.spanPath, [action], taskId); });
+    } catch (error) { throw lost ?? error; }
   };
 
   const { projectionsFor, resumePendingProjections, executeTaskNode } = createTaskExecution(context, state, preparedPlan, failNode, abortReason);
@@ -584,15 +595,15 @@ export async function walkRunPlan(
             }, getRun());
             let preview: TransactionDryRunPreview;
             try {
-              preview = TransactionDryRunPreviewSchema.parse(await withBrowserActionNotes(clock, () => deps.writeSequencer!.executeDryRun({
+              preview = TransactionDryRunPreviewSchema.parse(await runTransactionOperation(node.commit.uses.id, () => deps.writeSequencer!.executeDryRun({
                 descriptor, node, run: getRun(), claim,
                 scope: transactionScope,
                 dryRun: true, captureLog,
                 ...(previewBinding === undefined ? {} : { previewBinding }),
                 signal: input.signal,
-              }), (actions) => drainBrowserActions(runSpanIdentity.spanPath, actions.filter(action => action.kind !== "screenshot")),
-                action => { if (action.kind === "screenshot") drainBrowserActions(runSpanIdentity.spanPath, [action], node.commit.uses.id); }));
+              })));
             } catch (error) {
+              rethrowIfOwnerLost(error);
               if (error instanceof WorkerLogChannelError) throw error;
               if (error instanceof RunAbandonedError) throw error;
               interruptBeforeFence(node.id);
@@ -612,13 +623,12 @@ export async function walkRunPlan(
             }), deps.log);
             continue;
           }
-          const raw = await withBrowserActionNotes(clock, () => deps.writeSequencer!.executeTransaction({
+          const raw = await runTransactionOperation(node.commit.uses.id, () => deps.writeSequencer!.executeTransaction({
             descriptor, node, run: getRun(), claim,
             scope: transactionScope,
             dryRun: envelope.dryRun, captureLog,
             signal: input.signal,
-          }), (actions) => drainBrowserActions(runSpanIdentity.spanPath, actions.filter(action => action.kind !== "screenshot")),
-              action => { if (action.kind === "screenshot") drainBrowserActions(runSpanIdentity.spanPath, [action], node.commit.uses.id); });
+          }));
           const OutcomeSchema = z.strictObject({
             disposition: z.enum(["committed", "already-present"]),
             proofSource: z.enum([
@@ -654,6 +664,7 @@ export async function walkRunPlan(
           }
           checkpointRecords.set(String(node.id), record);
         } catch (error) {
+          rethrowIfOwnerLost(error);
           if (error instanceof WorkerLogChannelError) throw error;
           if (error instanceof RunAbandonedError) throw error;
           if (error instanceof WriteParkedError) {
