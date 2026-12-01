@@ -128,7 +128,7 @@ async function harness(configureRunners?: (runners: readonly PreflightRunner[], 
     workerRuntime: { pool: unusedWorkerPool(unexpected) } };
   const kernel = createCommandKernel(kernelDependencies);
   let capacityCalls = 0, projections = 0;
-  const serviceWithKernel = (kernel: ReturnType<typeof createCommandKernel>) => createDashboardCommandService({ kernel, projection: { ingestFromTimeline: () => { projections++; }, refreshRun: unexpected },
+  const serviceWithKernel = (kernel: ReturnType<typeof createCommandKernel>) => createDashboardCommandService({ kernel, projection: { ingestAuthority: () => { projections++; }, refreshRun: unexpected },
     startWorkerCapacity: { workflowOf: () => personLookupDescriptor.id, ensure: async () => { capacityCalls++; },
       queuedWorkflows: unexpected, ensureContinuation: unexpected, detach: work => { void work; }, startupPending: () => false } });
   const service = serviceWithKernel(kernel);
@@ -261,7 +261,7 @@ it("overlapping service Starts consume a retained plan once", async () => {
     const h = await harness(); await h.plans.prepare?.(h.ingress, signal());
     const plan = h.plans.plan(h.ingress), command = h.command(plan);
     let projections = 0;
-    const service = createDashboardCommandService({ kernel: h.kernel, projection: { ingestFromTimeline: () => { projections++; },
+    const service = createDashboardCommandService({ kernel: h.kernel, projection: { ingestAuthority: () => { projections++; },
       refreshRun: () => { throw new Error("unexpected projection"); } } });
     const probes = h.probes.length;
     const results = await Promise.all([service.submit(command), service.submit(command),
@@ -334,7 +334,7 @@ for (const change of ["profile", "assistant-grant-expiry"] as const) it(`Start r
     });
     let capacity = 0;
     const service = createDashboardCommandService({ kernel,
-      projection: { ingestFromTimeline: () => { throw new Error("refused Start must not project"); }, refreshRun: () => { throw new Error("unexpected projection"); } },
+      projection: { ingestAuthority: () => { throw new Error("refused Start must not project"); }, refreshRun: () => { throw new Error("unexpected projection"); } },
       startWorkerCapacity: { workflowOf: () => h.ingress.workflowId, ensure: async () => { capacity++; },
         queuedWorkflows: () => [], ensureContinuation: async () => { throw new Error("unexpected continuation capacity"); },
         detach: () => { throw new Error("a refused Start detaches no worker startup"); }, startupPending: () => false } });

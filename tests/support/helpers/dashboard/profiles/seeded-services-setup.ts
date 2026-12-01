@@ -199,7 +199,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         history: input => database.authority.assistantHistory.apply(AssistantHistoryOperationSchema.parse(input), clock.now().toISOString()),
       };
       return {
-        notifications: composeNotificationRoutes({ database, clock, lifecycle, runDetailDeps, descriptors: strictDescriptors, assertCurrent: () => undefined, notificationObserver: observer, notificationTarget }),
+        notifications: composeNotificationRoutes({ database, clock, lifecycle, descriptors: strictDescriptors, assertCurrent: () => undefined, notificationObserver: observer, notificationTarget }),
         workbooks: { library, workflows: modules.map(module => module.descriptor) },
         assistant,
       };
@@ -222,7 +222,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal) },
       ...(trustNotifications === undefined || notificationRoutes === undefined ? {} : {
         notificationPublications: composeNotificationPublications({
-          database, clock, lifecycle, descriptors: strictDescriptors, runDetailDeps, notificationInbox: trustNotifications.inbox, target: notificationRoutes.target }),
+          database, clock, lifecycle, descriptors: strictDescriptors, notificationInbox: trustNotifications.inbox, target: notificationRoutes.target }),
         notificationList: notificationRoutes.streamList,
         notificationStatus: { read: () => notificationRoutes.status(), onChange: listener => trustNotifications.observer.onStatusChange(listener) },
       }),

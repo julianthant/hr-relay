@@ -44,8 +44,8 @@ export function composeWorkerArtifactProjector(input: Readonly<{
       "xlsx-retention": createXlsxRetentionSink({ artifacts: input.artifacts, workbookPath: row => outputPath(row, "i9CheckTrackerPath"), view: i9CheckTrackerTable }),
     },
   });
-  return Object.freeze({ async projectOutbox(ids: readonly string[]) {
-    try { return await projector.projectOutbox(ids); }
+  return Object.freeze({ async projectOutbox(...args: Parameters<typeof projector.projectOutbox>) {
+    try { return await projector.projectOutbox(...args); }
     catch (error) {
       if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
       throw error;

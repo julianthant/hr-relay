@@ -26,7 +26,7 @@ import type { NotificationInbox } from "../notifications/inbox.js";
 export interface DashboardCommandServiceDeps {
   readonly kernel: CommandKernel;
   readonly executeOrdinarySettings?: (command: Extract<CommandRequest, { family: "settings"; type: "apply-settings" }>) => Promise<CommandResult>;
-  readonly projection: Pick<RunQueueProjection, "ingestFromTimeline" | "refreshRun">;
+  readonly projection: Pick<RunQueueProjection, "ingestAuthority" | "refreshRun">;
   readonly startWorkerCapacity?: RunWorkerCapacity;
   readonly quitAccepted?: () => void;
   readonly commandNotices?: Pick<NotificationInbox, "record">;
@@ -80,12 +80,12 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
 
       if (request.family === "start" || (request.family === "intake" && request.type === "enqueue-intake-manifest")
         || (request.family === "run" && request.type === "retry")) {
-        deps.projection.ingestFromTimeline();
+        deps.projection.ingestAuthority();
         return;
       }
 
       if (request.family === "gate" || request.family === "run" && request.type === "resolve-workbook-reference-row") {
-        deps.projection.ingestFromTimeline();
+        deps.projection.ingestAuthority();
         return;
       }
       if (request.family === "ocr-review") deps.projection.refreshRun(request.target.runId);

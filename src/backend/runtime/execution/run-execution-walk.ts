@@ -1,3 +1,4 @@
+import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { readRunCheckpoint, RunContinuationRefusedError, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -44,7 +45,7 @@ export async function walkRunPlan(
 ): Promise<RunExecutionOutcome> {
   const {
     deps, input, initial, claim, descriptor, clock, envelope, runId, nodes, omissionPlan, instant, getRun,
-    requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, runningLifecycle, runSpanIdentity,
+    requireOriginalClaim, pauseAtBoundary, workerTransition, transitionTo, recordSteps, runningLifecycle, runSpanIdentity,
     drainBrowserActions, emit, checkCancellation, terminalizeAsFailure, boundInputIdentity, labelOf,
   } = context;
   const {
@@ -82,7 +83,6 @@ export async function walkRunPlan(
     current: RunRecord,
     built: Readonly<{ record: RunResultRecord; authorization: object }>,
   ): Promise<RunExecutionOutcome> => {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     checkCancellation();
     requireOriginalClaim(current);
     const authorization = buildTerminalAuthorization({
@@ -104,16 +104,20 @@ export async function walkRunPlan(
     if (accounting === undefined) settle();
     else if (deps.authority.withAuthorityTransaction !== undefined) deps.authority.withAuthorityTransaction(settle);
     else throw new Error("delegation-accounting-transaction-unavailable");
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return RunExecutionOutcomeSchema.parse({ state: "done", runId });
   };
 
   const markUnavailable = (node: RuntimeFlowNode): void => {
     previewOnly.add(String(node.id));
     dryRunSteps.set(String(node.id), { nodeId: node.id, state: "unavailable", reason: "requires-unsubmitted-output" });
-    deps.taskNotes?.emitRunLog({ workflow: descriptor.id,
+    const notes = deps.taskNotes;
+    if (notes === undefined) return;
+    const run = getRun();
+    deliverSettlementDiagnostic(() => notes.emitRunLog({ workflow: descriptor.id,
       address: { runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath: `${envelope.traceId}/${node.id}` },
       level: "warn", message: "Dry run: this stage is unavailable because it requires an unsubmitted result.",
-    }, getRun());
+    }, run), deps.log);
   };
   const branchExcluded = new Set<string>();
 
@@ -158,38 +162,44 @@ export async function walkRunPlan(
 
   const recordCheckpointReplay = (nodeId: string, record: RunCheckpointRecord): void => {
     const now = deps.clock.now();
-    deps.authority.authority.timelineEvents.append({ schemaVersion: 1,
+    deliverSettlementDiagnostic(() => deps.authority.authority.timelineEvents.append({ schemaVersion: 1,
       eventId: lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId: nodeId, claimGeneration: claim.claimGeneration }),
       workflow: descriptor.id, scope: { kind: "run", runId }, occurredAt: now.toISOString(),
       recordedAt: now.toISOString(), retentionDate: localDatePart(now), source: { kind: "native" },
       payload: { kind: "checkpoint-replayed", runId, workflow: descriptor.id, attempt: envelope.attempt,
         claimGeneration: claim.claimGeneration, checkpoint: timelineCheckpointReference(record) },
-    });
+    }), deps.log);
   };
 
   const CONDITION_SKIP = { outcome: "skipped", notRunReason: "condition-false" } as const;
-  /** A task span for a node that owns no task execution, so its timeline step reads settled. */
-  const emitSettledSpan = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }> | typeof CONDITION_SKIP,
-    spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration)): void => {
-    emit({ t: "span.started", kind: "task", ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name: runtimeNodeLabel(node) });
-    emit({ t: "span.ended", kind: "task", ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end });
-  };
-  /** Whether this attempt's timeline already closed the task span at `spanPath` (an ordinary reclaim re-reads a settled join). */
-  const spanEnded = (spanPath: string): boolean => {
-    const timeline = deps.authority.authority.timelineEvents;
-    for (let after = 0; ;) {
-      const page = timeline.page({ runId, after, limit: 1000 });
-      if (page.some(({ payload }) => payload.kind === "span" && payload.event.t === "span.ended" && payload.event.kind === "task"
-        && payload.event.attempt === envelope.attempt && payload.event.spanPath === spanPath)) return true;
-      const last = page.at(-1);
-      if (page.length < 1000 || last === undefined) return false;
-      after = last.cursor;
+  const settleStep = (node: RuntimeFlowNode, end: Readonly<{ outcome: "done" }>
+    | { outcome: "skipped"; notRunReason: "condition-false" | "required-evidence-unavailable" | "step-omitted" | "operator-asserted" },
+    spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration), name = runtimeNodeLabel(node),
+    checkpoint?: RunCheckpointRecord): void => {
+    const at = instant();
+    const identity = { attempt: envelope.attempt, execution: spanPath, at };
+    const started = { kind: "step-started" as const, ...identity, name };
+    const finished = { kind: "step-finished" as const, ...identity, outcome: end.outcome, notRunReason: "notRunReason" in end ? end.notRunReason : null };
+    if (checkpoint === undefined) recordSteps(started, finished);
+    else {
+      if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-completion-transaction-unavailable");
+      deps.authority.withAuthorityTransaction(repositories => {
+        repositories.runCheckpoints.insert(checkpoint);
+        repositories.runStateFacts.step(runId, claim, started);
+        repositories.runStateFacts.step(runId, claim, finished);
+      });
     }
+    deliverSettlementDiagnostic(() => emit({ t: "span.started", kind: "task", ts: at,
+      ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, name }), deps.log);
+    deliverSettlementDiagnostic(() => emit({ t: "span.ended", kind: "task", ts: at,
+      ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath, ...end }), deps.log);
   };
+  const stepFinished = (execution: string): boolean => deps.authority.authority.runStateFacts.list(runId).some(({ fact }) =>
+    fact.kind === "step-finished" && fact.attempt === envelope.attempt && fact.execution === execution);
   const recordConditionSkip = (node: RuntimeFlowNode): void => {
     skippedReasons.set(String(node.id), "condition-false");
     if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "condition-false" });
-    emitSettledSpan(node, CONDITION_SKIP);
+    settleStep(node, CONDITION_SKIP);
   };
 
   const childSourceEvidence = (node: ChildRunRuntimeNode) => {
@@ -264,8 +274,8 @@ export async function walkRunPlan(
             return await terminalizeAsFailure(buildEntryValidationFailureRecord({ run: getRun(), failureId: deps.ids.uuid(),
               problems: [`injected correction for node "${node.id}" was refused: ${error instanceof Error ? error.message : String(error)}`], occurredAt: instant() }));
           }
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           deps.authority.authority.runCheckpoints.insert(patched.record);
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           entry = { mode: "replay", record: patched.record };
         }
         outputs[String(node.id)] = entry.record.output.value;
@@ -316,18 +326,8 @@ export async function walkRunPlan(
       const reason = omissionPlan.stopped.has(String(node.id)) ? "required-evidence-unavailable" : "step-omitted";
       skippedReasons.set(String(node.id), reason);
       if (envelope.dryRun) dryRunSteps.set(String(node.id), { nodeId: node.id, state: "not-run", reason: "step-omitted" });
-      const spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration);
-      emit({
-        t: "span.started", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        name: node.kind === "task" ? labelOf(node) : node.kind === "transaction" ? (node.label ?? node.commit.uses.title) : String(node.id),
-      });
-      emit({
-        t: "span.ended", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        outcome: "skipped",
-        notRunReason: reason,
-      });
+      settleStep(node, { outcome: "skipped", notRunReason: reason }, undefined,
+        node.kind === "task" ? labelOf(node) : node.kind === "transaction" ? (node.label ?? node.commit.uses.title) : String(node.id));
       continue;
     }
     if (entry.mode === "asserted") {
@@ -351,18 +351,7 @@ export async function walkRunPlan(
           output: Object.freeze({ ...replayed.output,
             ...(retainedRunProtectedBindings(initial).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(initial) }) }),
         }));
-        const replaySpanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration);
-        emit({
-          t: "span.started", kind: "task",
-          ...runSpanIdentity, spanPath: replaySpanPath, parentSpanPath: runSpanIdentity.spanPath,
-          name: labelOf(node),
-        });
-        emit({
-          t: "span.ended", kind: "task",
-          ...runSpanIdentity, spanPath: replaySpanPath, parentSpanPath: runSpanIdentity.spanPath,
-          outcome: "skipped",
-          notRunReason: "operator-asserted",
-        });
+        settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node));
         continue;
       }
       const scope = scopeFor(node.dependsOn);
@@ -407,8 +396,8 @@ export async function walkRunPlan(
         writtenAt: instant(),
         assertion: { step: assertion.step, assertedAt },
       });
-      if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
-      deps.authority.authority.runCheckpoints.insert(assertedRecord);
+      settleStep(node, { outcome: "skipped", notRunReason: "operator-asserted" }, undefined, labelOf(node), assertedRecord);
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       checkpointRecords.set(String(node.id), assertedRecord);
       outputs[String(node.id)] = value;
       assertedRecords.set(String(node.id), Object.freeze({
@@ -417,18 +406,6 @@ export async function walkRunPlan(
         output: Object.freeze({ schemaHash: outputSchemaHash, value,
           ...(retainedRunProtectedBindings(initial).length === 0 ? {} : { protectedBindings: retainedRunProtectedBindings(initial) }) }),
       }));
-      const spanPath = taskSpanPath(envelope.traceId, node.id, 1, claim.claimGeneration);
-      emit({
-        t: "span.started", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        name: labelOf(node),
-      });
-      emit({
-        t: "span.ended", kind: "task",
-        ...runSpanIdentity, spanPath, parentSpanPath: runSpanIdentity.spanPath,
-        outcome: "skipped",
-        notRunReason: "operator-asserted",
-      });
       continue;
     }
 
@@ -456,10 +433,14 @@ export async function walkRunPlan(
           }
           previewOnly.add(String(node.id));
           dryRunSteps.set(String(node.id), { nodeId: node.id, state: "publication-preview" });
-          deps.taskNotes?.emitRunLog({ workflow: descriptor.id,
-            address: { runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath: `${envelope.traceId}/${node.id}` },
-            level: "step", message: "Dry run: this save was prepared and checked. Nothing was saved.",
-          }, getRun());
+          const notes = deps.taskNotes;
+          if (notes !== undefined) {
+            const run = getRun();
+            deliverSettlementDiagnostic(() => notes.emitRunLog({ workflow: descriptor.id,
+              address: { runId, attempt: envelope.attempt, traceId: envelope.traceId, spanPath: `${envelope.traceId}/${node.id}` },
+              level: "step", message: "Dry run: this save was prepared and checked. Nothing was saved.",
+            }, run), deps.log);
+          }
           continue;
         }
         const outcome = await executeTaskNode(node, scope);
@@ -534,7 +515,6 @@ export async function walkRunPlan(
             }
           }
           const resumeAt = nodes[index + 1]?.id ?? node.id;
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           const outcome = workerTransition(current, RunLifecycleSchema.parse({
             state: "parked-gate",
             gateId: GateIdSchema.parse(String(node.id)),
@@ -544,6 +524,7 @@ export async function walkRunPlan(
           }));
           if (outcome.state === "refused" && outcome.refusal.reason === "lost" && getRun().version > current.version) continue;
           requireLifecycleApplied(outcome);
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           return RunExecutionOutcomeSchema.parse({ state: "parked-gate", runId, gateId: String(node.id) });
         }
       }
@@ -617,7 +598,9 @@ export async function walkRunPlan(
               interruptBeforeFence(node.id);
               return await failNode(node, node.commit.uses.id, error);
             }
-            emit({
+            dryRunSteps.set(String(node.id), { nodeId: node.id, state: "transaction-preview", preview, samples: preview.outcome.state === "would-prepare" ? samples : [] });
+            previewOnly.add(String(node.id));
+            deliverSettlementDiagnostic(() => emit({
               t: "transaction.previewed",
               ...runSpanIdentity,
               node: node.id,
@@ -626,9 +609,7 @@ export async function walkRunPlan(
                 ? preview.outcome.subject.state
                 : "not-observed",
               externalCommit: "none",
-            });
-            dryRunSteps.set(String(node.id), { nodeId: node.id, state: "transaction-preview", preview, samples: preview.outcome.state === "would-prepare" ? samples : [] });
-            previewOnly.add(String(node.id));
+            }), deps.log);
             continue;
           }
           const raw = await withBrowserActionNotes(clock, () => deps.writeSequencer!.executeTransaction({
@@ -718,7 +699,6 @@ export async function walkRunPlan(
             ?? repositories.writeIntents.listByRun(runId).find(intent => intent.status === "parked"));
         if (unresolved !== undefined) {
           const current = getRun();
-          if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
           const recovery = deps.lifecycle.requeue({ commandId: lifecycleCommandId("delegation-write-recovery", { runId, version: current.version }),
             runId, expectedVersion: current.version, claim, cause: "recovery" });
           if (recovery.state !== "recovery-required" || recovery.writeIntentId !== unresolved.writeIntentId
@@ -726,6 +706,7 @@ export async function walkRunPlan(
           const parked = getRun();
           if (!recovery.parked || parked.lifecycle.state !== "parked-write" || parked.lifecycle.writeIntentId !== unresolved.writeIntentId
             || parked.lifecycle.intentGeneration !== unresolved.generation || runClaim(parked) !== undefined) throw new Error("delegation-write-recovery-unproved");
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           await deps.sessions.closeAll("parked");
           return RunExecutionOutcomeSchema.parse({ state: "parked-write", runId, writeIntentId: parked.lifecycle.writeIntentId,
             intentGeneration: parked.lifecycle.intentGeneration, code: parked.lifecycle.code });
@@ -809,10 +790,10 @@ export async function walkRunPlan(
             continue;
           }
           outputs[String(node.id)] = JsonValueSchema.parse(resolution.output);
-          // A settled join reads done, or not needed when it bound no members, once per manifest; its dry-run and dependency accounting stay resolved.
+          // Rebuild the step from this run's authenticated join if the worker was lost before recording it.
           const joinSpanPath = `${envelope.traceId}/${node.id}#join-${evidence.manifest.manifestId}`;
-          if (entry.mode !== "replay-child" && evidence.manifest.join !== "none" && !spanEnded(joinSpanPath)) {
-            emitSettledSpan(node, evidence.manifest.children.length === 0 ? CONDITION_SKIP : { outcome: "done" }, joinSpanPath);
+          if (evidence.parentRunId === runId && evidence.manifest.join !== "none" && !stepFinished(joinSpanPath)) {
+            settleStep(node, evidence.manifest.children.length === 0 ? CONDITION_SKIP : { outcome: "done" }, joinSpanPath);
           }
         } catch (error) {
           if (error instanceof WorkerLogChannelError) throw error;

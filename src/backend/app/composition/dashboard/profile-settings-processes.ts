@@ -172,6 +172,7 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
 
   return {
     async request(request: WorkerRequest) {
+      if (closing !== undefined || closureFailure !== undefined) throw unavailable();
       clearTimeout(idleTimer);
       activeRequests += 1;
       try {

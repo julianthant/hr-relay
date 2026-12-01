@@ -29,7 +29,7 @@ function project(w: DashboardWorld, source: Parameters<typeof notificationListPr
     source,
     display: record => notificationDisplayContext(record, {
       read: id => w.runReader.read(id), descriptor: () => personLookupDescriptor,
-      receipt: id => w.authority.getReceipt(id), presentation: w,
+      receipt: id => w.authority.getReceipt(id), presentation: w.authority, runStateFacts: w.authority.runStateFacts,
       checkpoints: { listByAttempt: (...args) => w.authority.listNotificationCheckpoints(...args) }, command: () => undefined,
     }),
     standing: { noticePark: () => undefined, runPark: () => undefined, storageConcern: () => undefined,

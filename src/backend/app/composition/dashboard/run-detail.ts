@@ -106,11 +106,11 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, ({ native,
     update(next, through) {
       facts = next;
       const current = log.revision();
-      if (projection.position() > through || projection.health().state === "degraded" || revision.removals !== current.removals
-        || (projection.position() === through && revision.dataVersion !== current.dataVersion)) projection.rebuildFromTimeline();
-      else if (projection.position() < through) projection.ingestFromTimeline();
+      if (projection.logPosition() > through || projection.logHealth().state === "degraded" || revision.removals !== current.removals
+        || (projection.logPosition() === through && revision.dataVersion !== current.dataVersion)) projection.rebuildFromTimeline();
+      else if (projection.logPosition() < through) projection.ingestFromTimeline();
       revision = current;
-      const health = projection.health();
+      const health = projection.logHealth();
       if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
     },
   };
