@@ -484,6 +484,7 @@ export function buildRunDetail(
     intent: "neutral", icon: "retry", placement: ["banner"],
   };
   const surface = deps.projection.queueSurface(runId);
+  const admission = deps.projection.admission(authority);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
   return serveRunProjection(RunDetailWireSchema, {
@@ -504,7 +505,7 @@ export function buildRunDetail(
       traceId: authority.envelope.traceId,
       workflowId: authority.envelope.workflow,
       ...(descriptorView === undefined ? { workflowUnavailable: true } : {}),
-      ...(row === undefined ? {} : { actorId: row.queued.actorId }),
+      ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
       title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
         ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
@@ -513,7 +514,7 @@ export function buildRunDetail(
           { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId },
           checkpoints,
         )
-        ?? row?.queued.title ?? authority.envelope.runId,
+        ?? admission?.title ?? authority.envelope.runId,
       status,
       attempt: authority.envelope.attempt,
     },
