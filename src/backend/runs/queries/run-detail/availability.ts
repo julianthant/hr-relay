@@ -18,7 +18,7 @@ export function availableSections(
   const settled = runResultCurrent(authority) && authority.lifecycle.outcome !== "interrupted";
   return [
     "logs",
-    ...(review ? (["review"] as const) : []),
+    ...(workflowAvailable && review ? ["review"] as const : []),
     ...(workflowAvailable && authority.input.workbookReferences !== undefined ? ["workbook-writes"] as const : []),
     ...(workflowAvailable && settled && trust !== undefined && trust.receiptAvailable?.(authority.envelope.runId) !== false ? (["receipt"] as const) : []),
     "context-data",

@@ -486,7 +486,7 @@ export function readQueueRecordMembers(repositories: AuthorityRepositories, read
         }
         const hasMembers = repositories.dependencies.groups(run.envelope.runId)
           .some(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records")
-          || descriptor?.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === run.envelope.contractFingerprint
+          || descriptor.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === run.envelope.contractFingerprint
             && descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === "members" && node.edgeId === "approved-records");
         const source = readOcrRecordPresentation(repositories, reader, member.child.envelope.runId, resolve,!hasMembers);
         if (source === undefined) return [];

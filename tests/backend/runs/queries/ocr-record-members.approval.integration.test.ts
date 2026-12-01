@@ -31,6 +31,7 @@ import { healthyCrmDriver, sessionFactoryHarness } from "../../../support/helper
 import contactPage from "../../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 import { assertMemberLogsServed } from "../../../support/helpers/backend/member-log-targets.js";
 import { scaledMs } from "../../../support/time-scale.js";
+import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
@@ -53,7 +54,8 @@ function authorityState(f: Fixture, database = f.database) {
   });
 }
 
-function servedQueueRows(f: Fixture, database = f.database, reader = f.canonical.lifecycle, resolve = f.resolve) {
+function servedQueueRows(f: Fixture, database = f.database, reader = f.canonical.lifecycle,
+  resolve: (id: string) => AnyWorkflowDescriptor | undefined = f.resolve) {
   const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader),
     withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader), summaries: { ...composeQueueSummaries(database),
       activity: () => { throw new Error("Unexpected activity read in OCR approval proof"); } } };
