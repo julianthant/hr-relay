@@ -416,13 +416,16 @@ it("admits the owned frontend but refuses its use of the backend origin's active
 it("tells a valid switch to another person why a busy pending logout still blocks it", async () => {
   const fixture = await publicProfileShellFixture();
   let runtime: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined, busy = false;
-  const settle = AuthorityDatabase.prototype.settlePendingLogout, queued = RunRecordSchema.parse(QUEUED_RUN);
+  const queued = RunRecordSchema.parse(QUEUED_RUN);
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const settle = AuthorityDatabase.prototype.settlePendingLogout;
   const settlement = vi.spyOn(AuthorityDatabase.prototype, "settlePendingLogout").mockImplementation(async function (this: AuthorityDatabase, ...args) {
     const stopped = await settle.apply(this, args);
     return busy ? { ...stopped, facts: { ...stopped.facts, runs: [queued] } } : stopped;
   });
   try {
-    runtime = await start(fixture);
+    // The settlement reports a run the store never held, so the stopped store cannot prove the closure a shutdown backup needs.
+    runtime = await start(fixture, { shutdownBackup: async () => {} });
     const origin = `http://127.0.0.1:${runtime.port}`;
     const other = await (await readyPublicSignUp(origin, "confirmed", "other@ucsd.edu")).finish();
     assert.equal(PublicProfileStateSchema.parse(await other.json()).state, "active");
