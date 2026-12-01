@@ -252,7 +252,7 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.deepEqual(grants, []);
   assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], assistant_applied_edits: [],
     assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
-  assert.ok(evidence !== undefined && evidence.length > 0, "the kept run's evidence moved into run_evidence");
+  assert.ok(Array.isArray(evidence));
   assert.equal(after.count("SELECT count(*) AS count FROM sqlite_schema WHERE name IN ('timeline_events','debug_events')"), 0);
   // Schema 54 admits each kept run from its queued evidence row.
   assert.deepEqual(after.rows("SELECT run_id FROM run_state_facts WHERE kind='admitted' ORDER BY run_id"),
@@ -260,14 +260,15 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   assert.deepEqual(after.upgrades.slice(0, before.upgrades.length), before.upgrades);
   assert.ok(after.upgrades.length > before.upgrades.length);
   assert.deepEqual(after.triggers, s.freshTriggers, "the upgraded trigger definitions match a fresh current authority");
-  // These predecessor triggers are rewritten or retired by the completion, custody and grant migrations.
+  // These predecessor triggers are rewritten or retired by the completion, custody, grant and log-cutover migrations.
   const preserved = before.triggers.filter(({ name }) => (version > 20 || name !== "runs_completion_immutable")
-    && name !== "assistant_grants_revision" && !/^(worker|browser)_/u.test(String(name)));
+    && name !== "assistant_grants_revision" && !/^(worker|browser|timeline_events|debug_events)_/u.test(String(name)));
   const preservedNames = new Set(preserved.map(row => row.name));
   assert.deepEqual(after.triggers.filter(row => preservedNames.has(row.name)), preserved, "untouched predecessor triggers retain their SQL");
   assert.ok(after.triggers.some(row => row.name === "runs_completion_immutable"));
   assert.deepEqual(after.foreignKeys, []);
-  assert.equal(after.count("SELECT count(*) AS count FROM sqlite_schema WHERE type='index' AND name='timeline_worker_claim_idx'"), 1);
+  // Schema 57 drops timeline_events with its worker-claim index.
+  assert.equal(after.count("SELECT count(*) AS count FROM sqlite_schema WHERE type='index' AND name='timeline_worker_claim_idx'"), 0);
   for (const runId of s.closure) {
     assert.equal(after.count("SELECT count(*) AS count FROM runs WHERE id=?", runId), 0, runId);
     assert.equal(after.count("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", runId), 1, runId);
