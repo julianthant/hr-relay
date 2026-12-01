@@ -1141,8 +1141,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       finish(interrupted ? "cancelled" : "failed");
       return taskFailure;
     } catch (spanFailure) {
-      // A lost claim cannot record its closing fact; the original lost refusal already says so.
-      if (isLostRefusal(taskFailure) && isLostRefusal(spanFailure)) return taskFailure;
+      // The closing fact's owner check saw the claim lost: that refusal (or an earlier lost one) passes on unchanged.
+      if (isLostRefusal(spanFailure)) return isLostRefusal(taskFailure) ? taskFailure : spanFailure;
       return aggregateSecondaryFailure(
         taskFailure,
         spanFailure,

@@ -522,6 +522,44 @@ describe("pause around a transaction node in a whole claimed run", () => {
     assert.equal(attemptsOf(h), 1);
   });
 
+  for (const dryRun of [false, true]) {
+    it(`abandons without failure capture when the claim is lost at the ${dryRun ? "dry-run" : "real"} probe's step fact`, async () => {
+      const h = await harness();
+      h.database.authority.runs.enqueue(writeFixtureQueuedRun({ dryRun }));
+      const held = claimOnly(h);
+      h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+      // Released while the probe runs, so the probe's closing step fact meets the owner check without the claim.
+      Object.defineProperty(h.world, "probeWait", { configurable: true, get: () => {
+        const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+        assert.ok(current);
+        assert.equal(h.database.authority.runs.requeue({ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: current.version,
+          claim: held.claim, cause: "recovery", now: h.clock.now().toISOString() }).state, "applied");
+        return undefined;
+      } });
+      const { stores, sequencer, bound } = probingSequencer(h, createCommitProbe());
+      const failures: string[] = [];
+      const deps: RunExecutorDependencies = {
+        lifecycle: testRunLifecycle(h.database, h.clock), descriptor: writeFixtureDescriptor, stores,
+        authority: h.database, sessions: h.manager, emitter: h.emitter.emitter, clock: h.clock, ids: h.ids,
+        scheduler: h.scheduler, taskDeadlineMs: 60_000, log: recordingLogger().log, writeSequencer: sequencer,
+        diagnostics: {
+          captureForFailure({ failure }) { failures.push(failure.summary); return Promise.reject(new Error("unexpected failure capture")); },
+          persist() { throw new Error("unexpected diagnostic persistence"); },
+          discard() { throw new Error("unexpected diagnostic disposal"); },
+        },
+      };
+
+      const outcome = await bound(held.run, () => executeClaimedRun(deps, { ...held, signal: new AbortController().signal }));
+
+      assert.deepEqual(outcome, { state: "abandoned", runId: WRITE_FIXTURE_RUN_ID, reason: "run lifecycle lost" });
+      assert.deepEqual(failures, []);
+      assert.equal(h.world.events.filter(event => event === "probe").length, 1);
+      assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+      assert.deepEqual(h.database.authority.writeIntents.listByRun(WRITE_FIXTURE_RUN_ID), []);
+      assert.equal(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.lifecycle.state, "queued");
+    });
+  }
+
   it("a failure after the fence that was not parked keeps the claim instead of settling the run", async () => {
     const h = await harness();
     h.database.authority.runs.enqueue(writeFixtureQueuedRun());
