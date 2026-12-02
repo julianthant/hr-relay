@@ -84,7 +84,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   const receipt = ReceiptSchema.parse(read(intent));
   assert.equal(receipt.phase, phase);
   const prefix = join(archives, receipt.operationId);
-  return { workspace, held, intent, archives, receipt, prefix, browsers, retained };
+  return { workspace, held, intent, archives, receipt, prefix, control, browsers, retained };
 }
 
 /** One registered schema-1 predecessor profile whose upgrade stopped after the publishing receipt, so its authority backup is verified. */
@@ -195,13 +195,23 @@ describe("stopped control-upgrade receipt refusals", () => {
 
   it("refuses a later stage published before an earlier one", async () => {
     const stopped = await stoppedAt("preparing");
-    fs.unlinkSync(`${stopped.prefix}.control.stage`);
+    fs.renameSync(`${stopped.prefix}.control.stage`, stopped.control);
     refuses(stopped, "profile-control-upgrade-publication-uncertain");
   });
 
   it("refuses a changed browser stage", async () => {
     const stopped = await stoppedAt("backing-up"), path = `${stopped.prefix}.browser.stage`;
     writeFileSync(path, `${readFileSync(path, "utf8")} `);
+    refuses(stopped, "profile-control-upgrade-browser-stage-changed");
+  });
+
+  it("refuses a browser stage that no longer holds the recorded browser plan", async () => {
+    const stopped = await stoppedAt("backing-up"), path = `${stopped.prefix}.browser.stage`, browserStage = stopped.receipt.browserStage;
+    assert.ok(browserStage);
+    const document = z.looseObject({ revision: z.number() }).parse(JSON.parse(readFileSync(path, "utf8")));
+    const bytes = canonicalJsonStringify({ ...document, revision: document.revision + 1 });
+    writeFileSync(path, bytes);
+    write(stopped.intent, { ...stopped.receipt, browserStage: { ...browserStage, digest: sha256(Buffer.from(bytes)) } });
     refuses(stopped, "profile-control-upgrade-browser-stage-changed");
   });
 
@@ -254,5 +264,17 @@ describe("stopped control-upgrade receipt refusals", () => {
     const stopped = await profileStoppedAtPublishing();
     write(stopped.intent, { ...stopped.receipt, backups: [{ ...stopped.backup, verifiedBackup: { ...stopped.backup.verifiedBackup, manifestSha256: "0".repeat(64) } }] });
     refuses(stopped, "profile-control-upgrade-backup-changed");
+  });
+
+  it("refuses a planned browser root whose closure is unproved", async () => {
+    const stopped = await profileStoppedAtPublishing(), { profileId } = stopped.backup;
+    const browsers = z.looseObject({ nextHandle: z.number(), nextGeneration: z.number(), roots: z.array(z.unknown()) }).parse(stopped.receipt.browsers);
+    const root = { handle: browsers.nextHandle, profileId, profileRoot: `profiles/${profileId}`, directory: `profiles/${profileId}/commands/sharepoint`,
+      owner: { kind: "command", commandId: randomUUID(), requestDigest: "0".repeat(64), system: "sharepoint" }, sessionGeneration: 0, credentialFingerprint: null,
+      launch: { launchId: randomUUID(), generation: browsers.nextGeneration, state: "closed" },
+      native: { operationId: stopped.receipt.operationId, launchId: randomUUID(), generation: browsers.nextGeneration + 1, source: { device: 0, inode: 0 },
+        priorLaunchDigest: "0".repeat(64), phase: "probing" } };
+    write(stopped.intent, { ...stopped.receipt, browsers: { ...browsers, nextHandle: browsers.nextHandle + 1, nextGeneration: browsers.nextGeneration + 2, roots: [...browsers.roots, root] } });
+    refuses(stopped, "profile-control-upgrade-browser-closure-unproved");
   });
 });
