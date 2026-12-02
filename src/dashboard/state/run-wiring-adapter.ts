@@ -622,7 +622,7 @@ function identityRefusalReason(cause: unknown): string {
 
 /** The composite the stream carried for this run, held to the checks `readRunLogs` makes: detail against the row,
  * log rows against the row, each section against the detail. A panel read after the row is ahead of it, and is shown. */
-function streamedRunSnapshot(row: RowIdentity, panel: Extract<RunPanel, { state: "available" }>): RunLogSnapshot {
+export function runPanelSnapshot(row: RowIdentity, panel: Extract<RunPanel, { state: "available" }>): RunLogSnapshot {
   const { detail, logs, sections } = panel;
   if (detail.runId !== row.runId || detail.header.traceId !== row.traceId
     || detail.header.attempt !== row.attempt || detail.header.workflowId !== row.workflowId) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
@@ -656,7 +656,7 @@ function streamedRunState(client: Pick<DashboardClient, "artifactUrl">, authorit
     // A panel the stream delivered below its own day's row is invalid whatever row is rendered: the row on screen may
     // still be the older one the panel matches.
     if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
-    const snapshot = streamedRunSnapshot(row, panel);
+    const snapshot = runPanelSnapshot(row, panel);
     // Logs projects this snapshot while it renders; a panel the projection refuses fails here, inside the subscribed
     // panel, so the next valid value replaces it.
     projectRunLogs(snapshot, client);

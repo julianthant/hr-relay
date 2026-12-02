@@ -69,3 +69,8 @@ export const separationsUcpathTerminationDescriptor = separationsUcpathTerminati
 export const separationsKualiFinalizationDescriptor = separationsKualiFinalizationModule.descriptor;
 export const separationsKualiReadDescriptor = separationsKualiReadModule.descriptor;
 export const separationsIdentityCheckDescriptor = separationsIdentityCheckModule.descriptor;
+
+/** Resolves any registered workflow or step-proof descriptor by id, as the served registry does. */
+export const registeredDescriptors = {
+  resolve: (id: string) => [...READABLE_WORKFLOW_MODULES, ...STEP_PROOF_MODULES].find(module => module.descriptor.id === id)?.descriptor,
+};

@@ -181,7 +181,8 @@ async function runWorkerNativeOpening() {
   const { DatabaseSync } = await import("node:sqlite");
   const { createBoundProfileFixture, boundProfileCredentials } = await import("../helpers/admission-fixture.js");
   const { composeWorkerRuntime } = await import("../../../src/backend/app/composition/worker-compose.js");
-  const { composeSelectedProfileStorage, RuntimeCustodyUncertainError } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { RuntimeCustodyUncertainError } = await import("../../../src/backend/storage/maintenance/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../src/backend/storage/sqlite/authority-database.js");
   const { AuthoritySourceClosureUnprovedError } = await import("../../../src/backend/storage/source-closure.js");
   const { rebuildRuntimeIsolation } = await import("../../../src/backend/app/config/runtime-isolation.js");
@@ -340,7 +341,6 @@ async function runSetupProtectedClose(): Promise<void> {
     proveSource();
   }
 }
-
 try {
   if (scenario.startsWith("browser-root-")) {
     const { runBrowserRootRetentionCase } = await import("./browser-root-retention.js");
@@ -393,13 +393,13 @@ try {
   process.send({ scenario, assertionsComplete: false, failure: { name, locations, causes: [...causes] } });
 }
 
-
 async function runLogout(): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../src/backend/storage/admission/bootstrap-admission.js");
   const { OldBuildRuntimeArtifactsError } = await import("../../../src/backend/storage/admission/process-root.js");
-  const { composeProfileRuntime, composeSelectedProfileStorage, initializeRegisteredPersonStores } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime, composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { initializeRegisteredPersonStores } = await import("../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../src/backend/storage/sqlite/authority-database.js");
   const { LogoutOperationSchema, LogoutSettlementSchema } = await import("../../../src/models/profiles/profile.js");
   const { rebuildRuntimeIsolation } = await import("../../../src/backend/app/config/runtime-isolation.js");

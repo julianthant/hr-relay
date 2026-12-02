@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { composeApplicationStop, composeDashboardShutdown } from "../../../../../src/backend/app/composition/dashboard/shutdown-custody.js";
 import type { DashboardComposeInput, DashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
-import { RuntimeCustodyUncertainError, type composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { type composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { DashboardHttpListener } from "../../../../../src/backend/transports/http/http-server.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 
 const { events } = vi.hoisted(() => ({ events: [] as string[] }));
-vi.mock("../../../../../src/backend/app/composition/storage-compose.js", async importOriginal => ({
-  ...await importOriginal<typeof import("../../../../../src/backend/app/composition/storage-compose.js")>(),
+vi.mock("../../../../../src/backend/app/composition/shutdown-backup.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../../src/backend/app/composition/shutdown-backup.js")>(),
   backupRegisteredPeopleAtCleanShutdown: async () => { events.push("backup"); },
 }));
 

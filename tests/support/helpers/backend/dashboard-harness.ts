@@ -575,6 +575,8 @@ export function receiptWithWarningsOf(input: Readonly<{
   seed: number;
   summaries: readonly string[];
   workflow?: string;
+  descriptorFingerprint?: string;
+  configFingerprint?: string;
 }>): RunEvidenceReceipt {
   return RunEvidenceReceiptSchema.parse({
     composition: 5,
@@ -584,8 +586,8 @@ export function receiptWithWarningsOf(input: Readonly<{
     workflowId: input.workflow ?? "person-lookup",
     attempt: 1,
     generatedAt: NOW,
-    descriptorFingerprint: HASH_A,
-    configFingerprint: HASH_B,
+    descriptorFingerprint: input.descriptorFingerprint ?? HASH_A,
+    configFingerprint: input.configFingerprint ?? HASH_B,
     retryOf: { state: "absent" },
     failure: { state: "absent" },
     input: [],

@@ -39,4 +39,6 @@ export const RunSearchReadRequestSchema = z.strictObject({
   }),
   limit: z.number().int().min(1).max(51),
   after: z.strictObject({ matchRank: NonNegativeIntSchema, enqueuedAt: IsoInstantSchema, runId: RunIdSchema }).optional(),
+  /** The workflows this build describes; any other row's stored workflow ID and subject never match. */
+  registeredWorkflows: z.array(WorkflowIdSchema).optional(),
 });

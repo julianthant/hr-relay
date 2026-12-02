@@ -156,9 +156,9 @@ function withG4Routes(shape: Shape, workspace: string) {
     if (url === cli) {
       // Finish the clone's normal quit backup with its own lifecycle lock, before the harness deletes it.
       const backup = /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u;
-      const backupImport = /composeStorageCommand,\s*detachedShutdownBackup/u;
+      const backupImport = /\bimport\s*\{\s*detachedShutdownBackup(?=\s*\})/u;
       if (source.split(backup).length !== 2 || source.split(backupImport).length !== 2) throw new Error("read-lanes-g4-shutdown-seam-changed");
-      return { ...loaded, source: source.replace(backupImport, "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown")
+      return { ...loaded, source: source.replace(backupImport, "import { backupRegisteredPeopleAtCleanShutdown")
         .replace(backup, "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };
     }
     const route = /input\.lanes\s*\?\?\s*\[\s*"navigation"\s*\]/u;
@@ -647,7 +647,7 @@ async function removeProfileClone(clone: string, lockPort: number) {
 async function cloneProfile(workspace: string, target: string, lockPort: number) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
   const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");

@@ -61,7 +61,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
   assert.ok(f.writes.some(intent => intent.status === "committed"));
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { initializeRegisteredPersonStores, composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");
   const { testRunService } = await import("../../../support/fixtures/run-lifecycle-fixtures.js");
@@ -151,7 +152,8 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
   const f = await predecessorSeparationsRerun();
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { initializeRegisteredPersonStores, composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createCredentialStore } = await import("../../../../src/backend/storage/configuration/credential-store.js");
   const { createCredentialSecretSource, readAdmittedProfileIdentity } = await import("../../../../src/backend/runtime/settings/settings-runtime.js");

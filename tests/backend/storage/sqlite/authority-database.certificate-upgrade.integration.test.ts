@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
-import { prepareApplicationDataWorkspace } from "../../../../src/backend/app/composition/storage-compose.js";
+import { prepareApplicationDataWorkspace } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { upgradeEvidenceSchemas } from "../../../../src/backend/storage/maintenance/evidence-schema-upgrade.js";

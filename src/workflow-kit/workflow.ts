@@ -1,19 +1,15 @@
 import type { EvidenceSchemaReader } from "../models/storage/evidence-schema-admission.js";
-import { checkpointRecordKey, type RunCheckpointRecord } from "../models/workflow/checkpoint.js";
-import type { RunRecord } from "../models/run/record.js";
 import { WorkbookReferenceLookupSchema, type WorkbookReferenceLookup, type RunWorkbookReference } from "../models/dashboard/workbooks.js";
 import { PlannedRunOutputSchema, type PlannedRunOutput } from "../models/dashboard/run-outputs.js";
-import type { RunContinuation } from "../models/run/continuation.js";
 import { WorkbookRequirementDeclarationSchema, type WorkflowWorkbookRequirement } from "../models/dashboard/workbook-library.js";
 import { deepFreeze } from "../rules/validation/immutability.js";
-import { delegationInvocationCommandId } from "../rules/commands/lifecycle-command-id.js";
 import type { RerunValueMappingSpec } from "../models/workflow/rerun-values.js";
 import { validateRerunValueMappings } from "../models/validation/rerun-values.js";
 import { retainedRunProtectedBindings } from "../models/write-safety/protected-input.js";
-import { ProtectedInputDeclarationSchema, protectedDeclarationPaths, type ProtectedInputBinding, type ProtectedInputDeclaration } from "../models/write-safety/protected-input.js";
+import { ProtectedInputDeclarationSchema, protectedDeclarationPaths, type ProtectedInputDeclaration } from "../models/write-safety/protected-input.js";
 import { z } from "zod";
 import { validateFailureCorrections, validateGateCorrections, type FailureCorrection, type GateCorrection } from "../models/workflow/failure-correction.js";
-import { JsonValueSchema, canonicalJsonStringify } from "../rules/validation/canonical-json.js";
+import { JsonValueSchema } from "../rules/validation/canonical-json.js";
 import type {
   AnyTaskContract,
 } from "../models/task/task-contract.js";
@@ -27,20 +23,13 @@ import {
 import type { Fingerprint, NodeId, ScenarioId, WorkflowId } from "../rules/identity/ids.js";
 import {
   RunDryRunPreviewResultSchema, RunDelegatedDryRunPreviewResultSchema, RunPublicationDryRunPreviewResultSchema, AnyRunPreviewStepSchema,
-  isRunPreviewSchemaHash, readRunPreviewResult, resolveDelegationEvidenceOutput, type RunPreviewStep,
-  terminalDelegationDependencyRecord, terminalGateDependencyRecord,
+  isRunPreviewSchemaHash, type RunPreviewStep,
   RunResultRecordSchema,
-  TerminalDependencyEvidenceSchema,
-  deriveCheckpointOutputDigest,
-  deriveCheckpointProvenanceDigest,
   deriveRunResultDigest,
   deriveTerminalDependencyDigest,
-  type RunResultRecord,
-  type TerminalDependencyRecord,
 } from "../models/run/result.js";
-import { StartRowDeclarationSchema, StepLockReasonSchema, StepOmissionFormSchema, stepManualFieldFitsLeaf, stepManualFiniteFacts } from "../models/workflow/step-omission.js";
+import { StepLockReasonSchema } from "../models/workflow/step-omission.js";
 import type { StartRowDeclaration, StepLockReason, StepManualDeclaration, StepOmissionSpec, StepOmissions } from "../models/workflow/step-omission.js";
-import { schemaAcceptsUnchanged, valueLeafSchemaForManual, valueLeafSchemas } from "../models/workflow/rerun-values.js";
 import { SecretNameSchema } from "../models/config/secret-names.js";
 import { deriveSchemaHash } from "../models/validation/schema-bound-value.js";
 import { assertAuditedCanonicalInput, canonicalInputSamples } from "../models/workflow/canonical-input.js";
@@ -55,11 +44,7 @@ import {
   CompletionConsumptionSpecSchema,
   CoordinatorPolicySchema,
 } from "../models/workflow/completion.js";
-import { GraphNodeKindSchema, DelegationManifestRefSchema, childRunOutcomeSchema, projectTransactionOutcome } from "../models/workflow/graph.js";
 import type { GraphNodeBase, RuntimeFlowNode } from "../models/workflow/graph.js";
-import {
-  TransactionOutcomeSchema,
-} from "../rules/write-safety/write-safety-primitives.js";
 import { WorkflowSurfacesSchema, parseInputRunText, toRawSubmission } from "../models/workflow/ingress.js";
 import type { InputRunSurface, WorkflowSurfaces } from "../models/workflow/ingress.js";
 import {
@@ -68,10 +53,8 @@ import {
   type DetailCondition,
   DurableArtifactProjectionSpecRuntimeSchema,
   EnqueuePolicySchema,
-  GateProjectionDefinitionSchema,
   IconNameSchema,
   InputSubjectSchema,
-  StepProjectionSchema,
   SubjectProjectionSpecRuntimeSchema,
   OutcomeProjectionSchema,
   type OutcomeProjection,
@@ -80,10 +63,7 @@ import {
   ResultSubtitleProjectionSchema,
   type ResultSubtitleProjection,
   SurfaceShapeSchema,
-  NodePurposeSpecSchema,
-  TimelineCategoryProjectionSchema,
   type WorkflowOperatorField,
-  TimelineCategorySpecSchema,
   VerdictDefinitionSchema,
   WorkflowActionPolicySchema,
   WorkflowCapabilitiesSchema,
@@ -113,7 +93,6 @@ import {
   assertContractBoundarySchema,
   assertBooleanSelectionField,
   assertSchemaOffersPath,
-  assertSchemaOffersCollectionPath,
   assertSchemaOwnsPath,
 } from "../models/validation/contract-boundary.js";
 import type {
@@ -122,6 +101,33 @@ import type {
   OutputsOf,
   WorkflowResultSpec,
 } from "./flow.js";
+import {
+  assertUnique,
+  contractsOf,
+  deriveGates,
+  deriveNodePurposes,
+  deriveStartRows,
+  deriveStepOmissions,
+  deriveSteps,
+  deriveTimeline,
+  isPreviewBoundary,
+  nodeByIdOrThrow,
+  outputSchemaOf,
+  runtimeNodes,
+  terminalEvidenceOf,
+} from "./workflow-projections.js";
+import {
+  createTerminalResultAuthority,
+  resolveTerminalDependencies,
+  type TerminalResultClock,
+  type WorkflowTerminalResultExecution,
+  type WorkflowTerminalRun,
+} from "./workflow-terminal.js";
+import { createWorkflowDelegation } from "./workflow-delegation.js";
+
+export { runtimeNodeLabel } from "./workflow-projections.js";
+export type { WorkflowTerminalResultExecution } from "./workflow-terminal.js";
+export type { DelegationAccountingPlan } from "./workflow-delegation.js";
 
 // The factory validates each source and condition path.
 export interface DetailProjectionSpec<S> {
@@ -421,10 +427,6 @@ export type WorkflowDryRunSupport = WorkflowLocalDryRunSupport
   | Readonly<{ state: "supported"; firstDelegationNodeId: string }>
   | Readonly<{ state: "unsupported"; reason: "descendant-declares-unsupported"; workflowId: string; nodeId: string }>;
 
-function isPreviewBoundary(node: RuntimeFlowNode): boolean {
-  return node.kind === "transaction" || (node.kind === "task" && node.dryRun === "stop-before-publish");
-}
-
 // Every transaction must support preview, including later writes.
 function deriveDryRunSupport(nodes: readonly RuntimeFlowNode[]): WorkflowLocalDryRunSupport {
   const first = nodes.find(isPreviewBoundary);
@@ -459,132 +461,6 @@ export function workflowPreviewDependencyIds(descriptor: AnyWorkflowDescriptor, 
   ])];
 }
 
-export function bindWorkflowDelegationTargets(descriptors: readonly AnyWorkflowDescriptor[]): void {
-  const all = new Map(descriptors.map(descriptor => [String(descriptor.id), descriptor]));
-  if (all.size !== descriptors.length) throw new Error("workflow delegation registry has duplicate identifiers");
-  const bindings = new Map(descriptors.map(descriptor => {
-    projectionStateOf(descriptor);
-    const targets = new Map<string, AnyWorkflowDescriptor>();
-    for (const node of descriptorRuntimeNodes(descriptor)) {
-      if (node.kind !== "child-run") continue;
-      const target = all.get(node.target.id);
-      if (target === undefined) throw new Error(`workflow delegation target ${node.target.id} is not registered`);
-      projectionStateOf(target);
-      if (deriveSchemaHash(target.input, "input") !== deriveSchemaHash(node.target.input, "input")
-        || workflowTerminalResultExecution(target).schemaHash !== deriveSchemaHash(node.target.result, "output")) throw new Error("delegation-target-contract-mismatch");
-      targets.set(String(node.id), target);
-    }
-    checkChildStartRows(descriptor, targets);
-    return [descriptor, targets] as const;
-  }));
-  const qualified = new Map<AnyWorkflowDescriptor, Readonly<{ support: WorkflowDryRunSupport; depth: number }>>();
-  const visiting = new Set<AnyWorkflowDescriptor>();
-  const visit = (descriptor: AnyWorkflowDescriptor): Readonly<{ support: WorkflowDryRunSupport; depth: number }> => {
-    if (visiting.has(descriptor)) throw new Error(`workflow delegation cycle at ${descriptor.id}`);
-    const retained = qualified.get(descriptor);
-    if (retained !== undefined) return retained;
-    visiting.add(descriptor);
-    const own = projectionStateOf(descriptor).ownDryRun;
-    let support: WorkflowDryRunSupport = own, depth = 1;
-    const targets = bindings.get(descriptor);
-    if (targets === undefined) throw new Error("delegation-target-registration-unavailable");
-    for (const [nodeId, target] of targets) {
-      const { support: child, depth: childDepth } = visit(target);
-      depth = Math.max(depth, 1 + childDepth);
-      if (child.state === "unsupported" && child.reason !== "no-transaction-node") {
-        support = child.reason === "descendant-declares-unsupported" ? child
-          : Object.freeze({ state: "unsupported", reason: "descendant-declares-unsupported", workflowId: target.id, nodeId: child.nodeId });
-      } else if (child.state === "supported" && support.state === "unsupported" && support.reason === "no-transaction-node") {
-        support = Object.freeze({ state: "supported", firstDelegationNodeId: nodeId });
-      }
-    }
-    if (depth > 16) throw new Error(`workflow delegation depth exceeds 16 at ${descriptor.id}`);
-    if (own.state === "unsupported" && own.reason === "node-declares-unsupported") support = own;
-    visiting.delete(descriptor);
-    const result = Object.freeze({ support, depth }); qualified.set(descriptor, result);
-    return result;
-  };
-  for (const descriptor of descriptors) {
-    visit(descriptor);
-    const existing = projectionStateOf(descriptor).targets, targets = bindings.get(descriptor);
-    if (targets === undefined || existing !== undefined && (existing.size !== targets.size
-      || [...existing].some(([id, target]) => targets.get(id) !== target))) throw new Error("delegation-target-registration-changed");
-  }
-  for (const [descriptor, targets] of bindings) {
-    const state = projectionStateOf(descriptor);
-    state.targets = targets; state.support = visit(descriptor).support;
-  }
-}
-
-/** The bound descriptor of a workflow this one delegates to, as its start rows name it. */
-export function workflowDelegatedDescriptor(descriptor: AnyWorkflowDescriptor, workflow: string): AnyWorkflowDescriptor {
-  const targets = projectionStateOf(descriptor).targets;
-  if (targets === undefined) throw new Error(`${descriptor.id} delegation targets are not bound`);
-  const found = [...targets.values()].find((target) => String(target.id) === workflow);
-  if (found === undefined) throw new Error(`${descriptor.id} does not delegate to ${workflow}`);
-  return found;
-}
-
-/** Child members show every node of each named child's steps exactly once; a child target is a whole child step with manual entry, targeted once. */
-function checkChildStartRows(descriptor: AnyWorkflowDescriptor, targets: ReadonlyMap<string, AnyWorkflowDescriptor>): void {
-  const id = String(descriptor.id);
-  const children = new Map([...targets.values()].map((target) => [String(target.id), target]));
-  const covered = new Map<string, string>();
-  const targeted = new Set<string>();
-  const named = new Set<string>();
-  const childOf = (workflow: string): AnyWorkflowDescriptor => {
-    const child = children.get(workflow);
-    if (child === undefined) throw new Error(`${id}: start rows name child workflow "${workflow}", which is not bound`);
-    return child;
-  };
-  for (const row of descriptor.startRows) {
-    for (const member of row.members) {
-      if (member.workflow === undefined) continue;
-      const child = childOf(member.workflow);
-      named.add(member.workflow);
-      const step = child.timeline.find(({ key }) => key === member.step);
-      if (step === undefined) throw new Error(`${id}: start row "${row.key}" names step "${member.step}", which is not on the timeline of child workflow "${member.workflow}"`);
-      const childNodes = descriptorRuntimeNodes(child);
-      for (const nodeId of member.nodes ?? step.nodes.map((node) => String(node.id))) {
-        if (!step.nodes.some((node) => String(node.id) === nodeId)) throw new Error(`${id}: start row "${row.key}" names node "${nodeId}", which is not in step "${member.step}" of child workflow "${member.workflow}"`);
-        const node = nodeByIdOrThrow(String(child.id), childNodes, NodeIdSchema.parse(nodeId), `start row "${row.key}"`);
-        if (member.phase !== undefined && node.kind !== "transaction") throw new Error(`${id}: start row "${row.key}" names the ${member.phase} phase of ${node.kind} node "${nodeId}" of child workflow "${member.workflow}"`);
-        const phases = node.kind === "transaction" ? member.phase === undefined ? ["prepare", "commit"] : [member.phase] : [undefined];
-        for (const phase of phases) {
-          const unit = `${phase === undefined ? "" : `the ${phase} phase of `}node "${nodeId}" of child workflow "${member.workflow}"`;
-          const other = covered.get(unit);
-          if (other !== undefined) throw new Error(`${id}: start rows "${other}" and "${row.key}" both show ${unit}`);
-          covered.set(unit, row.key);
-        }
-      }
-    }
-    if (row.target?.workflow === undefined) continue;
-    const child = childOf(row.target.workflow);
-    const manual = child.stepOmissions.find(({ step }) => step === row.target?.step);
-    if (manual === undefined || manual.ownStartOnly === true) {
-      throw new Error(`${id}: start row "${row.key}" targets step "${row.target.step}" of child workflow "${row.target.workflow}", which declares no manual entry`);
-    }
-    targeted.add(`${row.target.workflow}/${row.target.step}`);
-  }
-  for (const workflow of named) {
-    const child = childOf(workflow);
-    const childNodes = descriptorRuntimeNodes(child);
-    for (const step of child.timeline) {
-      for (const { id: nodeId } of step.nodes) {
-        const node = nodeByIdOrThrow(String(child.id), childNodes, NodeIdSchema.parse(String(nodeId)), "start rows");
-        const units = node.kind === "transaction" ? ["the prepare phase of ", "the commit phase of "] : [""];
-        for (const unit of units) if (!covered.has(`${unit}node "${nodeId}" of child workflow "${workflow}"`)) {
-          throw new Error(`${id}: no start row shows ${unit}node "${nodeId}" of step "${step.key}" of child workflow "${workflow}"`);
-        }
-      }
-    }
-    for (const { step, ownStartOnly } of child.stepOmissions) {
-      if (ownStartOnly === true) continue;
-      if (!targeted.has(`${workflow}/${step}`)) throw new Error(`${id}: step "${step}" of child workflow "${workflow}" takes typed values, but no start row targets it`);
-    }
-  }
-}
-
 // Lookups use ingress; run callbacks use bound canonical input.
 export interface WorkflowPlanning {
   readonly requiredWorkbookFields: readonly string[];
@@ -598,65 +474,6 @@ export interface WorkflowPlanning {
   readonly title: (parsed: unknown) => string;
   readonly subtitle: (parsed: unknown) => string | undefined;
   readonly inputSubject: (parsed: unknown) => InputSubject;
-}
-
-/** Factory-authenticated terminal-result data: the broad executor reads dependency metadata here, while exact typed derivation and its authorization seal stay inside the descriptor factory. */
-export interface WorkflowTerminalResultExecution<Input = never, Outputs = never, Result = unknown> {
-  readonly schema: z.ZodType;
-  readonly schemaHash: Fingerprint;
-  readonly dependsOn: readonly NodeId[];
-  readonly dependencies: readonly Readonly<{
-    nodeId: NodeId;
-    notRunReason?: "condition-false" | "branch-not-selected";
-    /** The node may be absent as `step-omitted` (its step is omittable and no producer rebuilds it). */
-    omittable?: true;
-    /** The node may arrive `asserted` (its step is omittable and a producer rebuilds it). */
-    assertable?: true;
-  }>[];
-  readonly parseResult: (candidate: unknown) => unknown;
-  readonly derive: (scope: Readonly<{ input: Input; outputs: Outputs }>) => Result;
-  readonly build: (
-    currentRun: WorkflowTerminalRun,
-    evidence: unknown,
-    clock: TerminalResultClock,
-    schemaReader?: EvidenceSchemaReader,
-  ) => Readonly<{ record: RunResultRecord; authorization: object }>;
-   // A preview shares the seal and identity checks but not the derive.
-  readonly buildPreview: (
-    currentRun: WorkflowTerminalRun,
-    preview: unknown,
-    evidence: unknown,
-    clock: TerminalResultClock,
-    schemaReader?: EvidenceSchemaReader,
-  ) => Readonly<{ record: RunResultRecord; authorization: object }>;
-}
-
-/** Structural executor view; core owns strict RunRecord parsing before this boundary. */
-interface WorkflowTerminalRun {
-  readonly envelope: Readonly<{
-    runId: string;
-    itemId: string;
-    workflow: string;
-    attempt: number;
-    descriptorVersion: number;
-    contractFingerprint: string;
-    configFingerprint: string;
-    configSnapshotId: string;
-    /** The one durable record of what the operator asked for. */
-    dryRun: boolean;
-    /** The steps this run omitted; an asserted dependency must name one of them. */
-    stepOmissions?: readonly Readonly<{ step: string; workflow?: string | undefined }>[];
-    continuation?: RunContinuation;
-  }>;
-  readonly input: Readonly<{
-    parsed: Readonly<{ schemaHash: string; value: unknown; protectedBindings?: readonly ProtectedInputBinding[] }>;
-  }>;
-  readonly lifecycle: Readonly<{ state: string }>;
-  readonly version: number;
-}
-
-interface TerminalResultClock {
-  now(): Date;
 }
 
 interface WorkflowProjectionState {
@@ -674,85 +491,17 @@ function projectionStateOf(descriptor: object): WorkflowProjectionState {
 const PLANNING = new WeakMap<object, WorkflowPlanning>();
 const RUNTIME_NODES = new WeakMap<object, readonly RuntimeFlowNode[]>();
 const TERMINAL_RESULTS = new WeakMap<object, WorkflowTerminalResultExecution>();
-const RUN_RESULT_AUTHORIZATIONS = new WeakMap<
-  object,
-  Readonly<{ result: string; currentRun: string }>
->();
+const { sealTerminalRecord, assertWorkflowRunResultAuthorization } = createTerminalResultAuthority();
+export { assertWorkflowRunResultAuthorization };
 
-export interface DelegationAccountingPlan {
-  readonly joinNodeId: string;
-  readonly target: AnyWorkflowDescriptor;
-  readonly recompute: readonly string[];
-  readonly retain: readonly string[];
-}
-
-function delegationAccountingPlan(descriptor: AnyWorkflowDescriptor): DelegationAccountingPlan | undefined {
-  const nodes = descriptorRuntimeNodes(descriptor), state = projectionStateOf(descriptor);
-  if ((descriptor.artifactProjections?.length ?? 0) > 0
-    || nodes.some(node => node.kind !== "child-run" && (node.kind !== "task" || node.uses.effect !== "read"))) return;
-  const joins = nodes.flatMap(node => {
-    if (node.kind !== "child-run" || node.await !== "terminal" || node.join !== "all-settled"
-      || node.policy.afterChildRetry !== "manual-parent-resume") return [];
-    const target = state.targets?.get(String(node.id));
-    return target !== undefined && workflowDryRunSupport(target).state === "supported" ? [{ node, target }] : [];
-  });
-  const join = joins.length === 1 ? joins[0] : undefined;
-  if (join === undefined) return;
-  const affected = new Set<string>([join.node.id]);
-  for (const node of nodes) if (node.dependsOn.some(id => affected.has(id))) affected.add(node.id);
-  const accounting = nodes.filter(node => affected.has(node.id) && node.id !== join.node.id);
-  if (accounting.length === 0 || accounting.some(node => node.kind !== "task" || node.uses.effect !== "read"
-    || node.uses.provenance.default !== "derived")
-    || workflowTerminalResultExecution(descriptor).dependsOn.some(id => !affected.has(id))) return;
-  return Object.freeze({ joinNodeId: join.node.id, target: join.target, recompute: Object.freeze(accounting.map(node => String(node.id))),
-    retain: Object.freeze(nodes.filter(node => !affected.has(node.id)).map(node => String(node.id))) });
-}
-
-const DELEGATION_REFRESH_AUTHORIZATIONS = new WeakMap<object, Readonly<{ descriptor: AnyWorkflowDescriptor; run: string; accounting?: DelegationAccountingPlan }>>();
-
-export function authorizeWorkflowDelegationRefresh(descriptor: AnyWorkflowDescriptor, run: RunRecord): object | undefined {
-  const state = projectionStateOf(descriptor);
-  if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("delegation-refresh-definition-mismatch");
-  if (descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run") && state.targets === undefined) throw new Error("delegation-refresh-target-authority-unavailable");
-  const support = workflowDryRunSupport(descriptor);
-  const accounting = delegationAccountingPlan(descriptor);
-  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && accounting === undefined) return undefined;
-  const authorization = Object.freeze({});
-  DELEGATION_REFRESH_AUTHORIZATIONS.set(authorization,{ descriptor, run: canonicalJsonStringify(run), ...(accounting === undefined ? {} : { accounting }) });
-  return authorization;
-}
-
-export function assertWorkflowDelegationRefreshAuthorization(authorization: object | undefined, run: RunRecord): AnyWorkflowDescriptor {
-  const bound = authorization === undefined ? undefined : DELEGATION_REFRESH_AUTHORIZATIONS.get(authorization);
-  if (bound === undefined || bound.run !== canonicalJsonStringify(run)) throw new Error("delegation-refresh-factory-authorization-unavailable");
-  const support = workflowDryRunSupport(bound.descriptor);
-  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && bound.accounting === undefined) throw new Error("delegation-refresh-transactions-unsupported");
-  return bound.descriptor;
-}
-
-export function workflowDelegationAccounting(authorization: object, run: RunRecord): DelegationAccountingPlan | undefined {
-  assertWorkflowDelegationRefreshAuthorization(authorization, run);
-  return DELEGATION_REFRESH_AUTHORIZATIONS.get(authorization)?.accounting;
-}
-
-// WeakMap membership authenticates the result; copied tokens carry no authority.
-export function assertWorkflowRunResultAuthorization(
-  authorization: object | undefined,
-  result: RunResultRecord,
-  currentRun: object,
-): void {
-  const sealed = authorization === undefined
-    ? undefined
-    : RUN_RESULT_AUTHORIZATIONS.get(authorization);
-  if (sealed === undefined
-    || sealed.result !== canonicalJsonStringify(result)
-    || sealed.currentRun !== canonicalJsonStringify(currentRun)) {
-    throw new Error(
-      `run result ${result.runId} lacks factory-authenticated terminal-result authorization`,
-    );
-  }
-}
+const {
+  bindWorkflowDelegationTargets, workflowDelegatedDescriptor, authorizeWorkflowDelegationRefresh,
+  assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting,
+} = createWorkflowDelegation({ projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, workflowTerminalResultExecution });
+export {
+  bindWorkflowDelegationTargets, workflowDelegatedDescriptor, authorizeWorkflowDelegationRefresh,
+  assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting,
+};
 
 /** The planning view captured when the descriptor was built. Fails loud if it was not. */
 export function workflowPlanning(descriptor: object): WorkflowPlanning {
@@ -787,431 +536,6 @@ export function workflowTerminalResultExecution(descriptor: object): unknown {
   return execution;
 }
 
-// Widening happens once; `kind` is re-parsed first.
-function runtimeNodes(nodes: readonly GraphNodeBase[]): readonly RuntimeFlowNode[] {
-  for (const node of nodes) {
-    GraphNodeKindSchema.parse(node.kind);
-    NodeIdSchema.parse(node.id);
-  }
-  return nodes as readonly RuntimeFlowNode[];
-}
-
-function contractsOf(node: RuntimeFlowNode): readonly AnyTaskContract[] {
-  switch (node.kind) {
-    case "task": return [node.uses];
-    case "transaction": return [node.prepare.uses, node.commit.uses];
-    default: return [];
-  }
-}
-
-/** "Which schema owns this node's output FIELD PATHS" — for a transaction, the COMMIT contract's output (e.g. `savedState.timekeeperName`), not the wrapper or the checkpoint schema. */
-function outputSchemaOf(node: RuntimeFlowNode): z.ZodType | undefined {
-  switch (node.kind) {
-    case "task": return node.uses.output;
-    case "transaction": return node.commit.uses.output;
-    case "gate": return node.result;
-    default: return undefined;
-  }
-}
-
-// Transactions checkpoint the whole outcome, then project the derive value.
-type TerminalEvidenceBinding = Readonly<{
-  /** The schema the durable checkpoint row is bound to. */
-  checkpointSchema: z.ZodType;
-  /** Durable value → the scope value handed to `derive`. Fails loud on drift. */
-  project: (storedValue: unknown, context: string, retained?: Readonly<{ checkpoint: RunCheckpointRecord; schemaReader?: EvidenceSchemaReader }>) => unknown;
-}>;
-
-function terminalEvidenceOf(node: RuntimeFlowNode): TerminalEvidenceBinding | undefined {
-  switch (node.kind) {
-    case "task":
-      return { checkpointSchema: node.uses.output, project: (value) => node.uses.output.parse(value) };
-    case "child-run":
-      { const schema = node.await === "none" ? DelegationManifestRefSchema : node.cardinality === "one" ? childRunOutcomeSchema(node.target.result) : z.array(childRunOutcomeSchema(node.target.result));
-        return { checkpointSchema: schema, project: value => schema.parse(value) }; }
-    case "gate":
-      return { checkpointSchema: node.result, project: (value) => node.result.parse(value) };
-    case "transaction": {
-      const commit = node.commit.uses;
-      return {
-        checkpointSchema: TransactionOutcomeSchema,
-        project: (value, context, retained) => projectTransactionOutcome(commit, value, context, retained),
-      };
-    }
-    default: return undefined;
-  }
-}
-
-// One label rule shared by every surface.
-export function runtimeNodeLabel(node: RuntimeFlowNode): string {
-  switch (node.kind) {
-    case "task": return node.label ?? node.uses.title;
-    case "transaction": return node.label ?? node.commit.uses.title;
-    case "gate": return node.label;
-    default: return node.id;
-  }
-}
-
-function deriveSteps(nodes: readonly RuntimeFlowNode[]): readonly StepProjection[] {
-  const steps: StepProjection[] = [];
-  for (const node of nodes) {
-    if (node.kind === "transaction") {
-      const base = node.label ?? node.commit.uses.title;
-      steps.push(StepProjectionSchema.parse({
-        key: `${node.id}/prepare`, nodeId: node.id, label: `${base} — prepare`,
-        kind: "prepare", taskId: node.prepare.uses.id, conditional: false,
-      }));
-      steps.push(StepProjectionSchema.parse({
-        key: `${node.id}/commit`, nodeId: node.id, label: `${base} — commit`,
-        kind: "commit", taskId: node.commit.uses.id, conditional: false,
-      }));
-      continue;
-    }
-    steps.push(StepProjectionSchema.parse({
-      key: node.id,
-      nodeId: node.id,
-      label: runtimeNodeLabel(node),
-      kind: node.kind,
-      ...(node.kind === "task" ? { taskId: node.uses.id } : {}),
-      conditional: (node.kind === "task" || (node.kind === "gate" && node.resolvedBy === "operator")) && node.when !== undefined,
-    }));
-  }
-  return Object.freeze(steps);
-}
-
-// The Start run projection's inferred switch: every member a task under one boolean condition on a top-level input field.
-function selectedByOneInputCondition(id: string, nodes: readonly RuntimeFlowNode[], members: readonly string[], owner: string): boolean {
-  const memberNodes = members.map((member) => nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(member), owner));
-  const condition = memberNodes[0]?.kind === "task" ? memberNodes[0].when : undefined;
-  return condition !== undefined
-    && (condition.kind === "is-true" || condition.kind === "is-false")
-    && condition.of.from === "input"
-    && !String(condition.of.path).includes(".")
-    && memberNodes.every((node) => node.kind === "task" && JSON.stringify(node.when) === JSON.stringify(condition));
-}
-
-// Manual producers cannot mint gate or transaction authority, typed values stand for exactly the leaves they replace,
-// and a step whose gate, publishing task or transaction keeps running cannot also be switched off.
-function deriveStepOmissions(
-  id: string,
-  nodes: readonly RuntimeFlowNode[],
-  declared: readonly Readonly<{ key: string; nodes: readonly string[]; selection?: Readonly<{ inputField: string; selectedWhen: boolean }>; manual?: StepManualDeclaration }>[] | undefined,
-): readonly StepOmissionSpec[] {
-  const specs: StepOmissionSpec[] = [];
-  const declaredSteps = new Map(declared?.map((category) => [category.key, category.manual]));
-  for (const category of declared ?? []) {
-    const manual = category.manual;
-    if (manual === undefined) continue;
-    const owner = `step "${category.key}" omission`;
-    const form = StepOmissionFormSchema.parse(manual.form);
-    const members = new Set(category.nodes);
-    for (const produced of Object.keys(manual.produces)) {
-      if (!members.has(produced)) {
-        throw new Error(`${id}: ${owner} produces node "${produced}", which is not a member of that step`);
-      }
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(produced), owner);
-      if (node.kind !== "task") {
-        throw new Error(`${id}: ${owner} produces ${node.kind} node "${produced}"; only task nodes are ever asserted`);
-      }
-      if (node.dryRun === "stop-before-publish") {
-        throw new Error(`${id}: ${owner} produces publishing task "${produced}"; a publishing task always runs`);
-      }
-      if (typeof manual.produces[produced] !== "function") {
-        throw new Error(`${id}: ${owner} producer for "${produced}" is not a function`);
-      }
-    }
-    const skips = manual.skips ?? [];
-    if (manual.stop !== undefined
-      && (manual.off !== "values" || manual.stop.trim() === "" || form.fields.length !== 0 || Object.keys(manual.produces).length !== 0 || skips.length === 0)) {
-      throw new Error(`${id}: ${owner} can only stop with no typed values and at least one skipped node`);
-    }
-    if (manual.stop === undefined && manual.off !== undefined && (manual.off === "manual") !== (form.fields.length === 0)) {
-      throw new Error(`${id}: ${owner} requires fields exactly when off takes values`);
-    }
-    if (new Set(skips).size !== skips.length) throw new Error(`${id}: ${owner} skips a node twice`);
-    for (const skipped of skips) {
-      if (!members.has(skipped)) throw new Error(`${id}: ${owner} skips node "${skipped}", which is not a member of that step`);
-      if (Object.hasOwn(manual.produces, skipped)) throw new Error(`${id}: ${owner} both produces and skips node "${skipped}"`);
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(skipped), owner);
-      const routing = manual.off !== undefined && (node.kind === "child-run" || node.kind === "branch");
-      if (!routing && node.kind !== "task" && node.kind !== "gate" && node.kind !== "transaction") {
-        throw new Error(`${id}: ${owner} skips ${node.kind} node "${skipped}"; only a task, gate or transaction is ever skipped`);
-      }
-      if ((node.kind === "gate" || node.kind === "transaction") && manual.skipsGatesAndTransactions !== true) {
-        throw new Error(`${id}: ${owner} skips ${node.kind} node "${skipped}"; a gate or transaction always runs`);
-      }
-      if (node.kind === "task" && node.dryRun === "stop-before-publish" && manual.off !== "manual") {
-        throw new Error(`${id}: ${owner} skips publishing task "${skipped}"; a publishing task always runs`);
-      }
-      if (node.kind === "branch") {
-        for (const target of Object.values(node.cases).flat()) {
-          if (skips.some(member => member === target)) continue;
-          const dependent = nodeByIdOrThrow(id, nodes, target, owner);
-          if (manual.orderOnlyReaders?.includes(target) !== true && dependent.dependsOn.some(id => skips.includes(id))) continue;
-          throw new Error(`${id}: ${owner} skips branch "${skipped}" but "${target}" would still run`);
-        }
-      }
-    }
-    const skipped = new Set(skips);
-    const kept = new Set(manual.keeps);
-    for (const member of kept) {
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(member), owner);
-      const operatorGate = node.kind === "gate" && node.resolvedBy === "operator" && (node.dependsOn.length === 0
-        || node.when?.of.from === "node" && node.dependsOn.length === 1 && Object.hasOwn(manual.produces, node.when.of.nodeId));
-      const ingressRead = node.kind === "task" && node.dependsOn.length === 0 && node.replay === "always-rerun"
-        && node.uses.subject.kind === "none" && (node.uses.providers?.length ?? 0) > 0 && node.uses.artifacts === undefined
-        && !isPreviewBoundary(node) && nodes.some(candidate => Object.hasOwn(manual.produces, candidate.id) && candidate.dependsOn.includes(node.id));
-      const validation = node.kind === "task" && node.uses.id.startsWith("workflow:") && node.uses.provenance.default === "derived"
-        && node.uses.subject.kind === "none" && node.uses.artifacts === undefined && !isPreviewBoundary(node)
-        && node.dependsOn.some(dependency => Object.hasOwn(manual.produces, dependency));
-      const inputBacked = manual.bindInput !== undefined && (node.kind === "child-run"
-        || node.kind === "task" && !isPreviewBoundary(node) && !node.uses.providers?.length
-          && node.uses.subject.kind === "none");
-      if (manual.off !== "values" || !members.has(member) || skipped.has(member) || Object.hasOwn(manual.produces, member)
-        || !operatorGate && !ingressRead && !validation && !inputBacked) {
-        throw new Error(`${id}: ${owner} can only keep an ingress read, operator gate, local validation, or input-backed reader`);
-      }
-    }
-    const switchable = category.selection !== undefined || selectedByOneInputCondition(id, nodes, category.nodes, owner);
-    for (const member of category.nodes) {
-      if (skipped.has(member) || Object.hasOwn(manual.produces, member)) continue;
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(member), owner);
-      if (manual.off !== undefined && !kept.has(member)) throw new Error(`${id}: ${owner} leaves "${member}" running when off`);
-      const read = node.dependsOn.find((dependency) => skipped.has(String(dependency)));
-      if (read !== undefined) throw new Error(`${id}: ${owner} runs node "${member}", which reads skipped node "${String(read)}"`);
-      if (switchable && (isPreviewBoundary(node) || node.kind === "gate")) {
-        throw new Error(`${id}: ${owner} keeps ${node.kind} node "${member}" running, so the step cannot also be switched off`);
-      }
-    }
-    for (const reader of manual.orderOnlyReaders ?? []) {
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(reader), owner);
-      if (members.has(reader) || !node.dependsOn.some((dependency) => skipped.has(String(dependency)))) {
-        throw new Error(`${id}: ${owner} names order-only reader "${reader}", which is not a node of another step that waits on a skipped member`);
-      }
-    }
-    for (const dependent of manual.alsoSkips ?? []) {
-      if (dependent === category.key || declaredSteps.get(dependent) === undefined) {
-        throw new Error(`${id}: ${owner} also skips "${dependent}", which must be another omittable step`);
-      }
-    }
-    for (const field of form.fields) {
-      if (field.replaces === undefined) continue;
-      const fieldOwner = `${id}: ${owner} field "${field.key}"`;
-      if (!Object.hasOwn(manual.produces, field.replaces.nodeId)) {
-        throw new Error(`${fieldOwner} replaces a value of node "${field.replaces.nodeId}", which the declaration does not produce`);
-      }
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(field.replaces.nodeId), owner);
-      if (node.kind !== "task") throw new Error(`${fieldOwner} replaces a value of ${node.kind} node "${field.replaces.nodeId}"`);
-      const leaves = valueLeafSchemas(node.uses.output, field.replaces.path.split("."));
-      if (leaves.length === 0) throw new Error(`${fieldOwner} replaces "${field.replaces.path}", which node "${field.replaces.nodeId}"'s output does not offer`);
-      const target = `"${field.replaces.nodeId}.${field.replaces.path}"`;
-      const leaf = valueLeafSchemaForManual(node.uses.output, field.replaces.path.split("."));
-      if (leaf === undefined) throw new Error(`${fieldOwner} replaces ${target}, which a union, check or transform above it keeps from being proven`);
-      const finite = stepManualFiniteFacts(field);
-      const refused = finite?.find((fact) => !schemaAcceptsUnchanged(leaf, fact));
-      if (refused !== undefined) throw new Error(`${fieldOwner} stores ${JSON.stringify(refused)}, which ${target} does not accept unchanged`);
-      if (finite === undefined && !stepManualFieldFitsLeaf(field, leaf)) {
-        throw new Error(`${fieldOwner} stores ${field.kind} facts, which ${target} does not provably accept unchanged`);
-      }
-      if (field.optional === true && !schemaAcceptsUnchanged(leaf, null) && !z.core.safeParse(leaf, undefined).success) {
-        throw new Error(`${fieldOwner} is optional, but "${field.replaces.nodeId}.${field.replaces.path}" accepts neither null nor absence`);
-      }
-    }
-    specs.push(Object.freeze({
-      step: category.key, form, produces: Object.freeze({ ...manual.produces }),
-      ...(manual.off === undefined ? {} : { off: manual.off }),
-      ...(manual.stop === undefined ? {} : { stop: manual.stop }),
-      ...(manual.ownStartOnly === undefined ? {} : { ownStartOnly: manual.ownStartOnly }),
-      ...(manual.skips === undefined ? {} : { skips: Object.freeze([...manual.skips]) }),
-      ...(manual.refine === undefined ? {} : { refine: manual.refine }),
-      ...(manual.bindInput === undefined ? {} : { bindInput: manual.bindInput }),
-      ...(manual.withholdsBoundInput === undefined ? {} : { withholdsBoundInput: manual.withholdsBoundInput }),
-      ...(manual.allowsChildFanOut === undefined ? {} : { allowsChildFanOut: manual.allowsChildFanOut }),
-      ...(manual.skipsGatesAndTransactions === undefined ? {} : { skipsGatesAndTransactions: manual.skipsGatesAndTransactions }),
-      ...(manual.orderOnlyReaders === undefined ? {} : { orderOnlyReaders: Object.freeze([...manual.orderOnlyReaders]) }),
-      ...(manual.alsoSkips === undefined ? {} : { alsoSkips: Object.freeze([...manual.alsoSkips]) }),
-    }));
-  }
-  return Object.freeze(specs);
-}
-
-/** One row per timeline step unless the workflow declares rows; declared rows cover every node of the served workflow's own steps exactly once.
- * A child member or target names a workflow this definition delegates to; its steps are checked once the child is bound. */
-function deriveStartRows(
-  id: string,
-  nodes: readonly RuntimeFlowNode[],
-  timeline: readonly Readonly<{ key: string; label: string; nodes: readonly Readonly<{ id: string }>[] }>[],
-  switchable: ReadonlySet<string>,
-  declared: readonly StartRowDeclaration[] | undefined,
-  stopping: ReadonlySet<string>,
-): readonly StartRowDeclaration[] {
-  if (declared === undefined) {
-    return Object.freeze(timeline.map((step): StartRowDeclaration => deepFreeze({
-      key: step.key, label: step.label, members: [{ step: step.key }],
-      ...(switchable.has(step.key) ? { target: { step: step.key } } : {}),
-    })));
-  }
-  const rows = declared.map((row) => StartRowDeclarationSchema.parse(row));
-  const stepByKey = new Map(timeline.map((step) => [step.key, step]));
-  const covered = new Map<string, string>();
-  const targeted = new Map<string, string>();
-  const cover = (row: string, unit: string): void => {
-    const other = covered.get(unit);
-    if (other !== undefined) throw new Error(`${id}: start rows "${other}" and "${row}" both show ${unit}`);
-    covered.set(unit, row);
-  };
-  const keys = new Set<string>();
-  const labels = new Set<string>();
-  const delegated = new Set(nodes.flatMap((node) => node.kind === "child-run" ? [String(node.target.id)] : []));
-  const delegatedOrThrow = (row: string, workflow: string, role: "names" | "targets"): void => {
-    if (!delegated.has(workflow)) throw new Error(`${id}: start row "${row}" ${role} child workflow "${workflow}", which this workflow does not delegate to`);
-  };
-  for (const row of rows) {
-    if (keys.has(row.key)) throw new Error(`${id}: start row key "${row.key}" is declared twice`);
-    if (labels.has(row.label)) throw new Error(`${id}: start row label "${row.label}" is declared twice`);
-    keys.add(row.key);
-    labels.add(row.label);
-    for (const member of row.members) {
-      if (member.workflow !== undefined) {
-        delegatedOrThrow(row.key, member.workflow, "names");
-        continue;
-      }
-      const step = stepByKey.get(member.step);
-      if (step === undefined) throw new Error(`${id}: start row "${row.key}" names step "${member.step}", which is not on the timeline`);
-      const memberNodes = member.nodes ?? step.nodes.map((node) => node.id);
-      for (const nodeId of memberNodes) {
-        if (!step.nodes.some((node) => node.id === nodeId)) throw new Error(`${id}: start row "${row.key}" names node "${nodeId}", which is not in step "${member.step}"`);
-        const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(nodeId), `start row "${row.key}"`);
-        if (member.phase !== undefined && node.kind !== "transaction") throw new Error(`${id}: start row "${row.key}" names the ${member.phase} phase of ${node.kind} node "${nodeId}"`);
-        const phases = node.kind === "transaction" ? member.phase === undefined ? ["prepare", "commit"] : [member.phase] : [undefined];
-        for (const phase of phases) cover(row.key, phase === undefined ? `node "${nodeId}"` : `the ${phase} phase of node "${nodeId}"`);
-      }
-    }
-    if (row.target === undefined) continue;
-    const { workflow, step: target } = row.target;
-    if (workflow !== undefined) delegatedOrThrow(row.key, workflow, "targets");
-    const linkedStop = workflow === undefined && stopping.has(target);
-    const ownMember = row.members.some(member => member.workflow === workflow && member.step === target
-      && (linkedStop || member.nodes === undefined) && member.phase === undefined);
-    const childMember = linkedStop && nodes.some(node => node.kind === "child-run"
-      && stepByKey.get(target)?.nodes.some(member => member.id === node.id)
-      && row.members.some(member => member.workflow === node.target.id));
-    if (!ownMember && !childMember) {
-      throw new Error(`${id}: start row "${row.key}" targets step "${target}", which is not one of its whole-step members`);
-    }
-    if (workflow === undefined && !switchable.has(target)) throw new Error(`${id}: start row "${row.key}" targets step "${target}", which declares neither a selection nor manual entry`);
-    const unit = workflow === undefined ? `step "${target}"` : `step "${target}" of child workflow "${workflow}"`;
-    const other = targeted.get(unit);
-    if (other !== undefined && !linkedStop) throw new Error(`${id}: start rows "${other}" and "${row.key}" both target ${unit}`);
-    targeted.set(unit, row.key);
-  }
-  for (const step of timeline) {
-    for (const { id: nodeId } of step.nodes) {
-      const node = nodeByIdOrThrow(id, nodes, NodeIdSchema.parse(nodeId), "start rows");
-      const units = node.kind === "transaction" ? [`the prepare phase of node "${nodeId}"`, `the commit phase of node "${nodeId}"`] : [`node "${nodeId}"`];
-      for (const unit of units) if (!covered.has(unit)) throw new Error(`${id}: no start row shows ${unit} of step "${step.key}"`);
-    }
-    if (switchable.has(step.key) && !targeted.has(`step "${step.key}"`)) throw new Error(`${id}: step "${step.key}" can be switched off, but no start row targets it`);
-  }
-  return Object.freeze(rows.map((row) => deepFreeze(row)));
-}
-
-// A declared timeline is exhaustive and assigns each node one category.
-function deriveTimeline(
-  id: string,
-  nodes: readonly RuntimeFlowNode[],
-  declared: readonly Readonly<{ key: string; label: string; selection?: Readonly<{ inputField: string; selectedWhen: boolean }>; description?: string;
-    operatorFields?: readonly WorkflowOperatorField[]; system?: z.input<typeof BrowserSystemIdSchema> | "local"; nodes: readonly string[] }>[] | undefined,
-): readonly TimelineCategoryProjection[] {
-  if (declared === undefined) {
-    // The per-node default's key is the NODE ID (the kebab anchor the nodes are already named by);
-    // deriving from the label instead would invent a second spelling of a name the graph already owns.
-    return Object.freeze(nodes.map((node) => TimelineCategoryProjectionSchema.parse({
-      key: String(node.id),
-      label: runtimeNodeLabel(node),
-      nodes: [{ id: node.id, label: runtimeNodeLabel(node) }],
-    })));
-  }
-  const labelByNode = new Map(nodes.map((node) => [String(node.id), runtimeNodeLabel(node)]));
-  const seen = new Set<string>();
-  const categories = declared.map((category) => {
-    const parsed = TimelineCategorySpecSchema.parse(category);
-    for (const field of parsed.operatorFields ?? []) for (const source of field.sources) {
-      if (!parsed.nodes.includes(source.nodeId)) throw new Error(`${id}: operator field "${field.label}" reads outside its timeline group`);
-      const node = nodeByIdOrThrow(id, nodes, source.nodeId, `operator field "${field.label}"`);
-      if (node.kind !== "task") throw new Error(`${id}: operator field "${field.label}" requires a task source`);
-      assertSchemaOffersCollectionPath(node.uses[source.kind], source.fieldPath, `${id}: operator field "${field.label}"`);
-    }
-    return TimelineCategoryProjectionSchema.parse({
-      key: parsed.key,
-      label: parsed.label,
-      ...(parsed.description === undefined ? {} : { description: parsed.description }),
-      ...(parsed.system === undefined ? {} : { system: parsed.system }),
-      ...(parsed.selection === undefined ? {} : { selection: parsed.selection }),
-      ...(parsed.operatorFields === undefined ? {} : { operatorFields: parsed.operatorFields }),
-      nodes: parsed.nodes.map((nodeId) => {
-        const label = labelByNode.get(String(nodeId));
-        if (label === undefined) {
-          throw new Error(`${id}: timeline category "${parsed.label}" names undeclared node ${String(nodeId)}`);
-        }
-        if (seen.has(String(nodeId))) {
-          throw new Error(`${id}: timeline categories name node ${String(nodeId)} twice`);
-        }
-        seen.add(String(nodeId));
-        return { id: nodeId, label };
-      }),
-    });
-  });
-  const missing = nodes.map((node) => String(node.id)).filter((nodeId) => !seen.has(nodeId));
-  if (missing.length > 0) {
-    throw new Error(
-      `${id}: a declared timeline is exhaustive and this one does not cover: ${missing.join(", ")}`,
-    );
-  }
-  assertUnique(id, "timeline category keys", categories.map((category) => category.key));
-  assertUnique(id, "timeline category labels", categories.map((category) => category.label));
-  return Object.freeze(categories);
-}
-
-// A declared list is exhaustive; an undeclared list is empty.
-function deriveNodePurposes(
-  id: string,
-  nodes: readonly RuntimeFlowNode[],
-  declared: readonly Readonly<{ nodeId: string; purpose: string }>[] | undefined,
-): readonly NodePurposeSpec[] {
-  if (declared === undefined) return Object.freeze([]);
-  const known = new Set(nodes.map((node) => String(node.id)));
-  const seen = new Set<string>();
-  const purposes = declared.map((entry) => {
-    const parsed = NodePurposeSpecSchema.parse(entry);
-    if (!known.has(String(parsed.nodeId))) {
-      throw new Error(`${id}: node purpose names undeclared node ${String(parsed.nodeId)}`);
-    }
-    if (seen.has(String(parsed.nodeId))) {
-      throw new Error(`${id}: node purposes name node ${String(parsed.nodeId)} twice`);
-    }
-    seen.add(String(parsed.nodeId));
-    return parsed;
-  });
-  const missing = nodes.map((node) => String(node.id)).filter((nodeId) => !seen.has(nodeId));
-  if (missing.length > 0) {
-    throw new Error(
-      `${id}: a declared node-purpose list is exhaustive and this one does not cover: ${missing.join(", ")}`,
-    );
-  }
-  return Object.freeze(purposes);
-}
-
-function deriveGates(nodes: readonly RuntimeFlowNode[]): readonly GateProjectionDefinition[] {
-  return Object.freeze(nodes.filter((node) => node.kind === "gate").map((node) =>
-    GateProjectionDefinitionSchema.parse({
-      nodeId: node.id,
-      label: node.label,
-      ...(node.statusKey === undefined ? {} : { statusKey: node.statusKey }),
-      resolvedBy: node.resolvedBy,
-    })));
-}
-
 function systemOf(taskId: string): string {
   return taskId.slice(0, taskId.indexOf("/"));
 }
@@ -1235,21 +559,6 @@ function assertContractPlacement(id: string, nodes: readonly RuntimeFlowNode[]):
       throw new Error(`${id}: transaction ${node.id} pairs arms from two systems`);
     }
   }
-}
-
-function assertUnique(id: string, label: string, values: readonly string[]): void {
-  if (new Set(values).size !== values.length) throw new Error(`${id}: ${label} must be unique`);
-}
-
-function nodeByIdOrThrow(
-  id: string,
-  nodes: readonly RuntimeFlowNode[],
-  nodeId: string,
-  owner: string,
-): RuntimeFlowNode {
-  const node = nodes.find((candidate) => candidate.id === NodeIdSchema.parse(nodeId));
-  if (node === undefined) throw new Error(`${id}: ${owner} names undeclared node ${nodeId}`);
-  return node;
 }
 
 function assertNodeFieldPath(
@@ -1797,230 +1106,7 @@ export function defineWorkflowDescriptor<
     return spec.canonicalInput.parse(currentRun.input.parsed.value);
   };
 
-    // Preview and terminal results use identical dependency checks.
-  const resolveTerminalDependencies = (
-    currentRun: WorkflowTerminalRun,
-    evidenceInput: unknown,
-    expectedDependencies: WorkflowTerminalResultExecution["dependencies"],
-    purpose: string,
-    allowChildPreviews = false,
-    schemaReader?: EvidenceSchemaReader,
-  ): Readonly<{ outputs: Record<string, unknown>; dependencies: TerminalDependencyRecord[] }> => {
-    const expectedIds = expectedDependencies.map(({ nodeId }) => nodeId);
-    const evidence = z.array(TerminalDependencyEvidenceSchema).parse(evidenceInput);
-    const evidenceNodeIds = evidence.map(({ nodeId }) => nodeId);
-    if (new Set(evidenceNodeIds).size !== evidenceNodeIds.length) {
-      throw new Error(`${purpose} dependency evidence contains a duplicate node identity`);
-    }
-    const additional = evidence.filter(entry => !expectedIds.includes(entry.nodeId) && entry.state === "delegation-resolved");
-    const extras = evidenceNodeIds.filter(nodeId => !expectedIds.includes(nodeId) && !additional.some(entry => entry.nodeId === nodeId));
-    const missing = expectedIds.filter((nodeId) => !evidenceNodeIds.includes(nodeId));
-    if (extras.length > 0 || missing.length > 0) {
-      throw new Error(
-        `${purpose} dependency evidence does not match authenticated dependsOn; `
-        + `missing=${missing.join(",") || "none"} extra=${extras.join(",") || "none"}`,
-      );
-    }
-    const byNode = new Map(evidence.map((entry) => [entry.nodeId, entry]));
-    const outputs: Record<string, unknown> = {};
-    const dependencies: TerminalDependencyRecord[] = [...expectedDependencies, ...dependencySpecFor(additional.map(entry => entry.nodeId), purpose)].map((expected) => {
-      const entry = byNode.get(expected.nodeId);
-      if (entry === undefined) throw new Error(`${purpose} dependency ${expected.nodeId} is missing`);
-      if (entry.state === "gate-resolved") {
-        const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
-        const gate = entry.gate;
-        if (node.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? gate.result.schemaHash) !== dependencySchemaHashes.get(entry.nodeId)
-          || (node.resolvedBy === "operator" ? !("commandId" in gate) : !("source" in gate) || gate.source.kind !== node.resolvedBy)
-          || gate.runId !== currentRun.envelope.runId && !currentRun.envelope.continuation?.gates.some(reference => reference.runId === gate.runId && reference.nodeId === entry.nodeId)) {
-          throw new Error("terminal-gate-dependency-identity-mismatch");
-        }
-        const receipt = terminalGateDependencyRecord(entry.nodeId, gate);
-        outputs[entry.nodeId] = node.result.parse(gate.result.value);
-        return receipt;
-      }
-      const sourceParent = entry.state === "delegation-resolved" || entry.state === "child-resolved"
-        ? entry.parentRunId === currentRun.envelope.runId
-          ? { runId: currentRun.envelope.runId, attempt: currentRun.envelope.attempt }
-          : currentRun.envelope.continuation?.sources.find(source => source.runId === entry.parentRunId)
-        : undefined;
-      if (entry.state === "delegation-resolved") {
-        const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
-        if (node.kind !== "child-run" || sourceParent === undefined || entry.edgeId !== node.edgeId
-          || entry.invocationCommandId !== delegationInvocationCommandId({ runId: sourceParent.runId, attempt: sourceParent.attempt, nodeId: node.id, revision: entry.manifest.revision })
-          || entry.manifest.cardinality !== node.cardinality || entry.manifest.join !== node.join
-          || canonicalJsonStringify(entry.manifest.policy) !== canonicalJsonStringify(node.policy)
-          || (schemaReader?.({ kind: "delegation-input", id: entry.manifest.manifestId }, entry.manifest, entry.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? entry.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
-          || (schemaReader?.({ kind: "delegation-result", id: entry.manifest.manifestId }, entry.manifest, entry.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? entry.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")
-          || entry.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== currentRun.envelope.dryRun)) throw new Error("terminal-delegation-dependency-identity-mismatch");
-        const resolution = resolveDelegationEvidenceOutput(entry, node.target.result, schemaReader);
-        if (resolution.kind === "preview") {
-          if (!allowChildPreviews || !currentRun.envelope.dryRun) throw new Error("terminal-preview-is-not-workflow-output");
-        } else if (expectedIds.includes(entry.nodeId)) outputs[entry.nodeId] = resolution.output;
-        return terminalDelegationDependencyRecord(entry);
-      }
-      if (entry.state === "child-resolved") {
-        const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
-        if (node.kind !== "child-run" || node.await !== "terminal" || node.cardinality !== "one" || node.join !== "one") throw new Error("terminal-child-dependency-shape-mismatch");
-        const child = entry.childRun;
-        const result = RunResultRecordSchema.parse(entry.result);
-        if (readRunPreviewResult(result) !== undefined) throw new Error("terminal-child-preview-requires-group");
-        if (sourceParent === undefined || entry.edgeId !== node.edgeId
-          || child.workflowId !== node.target.id || result.runId !== child.runId || result.workflowId !== child.workflowId
-          || result.attempt !== child.attempt || result.descriptorVersion !== child.descriptorVersion
-          || result.contractFingerprint !== child.contractFingerprint || (schemaReader?.({ kind: "run-result", id: result.runId }, result, result.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? result.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")) throw new Error("terminal-child-dependency-identity-mismatch");
-        const output = node.target.result.parse(result.result.value);
-        outputs[entry.nodeId] = { state: "done", runId: child.runId, itemId: child.itemId, output };
-        return { state: "child-resolved", nodeId: entry.nodeId, parentRunId: entry.parentRunId, edgeId: entry.edgeId,
-          child: { runId: child.runId, itemId: child.itemId, workflowId: child.workflowId, attempt: child.attempt,
-            descriptorVersion: child.descriptorVersion, contractFingerprint: child.contractFingerprint,
-            resultSchemaHash: result.resultSchemaHash, resultDigest: result.resultDigest, dependencyDigest: result.dependencyDigest },
-          ...(result.operationSources === undefined ? {} : { operationSources: result.operationSources }),
-          ...(result.operationLineage === undefined ? {} : { operationLineage: result.operationLineage }) };
-      }
-
-        if (entry.state === "asserted") {
-          if (expected.assertable !== true) {
-            throw new Error(`${purpose} dependency ${entry.nodeId} is not producible by any step omission and cannot be asserted`);
-          }
-          const declaredStep = omissionOfNode.get(String(entry.nodeId))?.step;
-          if (declaredStep !== entry.step) {
-            throw new Error(
-              `${purpose} dependency ${entry.nodeId} is asserted for step "${entry.step}", `
-              + `but its declared omittable step is "${declaredStep ?? "(none)"}"`,
-            );
-          }
-          if (!(currentRun.envelope.stepOmissions ?? []).some((omission) => omission.step === entry.step)) {
-            throw new Error(`${purpose} dependency ${entry.nodeId} is asserted for step "${entry.step}", which this run did not omit`);
-          }
-          const assertedNode = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
-          const assertedBinding = terminalEvidenceOf(assertedNode);
-          if (assertedBinding === undefined) {
-            throw new Error(`${id}: ${purpose} dependency ${entry.nodeId} owns no output schema`);
-          }
-          const assertedSchemaHash = dependencySchemaHashes.get(entry.nodeId);
-          if (entry.output.schemaHash !== assertedSchemaHash) {
-            throw new Error(
-              `${purpose} dependency ${entry.nodeId} asserted output schema `
-              + `${entry.output.schemaHash} does not match ${assertedSchemaHash}`,
-            );
-          }
-          outputs[entry.nodeId] = assertedBinding.project(entry.output.value, `${purpose} dependency ${entry.nodeId}`);
-          return {
-            state: "asserted",
-            nodeId: entry.nodeId,
-            step: entry.step,
-            assertedAt: entry.assertedAt,
-            outputSchemaHash: entry.output.schemaHash,
-            outputDigest: deriveCheckpointOutputDigest(entry.output),
-          };
-        }
-        if (entry.state === "not-run") {
-          if (entry.reason === "operator-asserted") {
-            throw new Error(
-              `${purpose} dependency ${entry.nodeId} cannot be marked not-run as operator-asserted; `
-              + "an asserted node carries its output in the asserted evidence arm",
-            );
-          }
-          if (entry.reason === "step-omitted" || entry.reason === "required-evidence-unavailable") {
-            if (expected.omittable !== true) {
-              throw new Error(`${purpose} dependency ${entry.nodeId} belongs to no omittable step and cannot be marked step-omitted`);
-            }
-            const omission = stepOmissions.find(spec => spec.off !== undefined && spec.skips?.includes(entry.nodeId) === true);
-            if (omission !== undefined && !currentRun.envelope.stepOmissions?.some(entry => entry.workflow === undefined && entry.step === omission.step)) {
-              throw new Error(`${purpose} dependency ${entry.nodeId} is marked step-omitted but this run did not omit "${omission.step}"`);
-            }
-            outputs[entry.nodeId] = undefined;
-            return { state: "not-run", nodeId: entry.nodeId, reason: entry.reason };
-          }
-          if (expected.notRunReason === undefined) {
-            throw new Error(`${purpose} dependency ${entry.nodeId} is unconditional and cannot be marked not-run`);
-          }
-          if (entry.reason !== expected.notRunReason) {
-            throw new Error(
-              `${purpose} dependency ${entry.nodeId} not-run reason ${entry.reason} `
-              + `does not match authenticated reason ${expected.notRunReason}`,
-            );
-          }
-          outputs[entry.nodeId] = undefined;
-          return { state: "not-run", nodeId: entry.nodeId, reason: entry.reason };
-        }
-
-        const checkpoint = entry.checkpoint;
-        if (checkpoint.nodeId !== entry.nodeId) {
-          throw new Error(`${purpose} dependency ${entry.nodeId} carries checkpoint ${checkpoint.nodeId}`);
-        }
-        if (checkpoint.workflowId !== currentRun.envelope.workflow
-          || checkpoint.itemId !== currentRun.envelope.itemId) {
-          throw new Error(
-            `${purpose} dependency ${entry.nodeId} checkpoint belongs to `
-            + `${checkpoint.workflowId}/${checkpoint.itemId}, not `
-            + `${currentRun.envelope.workflow}/${currentRun.envelope.itemId}`,
-          );
-        }
-        if (checkpoint.attempt > currentRun.envelope.attempt) {
-          throw new Error(
-            `${purpose} dependency ${entry.nodeId} checkpoint attempt ${String(checkpoint.attempt)} `
-            + `is newer than run attempt ${String(currentRun.envelope.attempt)}`,
-          );
-        }
-        if (checkpoint.descriptorVersion !== descriptor.version
-          || checkpoint.contractFingerprint !== descriptor.contractFingerprint) {
-          throw new Error(
-            `${purpose} dependency ${entry.nodeId} checkpoint descriptor binding does not match ${descriptor.id}`,
-          );
-        }
-        const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
-        const binding = terminalEvidenceOf(node);
-        if (binding === undefined) {
-          throw new Error(`${id}: ${purpose} dependency ${entry.nodeId} owns no output schema`);
-        }
-        const outputSchemaHash = dependencySchemaHashes.get(entry.nodeId);
-        if (outputSchemaHash === undefined || (schemaReader?.({ kind: "task-output", id: checkpointRecordKey(checkpoint) }, checkpoint, checkpoint.output.schemaHash, outputSchemaHash) ?? checkpoint.output.schemaHash) !== outputSchemaHash) {
-          throw new Error(
-            `${purpose} dependency ${entry.nodeId} checkpoint output schema `
-            + `${checkpoint.output.schemaHash} does not match ${outputSchemaHash}`,
-          );
-        }
-        outputs[entry.nodeId] = binding.project(
-          checkpoint.output.value,
-          `${purpose} dependency ${entry.nodeId}`,
-          { checkpoint, schemaReader },
-        );
-        return {
-          state: "resolved",
-          nodeId: entry.nodeId,
-          checkpoint: {
-            workflowId: checkpoint.workflowId,
-            itemId: checkpoint.itemId,
-            attempt: checkpoint.attempt,
-            claimGeneration: checkpoint.claimGeneration,
-            runId: checkpoint.runId,
-          },
-          outputSchemaHash: checkpoint.output.schemaHash,
-          descriptorVersion: checkpoint.descriptorVersion,
-          contractFingerprint: checkpoint.contractFingerprint,
-          implFingerprint: checkpoint.implFingerprint,
-          outputDigest: deriveCheckpointOutputDigest(checkpoint.output),
-          provenanceDigest: deriveCheckpointProvenanceDigest(checkpoint.provenance),
-          ...(checkpoint.operationSources === undefined ? {} : { operationSources: checkpoint.operationSources }),
-        };
-    });
-    return Object.freeze({ outputs, dependencies });
-  };
-
-    // WeakMap membership binds authority to exact result bytes and the settling run.
-  const sealTerminalRecord = (
-    currentRun: WorkflowTerminalRun,
-    result: RunResultRecord,
-  ): Readonly<{ record: RunResultRecord; authorization: object }> => {
-    const authorization = Object.freeze({});
-    RUN_RESULT_AUTHORIZATIONS.set(authorization, Object.freeze({
-      result: canonicalJsonStringify(result),
-      currentRun: canonicalJsonStringify(currentRun),
-    }));
-    return Object.freeze({ record: result, authorization });
-  };
-
+  const terminalDependencyContext = { descriptor, nodes, dependencySchemaHashes, dependencySpecFor, omissionOfNode, stepOmissions };
   TERMINAL_RESULTS.set(descriptor, Object.freeze({
     schema: spec.flow.result.schema,
     schemaHash: terminalResultSchemaHash,
@@ -2030,13 +1116,9 @@ export function defineWorkflowDescriptor<
     derive: spec.flow.result.derive,
     build: (currentRun: WorkflowTerminalRun, evidenceInput: unknown, clock: TerminalResultClock, schemaReader?: EvidenceSchemaReader) => {
       const input = assertTerminalRunBinding(currentRun, schemaReader);
-      const { outputs, dependencies } = resolveTerminalDependencies(
-        currentRun,
-        evidenceInput,
-        terminalDependencies,
-        "terminal",
-        false, schemaReader,
-      );
+      const { outputs, dependencies } = resolveTerminalDependencies(terminalDependencyContext, {
+        currentRun, evidenceInput, expectedDependencies: terminalDependencies, purpose: "terminal", schemaReader,
+      });
 
       const scopeCandidate = Object.freeze({ input, outputs: Object.freeze(outputs) });
       // Preserve the derive scope only after validating every dependency and output.
@@ -2113,8 +1195,10 @@ export function defineWorkflowDescriptor<
       if (published && ("firstDelegationNodeId" in support || dispatched !== undefined || steps.some(step => step.state === "delegation-preview"))) {
         throw new Error("dry-run preview cannot combine publication and delegated previews");
       }
-      const { dependencies } = resolveTerminalDependencies(currentRun, evidenceInput,
-        dependencySpecFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"), "dry-run preview", true, schemaReader);
+      const { dependencies } = resolveTerminalDependencies(terminalDependencyContext, {
+        currentRun, evidenceInput, purpose: "dry-run preview", allowChildPreviews: true, schemaReader,
+        expectedDependencies: dependencySpecFor(workflowPreviewDependencyIds(descriptor, steps), "dry-run preview"),
+      });
       const previewNodes = new Set(dependencies.filter(dependency => dependency.state === "delegation-resolved"
         && dependency.members.some(member => isRunPreviewSchemaHash(member.resultSchemaHash))).map(dependency => dependency.nodeId));
       if (steps.some(step => (step.state === "delegation-preview") !== previewNodes.has(step.nodeId))) throw new Error("dry-run preview delegation accounting mismatch");
