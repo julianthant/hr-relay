@@ -1,30 +1,52 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
+import { lifecycleCommandId, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
+import { createWriteSequencer, type TransactionSessionHost } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
+import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { WriteSafetyAuthorityError } from "../../../../src/rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
+import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { testRunContinuation, testRunLifecycle } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import {
-  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID,
-  WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureQueuedRun,
+  absentProbeEvidence, ambiguousProbeVerdict, unknownProbeVerdict,
+  WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
+  WriteFixtureCommit, writeFixtureDescriptorAfterUnrelatedEdit, WriteFixtureProofSchema, writeFixtureQueuedRun,
 } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
+import { ManualScheduler, recordingEmitter, recordingLogger } from "../../../support/helpers/phase1f-executor-harness.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
+import {
+  COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_SCOPE_OUTPUTS, COMPOSITION_UCPATH_NAME, COMPOSITION_WORKER_ID,
+  compositionClaimRunning, compositionContext, compositionHarness, compositionQueuedRun, TERMINATION_NODE, type CompositionHarness,
+} from "../../../support/helpers/separations-composition-fixtures.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
-afterEach(cleanup);
+const compositions: CompositionHarness[] = [];
+afterEach(async () => {
+  for (const composition of compositions.splice(0)) await composition.dispose();
+  await cleanup();
+});
 
 type Harness = Awaited<ReturnType<typeof harness>>;
 
 const ownAbsence = absentProbeEvidence(WRITE_FIXTURE_NOW);
 const foreignAbsence = { ...ownAbsence, evidence: { ...ownAbsence.evidence, idempotencyKeyDigest: "0".repeat(64) } };
+const FIXTURE_PROOF_HASH = deriveSchemaHash(WriteFixtureProofSchema, "output");
 
 function refusalCode(error: unknown): string {
   assert.ok(error instanceof WriteSafetyAuthorityError);
   return error.authorityReason.code;
 }
 
-function commitJournalFingerprint(h: Harness, runId: string): string {
-  const intent = intentByKey(h.database);
+function settlementJournalFingerprint(h: Harness, runId: string, key: string): string {
+  const intent = h.database.authority.writeIntents.findByPermanentKey("ucpath", key);
   assert.ok(intent?.status === "committed");
   const finalVersion = h.database.authority.runs.get(runId)?.version ?? 0;
   for (let expectedVersion = finalVersion; expectedVersion > 0; expectedVersion -= 1) {
@@ -35,23 +57,53 @@ function commitJournalFingerprint(h: Harness, runId: string): string {
   throw new Error("committed write has no settlement journal");
 }
 
+function authoritySnapshot(h: Harness, runId: string) {
+  const [intent] = h.database.authority.writeIntents.listByRun(runId);
+  return {
+    generation: h.database.getMeta().authorityGeneration,
+    run: h.database.authority.runs.get(runId),
+    intent,
+    attempts: intent === undefined ? [] : h.database.authority.writeAttempts.listByIntent(intent.writeIntentId),
+    checkpoint: h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID),
+    events: h.database.authority.timelineEvents.page({ runId, limit: 500 }),
+  };
+}
+
+// Reads fall through to the base; only the named members are replaced.
+const overlay = <T extends object>(base: T, members: Readonly<Record<string, unknown>>): T =>
+  Object.create(base, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }]))) as T;
+
 describe("bounded task through the sequencer", () => {
-  it("publishes a recorded probe batch at one instant before the probe's later throw", async () => {
+  it("records a probe batch at one wall-clock read inside the record call, before the probe's later throw", async () => {
     const h = await harness();
     const { run, claim } = claimRunning(h.database, h.clock);
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-    h.world.probeThrowsAfterRecord = new Error("later probe failure");
+    const failure = new Error("later probe failure");
+    const windowReads: string[] = [];
+    let recording = false;
+    const wallClock = h.clock.now.bind(h.clock);
+    h.clock.now = () => {
+      h.clock.advanceWall(1);
+      const read = wallClock();
+      if (recording) windowReads.push(read.toISOString());
+      return read;
+    };
+    const queued = h.world.probeResults;
+    queued.push(ownAbsence);
+    const shift = queued.shift.bind(queued);
+    Object.defineProperty(queued, "shift", { value: (): unknown => { recording = true; return shift(); } });
+    Object.defineProperty(h.world, "probeThrowsAfterRecord", { get: () => { recording = false; return failure; } });
 
     await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) =>
-      refusalCode(error) === "prewrite-probe-exception" && error instanceof Error && error.cause === h.world.probeThrowsAfterRecord);
+      refusalCode(error) === "prewrite-probe-exception" && error instanceof Error && error.cause === failure);
 
+    assert.equal(windowReads.length, 1, "one recordData call reads the wall clock once, while the task is still running");
     const observed = h.emitter.events().filter(event => event.t === "data.observed");
     assert.equal(observed.length, 1, "one recordData call is one published batch");
     const [batch] = observed;
     assert.ok(batch?.t === "data.observed");
-    assert.equal(batch.ts, batch.observedAt);
     assert.deepEqual(batch.points.map(point => point.field), ["state", "eid", "secretCanary"]);
-    assert.equal(batch.observedAt, h.clock.now().toISOString(), "one recordData call owns one instant");
+    assert.equal(batch.observedAt, windowReads[0]);
+    assert.equal(batch.ts, windowReads[0]);
     assert.equal(intentByKey(h.database), undefined);
   });
 
@@ -60,7 +112,7 @@ describe("bounded task through the sequencer", () => {
     const { run, claim } = claimRunning(h.database, h.clock);
     let releaseProbe = (): void => undefined;
     h.world.probeWait = new Promise<void>(resolve => { releaseProbe = resolve; });
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.probeResults.push(ownAbsence);
 
     const execution = h.execute(contextFor(run, claim));
     while (!h.world.events.includes("probe")) await new Promise(resolve => setImmediate(resolve));
@@ -81,7 +133,7 @@ describe("bounded task through the sequencer", () => {
 describe("idempotency probe verdicts through the sequencer", () => {
   it.each([
     ["present", { state: "present", proof: { transactionId: "T654321" } }],
-    ["absent", absentProbeEvidence(WRITE_FIXTURE_NOW)],
+    ["absent", ownAbsence],
   ] as const)("refuses a %s verdict when the probe's required capture fails", async (_state, verdict) => {
     const h = await harness({ captureFailure: "probe" });
     const { run, claim } = claimRunning(h.database, h.clock);
@@ -109,7 +161,7 @@ describe("idempotency probe verdicts through the sequencer", () => {
   it("goes on to fence and click only on an absent verdict for the run's own key", async () => {
     const h = await harness();
     const { run, claim } = claimRunning(h.database, h.clock);
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.probeResults.push(ownAbsence);
 
     const outcome = await h.execute(contextFor(run, claim));
     assert.deepEqual(outcome, { disposition: "committed", proofSource: "normal-output",
@@ -142,42 +194,214 @@ describe("idempotency probe verdicts through the sequencer", () => {
   });
 });
 
+/* ── parked termination recheck with an operator-typed transaction ID ────── */
+
+const TYPED_ID = "T002209631";
+const termination = (patch: Record<string, unknown> = {}) => ({ transactionId: TYPED_ID, emplId: COMPOSITION_EID, action: "TER",
+  approvalStatus: "Pending" as const, startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME, ...patch });
+
+interface ReadLease { readonly access: string; readonly owner: Readonly<{ taskId: string; nodeId: string; attempt: number }> | undefined }
+
+async function typedRecheck(rows: readonly ReturnType<typeof termination>[], options: Readonly<{ ignoreTypedId?: boolean }> = {}) {
+  const h = await compositionHarness({ rows: [] }); compositions.push(h);
+  const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
+  h.ucpath.commitPerformed = false;
+  await assert.rejects(h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, TERMINATION_NODE))));
+  const parkedRun = h.database.authority.runs.get(run.envelope.runId);
+  const [parked] = h.database.authority.writeIntents.listByRun(run.envelope.runId);
+  assert.ok(parkedRun?.lifecycle.state === "parked-write" && parked?.status === "parked");
+
+  const active = h.database.authority.runtimeConfig.get(); assert.ok(active);
+  const descriptors = { resolve: (id: string) => id === separationsDescriptor.id ? separationsDescriptor : undefined };
+  const kernel = createCommandKernel({
+    lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("e"), publishQueued: () => undefined }),
+    appVersion: "0.1.0", configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
+    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    authority: { withAuthorityTransaction: work => h.database.withAuthorityTransaction(work) }, clock: h.clock, ids: sequentialIdFactory("f"),
+    descriptors, writeResolution: createWriteResolutionExecutor({ continuation: testRunContinuation(h.database, h.clock), descriptors,
+      ids: sequentialIdFactory("g") }),
+    workerRuntime: { pool: unusedWorkerPool() },
+  });
+  assert.equal(kernel.execute({ commandId: "cccccccc-0001-4000-8000-000100000000", requestedAt: h.clock.now().toISOString(),
+    requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write",
+    target: { runId: run.envelope.runId, expectedVersion: parkedRun.version, writeIntentId: parked.writeIntentId,
+      intentGeneration: parked.generation, writeAttemptId: parked.currentAttemptId, bindingProofDigest: parked.bindingProofDigest },
+    payload: { transactionId: TYPED_ID, occurrenceKeyDigest: parked.idempotencyKeyDigest } }).state, "applied");
+
+  const now = h.clock.now().toISOString();
+  const claimed = h.database.authority.runs.claimNext({ workflow: run.envelope.workflow, workerId: COMPOSITION_WORKER_ID, now });
+  assert.ok(claimed.state === "claimed");
+  const recheckClaim = { workerId: COMPOSITION_WORKER_ID, claimGeneration: claimed.run.claimGeneration };
+  const held = { workerId: COMPOSITION_WORKER_ID, claimedAt: now, heartbeatAt: now };
+  const validating = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: claimed.run.version,
+    claim: recheckClaim, lifecycle: { state: "validating", ...held }, now });
+  assert.ok(validating.state === "applied");
+  const running = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: validating.run.version,
+    claim: recheckClaim, lifecycle: { state: "running", ...held, currentNodeId: TERMINATION_NODE }, now });
+  assert.ok(running.state === "applied");
+
+  h.ucpath.rows.splice(0, h.ucpath.rows.length, ...rows);
+  h.ucpath.employmentRecords.splice(0, h.ucpath.employmentRecords.length,
+    ...rows.map(row => ({ transactionId: row.transactionId, emplRecord: COMPOSITION_SCOPE_OUTPUTS.employment.emplRecord })));
+  h.ucpath.events.length = 0;
+  const leases: ReadLease[] = [];
+  const closes: string[] = [];
+  let captures = 0;
+  const world = createDeterministicUcpathSmartHrWorldDriver(h.ucpath, () => h.clock.now());
+  const driver = options.ignoreTypedId === true
+    ? { ...world, scanTerminationTransactions: (input: Parameters<typeof world.scanTerminationTransactions>[0]) =>
+      world.scanTerminationTransactions({ ...input, transactionId: rows[0]?.transactionId ?? TYPED_ID }) }
+    : world;
+  const sessions: TransactionSessionHost = {
+    async withDriver(need, _instance, _signal, operation, owner) {
+      leases.push({ access: need.access, owner: owner === undefined ? undefined
+        : { taskId: owner.taskId, nodeId: owner.nodeId, attempt: owner.attempt } });
+      return await operation(driver, async () => { captures += 1; });
+    },
+    withTransactionDriver: () => { throw new Error("a typed recheck never opens a transaction lease"); },
+    async closeAll(reason) { closes.push(reason); },
+  };
+  const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: taskStoreRegistry,
+    authority: h.database, sessions, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("h"),
+    scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });
+  const settle = sequencer.executeTransaction(compositionContext(running.run, recheckClaim, TERMINATION_NODE))
+    .then(outcome => ({ outcome }), (error: unknown) => ({ error }));
+  return { h, intent: parked, runId: run.envelope.runId, attempt: running.run.envelope.attempt, leases, closes,
+    captures: () => captures, settled: await settle };
+}
+
+describe("parked-write recheck of a typed transaction ID through the sequencer", () => {
+  it("reads the typed ID on a read lease the verifier owns, and settles its exact proof among matching rows", async () => {
+    const { h, intent, attempt, leases, closes, captures, settled } = await typedRecheck([termination(), termination({ transactionId: "T002209632" })]);
+    assert.ok("outcome" in settled);
+    assert.equal(Reflect.get(settled.outcome as object, "disposition"), "committed");
+    assert.equal(Reflect.get(settled.outcome as object, "proofSource"), "recovery-probe");
+    assert.equal((Reflect.get(settled.outcome as object, "proof") as { transactionId: string }).transactionId, TYPED_ID);
+    assert.deepEqual(leases, [{ access: "read", owner: { taskId: "ucpath/verify-termination", nodeId: TERMINATION_NODE, attempt } }]);
+    assert.equal(captures(), 1);
+    assert.deepEqual(closes, []);
+    assert.deepEqual(h.ucpath.events, ["scan"], "the recheck reads and never stages or clicks");
+    const committed = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(committed?.status === "committed");
+    assert.equal((committed.completionProof.value as { transactionId: string }).transactionId, TYPED_ID);
+  });
+
+  it.each([
+    ["the typed ID is missing", [termination({ transactionId: "T999999999" })], "inline-recovery-absent"],
+    ["the typed ID carries another effective date", [termination({ startDate: "06/21/2026" })], "inline-recovery-absent"],
+    ["the typed ID shows another displayed subject", [termination({ displayedName: "Another Person" })], "inline-recovery-probe-exception"],
+  ] as const)("re-parks without settling when %s", async (_case, rows, code) => {
+    const { h, intent, runId, leases, closes, settled } = await typedRecheck(rows);
+    assert.ok("error" in settled);
+    const parked = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(parked?.status === "parked");
+    assert.equal(parked.recheck, undefined);
+    assert.equal(parked.authorityReason?.code, code);
+    assert.equal(h.database.authority.runs.get(runId)?.lifecycle.state, "parked-write");
+    assert.equal(leases.length, 1);
+    assert.deepEqual(closes, ["parked"]);
+    assert.deepEqual(h.ucpath.events, ["scan"]);
+  });
+
+  it("re-parks when the verifier returns another transaction ID than the one typed", async () => {
+    const { h, intent, settled } = await typedRecheck([termination({ transactionId: "T002209632" })], { ignoreTypedId: true });
+    assert.ok("error" in settled && settled.error instanceof Error);
+    const cause = settled.error.cause;
+    assert.ok(cause instanceof Error && cause.cause instanceof Error && cause.cause.cause instanceof Error);
+    assert.equal(cause.cause.cause.message, "write-recheck-transaction-identity-mismatch");
+    const parked = h.database.authority.writeIntents.get(intent.writeIntentId);
+    assert.ok(parked?.status === "parked");
+    assert.equal(parked.authorityReason?.code, "inline-recovery-probe-exception");
+  });
+});
+
+/* ── commit and committed settlement ─────────────────────────────────────── */
+
+async function settleProtectedProof(documentNumber: string, transactionId: string) {
+  const h = await harness();
+  const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
+  const { run, claim } = claimRunning(h.database, h.clock, { ...queued,
+    input: { ...queued.input, raw: { eid: WRITE_FIXTURE_EID, documentNumber }, parsed: { ...queued.input.parsed,
+      value: { eid: WRITE_FIXTURE_EID, documentNumber },
+      protectedBindings: [{ kind: "test-data-local", name: "separationsKualiFinalizationCanaryDocumentNumber",
+        inputPath: "documentNumber", sourceId: "10000000-0000-4000-8000-000000000001" }] } } });
+  h.world.probeResults.push(ownAbsence);
+  h.world.commitOutput = { transactionId, documentNumber };
+  await h.execute(contextFor(run, claim));
+  const intent = intentByKey(h.database);
+  assert.ok(intent?.status === "committed");
+  assert.deepEqual(intent.completionProof.value, { transactionId, documentNumber });
+  return settlementJournalFingerprint(h, run.envelope.runId, intent.idempotencyKey);
+}
+
+function captureSettlementReplays() {
+  const replays: { exact?: unknown; divergent?: unknown; before?: unknown; after?: unknown; settled?: unknown } = {};
+  let settledStep = false;
+  return {
+    replays,
+    hooks: { afterSequencedStep: (step: string) => { if (step === "run-transition") settledStep = true; } },
+    authority: (database: Harness["database"]) => {
+      const withAuthorityTransaction: typeof database.withAuthorityTransaction = work => database.withAuthorityTransaction(repositories => {
+        const result = work(repositories);
+        if (!settledStep || "exact" in replays) return result;
+        const state = () => {
+          const settled = result as { run: RunRecord };
+          const intent = repositories.writeIntents.listByRun(settled.run.envelope.runId)[0];
+          return { generation: database.getMeta().authorityGeneration, run: repositories.runs.get(settled.run.envelope.runId), intent,
+            checkpoint: repositories.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID) };
+        };
+        replays.settled = result;
+        replays.before = state();
+        replays.exact = work(repositories);
+        try {
+          const drifted = <T extends { implFingerprint: string } | undefined>(checkpoint: T): T =>
+            checkpoint === undefined ? checkpoint : { ...checkpoint, implFingerprint: "f".repeat(64) };
+          work(overlay(repositories, {
+            runCheckpoints: overlay(repositories.runCheckpoints, {
+              get: (...args: Parameters<typeof repositories.runCheckpoints.get>) => drifted(repositories.runCheckpoints.get(...args)) }),
+            writeIntents: overlay(repositories.writeIntents, {
+              getPublication: (...args: Parameters<typeof repositories.writeIntents.getPublication>) => {
+                const publication = repositories.writeIntents.getPublication(...args);
+                return publication === undefined ? undefined : { ...publication, checkpoint: drifted(publication.checkpoint) };
+              } }),
+          }));
+          replays.divergent = "accepted";
+        } catch (error) { replays.divergent = error; }
+        replays.after = state();
+        return result;
+      });
+      return new Proxy(database, { get: (target, key) => {
+        if (key === "withAuthorityTransaction") return withAuthorityTransaction;
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) as unknown : value;
+      } });
+    },
+  };
+}
+
 describe("commit and committed settlement through the sequencer", () => {
   it("binds the settlement journal to ordinary proof but not to protected proof bytes", async () => {
-    const settle = async (documentNumber: string, transactionId: string) => {
-      const h = await harness();
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
-      const { run, claim } = claimRunning(h.database, h.clock, { ...queued,
-        input: { ...queued.input, raw: { ...queued.input.raw as object, documentNumber }, parsed: { ...queued.input.parsed,
-          value: { ...queued.input.parsed.value as object, documentNumber },
-          protectedBindings: [{ kind: "test-data-local", name: "separationsKualiFinalizationCanaryDocumentNumber",
-            inputPath: "documentNumber", sourceId: "10000000-0000-4000-8000-000000000001" }] } } });
-      h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-      h.world.commitOutput = { transactionId, documentNumber };
-      await h.execute(contextFor(run, claim));
-      return commitJournalFingerprint(h, run.envelope.runId);
-    };
-    assert.equal(await settle("12345678", "T123456"), await settle("87654321", "T123456"));
-    assert.notEqual(await settle("12345678", "T123456"), await settle("12345678", "T234567"));
+    assert.equal(await settleProtectedProof("12345678", "T123456"), await settleProtectedProof("87654321", "T123456"));
+    assert.notEqual(await settleProtectedProof("12345678", "T123456"), await settleProtectedProof("12345678", "T234567"));
   });
 
   it("writes the intent, checkpoint and run transition together", async () => {
     const h = await harness();
     const { run, claim } = claimRunning(h.database, h.clock);
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.probeResults.push(ownAbsence);
     h.world.onCommitClick = () => h.clock.advanceWall(60_000);
 
     await h.execute(contextFor(run, claim));
     const intent = intentByKey(h.database);
     assert.ok(intent?.status === "committed");
-    assert.deepEqual(intent.completionProof.value, { transactionId: "T123456" });
+    assert.deepEqual(intent.completionProof, { schemaHash: FIXTURE_PROOF_HASH, value: { transactionId: "T123456" } });
     const checkpoint = h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID);
     assert.ok(checkpoint);
     assert.equal(checkpoint.claimGeneration, claim.claimGeneration);
     assert.equal(checkpoint.writtenAt, intent.confirmedAt);
     assert.deepEqual(checkpoint.output.value, { disposition: "committed", proofSource: "normal-output",
-      proof: { schemaHash: intent.completionProof.schemaHash, value: { transactionId: "T123456" } },
-      output: { schemaHash: (checkpoint.output.value as { output: { schemaHash: string } }).output.schemaHash, value: { transactionId: "T123456" } },
+      proof: { schemaHash: FIXTURE_PROOF_HASH, value: { transactionId: "T123456" } },
+      output: { schemaHash: deriveSchemaHash(WriteFixtureCommit.output, "output"), value: { transactionId: "T123456" } },
       confirmedAt: intent.confirmedAt });
     const settled = h.database.authority.runs.get(run.envelope.runId);
     assert.ok(settled?.lifecycle.state === "running");
@@ -185,31 +409,40 @@ describe("commit and committed settlement through the sequencer", () => {
     assert.equal(settled.lifecycle.heartbeatAt, intent.confirmedAt);
   });
 
-  it("replays a settled node without writes and refuses its replay across drift", async () => {
+  it("replays the exact settlement bundle without writes and refuses it against changed durable evidence", async () => {
+    const capture = captureSettlementReplays();
+    const h = await harness({ hooks: capture.hooks, authority: capture.authority });
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(ownAbsence);
+
+    await h.execute(contextFor(run, claim));
+    const { replays } = capture;
+    assert.deepEqual((replays.exact as { run: RunRecord }).run, (replays.settled as { run: RunRecord }).run);
+    assert.ok(replays.divergent instanceof Error);
+    assert.match(replays.divergent.message, /write settlement replay differs from its durable evidence/u);
+    assert.deepEqual(replays.after, replays.before, "neither replay writes authority");
+  });
+
+  it("replays a settled node from its checkpoint without writes and refuses the replay across drift", async () => {
     const h = await harness();
     const { run, claim } = claimRunning(h.database, h.clock);
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.probeResults.push(ownAbsence);
     const first = await h.execute(contextFor(run, claim));
     const settled = h.database.authority.runs.get(run.envelope.runId);
     assert.ok(settled);
-    const generation = h.database.getMeta().authorityGeneration;
+    const before = authoritySnapshot(h, run.envelope.runId);
     h.world.events.length = 0;
 
     assert.deepEqual(await h.execute(contextFor(settled, claim)), first);
-    assert.deepEqual(h.world.events, []);
-    assert.equal(h.database.getMeta().authorityGeneration, generation);
-    assert.deepEqual(h.database.authority.runs.get(run.envelope.runId), settled);
-
     await assert.rejects(h.execute(contextFor(settled, claim, writeFixtureDescriptorAfterUnrelatedEdit)), /drifted descriptor\/impl/u);
     assert.deepEqual(h.world.events, []);
-    assert.equal(h.database.getMeta().authorityGeneration, generation);
-    assert.deepEqual(h.database.authority.runs.get(run.envelope.runId), settled);
+    assert.deepEqual(authoritySnapshot(h, run.envelope.runId), before);
   });
 
   it("parks instead of settling when the run is no longer held by the exact running claim", async () => {
     const h = await harness();
     const { run, claim } = claimRunning(h.database, h.clock);
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+    h.world.probeResults.push(ownAbsence);
     assert.ok(run.lifecycle.state === "running");
     const stale = RunRecordSchema.parse({ ...run, lifecycle: { ...run.lifecycle, claimedAt: "2026-01-01T00:00:00.000Z" } });
 
@@ -220,5 +453,24 @@ describe("commit and committed settlement through the sequencer", () => {
     assert.equal(intent.parkedCode, "unknown");
     assert.equal(h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID), undefined);
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "parked-write");
+  });
+
+  it("refuses to settle an already-parked run and leaves its run, attempt, checkpoint, events and generation unchanged", async () => {
+    const h = await harness();
+    const { run, claim } = claimRunning(h.database, h.clock);
+    h.world.probeResults.push(ownAbsence);
+    h.world.commitThrows = new Error("browser crashed mid-click");
+    await assert.rejects(h.execute(contextFor(run, claim)));
+    const parkedRun = h.database.authority.runs.get(run.envelope.runId);
+    assert.ok(parkedRun?.lifecycle.state === "parked-write");
+    const before = authoritySnapshot(h, run.envelope.runId);
+    assert.ok(before.intent?.status === "parked");
+    h.world.commitThrows = undefined;
+    h.world.events.length = 0;
+    h.world.probeResults.push({ state: "present", proof: { transactionId: "T654321" } });
+
+    await assert.rejects(h.execute(contextFor(parkedRun, claim)));
+    assert.deepEqual(h.world.events.filter(event => event.startsWith("commit-click")), []);
+    assert.deepEqual(authoritySnapshot(h, run.envelope.runId), before);
   });
 });
