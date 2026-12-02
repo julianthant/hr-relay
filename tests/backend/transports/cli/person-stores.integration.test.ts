@@ -12,7 +12,6 @@ import { createCommandKernel } from "../../../../src/backend/runs/commands/comma
 import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { StorageDoctorReportSchema } from "../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { composeTransactionExportCommand } from "../../../../src/backend/transports/cli/transactions.js";
 import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
