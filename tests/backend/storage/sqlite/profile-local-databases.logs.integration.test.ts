@@ -5,7 +5,6 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
-import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { LogMutationSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
@@ -17,7 +16,7 @@ import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from 
 import { assertPredecessorLogParity, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -286,8 +285,9 @@ it("does not revive expired evidence when the writer starts again", async () => 
     const run = QUEUED_RUN;
     database.authority.runs.enqueue(run);
     const repository = database.authority.timelineEvents;
-    const { runId } = run.envelope;
-    createTimelineEmitter({ repository, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Expired admission" }));
+    const { runId, workflow, traceId, attempt } = run.envelope;
+    createTimelineEmitter({ repository, clock }).emit({ t: "gate.opened", ts: clock.now().toISOString(),
+      runId, workflow, traceId, attempt, spanPath: traceId, gate: "synthetic-gate" });
     const [evidence] = repository.page({});
     assert.ok(evidence);
     const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: () => {} });
