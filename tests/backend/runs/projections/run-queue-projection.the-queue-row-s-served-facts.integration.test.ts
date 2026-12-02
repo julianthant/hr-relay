@@ -3,6 +3,8 @@ import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { claimEventOf, DAY, failureRecordOf, instantOffsetOf, receiptWithWarningsOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { personLookupDescriptor, registeredDescriptors } from "../../../support/helpers/registered-workflows.js";
 
 const {world, runRecordOf, queuedEventOf, seedWorld, cleanup } = createRunQueueProjectionTestWorld();
 
@@ -120,10 +122,14 @@ describe("the queue row's served facts", () => {
   });
 
   it("the △ chip's count is the receipt's real warning set, titled by the first", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorld(w);
+    w.authority.put(runRecordOf({
+      seed: 3, descriptor: personLookupDescriptor,
+      lifecycle: { state: "terminal", outcome: "done", endedAt: "2026-08-03T17:10:00.000Z" }, version: 4,
+    }));
     w.authority.receipts.set(uuidOf(3), receiptWithWarningsOf({
-      seed: 3,
+      seed: 3, descriptorFingerprint: personLookupDescriptor.contractFingerprint, configFingerprint: CONFIG_SNAPSHOT.fingerprint,
       summaries: ["CRM dates were replayed past their freshness limit", "the second warning"],
     }));
     assert.deepEqual(rowOf(w, 3).warnings, {

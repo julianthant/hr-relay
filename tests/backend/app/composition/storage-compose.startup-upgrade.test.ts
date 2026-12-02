@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it,vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
-import { upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as upgrades from "../../../../src/backend/storage/maintenance/upgrade.js";

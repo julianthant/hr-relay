@@ -11,6 +11,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { canonicalRunChildren, listCanonicalRuns } from "../queries/canonical-runs.js";
 import { assertRunStateTimelineCompatible, hasRunDescriptorDrift, type RunTimelineEvidenceSource } from "../queries/run-timeline-compatibility.js";
+import { readStoredGateRecords, readStoredRunTitle, storedWorkflowView, UNAVAILABLE_NOTIFICATION_SUMMARY } from "../queries/stored-run-read.js";
 import { runStatePresentation, type StepPresentation } from "./run-state-presentation.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -1277,12 +1278,13 @@ export class RunQueueProjection {
   }
 
 
-  #warningVerdict(status: QueueSurfaceWire["status"], receipt: ReceiptView | undefined): WarningVerdict {
+  #warningVerdict(status: QueueSurfaceWire["status"], receipt: ReceiptView | undefined, retired: boolean): WarningVerdict {
     if (!TERMINAL_QUEUE_STATUSES.has(status)) return { kind: "not-terminal", status };
     if (receipt === undefined) return { kind: "unread" };
     const first = receipt.value.warnings[0];
     if (first === undefined) return { kind: "none" };
-    return { kind: "present", count: receipt.value.warnings.length, first: first.summary };
+    // A retired workflow's warning prose can quote stored sample values.
+    return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
   }
 
   #warnings(
@@ -1342,11 +1344,11 @@ export class RunQueueProjection {
 
   #pipeline(run: RunRecord, state: ReturnType<typeof runStatePresentation>, wait?: DelegationWaitState | null): QueueSurfaceWire["pipeline"] {
     if (state.revision === 0) return [];
-    const { workflow, runId } = run.envelope;
+    const { workflow } = run.envelope;
     const runTerminal = run.lifecycle.state === "terminal";
     const openGates = new Set<string>(run.lifecycle.state === "parked-gate" ? [run.lifecycle.gateId] : []);
-    const resolvedGates = new Set<string>(this.#deps.authority.listGateResults(runId).map(result => result.gateId));
     const descriptor = this.#deps.descriptors.resolve(workflow);
+    const resolvedGates = new Set<string>(readStoredGateRecords(this.#deps, run, storedWorkflowView(() => descriptor, workflow)).map(result => result.gateId));
     const spanByNode = new Map<string, StepPresentation>();
 
     const executionsByNode = new Map<string, StepPresentation[]>();
@@ -1533,8 +1535,9 @@ export class RunQueueProjection {
     const known = context.titles.get(run.envelope.runId);
     if (known !== undefined) return known;
     const descriptor = this.#deps.descriptors.resolve(run.envelope.workflow);
-    const title = serveRunProjection(RunSubjectTitleSchema, (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
-      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#presentation(context, run).admission?.title ?? run.envelope.runId,
+    const title = serveRunProjection(RunSubjectTitleSchema, readStoredRunTitle(storedWorkflowView(() => descriptor, run.envelope.workflow), run, () =>
+      (descriptor === undefined ? undefined : resolveResultTitle(descriptor, run, receipt?.value))
+      ?? this.#subjectTitle(run.envelope.workflow, run) ?? this.#presentation(context, run).admission?.title ?? run.envelope.runId),
       run, id => this.#projectionRun(context, id));
     context.titles.set(run.envelope.runId, title);
     return title;
@@ -1678,8 +1681,8 @@ export class RunQueueProjection {
     const status = this.#status(authority, delegationWait, operatorWait);
     // Nonterminal rows read no receipt; terminal facts and warnings share one read.
     const receipt = this.#receipt(context, authority, status);
-    const warningVerdict = this.#warningVerdict(status, receipt);
     const descriptor = this.#deps.descriptors.resolve(queued.workflow);
+    const warningVerdict = this.#warningVerdict(status, receipt, descriptor === undefined);
     const reviewAvailable = this.#reviewAvailable(context, queued.runId);
     const recordMembers = this.#deps.authority.recordMembers?.(authority, children);
 
@@ -1736,7 +1739,7 @@ export class RunQueueProjection {
 
       title: this.#title(context, authority, receipt),
       displayName,
-      subtitle: descriptor?.subtitleProjection !== undefined ? this.#resultSubtitle(authority, descriptor, receipt, descriptor.subtitleProjection.fieldPath) : admission?.subtitle == null || (authority.input.parsed.protectedBindings === undefined
+      subtitle: descriptor?.subtitleProjection !== undefined ? this.#resultSubtitle(authority, descriptor, receipt, descriptor.subtitleProjection.fieldPath) : descriptor === undefined || admission?.subtitle == null || (authority.input.parsed.protectedBindings === undefined
         && authority.input.parsed.value !== null && typeof authority.input.parsed.value === "object"
         && Object.hasOwn(authority.input.parsed.value, "timekeeperName"))
         ? { state: "absent", reason: "the start plan proposed no subtitle" }
@@ -2148,7 +2151,8 @@ export class RunQueueProjection {
     const workerCards: DashboardDayWire["workerCards"] = [];
     const unavailableWorkerCards: NonNullable<DashboardDayWire["unavailableWorkerCards"]> = [];
     try {
-      members = this.#deps.authority.listWorkerSlots?.().filter(member => member.retiredAt === null);
+      // A retired workflow's standing slots and pools are stored authority this build cannot describe.
+      members = this.#deps.authority.listWorkerSlots?.().filter(member => member.retiredAt === null && this.#deps.descriptors.resolve(member.workflow) !== undefined);
       const views = this.#deps.authority.workerMembers?.();
       workerAuthority = members !== undefined && views !== undefined ? { state: "present", members: [...members] }
         : { state: "unavailable", members: [...(members ?? [])], reason: "Worker membership is unavailable." };
@@ -2218,7 +2222,7 @@ export class RunQueueProjection {
       ...(unavailableWorkerCards.length === 0 ? {} : { unavailableWorkerCards }),
       workerAuthority,
 
-      workerPools: this.#deps.authority.listWorkerPools().map((pool) => ({
+      workerPools: this.#deps.authority.listWorkerPools().filter(pool => this.#deps.descriptors.resolve(pool.workflow) !== undefined).map((pool) => ({
         workflowId: pool.workflow,
         desiredWorkers: pool.desiredWorkers,
         version: pool.version,

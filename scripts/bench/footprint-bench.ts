@@ -208,7 +208,7 @@ async function admitCopy(workspace: string, retainClone: () => void) {
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
   const { readBootSettings } = await import("../../src/backend/runtime/settings/settings-runtime.js");
   const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
   const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
@@ -320,8 +320,8 @@ async function serveClone(workspace: string) {
         `if (host === undefined && profile === runtimeProfile) return ${JSON.stringify(workspace)};\nhost ??= currentApplicationDataHostFacts();`) };
     }
     // Run the clone's normal quit backup inside its lifetime lock before deleting the clone.
-    const source = replace(loaded.source, /composeStorageCommand,\s*detachedShutdownBackup/u,
-      "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown");
+    const source = replace(loaded.source, /\bimport\s*\{\s*detachedShutdownBackup(?=\s*\})/u,
+      "import { backupRegisteredPeopleAtCleanShutdown");
     return { ...loaded, source: replace(source,
       /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u,
       "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };

@@ -1,0 +1,20 @@
+{
+  "modules": [
+    {
+      "folder": "src/workflow-kit",
+      "interfaces": ["src/workflow-kit/workflow.ts"],
+      "private": [
+        "src/workflow-kit/workflow-delegation.ts",
+        "src/workflow-kit/workflow-projections.ts",
+        "src/workflow-kit/workflow-terminal.ts"
+      ],
+      "frozenImports": []
+    }
+  ],
+  "frozenReexportFiles": [
+    "src/backend/app/composition/dashboard/compose.ts",
+    "src/backend/app/composition/dashboard/operator.ts",
+    "src/backend/storage/sqlite/index.ts",
+    "src/backend/transports/http/frontend-owner.ts"
+  ]
+}

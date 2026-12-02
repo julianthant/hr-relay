@@ -95,7 +95,7 @@ describe("worker card data the Sessions panel reads", () => {
         claimEventOf(w, 4); taskEventsOf(w, 4, "ghost-step", "done"); endRun(w, 4, "cancelled", false);
       }, undefined],
       ["no-steps-recorded", w => { queuedEventOf(w, { seed: 5 }); claimEventOf(w, 5); endRun(w, 5, "cancelled", false); }, "none"],
-      ["run-unavailable", w => { queuedEventOf(w, { seed: 6 }); claimEventOf(w, 6); w.authority.records.delete(uuidOf(6)); }, "none"],
+      ["run-unavailable", w => { queuedEventOf(w, { seed: 6 }); claimEventOf(w, 6); w.authority.records.delete(uuidOf(6)); }, undefined],
     ];
     for (const [reason, seed, descriptors] of cases) {
       const w = await world({ descriptors: { resolve: () => descriptors === "none" ? undefined : personLookupDescriptor } });
@@ -103,9 +103,10 @@ describe("worker card data the Sessions panel reads", () => {
       seed(w);
       w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId }));
       const day = w.projection.buildDashboardDayWire(DAY);
-      assert.deepEqual(day.workerCards[0]?.timeline, { state: "unavailable", reason }, reason);
+      // A retired workflow's run serves no timeline at all, so no-steps-recorded is not reachable from a worker card.
+      assert.deepEqual(day.workerCards[0]?.timeline, reason === "no-steps-recorded" ? undefined : { state: "unavailable", reason }, reason);
     }
-    const fresh = await world();
+    const fresh = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(fresh.authority, workerId, 1);
     fresh.authority.putWorkerMember(workerMemberOf(fresh.authority, { workerId }));
     const card = fresh.projection.buildDashboardDayWire(DAY).workerCards[0];
@@ -114,7 +115,7 @@ describe("worker card data the Sessions panel reads", () => {
   });
 
   it("serves a card that fails to build as unavailable while its siblings render and worker authority stays present", async () => {
-    const w = await world();
+    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(w.authority, workerId, 1);
     declareProjectionWorker(w.authority, "person-lookup-worker-2", 2);
     const own = workerMemberOf(w.authority, { workerId });
@@ -128,7 +129,7 @@ describe("worker card data the Sessions panel reads", () => {
   });
 
   it("serves needs-duo only for a system whose live Duo lease the worker holds", async () => {
-    const w = await world();
+    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(w.authority, workerId, 1);
     const browser = (system: string, sessionId: string) => WorkerBrowserObservationSchema.parse({ workerId, sessionId, system, configFingerprint: "a".repeat(64),
       signInFingerprint: "b".repeat(64), browserMode: "headless", acceptDownloads: false, exclusive: false, health: "starting",

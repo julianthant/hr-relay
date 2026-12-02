@@ -37,6 +37,7 @@ import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.j
 import { appliedRunIds } from "../../support/fixtures/operator-command-fixtures.js";
 import { testRunService, testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../src/models/dashboard/projection.js";
 
 const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
 const runWorld = createOnboardingRunWorld();
@@ -82,7 +83,7 @@ it("withholds pending choices and retained row values from both workbook section
     assert.ok(retained.state === "available");
     assert.equal(retained.detail.availableSections.includes("workbook-writes"), false);
     assert.equal(retained.sections.some(section => section.section === "workbook-writes"), false);
-    assert.equal(retained.detail.header.title, panel.detail.header.title);
+    assert.equal(retained.detail.header.title, UNAVAILABLE_WORKFLOW_LABEL);
     assert.doesNotMatch(JSON.stringify({ timeline: retained.detail.timeline, logs: retained.logs, sections: retained.sections }),
       /Fixture Hire|hire@example\.test|resolve-workbook-reference-row/u);
     await assert.rejects(readSection, SectionUnavailableError);

@@ -14,6 +14,7 @@ import {
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";
 import { formatDuration } from "../../lib/date-format.js";
+import { useServedView } from "../../state/served-clock.js";
 
 /** ONE ROW'S ⓘ CONTENT, as a fold rather than as JSX.
  * WHAT THE ⓘ IS FOR, in the operator's own words */
@@ -276,6 +277,11 @@ export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string
     dsStatusOf(surface.status),
     queueGateAge(surface, nowIso),
   )).toLowerCase()}`;
+}
+
+/** The row's accessible name, re-read on each served clock tick for the gate age. */
+export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {
+  return useServedView(nowIso, now => queueRowAccessibleName(surface, now));
 }
 
 export function sortQueueBand<Row extends QueueSortRow>(

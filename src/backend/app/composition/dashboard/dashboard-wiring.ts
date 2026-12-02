@@ -59,7 +59,7 @@ import { createSharePointWorkbookSync } from "../../../workbooks/sharepoint-sync
 import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.js";
 import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS,READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
-import { RuntimeCustodyUncertainError } from "../storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { composeActivity } from "./activity.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
@@ -323,7 +323,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   const startPlans = samples?.guardStartPlans(nativeStartPlans) ?? nativeStartPlans;
 
-  const notificationTarget = createHistoryNotificationTarget(history, reader);
+  const notificationTarget = createHistoryNotificationTarget(history, reader, descriptors);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
@@ -540,7 +540,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     intake,
     ocr: ocrSources,
     intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database),
+    workerCommandResult: createWorkerCommandResultQuery(database, descriptors),
     workbooks: { library: workbookLibrary, workflows: shell.bootstrap.modules.map(module => module.descriptor),
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => {
         assertCurrent();

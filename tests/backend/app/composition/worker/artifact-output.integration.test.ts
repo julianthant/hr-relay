@@ -7,7 +7,7 @@ import { join } from "node:path";
 import JSZip from "jszip";
 import { it } from "vitest";
 import { composeWorkerArtifactProjector } from "../../../../../src/backend/app/composition/worker/artifact-output.js";
-import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";

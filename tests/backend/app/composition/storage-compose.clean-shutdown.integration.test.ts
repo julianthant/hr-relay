@@ -7,7 +7,8 @@ import nativeFs, { existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync }
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { backupRegisteredPeopleAtCleanShutdown, detachedShutdownBackup, initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { backupRegisteredPeopleAtCleanShutdown, detachedShutdownBackup } from "../../../../src/backend/app/composition/shutdown-backup.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";

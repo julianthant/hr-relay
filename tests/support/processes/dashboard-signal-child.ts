@@ -5,7 +5,8 @@ import { DashboardStreamHub } from "../../../src/backend/transports/http/subscri
 import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
-import { initializeRegisteredPersonStores, RuntimeCustodyUncertainError } from "../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
+import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";

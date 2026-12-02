@@ -15,6 +15,7 @@ import { AT,DAY,makeWorld,queuedEventOf,runRecordOf,uuidOf } from "../../../supp
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../src/models/dashboard/projection.js";
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -67,7 +68,7 @@ it("reads a real canonical run without any spans through queue, detail, Activity
   assert.equal(detail.header.status, "queued");
   assert.equal(detail.header.actorId, undefined);
   assert.deepEqual(detail.timeline.events, []);
-  assert.equal(detail.header.title, run.envelope.runId);
+  assert.equal(detail.header.title, UNAVAILABLE_WORKFLOW_LABEL);
   const asynchronous = await readRunDetail(f.detailDeps, run.envelope.runId);
   assert.deepEqual(asynchronous.header, detail.header);
   assert.equal(asynchronous.captures?.state, "absent");
