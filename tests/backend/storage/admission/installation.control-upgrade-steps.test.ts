@@ -269,7 +269,7 @@ describe("stopped control-upgrade receipt refusals", () => {
   it("refuses a planned browser root whose closure is unproved", async () => {
     const stopped = await profileStoppedAtPublishing(), { profileId } = stopped.backup;
     const browsers = z.looseObject({ nextHandle: z.number(), nextGeneration: z.number(), roots: z.array(z.unknown()) }).parse(stopped.receipt.browsers);
-    const root = { handle: browsers.nextHandle, profileId, profileRoot: `profiles/${profileId}`, directory: `profiles/${profileId}/commands/sharepoint`,
+    const root = { handle: browsers.nextHandle, profileId, profileRoot: `profiles/${profileId}/browser`, directory: `profiles/${profileId}/browser/commands/sharepoint`,
       owner: { kind: "command", commandId: randomUUID(), requestDigest: "0".repeat(64), system: "sharepoint" }, sessionGeneration: 0, credentialFingerprint: null,
       launch: { launchId: randomUUID(), generation: browsers.nextGeneration, state: "closed" },
       native: { operationId: stopped.receipt.operationId, launchId: randomUUID(), generation: browsers.nextGeneration + 1, source: { device: 0, inode: 0 },
