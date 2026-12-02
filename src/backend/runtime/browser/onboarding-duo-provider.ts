@@ -487,7 +487,7 @@ export function createProfileOnboardingDuoProvider(options: OnboardingDuoProvide
   async function ownedPage(session: OwnedBrowser, url: string, install = false): Promise<Page> {
     const { context, worker } = session;
     if (!context || !worker) throw new ProfileOnboardingDuoProviderError("unavailable", "worker");
-    const token = randomUUID(), marker = `${install ? "about:blank" : url}#relay-target=${token}`;
+    const token = randomUUID(), marker = `about:blank#relay-target=${token}`;
     const opened = context.waitForEvent("page", { predicate: page => page.waitForURL(marker, { waitUntil: "commit", timeout: options.closeProofMs }).then(() => true, () => false), timeout: options.closeProofMs });
     const [page, raw] = await Promise.all([opened, workerCall(worker, install ? "browserInstall" : "browserPage", install ? [token, copySetup(session)] : [marker])]);
     const target = z.strictObject({ tabId: z.number().int().nonnegative(), windowId: z.number().int().nonnegative(), url: z.literal(marker) }).parse(raw);
