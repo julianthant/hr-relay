@@ -1,6 +1,12 @@
 {
   "modules": [
     {
+      "folder": "src/models/dashboard",
+      "interfaces": ["src/models/dashboard/assistant.ts"],
+      "private": ["src/models/dashboard/assistant/*.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
