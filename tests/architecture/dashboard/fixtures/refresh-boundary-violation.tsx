@@ -27,4 +27,17 @@ export function Surface(): ReactElement {
   return <div>{helper()}</div>;
 }
 
+/** an unexported hook — still belongs in the sibling model file */
+function useLocalThing(): number {
+  const [n] = useState(1);
+  return n;
+}
+
+/** an unexported arrow hook */
+const useArrowThing = (): number => useLocalThing();
+
+export function Counter(): ReactElement {
+  return <b>{useArrowThing()}</b>;
+}
+
 export { reexported };
