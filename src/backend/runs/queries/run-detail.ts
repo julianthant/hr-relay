@@ -316,11 +316,11 @@ export function buildRunDetail(
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
       timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) },
     }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
-    if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
+    if (descriptorView?.timeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
       const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
       const recorded = [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id }));
-      timeline = projectRunTimeline(declaredTimeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
+      timeline = projectRunTimeline(descriptorView.timeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
         .map(node => referenceComparisonForGate(node.id) === undefined ? node : { ...node, label: "Review reference spreadsheet differences" }));
 
       const historical = recorded.filter(node => resolveDeclaredOwner(node.id).kind === "undeclared");
