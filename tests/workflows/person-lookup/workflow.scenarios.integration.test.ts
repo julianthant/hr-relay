@@ -17,7 +17,8 @@ import { BrowserLoginError, DuoTerminalRefusalError } from "../../../src/backend
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../src/models/systems/crm/read-onboarding-dates.js";
-import { searchPersonOrgWithPagePort, assignmentDetailsToCells, type PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { searchPersonOrgWithPagePort, assignmentDetailsToCells } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import type { PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import { searchPersonMatchWithPort } from "../../../src/backend/systems/ucpath/driver/person-match-operation.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { PersonLookupInput } from "../../../src/models/workflows/person-lookup/input.js";
