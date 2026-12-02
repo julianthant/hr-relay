@@ -83,7 +83,7 @@ describe("operational isolation", () => {
   it("pins two runtimes that share no resource on this machine", () => {
     assert.equal(isolation.schemaVersion, 3);
     assert.deepEqual(runtimeProfiles, isolationJson.profiles);
-    const ports = Object.values(runtimeProfiles).flatMap(profile => [profile.backendPort, profile.frontendPort, profile.lockPort]);
+    const ports = Object.values(runtimeProfiles).flatMap(profile => [profile.backendPort, profile.frontendPort, profile.lockPort, profile.launcherLockPort]);
     assert.equal(new Set([...ports, isolation.legacy.backendPort, isolation.legacy.frontendPort]).size, ports.length + 2);
     for (const key of DISTINCT_RESOURCE_KEYS) {
       assert.notEqual(isolation.legacy[key], isolation.rebuild[key], `${key} must differ`);

@@ -3,9 +3,9 @@ import { z } from "zod";
 export const RuntimeProfileSchema = z.enum(["production", "staging", "development"]);
 export type RuntimeProfile = z.infer<typeof RuntimeProfileSchema>;
 export const runtimeProfiles = Object.freeze({
-  production: Object.freeze({ backendPort: 3938, lockPort: 3939, frontendPort: 5174, namespace: "Relay" } as const),
-  staging: Object.freeze({ backendPort: 3941, lockPort: 3942, frontendPort: 5175, namespace: "Relay-staging" } as const),
-  development: Object.freeze({ backendPort: 3940, lockPort: 3943, frontendPort: 5176, namespace: "Relay-development" } as const),
+  production: Object.freeze({ backendPort: 3938, lockPort: 3939, launcherLockPort: 3944, frontendPort: 5174, namespace: "Relay" } as const),
+  staging: Object.freeze({ backendPort: 3941, lockPort: 3942, launcherLockPort: 3945, frontendPort: 5175, namespace: "Relay-staging" } as const),
+  development: Object.freeze({ backendPort: 3940, lockPort: 3943, launcherLockPort: 3946, frontendPort: 5176, namespace: "Relay-development" } as const),
 });
 
 export function profileForDashboardPort(port: string): RuntimeProfile | undefined {
