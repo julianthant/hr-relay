@@ -498,6 +498,14 @@ fetch `origin/development` and reject increases to existing entries or to any ba
 Staging and production check their own checkout and baseline. Reduce size by moving a job behind
 its own module interface or deleting lines.
 
+The `folder-guides` guard (`tests/architecture/tooling/folder-guides.test.ts`) counts physical
+TypeScript lines in each folder and its descendants under `src/`, `scripts/`, and
+`tests/architecture/`. Over 10,000 lines requires an `AGENTS.md` or at least one immediate child
+folder over 2,000 lines with a guide in every such child. The repository `AGENTS.md` covers the
+aggregate `src/` and `scripts/` roots. Each repository-visible `AGENTS.md` has a limit of 200 lines,
+and each scanned folder over 2,000 lines needs its own row in the
+[codebase map](codebase-structure.md).
+
 The `module-interface-lock` guard (`tests/architecture/tooling/module-interface-lock.test.ts`) reads
 `tests/architecture/tooling/helpers/module-interfaces.json`. Each entry names a module folder, its
 interface files and its private file globs. A file under `src/`, `scripts/` or `tests/` outside the
