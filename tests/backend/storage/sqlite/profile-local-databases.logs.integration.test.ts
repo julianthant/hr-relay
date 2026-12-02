@@ -111,22 +111,34 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
       writeHistoryArchive(db, archivePath, binding, IsoInstantSchema.parse(fixture.clock.now().toISOString()));
     }
     chmodSync(archivePath, 0o600);
-    const mirror = openLogDatabases(fixture.path, fixture.root);
-    try { mirror.reconcile(); } finally { mirror.close(); }
-    let eventId: string;
+    let native: ReturnType<typeof TimelineEventRecordSchema.parse>;
     {
       using state = new DatabaseSync(fixture.path, { readOnly: true });
-      const native = TimelineEventRecordSchema.parse(JSON.parse(String(state.prepare("SELECT payload_json FROM timeline_events WHERE kind='note'").get()?.payload_json)));
-      eventId = native.eventId;
-      if (native.payload.kind !== "note") throw new Error("native note required");
+      native = TimelineEventRecordSchema.parse(JSON.parse(String(state.prepare("SELECT payload_json FROM timeline_events WHERE kind='note'").get()?.payload_json)));
+    }
+    if (native.payload.kind !== "note") throw new Error("native note required");
+    const eventId = native.eventId;
+    const archivedNote = TimelineEventRecordSchema.parse({
+      ...native, eventId: randomUUID(), cursor: native.cursor + 10,
+      payload: { kind: "note", note: { ...native.payload.note, message: "Archived imported note" } },
+    });
+    const addedNote = TimelineEventRecordSchema.parse({ ...archivedNote, eventId: randomUUID(), cursor: archivedNote.cursor + 10 });
+    const insertArchiveNote = (record: ReturnType<typeof TimelineEventRecordSchema.parse>) => {
       using archive = new DatabaseSync(archivePath);
-      const row = timelineEventColumns(TimelineEventRecordSchema.parse({
-        ...native, eventId: randomUUID(), cursor: native.cursor + 10,
-        payload: { kind: "note", note: { ...native.payload.note, message: "Archived imported note" } },
-      }));
+      const row = timelineEventColumns(record);
       archive.prepare(`INSERT INTO timeline_events(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(() => "?").join(",")})`)
         .run(...Object.values(row));
+    };
+    insertArchiveNote(archivedNote);
+    const mirror = openLogDatabases(fixture.path, fixture.root);
+    try { mirror.reconcile(); } finally { mirror.close(); }
+    {
+      using timeline = new DatabaseSync(join(fixture.root, "timeline.db"));
+      assert.deepEqual(timeline.prepare("SELECT id FROM timeline_events ORDER BY id").all().map(row => row.id), [eventId, archivedNote.eventId].sort());
+      timeline.exec("ALTER TABLE log_position DROP COLUMN history_through; PRAGMA user_version=4");
+      assert.equal(timeline.prepare("PRAGMA user_version").get()?.user_version, 4);
     }
+    insertArchiveNote(addedNote);
     assert.equal((await fixture.run()).state, "upgraded");
     const writer = startLogWriter({ statePath: fixture.path, root: fixture.root, onFault: () => {} });
     try {
@@ -134,7 +146,7 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
       const reader = openTimelineLogReader(fixture.root, binding, 250);
       try {
         assert.deepEqual(reader.searchStepNotes("cutover").map(row => row.eventId), [eventId]);
-        assert.equal(reader.searchStepNotes("imported").length, 1);
+        assert.deepEqual(reader.searchStepNotes("imported").map(row => row.eventId).sort(), [archivedNote.eventId, addedNote.eventId].sort());
       } finally { reader.close(); }
     } finally { await writer.close(); }
   } finally { await source.dispose(); await fixture.dispose(); }

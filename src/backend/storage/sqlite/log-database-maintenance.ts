@@ -1,5 +1,4 @@
-import { TimelineEventRecordSchema, timelineAppendContent } from "../../../models/events/timeline.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { timelineAppendContent, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { logAppendError, type LogMutation } from "../events/log-mutations.js";
 import { assertPredecessorLogParity } from "./timeline-repository.js";
 import { backupReadOnlyDatabase, createReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
@@ -14,7 +13,8 @@ export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
   const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
   const sidecars: Sidecar[] = [];
   try {
-    sidecars.push(openSidecar(root, timeline, binding), openSidecar(root, dashboard, binding));
+    sidecars.push(openSidecar(root, timeline, binding));
+    sidecars.push(openSidecar(root, dashboard, binding));
     for (const sidecar of sidecars) {
       const isTimeline = sidecar.table === "timeline_events";
       const source = isTimeline ? "SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor"
@@ -22,21 +22,18 @@ export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
       const sequence = LogPositionSchema.parse(state.prepare("SELECT coalesce((SELECT seq FROM main.sqlite_sequence WHERE name=?),0) AS cursor")
         .get(sidecar.table)).cursor;
       inTransaction(sidecar.db, "BEGIN IMMEDIATE", () => {
-        const cursorOffset = isTimeline ? LogPositionSchema.parse(sidecar.db.prepare(
-          "SELECT history_through AS cursor FROM log_position WHERE id=1").get()).cursor : 0;
         for (const raw of state.prepare(source).iterate()) {
           const record = sidecar.read(raw);
           const mirrored = sidecar.byId.get(record.eventId);
-          if (mirrored !== undefined) {
-            const existing = sidecar.read(mirrored);
-            if (existing.cursor <= cursorOffset || timelineAppendContent(existing) !== timelineAppendContent(record)) throw new Error("log-database-migration-mismatch");
-            continue;
+          if (mirrored !== undefined && timelineAppendContent(sidecar.read(mirrored)) !== timelineAppendContent(record)) {
+            throw new Error("log-database-migration-mismatch");
           }
-          const stored = TimelineEventRecordSchema.parse({ ...record, cursor: record.cursor + cursorOffset });
-          sidecar.append(stored, canonicalJsonStringify(stored));
         }
-        // Reconcile replaces the old archive prefix on startup and moves the native suffix above the new archive.
-        sidecar.advance.run(sequence + cursorOffset);
+        // The predecessor state owns the native rows. Startup mirrors the current archive separately.
+        sidecar.clear.run();
+        if (isTimeline) sidecar.db.exec("UPDATE log_position SET history='',history_through=0 WHERE id=1");
+        for (const raw of state.prepare(source).iterate()) sidecar.append(sidecar.read(raw), raw.payload_json);
+        sidecar.advance.run(sequence);
       });
     }
     const [timelineLog, dashboardLog] = sidecars;
@@ -47,9 +44,8 @@ export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
   }
 }
 
-/** Profile onboarding logs before any log writer runs, so its rows go straight to the log files once state is closed. */
-export function applyProfileOnboardingLogs(statePath: string, root: string, mutations: readonly LogMutation[]): void {
-  if (mutations.length === 0) return;
+/** Under stopped custody, check each log append once its sidecar commits. */
+export function applyStoppedLogAppends(statePath: string, root: string, mutations: readonly LogMutation[]): void {
   const logs = openLogDatabases(statePath, root);
   try {
     const { results } = logs.apply(mutations);
@@ -64,6 +60,13 @@ export function applyProfileOnboardingLogs(statePath: string, root: string, muta
   finally { logs.close(); }
 }
 
+/** Replays the persisted repair row under stopped custody and waits for the timeline file to commit it. */
+export function copyStoppedSpanRoot(statePath: string, root: string, { cursor: _cursor, ...record }: TimelineEventRecord): void {
+  validateFile(join(root, timeline.file), true);
+  validateFile(join(root, dashboard.file), true);
+  applyStoppedLogAppends(statePath, root, [{ kind: "append", record }]);
+}
+
 /**
  * Step one of a backup's log files: copies the live logs while the backup holds its snapshot boundary. Sealing the copies against the
  * paired state snapshot leaves archived history to the restore.
@@ -71,7 +74,7 @@ export function applyProfileOnboardingLogs(statePath: string, root: string, muta
 export async function copyLiveLogDatabases(liveRoot: string, destination: string): Promise<void> {
   for (const spec of [timeline, dashboard]) {
     const live = join(liveRoot, spec.file);
-    if (!validateFile(live, false)) continue;
+    validateFile(live, true);
     const target = join(destination, spec.file);
     closeSync(openSync(target, "wx", 0o600));
     await backupReadOnlyDatabase(live, target, 5000);
@@ -83,6 +86,7 @@ export async function copyLiveLogDatabases(liveRoot: string, destination: string
  * leave tombstones, so every copied run row has its run or a tombstone in the snapshot; any other row refuses the pair.
  */
 export function sealBackupLogDatabases(statePath: string, destination: string): void {
+  for (const spec of [timeline, dashboard]) validateFile(join(destination, spec.file), true);
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {
     const logs = openLogDatabases(snapshot.path, destination);

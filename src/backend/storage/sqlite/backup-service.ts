@@ -35,7 +35,7 @@ import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThrea
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
-import { isCurrentAuthoritySchemaVersion } from "./migrations.js";
+import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
@@ -121,7 +121,7 @@ export async function verifyBackupBytesAtPath(
 
 export const backupLogPaths = (backupPath: string) => LOG_DATABASE_NAMES.map(name => `${backupPath}.${name}.db`);
 export function verifiedBackupLogs({ backupPath, manifest }: VerifiedBackup) {
-  const files = manifest.manifestVersion === 4 ? manifest.logFiles : undefined;
+  const files = manifest.manifestVersion === 4 ? expectedBackupLogs(manifest) : undefined;
   return files === undefined ? [] : LOG_DATABASE_NAMES.map(name => ({
     path: `${backupPath}.${name}.db`,
     digest: files[name],
@@ -149,16 +149,23 @@ export async function verifyBackupLogFile(path: string, expected: Readonly<{ byt
   if (!await backupLogFileMatches(path, expected)) throw new Error("backup-log-file-unverified");
 }
 
-export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<AuthorityBackupManifest, "logFiles">): Promise<void> {
-  if (manifest.logFiles === undefined) return;
+function expectedBackupLogs(manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">) {
+  if (manifest.logFiles === undefined && manifest.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION) throw new Error("backup-log-files-required");
+  return manifest.logFiles;
+}
+
+export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">): Promise<void> {
+  const logs = expectedBackupLogs(manifest);
+  if (logs === undefined) return;
   for (const name of LOG_DATABASE_NAMES) {
-    await verifyBackupLogFile(`${backupPath}.${name}.db`, manifest.logFiles[name]);
+    await verifyBackupLogFile(`${backupPath}.${name}.db`, logs[name]);
   }
 }
 
 function parseCurrentBackupManifest(value: unknown): AuthorityBackupManifest {
   const manifest = StoppedAuthorityBackupManifestSchema.parse(value);
   if (manifest.manifestVersion !== 4) throw new Error("backup-profile-binding-required");
+  expectedBackupLogs(manifest);
   return manifest;
 }
 
@@ -225,13 +232,14 @@ function assertSnapshotBytes(path: string, manifest: Readonly<{ byteSize: number
   if (count !== manifest.byteSize || hash.digest("hex") !== manifest.sha256) throw new Error("authority-backup-snapshot-digest-mismatch");
 }
 
-function assertBackupLogFiles(backupPath: string, manifest: Pick<AuthorityBackupManifest, "logFiles">): void {
-  if (manifest.logFiles === undefined) return;
+function assertBackupLogFiles(backupPath: string, manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">): void {
+  const logs = expectedBackupLogs(manifest);
+  if (logs === undefined) return;
   for (const name of LOG_DATABASE_NAMES) {
     const path = `${backupPath}.${name}.db`, metadata = fileStatus(path);
     if (!metadata.isFile() || BigInt(metadata.nlink) !== 1n || privatePathRejects(path, metadata, "owner")
       || ["-wal", "-shm", "-journal"].some(suffix => existsSync(path + suffix))) throw new Error("backup-log-file-unsafe");
-    assertSnapshotBytes(path, manifest.logFiles[name]);
+    assertSnapshotBytes(path, logs[name]);
   }
 }
 
@@ -614,17 +622,15 @@ export class AuthorityBackupService {
       const sources = LOG_DATABASE_NAMES.map(name => join(root, `${name}.db`));
       const readers = new DisposableStack();
       try {
-        const probes = sources.map(path => validateLogFile(path, false) ? readers.use(openReadOnlyDatabase(path, 250)) : undefined);
-        if (writer !== undefined && probes.some(db => db === undefined)) throw new Error("backup-log-boundary-unproved");
-        const versions = probes.map(db => db === undefined ? undefined : version(db));
+        const probes = sources.map(path => { validateLogFile(path, true); return readers.use(openReadOnlyDatabase(path, 250)); });
+        const versions = probes.map(version);
         await this.#source.onlineBackupTo(stateCopy);
         this.#admission.assertAuthorityBackupWrite(this.#directory);
         try { await copyLiveLogsOffThread(root, logRoot, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
         const after = state === undefined ? this.#source.getMeta().authorityGeneration : version(state);
-        if (before === undefined || before !== after || probes.some((db, index) =>
-          db === undefined ? existsSync(sources[index]) : versions[index] === undefined || versions[index] !== version(db))) {
+        if (before === undefined || before !== after || probes.some((db, index) => versions[index] === undefined || versions[index] !== version(db))) {
           throw new Error("backup-log-boundary-unproved");
         }
       } finally { readers.dispose(); }
@@ -647,7 +653,7 @@ export class AuthorityBackupService {
     let result: StoppedAuthorityBackupManifest | undefined;
     let primary: { error: unknown } | undefined;
     try {
-      const withLogs = expected.kind === "profile" && isCurrentAuthoritySchemaVersion(this.#source.getMeta().schemaVersion);
+      const withLogs = expected.kind === "profile" && this.#source.getMeta().schemaVersion >= LOG_DATABASE_CUTOVER_VERSION;
       if (withLogs) {
         mkdirSync(temporaryLogRoot, { mode: 0o700 });
         await this.#snapshotProfile(temporaryBackupPath, temporaryLogRoot);
@@ -675,7 +681,7 @@ export class AuthorityBackupService {
       const backupFileName = `${stem}${backupSuffix(this.#purpose)}.sqlite`;
       const finalBackupPath = join(this.#directory, backupFileName);
       let logFiles: z.input<typeof AuthorityBackupManifestSchema>["logFiles"];
-      if (withLogs !== (expected.kind === "profile" && isCurrentAuthoritySchemaVersion(inspection.schemaVersion))) throw new Error("authority-backup-source-schema-mismatch");
+      if (withLogs !== (expected.kind === "profile" && inspection.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION)) throw new Error("authority-backup-source-schema-mismatch");
       if (withLogs) {
         try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, this.#signal); }
         finally { await backupThreadIdle(); }

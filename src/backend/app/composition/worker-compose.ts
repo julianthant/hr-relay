@@ -66,7 +66,7 @@ import { createDiagnosticCaptureService } from "../../logs/diagnostics/diagnosti
 import { createRunBrowserScreenshotCapture, createRunDiagnosticCapture } from "../../logs/diagnostics/run-diagnostic-capture.js";
 import { withCurrentSettings, readAdmittedProfileIdentity, createCredentialSecretSource, readSettings, requireCurrentSettings } from "../../runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../storage/events/timeline-emitter.js";
-import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic } from "../../logs/debug-events.js";
+import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic, type DebugEventEmitter } from "../../logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
 
 
@@ -97,7 +97,7 @@ export function workerActivityOf(input: Readonly<{
   return standing === undefined || base.state !== "idle" ? base : { ...base, refusal: standing };
 }
 
-export function workerSessionDiagnostics(writer: ReturnType<typeof createDebugEventWriter>): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
+export function workerSessionDiagnostics(writer: DebugEventEmitter): NonNullable<Parameters<typeof createRunResourcesFactory>[0]["onDebug"]> {
   return (category, workerId, event) => {
     const emit = () => writer.emit({ category, ...event }, { kind: "worker", workerId });
     if (event.pinned) emit();
@@ -419,7 +419,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   });
   const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
   const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build });
-  const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build });
+  const debugEvents = logChannel === undefined ? createDebugEventWriter({ repository: loggingRepository, clock, build }) : createDebugEventWriter({ enqueue: logChannel.appendRuntimeDebug, clock, build });
   slowOperations.attach(debugEvents);
 
   try {

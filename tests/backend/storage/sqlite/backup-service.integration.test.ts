@@ -1,4 +1,4 @@
-import { createBackupFixtures } from "../../../support/helpers/storage/backup-fixtures.js";
+import { createBackupFixtures, takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs, { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -220,6 +220,37 @@ const countRows = (path: string, sql: string, ...params: string[]) => {
 };
 
 describe("backup log copy and state snapshot order", () => {
+  it("refuses a stopped backup when a required log database is missing without publishing a manifest", async () => {
+    const world = await openCurrentWorld();
+    world.closeDatabase();
+    assert.ok(existsSync(join(world.stateRoot, "timeline.db")));
+    assert.ok(existsSync(join(world.stateRoot, "dashboard.db")));
+    rmSync(join(world.stateRoot, "dashboard.db"));
+    await assert.rejects(takeStoppedProfileBackupFixture(world.admission, CLOCK), /log-database-file-unsafe/u);
+    assert.deepEqual(existsSync(world.backupDirectory)
+      ? readdirSync(world.backupDirectory).filter(name => name.endsWith(".manifest.json")) : [], []);
+  });
+
+  it("refuses to read a post-cutover backup whose manifest omits the log pair", async () => {
+    const world = await openCurrentWorld();
+    const { manifest, manifestPath } = await takeBackup(world);
+    assert.equal(manifest.manifestVersion, 4);
+    const { logFiles, ...withoutLogs } = manifest;
+    assert.ok(logFiles);
+    writeFileSync(manifestPath, JSON.stringify(withoutLogs));
+    await assert.rejects(verifyBackupManifestAtPath(world.admission, manifestPath), /backup-log-files-required/u);
+  });
+
+  it("refuses to seal an incomplete staged log pair", async () => {
+    const world = await openCurrentWorld();
+    const logDir = join(world.stateRoot, "unproved-logs");
+    mkdirSync(logDir, { mode: 0o700 });
+    await copyLiveLogDatabases(world.stateRoot, logDir);
+    rmSync(join(logDir, "dashboard.db"));
+    assert.throws(() => sealBackupLogDatabases(world.authorityPath, logDir), /log-database-file-unsafe/u);
+    assert.equal(existsSync(join(logDir, "dashboard.db")), false);
+  });
+
   it("retries an interleaved deletion and admission before publishing a backup with the queued log row", async () => {
     const world = await openCurrentWorld();
     world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);

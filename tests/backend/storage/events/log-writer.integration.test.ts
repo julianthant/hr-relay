@@ -9,7 +9,7 @@ import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/
 import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
-import { appendLocalDebug, importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendLocalDebug, bootDiagnosticsRetained, importLocalDebugLogViaWriter, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { DebugTimelineAppendSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
@@ -107,7 +107,11 @@ it("keeps the worker boot spool when an individual row is refused", async () => 
     assert.equal(spool.state, "present");
     const record = DebugTimelineAppendSchema.parse(spool.records[0]);
     assert.equal(await writer.appendDebug({ ...record, occurredAt: IsoInstantSchema.parse("2026-11-29T00:00:00.000Z") }), "inserted");
-    await assert.rejects(importLocalDebugLogViaWriter(stateRoot, child.appendDebug), /timeline-event-identity-conflict/u);
+    await assert.rejects(importLocalDebugLogViaWriter(stateRoot, child.appendDebug), (error: unknown) => {
+      assert.match(String(error), /timeline-event-identity-conflict/u);
+      assert.equal(bootDiagnosticsRetained(error), true);
+      return true;
+    });
     assert.deepEqual(readLocalDebugLog(stateRoot), spool);
     await child.drain();
   } finally {

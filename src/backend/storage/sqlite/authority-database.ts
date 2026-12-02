@@ -104,7 +104,7 @@ import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
-import { applyProfileOnboardingLogs } from "./log-database-maintenance.js";
+import { applyStoppedLogAppends } from "./log-database-maintenance.js";
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
@@ -817,15 +817,15 @@ export class AuthorityDatabase implements Disposable {
     if (existsSync(path)) throw new Error("profile-database-initialization-already-exists");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-initialization" }, clock, undefined, undefined, undefined, undefined, "profile-initialization");
     database.close();
+    applyStoppedLogAppends(path, admission.stateRoot, []);
   }
-
   static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
     admission.assertProfileInitialization();
     const path = join(admission.stateRoot, "state.db");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-onboarding-debug" }, clock, undefined, undefined, undefined, undefined, "profile-onboarding-debug");
     const mutations: LogMutation[] = [];
     try { database.bindLogPublisher(mutation => { mutations.push(mutation); }); write(database.authority.timelineEvents); } finally { database.close(); }
-    applyProfileOnboardingLogs(path, admission.stateRoot, mutations);
+    applyStoppedLogAppends(path, admission.stateRoot, mutations);
   }
 
   static sourceDatabaseIdentity(source: AuthorityBackupExpectedSource): string {

@@ -629,6 +629,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     const offset = archive === undefined ? 0
       : LogPositionSchema.parse(state.prepare("SELECT coalesce(max(cursor),0) AS cursor FROM history.timeline_events").get()).cursor;
     const lineage: ArchiveLineage = { archive: archive !== undefined, archiveIdentity, offset };
+    if (liveWriter) for (const spec of [timeline, dashboard]) validateFile(join(root, spec.file), true);
     opened.push(openSidecar(root, timeline, binding));
     opened.push(openSidecar(root, dashboard, binding));
     const [timelineLog, dashboardLog] = opened;

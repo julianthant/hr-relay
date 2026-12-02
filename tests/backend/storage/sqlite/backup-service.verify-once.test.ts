@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { AuthorityBackupService, backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectVerifiedBackupCopyReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
@@ -34,6 +35,12 @@ afterEach(() => { reads.directory = ""; reads.log.length = 0; vi.mocked(inspectV
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "backup-verify-once-"))), directory = join(root, "backups", "authority");
   roots.push(root);
+  for (const name of ["timeline.db", "dashboard.db"]) {
+    const path = join(root, name);
+    writeFileSync(path, "", { mode: 0o600 });
+    using sidecar = new DatabaseSync(path);
+    sidecar.exec("CREATE TABLE fixture (id INTEGER)");
+  }
   const installationId = randomUUID(), profileId = randomUUID(), binding = { installationId, profileId };
   const admission = { stateRoot: root, profileBinding: binding,
     assertAuthorityBackupWrite: (path: string) => assert.equal(path, directory), assertStateRoot: () => undefined,
