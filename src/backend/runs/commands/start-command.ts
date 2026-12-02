@@ -35,6 +35,13 @@ export function readStartPlan(
   now: string,
 ) {
   const descriptor = resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
+  if (descriptor.surfaces.inputRun?.assistantOnly === true) {
+    const session = request.source === "assistant" ? repositories.assistantProposals.sessions.byCommand(request.commandId) : undefined;
+    if (dependencies.assistantRevalidate === undefined || session?.outcome.state !== "claimed" || session.claim.dryRun
+      || canonicalJsonStringify(session.claim.command) !== canonicalJsonStringify(request)) {
+      reject(request, "policy-refused", "This workflow starts only through an authorized read-only Assistant session.");
+    }
+  }
   const plan = repositories.startPlans.get(request.target.startPlanId);
   if (plan === undefined) {
     reject(request, "target-not-found", `start plan ${request.target.startPlanId} does not exist; plan before starting`);

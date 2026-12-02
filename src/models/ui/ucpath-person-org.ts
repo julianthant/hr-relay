@@ -79,6 +79,7 @@ export type UcpathPersonOrgDriver = SystemDriver<
   searchPersonMatch(input: z.output<typeof SearchPersonMatch.input>): Promise<z.output<typeof SearchPersonMatchOutputSchema>>;
   searchPersonOrg(
     input: z.output<typeof SearchPersonOrgInputSchema>,
+    retainAssignments?: true,
   ): Promise<SearchPersonOrgOutput>;
   /** Reads Workforce Job Summary, every employee record as of `asOf`. */
   readJobSummary(input: Readonly<{ emplId: Eid; asOf?: LocalDate }>): Promise<UcpathJobSummaryRead>;

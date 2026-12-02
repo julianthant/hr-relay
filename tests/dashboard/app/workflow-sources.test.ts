@@ -4,8 +4,8 @@ import { PRODUCT_WORKFLOW_COMPOSITION, WORKFLOW_SOURCES, workflowSource } from "
 const RETIRED = ["kronos-pay-rule", "oath-signature", "oath-upload", "old-kronos-reports"];
 
 describe("the product workflow sources", () => {
-  it("declare every workflow served or hidden, and none of the retired mock workflows", () => {
-    expect(new Set(Object.values(WORKFLOW_SOURCES))).toEqual(new Set(["served", "hidden"]));
+  it("declare workflow sources and exclude retired mock workflows", () => {
+    expect(new Set(Object.values(WORKFLOW_SOURCES))).toEqual(new Set(["served", "assistant-only", "hidden"]));
     for (const id of RETIRED) expect(() => workflowSource(id)).toThrow("WORKFLOW_SOURCE_UNDECLARED");
   });
 

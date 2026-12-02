@@ -17,7 +17,8 @@ import { BrowserLoginError, DuoTerminalRefusalError } from "../../../src/backend
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { ReadOnboardingDatesOutputSchema } from "../../../src/models/systems/crm/read-onboarding-dates.js";
-import { searchPersonOrgWithPagePort, assignmentDetailsToCells, type PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { searchPersonOrgWithPagePort, assignmentDetailsToCells } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import type { PersonOrgDetail } from "../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import { searchPersonMatchWithPort } from "../../../src/backend/systems/ucpath/driver/person-match-operation.js";
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { PersonLookupInput } from "../../../src/models/workflows/person-lookup/input.js";
@@ -85,10 +86,12 @@ const cases: readonly Case[] = [
 ];
 function personDetail(person: z.output<typeof UcpathCandidateSchema>): PersonOrgDetail {
   return { observedEid: person.emplId, displayedName: person.name, employmentInstances: "already-complete",
-    startDate: person.startDate, terminationDate: person.terminationDate, terminationReason: person.terminationReason,
-    cells: [[...assignmentDetailsToCells({ emplRecord: "0", effectiveDate: person.effectiveDate, hrStatus: person.hrStatus,
-      businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
-      jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]] };
+    instances: [{
+      dates: { startDate: person.startDate, terminationDate: person.terminationDate, terminationReason: person.terminationReason },
+      cells: [[...assignmentDetailsToCells({ emplRecord: "0", effectiveDate: person.effectiveDate, hrStatus: person.hrStatus,
+        businessUnit: "SDCMP", positionNumber: "40000000", deptId: "000412", department: person.department,
+        jobCode: "004921", jobCodeDescription: person.jobTitle, expectedJobEndDate: "", fte: "0.50", emplClass: "Student" })]],
+    }] };
 }
 
 async function makeCase(testCase: Case) {

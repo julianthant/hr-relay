@@ -75,6 +75,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/save-emergency-contact",
         "ucpath/search-person-match",
         "ucpath/search-person-org",
+        "ucpath/search-person-org-assignments",
         "ucpath/stage-emergency-contact",
         "ucpath/stage-hire",
         "ucpath/stage-paypath-work-study",
@@ -90,6 +91,7 @@ describe("Person Lookup task implementations", () => {
         "workbooks/read-reference",
         "workbooks/read-reference-fields",
         "workbooks/read-result",
+        "workbooks/read-worksheet-row-choice",
         "workflow:crm-doc-download/read-document-rows",
         "workflow:crm-doc-download/read-worksheet-archives",
         "workflow:emergency-contact-member/read-approved-contact",
@@ -97,6 +99,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:emergency-contact/read-result",
         "workflow:i9-check-start/read-people",
         "workflow:i9-check-start/read-publication",
+        "workflow:i9-check-start/read-reference-conflicts",
         "workflow:i9-check-start/read-requests",
         "workflow:i9-check-start/read-rows",
         "workflow:i9-check/read-employment-candidates",
@@ -128,6 +131,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:separations/verify-identity-approval",
         "workflow:separations/verify-termination-receipt",
 
+        "workflow:ucpath-check/read-job-row",
         "workflow:work-study/read-transaction-plan",
       ],
     );

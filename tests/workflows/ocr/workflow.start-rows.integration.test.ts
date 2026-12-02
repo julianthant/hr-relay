@@ -10,10 +10,37 @@ import { OcrInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { OcrWorkflowResultSchema } from "../../../src/models/workflows/ocr/result.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
 import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
+import { assertContinuedWorksheetReceipt } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 import { READ_AT, sourceFixture, submittedPage } from "../../support/fixtures/ocr/source-pages.js";
 
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
+
+it.each([false, true])("reads two selected worksheets through the full roster with Emergency Contact parent %s", async coordinator => {
+  const f = await world.fixture({ coordinator, record: coordinator, rosterSheets: "agreeing" });
+  const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => [row.eid, row.name]), [["10000001", "Example, Alex"], ["10000002", "Example, Jamie"]]);
+});
+
+it.each([
+  { coordinator: false, rosterSheets: "conflicting" },
+  { coordinator: true, rosterSheets: "conflicting" },
+  { coordinator: false, rosterSheets: "unusable-name" },
+  { coordinator: true, rosterSheets: "unusable-name" },
+] as const)("uses the second-sheet row from a $rosterSheets roster with Emergency Contact parent $coordinator", async ({ coordinator, rosterSheets }) => {
+  const f = await world.fixture({ coordinator, record: coordinator, rosterSheets });
+  const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => ["sheetId" in row ? row.sheetId : undefined, row.eid, row.name]),
+    [["archive", "10000001", "Example, Alexander"], ["archive", "10000002", "Example, Jamie"]]);
+});
+
+it("receipts an interrupted OCR rerun using the original worksheet choice", async () => {
+  const f = await world.fixture({ rosterSheets: "conflicting", rerunAfterRosterChoice: true });
+  assert.ok(f.worksheetContinuation);
+  const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId);
+  assert.deepEqual(review?.seed.review.roster?.rows.map(row => row.name), ["Example, Alexander", "Example, Jamie"]);
+  assertContinuedWorksheetReceipt(f, f.root.descriptor, f.worksheetContinuation);
+});
 
 it("admits a manual original page through Emergency Contact Start without the OCR account", async () => {
   let available = true;
