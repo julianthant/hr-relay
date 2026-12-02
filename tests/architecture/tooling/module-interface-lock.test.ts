@@ -58,9 +58,10 @@ function isPrivate(file: string, module: Module): boolean {
   return !module.interfaces.includes(file) && module.private.some(glob => posix.matchesGlob(file, glob));
 }
 
+// A side-effect import (`import "x";`) runs code, so its file is more than a re-export layer.
 function isReexportOnly(source: ts.SourceFile): boolean {
-  return source.statements.some(ts.isExportDeclaration) &&
-    source.statements.every(node => ts.isExportDeclaration(node) || ts.isImportDeclaration(node));
+  return source.statements.some(ts.isExportDeclaration) && source.statements.every(node =>
+    ts.isExportDeclaration(node) || (ts.isImportDeclaration(node) && node.importClause !== undefined));
 }
 
 function auditManifest(manifest: Manifest, sources: Sources): string[] {
@@ -251,8 +252,8 @@ describe("module interface lock", () => {
     const designSystem = `import "./ds.css";\n${fixtureText("reexport-only")}`;
     assert.deepEqual(fixture({ [DESIGN_SYSTEM_BARREL]: designSystem }), []);
     assert.deepEqual(fixture({ "src/mixed.ts": `${fixtureText("reexport-only")}export const local = 1;\n` }), []);
-    const styled = `import "./styled.css";\n${fixtureText("outside-interface")}`;
-    assert.deepEqual(fixture({ "src/styled.ts": styled, "src/styles-only.ts": "import \"./styled.css\";\n" }), []);
+    const initialized = `import "./register-runtime.js";\n${fixtureText("reexport-only")}`;
+    assert.deepEqual(fixture({ "src/initialized.ts": initialized }), []);
   });
 
   it("admits a frozen re-export-only file and rejects a stale entry", () => {

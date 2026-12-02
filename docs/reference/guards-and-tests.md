@@ -498,7 +498,7 @@ The `module-interface-lock` guard (`tests/architecture/tooling/module-interface-
 interface files and its private file globs. A file under `src/`, `scripts/` or `tests/` outside the
 folder fails when it imports a private file through an import, export,
 `import()` call or `import()` type; existing imports are frozen as exact `frozenImports` pairs. The guard
-also fails a file under `src/` or `scripts/` whose statements are only imports and re-exports, unless
+also fails a file under `src/` or `scripts/` whose statements are only binding imports and re-exports (a side-effect import makes it more), unless
 it is a listed interface, `src/dashboard/ds/ui.tsx`, or one of the frozen `frozenReexportFiles`. A
 frozen entry that no longer matches fails. Architecture shards for development check each entry new
 to the manifest against development: a frozen re-export-only file must already only re-export there,
