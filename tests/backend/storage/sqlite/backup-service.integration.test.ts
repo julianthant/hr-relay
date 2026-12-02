@@ -311,16 +311,16 @@ describe("backup log copy and state snapshot order", () => {
     const world = await openCurrentWorld();
     world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const run = runRecordOf({ seed: 704, enqueuedAt: NOW });
-    const captured = captureLogs(world.database);
-    world.database.withAuthorityTransaction(repositories => {
-      assert.equal(repositories.runs.enqueue(run).state, "inserted");
-      createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
-        .emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Admission in transit" }));
-    });
-    captured.unbind();
     const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
     try {
       await writer.ready;
+      const captured = captureLogs(world.database);
+      world.database.withAuthorityTransaction(repositories => {
+        assert.equal(repositories.runs.enqueue(run).state, "inserted");
+        createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
+          .emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Admission in transit" }));
+      });
+      captured.unbind();
       await assert.rejects(takeBackup(world), /backup-log-boundary-unproved/u);
       assert.deepEqual(readdirSync(world.backupDirectory), []);
       for (const mutation of captured.mutations) writer.publish(mutation);
@@ -329,5 +329,36 @@ describe("backup log copy and state snapshot order", () => {
       assert.equal(countRows(backupLogPaths(backupPath)[0],
         "SELECT count(*) AS count FROM timeline_events WHERE run_id=? AND kind='run.queued'", run.envelope.runId), 1);
     } finally { await writer.close(); }
+  });
+
+  it("recovers a durable admission after the producer queue is lost and backs up that event only once", async () => {
+    const world = await openCurrentWorld();
+    world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const run = runRecordOf({ seed: 705, enqueuedAt: NOW });
+    const captured = captureLogs(world.database);
+    world.database.withAuthorityTransaction(repositories => {
+      assert.equal(repositories.runs.enqueue(run).state, "inserted");
+      createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
+        .emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Admission before crash" }));
+    });
+    captured.unbind();
+    const [publication] = captured.mutations.splice(0);
+    assert.ok(publication?.kind === "append");
+    const { eventId } = publication.record;
+    const query = "SELECT count(*) AS count FROM timeline_events WHERE run_id=? AND kind='run.queued'";
+    assert.equal(countRows(join(world.stateRoot, "timeline.db"), query, run.envelope.runId), 0);
+
+    for (let boot = 0; boot < 2; boot++) {
+      const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
+      try { await writer.ready; }
+      finally { await writer.close(); }
+    }
+    assert.equal(countRows(join(world.stateRoot, "timeline.db"), "SELECT count(*) AS count FROM timeline_events WHERE id=?", eventId), 1);
+    world.closeDatabase();
+    const { manifestPath } = await takeStoppedProfileBackupFixture(world.admission, CLOCK);
+    const { backupPath } = await verifyBackupManifestAtPath(world.admission, manifestPath);
+    const [timelineCopy] = backupLogPaths(backupPath);
+    assert.equal(countRows(timelineCopy, query, run.envelope.runId), 1);
+    assert.equal(countRows(timelineCopy, "SELECT count(*) AS count FROM timeline_events WHERE id=?", eventId), 1);
   });
 });

@@ -5,8 +5,10 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { LogMutationSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { historyArchivePath, writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
@@ -14,7 +16,7 @@ import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from 
 import { assertPredecessorLogParity, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -135,7 +137,7 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
     {
       using timeline = new DatabaseSync(join(fixture.root, "timeline.db"));
       assert.deepEqual(timeline.prepare("SELECT id FROM timeline_events ORDER BY id").all().map(row => row.id), [eventId, archivedNote.eventId].sort());
-      timeline.exec("ALTER TABLE log_position DROP COLUMN history_through; PRAGMA user_version=4");
+      timeline.exec("DROP TABLE expired_run_evidence; ALTER TABLE log_position DROP COLUMN history_through; PRAGMA user_version=4");
       assert.equal(timeline.prepare("PRAGMA user_version").get()?.user_version, 4);
     }
     insertArchiveNote(addedNote);
@@ -238,7 +240,7 @@ it("hands log rows only to the log files, which assign their cursors and prune t
     try {
       logs.reconcile();
       assert.deepEqual(logs.pragmas(), [
-        { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 5 },
+        { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 6 },
         { journalMode: "wal", synchronous: 1, secureDelete: 1, userVersion: 2 },
       ]);
       assert.equal(database.inspectSchema().pragmas.synchronous, 2);
@@ -270,6 +272,39 @@ it("hands log rows only to the log files, which assign their cursors and prune t
       assert.equal(timeline.prepare("SELECT rowid FROM timeline_notes_fts").all().length, 0);
       assert.equal(dashboard.prepare("SELECT id FROM debug_events").all().length, 0);
     } finally { logs.close(); }
+  } finally { await dispose(); }
+});
+
+it("does not revive expired evidence when the writer starts again", async () => {
+  const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    const run = QUEUED_RUN;
+    database.authority.runs.enqueue(run);
+    const repository = database.authority.timelineEvents;
+    const { runId } = run.envelope;
+    createTimelineEmitter({ repository, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Expired admission" }));
+    const [evidence] = repository.page({});
+    assert.ok(evidence);
+    const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: () => {} });
+    try {
+      await writer.ready;
+      using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
+      const logged = () => timeline.prepare("SELECT id FROM timeline_events WHERE id=?").get(evidence.eventId)?.id;
+      assert.equal(logged(), evidence.eventId);
+      const now = clock.now().toISOString();
+      assert.equal(database.authority.runs.transition({ runId, expectedVersion: run.version, now,
+        lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }).state, "applied");
+      writer.publish({ kind: "prune", timelineBefore: "2099-01-01" });
+      await writer.flush();
+      assert.equal(logged(), undefined);
+    } finally { await writer.close(); }
+    const restarted = startLogWriter({ statePath: path, root: stateRoot, onFault: () => {} });
+    try {
+      await restarted.ready;
+      using timeline = new DatabaseSync(join(stateRoot, "timeline.db"), { readOnly: true });
+      assert.equal(timeline.prepare("SELECT id FROM timeline_events WHERE id=?").get(evidence.eventId), undefined);
+      assert.equal(repository.get(evidence.eventId)?.eventId, evidence.eventId);
+    } finally { await restarted.close(); }
   } finally { await dispose(); }
 });
 

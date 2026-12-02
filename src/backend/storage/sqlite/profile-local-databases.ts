@@ -1,4 +1,4 @@
-import { TimelineEventRecordSchema, TimelinePageRequestSchema, timelineAppendContent, type TimelineAppend, type TimelineEventRecord } from "../../../models/events/timeline.js";
+import { TimelinePageRequestSchema, timelineAppendContent, type TimelineEventRecord } from "../../../models/events/timeline.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { assertSameClientDebugReport, LogAppendRefusalSchema, DebugTimelineAppendSchema, isLiveRunNote, LOG_BATCH_SIZE, type LogAppendResult, type DebugTimelineAppend, type LogMutation } from "../events/log-mutations.js";
 import { debugEventFromRow, timelineEventColumns, timelineEventFromRow } from "./timeline-repository.js";
@@ -17,7 +17,7 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, reconcileHistory, reconcilePredecessor, rowKeySchema, type ArchiveLineage } from "./log-database-reconcile.js";
+import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, purgeLogRuns, reconcileHistory, reconcilePredecessor, replayRunEvidence, rowKeySchema, type ArchiveLineage } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
@@ -360,6 +360,9 @@ export const timeline = {
     BEGIN UPDATE log_position SET removal_revision=removal_revision+1 WHERE id=1; END;
   `, `
     ALTER TABLE log_position ADD COLUMN history_through INTEGER NOT NULL DEFAULT 0 CHECK(history_through>=0);
+  `, `
+    CREATE TABLE expired_run_evidence (id TEXT PRIMARY KEY, run_id TEXT) STRICT;
+    CREATE INDEX expired_run_evidence_run_idx ON expired_run_evidence(run_id);
   `],
   bind: (record: TimelineEventRecord) => timelineEventColumns(record),
 };
@@ -584,22 +587,6 @@ function unpinnedDebugBytes(db: DatabaseSync): number {
   return bytes;
 }
 
-/** Appends a record at the next log cursor; an exact retry of a stored event id returns it, a different one refuses. */
-function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> {
-  const existing = sidecar.byId.get(record.eventId);
-  if (existing !== undefined) {
-    const stored = sidecar.read(existing);
-    if (timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("timeline-event-identity-conflict");
-    return { state: "existing", record: stored };
-  }
-  const { cursor } = LogStateSchema.parse(sidecar.position.get());
-  const stored = TimelineEventRecordSchema.parse({ ...record, cursor: cursor + 1 });
-  const payload = canonicalJsonStringify(stored);
-  sidecar.append(stored, payload);
-  sidecar.advance.run(stored.cursor);
-  return { state: "inserted", record: stored };
-}
-
 export function openLogDatabases(statePath: string, root: string, liveWriter = false) {
   if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
@@ -663,6 +650,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
         if (predecessor) return reconcilePredecessor(state, opened, lineage, restoring);
         reconcileHistory(state, timelineLog, lineage, restoring);
         purgeDeletedRuns(state, opened);
+        if (liveWriter) replayRunEvidence(state, timelineLog);
       },
       assertBackupBoundary: () => {
         for (const sidecar of opened) {
@@ -709,7 +697,7 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
               });
               else if (mutation.kind === "prune") {
                 if (mutation.timelineBefore !== undefined) pruneTimeline(state, timelineLog, mutation.timelineBefore);
-              } else for (const runId of mutation.runIds) timelineLog.removeRun.run(runId);
+              } else purgeLogRuns(timelineLog, mutation.runIds);
             }
           });
           if (debugEntries.length > 0) inTransaction(dashboardLog.db, "BEGIN IMMEDIATE", () => {
