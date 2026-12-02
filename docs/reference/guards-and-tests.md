@@ -51,7 +51,12 @@ The [root codebase instructions](../../AGENTS.md#codebase) own source mirroring 
 `tests/architecture/test-layout.test.ts` checks canonical filenames and existing tracked source
 owners. It permits the exact `architecture/`, `mocks/`, `perf/`, `types/`, and `support/` subtrees
 to have their own organization. It rejects alternate test suffixes, unmatched source paths, and
-helpers that hide test registrations behind a helper-style name.
+helpers that hide test registrations behind a helper-style name. It also requires every `src/`
+source file over 400 lines to have a mirrored `<name>.test`, `<name>.integration.test`
+or `<name>.<topic>.(integration.)test` `.ts` file, or an entry in
+`tests/architecture/support/helpers/untwinned-sources.json` whose reason names the existing test
+file that covers it. An entry fails as stale once its file gains a mirrored test, drops to 400
+lines or under, or disappears.
 
 | Layer | Owner and selection | Evidence |
 | --- | --- | --- |
@@ -492,6 +497,26 @@ and remove it when the item meets the budget or is deleted. Architecture shards 
 fetch `origin/development` and reject increases to existing entries or to any baseline total.
 Staging and production check their own checkout and baseline. Reduce size by moving a job behind
 its own module interface or deleting lines.
+
+The `folder-guides` guard (`tests/architecture/tooling/folder-guides.test.ts`) counts physical
+TypeScript lines in each folder and its descendants under `src/`, `scripts/`, and
+`tests/architecture/`. Over 10,000 lines requires an `AGENTS.md` or at least one immediate child
+folder over 2,000 lines with a guide in every such child. The repository `AGENTS.md` covers the
+aggregate `src/` and `scripts/` roots. Each repository-visible `AGENTS.md` has a limit of 200 lines,
+and each scanned folder over 2,000 lines needs its own row in the
+[codebase map](codebase-structure.md).
+
+The `module-interface-lock` guard (`tests/architecture/tooling/module-interface-lock.test.ts`) reads
+`tests/architecture/tooling/helpers/module-interfaces.json`. Each entry names a module folder, its
+interface files and its private file globs. A file under `src/`, `scripts/` or `tests/` outside the
+folder fails when it imports a private file through an import, export,
+`import()` call or `import()` type; existing imports are frozen as exact `frozenImports` pairs. The guard
+also fails a file under `src/` or `scripts/` whose statements are only binding imports and re-exports (a side-effect import makes it more), unless
+it is a listed interface, `src/dashboard/ds/ui.tsx`, or one of the frozen `frozenReexportFiles`. A
+frozen entry that no longer matches fails. Architecture shards for development check each entry new
+to the manifest against development: a frozen re-export-only file must already only re-export there,
+and a frozen pair must already be an import there; a pair whose target development already listed as
+private is refused, so those lists only shrink.
 
 ### 5.1 Required source scanners
 

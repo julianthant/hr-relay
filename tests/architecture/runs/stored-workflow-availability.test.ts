@@ -77,8 +77,7 @@ const payloadOwners = new Map<string, readonly string[]>([
   ["readActivityRuns", [activityReader]],
   ["readActivityEvidence", [activityReader]],
   // The run-read lane pages notes through its admitted log reader; composition hands that reader on.
-  ["timeline()", ["src/backend/runs/queries/run-detail.ts", runDetailComposition, "src/backend/app/composition/dashboard/activity.ts",
-    "src/backend/app/composition/dashboard/write-safety.ts"]],
+  ["timeline()", ["src/backend/runs/queries/run-detail/read-lane.ts", runDetailComposition, "src/backend/app/composition/dashboard/activity.ts"]],
 ]);
 const composition = /^src\/backend\/app\/composition\/dashboard\//u;
 // A composition owner hands a port to a reader as an object member or call argument; these few read a port's own facts.

@@ -15,9 +15,11 @@ import * as streams from "../../../../../src/backend/transports/http/subscriptio
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import type { DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunPanelBatchSchema } from "../../../../../src/models/dashboard/run-panel-batch.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { ActivityPopulationSelectionSchema } from "../../../../../src/models/dashboard/activity-population.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
@@ -48,9 +50,25 @@ afterEach(dashboard.cleanup);
 it("serves run routes and the stream panel through the composed navigation lane", async () => {
   const { readRunDetail, readRunSection, readRunSectionBody } = runDetails;
   const composed: runDetails.RunDetailQueryDeps[] = [];
+  const holdFirstBatch = Promise.withResolvers<() => void>();
+  let batchReads = 0;
   const compose = writeSafety.composeWriteSafety;
   vi.spyOn(writeSafety, "composeWriteSafety").mockImplementation(input => {
-    const deps = compose(input);
+    const { readLanes } = input;
+    assert.ok(readLanes);
+    const observed: DashboardReadLanes = { ...readLanes, read(definition, args, options) {
+      if (options?.slot?.slot === "run-panels") {
+        if (++batchReads === 1) return new Promise((resolve, reject) => {
+          holdFirstBatch.resolve(() => { void readLanes.read(definition, args, options).then(resolve, reject); });
+        });
+        if (batchReads === 2) return holdFirstBatch.promise.then(dispatch => {
+          dispatch();
+          return readLanes.read(definition, args, options);
+        });
+      }
+      return readLanes.read(definition, args, options);
+    } };
+    const deps = compose({ ...input, readLanes: observed });
     composed.push(deps.runDetailDeps);
     return deps;
   });
@@ -169,6 +187,27 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.deepEqual(canaryLogs.payload.nextCursor, { state: "absent", reason: "end-of-page" });
     assert.deepEqual(canaryLogs.payload.notes.map(({ message, fields }) => ({ message, fields })),
       [{ message: authored, fields: [{ key: "lastName", kind: "text", value: "Protected test subject" }] }, { message: "Run", fields: undefined }]);
+    if (index === 0) {
+      const url = `${origin}/api/v1/runs/panels?ids=`;
+      const init = { headers: { "x-relay-tab": randomUUID() } };
+      const first = fetch(`${url}${runId},${canary.envelope.runId}`, init);
+      const received = await Promise.race([holdFirstBatch.promise.then(() => true), first.then(() => false)]);
+      assert.ok(received, "one read reaches the batch slot");
+      const latest = await fetch(`${url}${canary.envelope.runId},${runId}`, init);
+      assert.equal(latest.status, 200);
+      const body = await latest.text();
+      const panels = RunPanelBatchSchema.parse(JSON.parse(body));
+      assert.deepEqual(panels.map(panel => panel.detail.runId), [canary.envelope.runId, runId]);
+      assert.deepEqual(panels[0]?.logs.notes, canaryLogs.payload.notes);
+      assert.doesNotMatch(body, /saffrin/iu);
+      const superseded = await first;
+      assert.equal(superseded.status, 409);
+      assert.match(await superseded.text(), /READ_SUPERSEDED/u);
+      assert.equal(batchReads, 2);
+      const duplicate = await fetch(`${url}${runId},${runId}`, init);
+      assert.equal(duplicate.status, 400);
+      await duplicate.body?.cancel();
+    }
     const logHits = RunLogSearchResponseSchema.parse(JSON.parse(await get("/log-search?q=search%20the%20logs", canaryPath)));
     assert.deepEqual(logHits.matchedNoteIds, [canaryLogs.payload.notes[0]?.noteId]);
     const noteLog = openTimelineLogReader(admission.stateRoot, admission.profileBinding, 500);
