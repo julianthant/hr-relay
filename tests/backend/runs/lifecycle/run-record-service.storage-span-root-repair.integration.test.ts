@@ -19,6 +19,7 @@ import { OfflineSpanRootRepairService } from "../../../../src/backend/runs/recov
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { timelineEventFromRow } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { StartPlanRecordSchema,derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
@@ -55,6 +56,7 @@ async function fixture(ambiguous=false) {
     busyTimeoutMs: 500,
     migrationOwner: "span-root-repair-test",
   }, clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  bindFixtureLogQueue(database);
   cleanups.push(() => { database.close(); });
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, profile.admission);
   database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,
@@ -165,7 +167,7 @@ describe("offline missing run.queued recovery", () => {
       throw new Error("timeline root repair did not append its marked run.queued event");
     }
     assert.equal(appended.pid, process.pid);
-    assert.equal(appended.repair.priorCursor, before.at(-1)?.cursor);
+    assert.equal(appended.repair.priorCursor, before.at(-1)?.cursor ?? 0);
     assert.equal(appended.title, f.plan.planned[0]?.title);
     const replay=await f.service.repair({ runId:f.run.envelope.runId }, f.issueOperation());
     assert.equal(replay.state,"already-repaired");assert.deepEqual(read(),after);

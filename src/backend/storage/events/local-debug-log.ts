@@ -189,7 +189,13 @@ export async function importLocalDebugLogViaWriter(stateRoot: string, append: (r
   return remove();
 }
 
-export function bootDiagnosticsRetained(error: unknown): boolean {
+function bootDiagnosticsRetained(error: unknown): boolean {
   return error instanceof TimelineDiagnosticBudgetError || (error instanceof Error
     && (error.message === "boot-log-import-concurrent-write" || LogAppendRefusalSchema.safeParse(error.message).success));
+}
+
+/** Keep refused diagnostics in the spool while allowing the runtime to continue. */
+export async function importAvailableBootDiagnostics(stateRoot: string, append: Parameters<typeof importLocalDebugLogViaWriter>[1]): Promise<void> {
+  try { await importLocalDebugLogViaWriter(stateRoot, append); }
+  catch (error) { if (!bootDiagnosticsRetained(error)) throw error; }
 }

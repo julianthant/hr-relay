@@ -189,7 +189,9 @@ export class OfflineSpanRootRepairService {
           }
           throw new Error(`span root repair run ${request.runId} already has ${String(roots.length)} queue root(s)`);
         }
-        if (history.records.length === 0) throw new Error(`span root repair run ${request.runId} has no timeline events to recover around`);
+        if (history.records.length === 0 && !database.authority.runStateFacts.list(request.runId).some(({ fact }) => fact.kind === "claimed")) {
+          throw new Error(`span root repair run ${request.runId} has no prior run evidence or claim`);
+        }
         const now = this.#clock.now();
         const repair = { kind: "timeline-authority-reconstruction" as const,
           repairedAt: now.toISOString(), sourceAuthorityGeneration: before.authorityGeneration,

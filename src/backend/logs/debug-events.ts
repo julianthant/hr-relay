@@ -33,6 +33,7 @@ type StoredDebugEvents = { repository: Pick<TimelineRepository, "append" | "get"
 
 export function createDebugEventWriter(deps: DebugEventWriterOptions & QueuedDebugEvents): DebugEventEmitter<Promise<void>>;
 export function createDebugEventWriter(deps: DebugEventWriterOptions & StoredDebugEvents): DebugEventEmitter<ReturnType<TimelineRepository["append"]>>;
+export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDebugEvents | StoredDebugEvents)): DebugEventEmitter;
 export function createDebugEventWriter(deps: DebugEventWriterOptions & (QueuedDebugEvents | StoredDebugEvents)): DebugEventEmitter {
   return Object.freeze({
     emit(input: unknown, scope: TimelineAppend["scope"] = { kind: "transport", connectionId: "local" }, workflow?: TimelineAppend["workflow"]) {
