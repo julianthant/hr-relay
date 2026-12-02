@@ -34,7 +34,7 @@ const MANUALS: Record<HireStep, unknown> = {
   },
   "master-results": {
     off: "manual", form: { fields: [] }, produces: {},
-    skips: ["master-results", "concurrent-master-results"], skipsGatesAndTransactions: true,
+    skips: ["master-results", "concurrent-master-results"],
   },
 };
 
