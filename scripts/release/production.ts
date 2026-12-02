@@ -47,6 +47,13 @@ async function stopSpawnedDashboard(pid: number | undefined): Promise<void> {
   }
 }
 
+// relay-start.ts spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`.
+function runsBundledBackend(pid: string, checkout: string): boolean {
+  const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const [generation, entry, ...rest] = (command.split(` ${join(checkout, "dist", "backend")}/`)[1] ?? "").split("/");
+  return /^[a-f0-9]{64}$/u.test(generation ?? "") && entry === "relay-backend.js" && rest.length === 0;
+}
+
 export function productionRelease(report: (message: string) => void) {
   let checkout: string;
   let lock: RuntimeLifetimeLock | undefined;
@@ -70,10 +77,7 @@ export function productionRelease(report: (message: string) => void) {
       throw new Error("Could not prove exclusive dashboard listener ownership.");
     }
     const cwd = execFileSync("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n").at(-1);
-    const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-    // The launcher relay-start.ts runs spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`.
-    const [generation, entry, ...rest] = (command.split(` ${join(checkout, "dist", "backend")}/`)[1] ?? "").split("/");
-    if (cwd !== `n${checkout}` || !/^[a-f0-9]{64}$/u.test(generation ?? "") || entry !== "relay-backend.js" || rest.length > 0) {
+    if (cwd !== `n${checkout}` || !runsBundledBackend(pid, checkout)) {
       throw new Error("The dashboard listener is not the production dashboard in the production checkout.");
     }
     return pid;
