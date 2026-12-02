@@ -101,7 +101,10 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor, stores: taskStoreRegistry.stores }) };
     };
     const runDetailDeps = { runReader, timeline: database.authority.timelineEvents,
-      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader }),
+      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors: {
+        resolve: (workflowId: string) => workflowId === personLookupDescriptor.id ? personLookupDescriptor
+          : scripting === undefined ? undefined : scriptedDescriptorOf(workflowId),
+      } }),
       stateRoot,
       projection,
       authority: {
@@ -186,7 +189,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
     const strictDescriptors = { resolve: (id: string) => { const descriptor = descriptors.resolve(id); if (descriptor === undefined) throw new Error(`seeded-descriptor-missing:${id}`); return descriptor; } };
     const trustNotifications = productWorkflows === true ? createTrustNotifications({ database, clock, ids: sequentialIdFactory("b"), reader: lifecycle }) : undefined;
     const productAppDeps = ({ observer }: NonNullable<typeof trustNotifications>) => {
-      const notificationTarget = createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
+      const notificationTarget = createNotificationTargetQuery({ descriptors, get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
         host: run => database.withAuthorityReadSnapshot(() => ocrHostRun(database.authority, run)),
         command: commandId => database.authority.commands.readForNotice(commandId),
         bulk: bulkCommandId => { const acceptance = database.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: database.authority.commands.listBulkChildren(bulkCommandId) }; } });
@@ -199,7 +202,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         history: input => database.authority.assistantHistory.apply(AssistantHistoryOperationSchema.parse(input), clock.now().toISOString()),
       };
       return {
-        notifications: composeNotificationRoutes({ database, clock, lifecycle, runDetailDeps, descriptors: strictDescriptors, assertCurrent: () => undefined, notificationObserver: observer, notificationTarget }),
+        notifications: composeNotificationRoutes({ database, clock, lifecycle, descriptors: strictDescriptors, assertCurrent: () => undefined, notificationObserver: observer, notificationTarget }),
         workbooks: { library, workflows: modules.map(module => module.descriptor) },
         assistant,
       };
@@ -222,7 +225,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
       runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal) },
       ...(trustNotifications === undefined || notificationRoutes === undefined ? {} : {
         notificationPublications: composeNotificationPublications({
-          database, clock, lifecycle, descriptors: strictDescriptors, runDetailDeps, notificationInbox: trustNotifications.inbox, target: notificationRoutes.target }),
+          database, clock, lifecycle, descriptors: strictDescriptors, notificationInbox: trustNotifications.inbox, target: notificationRoutes.target }),
         notificationList: notificationRoutes.streamList,
         notificationStatus: { read: () => notificationRoutes.status(), onChange: listener => trustNotifications.observer.onStatusChange(listener) },
       }),

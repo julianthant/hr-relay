@@ -80,6 +80,7 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     const faultOwner = { database: context.database, stateRoot: profile.stateRoot };
     using state = new DatabaseSync(join(profile.stateRoot, "state.db"), { readOnly: true });
     using mirror = new DatabaseSync(join(profile.stateRoot, "dashboard.db"), { readOnly: true });
+    using timeline = new DatabaseSync(join(profile.stateRoot, "timeline.db"), { readOnly: true });
     const debugRows = (db: DatabaseSync) => db.prepare("SELECT * FROM debug_events ORDER BY cursor").all();
     const assertDebugMirror = () => assert.deepEqual(debugRows(mirror), debugRows(state), "dashboard.db mirrors the checked debug rows");
     await writer.value.flush();
@@ -87,6 +88,8 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     const mirrorSchema = mirror.prepare("SELECT * FROM sqlite_schema ORDER BY type, name");
     const mirrorOwner = mirror.prepare("SELECT * FROM log_owner");
     const beforeMirrorSchema = mirrorSchema.all(), beforeMirrorOwner = mirrorOwner.all();
+    const timelineRows = timeline.prepare("SELECT * FROM timeline_events ORDER BY cursor");
+    const beforeTimeline = timelineRows.all();
     const beforeFault = faultAuthoritySnapshot(faultOwner);
     const before = profileBytes();
     type DebugIdentity = readonly [area: string, code: string];
@@ -114,6 +117,7 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
       assert.deepEqual(newDebug.map(({ payload }) => payload.kind === "debug" ? [payload.event.area, payload.event.code] : payload.kind),
         expectedDebug, "Test OCR appends only the expected diagnostics");
       assertDebugMirror();
+      assert.deepEqual(timelineRows.all(), beforeTimeline, "Test OCR adds no timeline events");
       assert.deepEqual(mirrorSchema.all(), beforeMirrorSchema, "dashboard.db schema stays unchanged");
       assert.deepEqual(mirrorOwner.all(), beforeMirrorOwner, "dashboard.db owner stays unchanged");
       assert.deepEqual(context.database.getMeta(), metadata);

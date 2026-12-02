@@ -1,14 +1,7 @@
 // Serve each section through its own evidence state; absent sections never look like empty successful reads.
-import { z } from "zod";
-import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
-import { WorkerBrowserObservationSchema, WorkerSetupRefusalCodeSchema } from "../../../models/run/worker-control.js";
-import { WorkerPoolMemberSchema } from "../../../models/run/worker-slot.js";
-import { BrowserSystemIdSchema, IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
-import { WorkerActivitySchema, WorkerDirectiveSchema } from "../../runtime/workers/worker-messages.js";
-import type { WorkerMemberView } from "../../runtime/workers/worker-pool.js";
-import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
-import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { defineLaneRead, type DashboardReadLanes, type LaneReadContext, type LaneReadDefinition } from "../../storage/sqlite/dashboard-read-host.js";
+import { RunIdSchema } from "../../../rules/identity/ids.js";
+import { UNAVAILABLE_WORKFLOW_ID } from "../../../models/dashboard/projection.js";
+import { readStoredGateRecords, readStoredRunTimeline, readStoredRunTitle, readStoredRunWorkflow } from "./stored-run-read.js";
 import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
@@ -23,15 +16,9 @@ import { aggregateMemberRetryAvailable } from "./run-retry.js";
 import { endedUnfinished, hostedOcrRun, offeredOcrReview } from "./ocr-record-members.js";
 import {
   RunDetailWireSchema,
-  RunCaptureAvailabilityWireSchema,
-  RunDetailSectionResponseSchema,
-  RunLogSearchQuerySchema,
-  RunLogSearchResponseSchema,
-  NotePageSchema,
   TimelineStepWireSchema,
   NativeRunEventWireSchema,
   type RunDetailWire,
-  type RunDetailSectionResponse,
   type RunCaptureAvailabilityWire,
   type TimelineDuration,
   type TimelineStepWire,
@@ -48,30 +35,25 @@ import { deriveRunStatus, foldCategoryState, panelKindOf, taskStateOf, type Task
 import {
   ProjectionDegradedError,
   LogIdentityRefusedError,
-  LogDisplayRefusedError,
-  DiagnosticBundleCorruptError,
-  DiagnosticBundleBytesMissingError,
-  TargetNotFoundError,
+  SectionUnavailableError,
 } from "../commands/refusals.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 import { requireCanonicalRun, SectionNameSchema } from "./run-read.js";
 import { assertRunTimelineCompatible, hasRunDescriptorDrift } from "./run-timeline-compatibility.js";
 import { readDelegationCancellation } from "../../storage/sqlite/delegation-authority.js";
 import type { RunPanel } from "../../../models/dashboard/subscription.js";
-import { SectionUnavailableError } from "../commands/refusals.js";
 import { requireTrustRun } from "../trust/run-reader.js";
-import { buildRunLogsWhole, createRunNoteScanCache, projectCommittedRunNotes, searchRunStepNotes, type RunNoteScanCache } from "./run-logs.js";
+import { projectCommittedRunNotes } from "./run-logs.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import { buildRunSection, readRunSection } from "./run-sections.js";
-import { readItemAttemptHistoryBody } from "./item-attempt-history.js";
-import type { ItemAttemptHistoryRequest } from "../../../models/dashboard/item-attempt-history.js";
+import { readRunSection } from "./run-sections.js";
 import { referenceComparisonForGate } from "../../../models/processing/workbooks/reference-fields.js";
 import { runTimelineOwnerResolver } from "../../../rules/runs/run-timeline-owner.js";
 import { projectRunTimeline } from "../../../workflow-kit/workflow-definition.js";
-import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
-import { ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
-import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
+import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
+import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
+import { hasRunDetailReadLane, LanePanelSchema, LanePanelsSchema, PANEL_SECTIONS, readWholePanelLogs, requestRunRead } from "./run-detail/read-lane.js";
 
+export { bindRunDetailReadLane, readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
 export { buildRunSection, readRunSection } from "./run-sections.js";
 export { resolveGateArmAnswer, resolveIdentityGateAnswer } from "./run-detail/gate-park.js";
@@ -297,9 +279,12 @@ export function buildRunDetail(
   const { row, authority } = requireCanonicalRun(deps, runId);
   const delegationWait = deps.authority.delegationWait?.(runId);
   const status = deriveRunStatus({ ...authority, delegationWait });
-  const descriptorView = deps.descriptors.resolve(authority.envelope.workflow);
+  const storedWorkflow = readStoredRunWorkflow(deps, authority);
+  const workflowAvailable = storedWorkflow.state === "registered";
+  const descriptorView = workflowAvailable ? deps.descriptors.resolve(authority.envelope.workflow) : undefined;
   let retainedCheckpoints: readonly RunCheckpointRecord[] | undefined;
-  const readCheckpoints = () => retainedCheckpoints ??= deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId);
+  const readCheckpoints = () => retainedCheckpoints ??= workflowAvailable
+    ? deps.authority.listCheckpoints(authority.envelope.workflow, authority.envelope.itemId) : [];
   let latestByNode: Map<string, RunCheckpointRecord> | undefined;
   const checkpoints: SubjectCheckpointSource = {
     latestCheckpoint: (_workflowId, _itemId, nodeId) => {
@@ -316,8 +301,7 @@ export function buildRunDetail(
       return latestByNode.get(nodeId);
     },
   };
-  const declaredTimeline = descriptorView?.timeline;
-  let timeline = declaredTimeline === undefined ? undefined : projectRunTimeline(declaredTimeline);
+  let timeline = descriptorView?.timeline === undefined ? undefined : projectRunTimeline(descriptorView.timeline);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }
@@ -327,16 +311,16 @@ export function buildRunDetail(
   const skipTimeline = row !== undefined && row.taskSpans.length === 0 && row.openGates.length === 0 && row.resolvedGates.length === 0;
   const nativeRecords = skipTimeline
     ? []
-    : readTimelineRecords(deps.timeline, 0, runId).records;
+    : readStoredRunTimeline(deps, authority);
   if (olderDescriptor) {
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
-      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: id => deps.authority.listGateResults(id) },
+      timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) },
     }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
-    if (declaredTimeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
+    if (descriptorView?.timeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
       const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
       const recorded = [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id }));
-      timeline = projectRunTimeline(declaredTimeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
+      timeline = projectRunTimeline(descriptorView.timeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
         .map(node => referenceComparisonForGate(node.id) === undefined ? node : { ...node, label: "Review reference spreadsheet differences" }));
 
       const historical = recorded.filter(node => resolveDeclaredOwner(node.id).kind === "undeclared");
@@ -371,7 +355,7 @@ export function buildRunDetail(
     (authority.envelope.stepOmissions ?? []).map((entry) => String(entry.step)),
   )].sort();
 
-  const timelineEvents: {
+  const timelineEntries: {
     at: string;
     label: string;
     state: "pending" | "active" | "done" | "failed" | "blocked" | "cancelled" | "skipped";
@@ -405,7 +389,7 @@ export function buildRunDetail(
       || record.payload.event.spanPath !== span.spanPath || record.payload.event.attempt !== span.attempt) {
       throw new LogIdentityRefusedError("task span has no exact native event identity");
     }
-    timelineEvents.push({
+    timelineEntries.push({
       native: nativeOf(record, nodeId),
       categoryKey: categoryOf(nodeId),
       at: span.startedAt ?? span.endedAt ?? authority.envelope.enqueuedAt,
@@ -422,12 +406,14 @@ export function buildRunDetail(
     const event = record.payload.event;
     if (event.t !== "gate.opened" && event.t !== "gate.resolved") continue;
     if (omitUnownedReference(event.gate)) continue;
-    timelineEvents.push({ at: event.ts, label: `gate:${event.gate}`, state: event.t === "gate.opened" ? "blocked" : "done",
-      notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
-      native: nativeOf(record, event.gate), categoryKey: categoryOf(event.gate) });
+    const opened = event.t === "gate.opened";
+    const gateNode = workflowAvailable ? event.gate : undefined;
+    timelineEntries.push({ at: event.ts, label: gateNode !== undefined ? `gate:${gateNode}` : opened ? "Gate opened" : "Gate resolved",
+      state: opened ? "blocked" : "done", notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
+      native: nativeOf(record, gateNode), categoryKey: categoryOf(gateNode) });
   }
-  timelineEvents.sort((a, b) => a.native.order - b.native.order);
-  const timelineWire = timelineEvents.map(event => ({
+  timelineEntries.sort((a, b) => a.native.order - b.native.order);
+  const timelineWire = timelineEntries.map(event => ({
     noteId: deterministicUuid(`timeline:${runId}:${event.seed}`),
     sequence: event.native.order,
     native: event.native,
@@ -472,18 +458,20 @@ export function buildRunDetail(
       outcome: requestedBy === "parent" ? "This run was cancelled when its parent was stopped."
         : requestedBy === "operator" ? "You cancelled this run." : "This run was cancelled." };
   }
-  const review = canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
+  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
     const ocr = authority.envelope.workflow === "ocr" ? authority : hostedOcrRun(canonical.database.authority, authority);
-    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr);
+    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr,
+      id => canonical.descriptors.resolve(id));
   });
   const reviewAvailable = review !== undefined;
-  const childRetry = canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
+  const childRetry = descriptorView === undefined || canonical === undefined || !(ocrChildRetryAvailable(canonical.database.authority, canonical.reader, authority,
       workflowId => canonical.descriptors.resolve(workflowId)) || aggregateMemberRetryAvailable(canonical.database.authority, canonical.reader, authority,
       workflowId => canonical.descriptors.resolve(workflowId))) ? undefined : {
     key: "retry-child", label: "Retry", kind: "command", command: "retry", expectedVersion: authority.version,
     intent: "neutral", icon: "retry", placement: ["banner"],
   };
   const surface = deps.projection.queueSurface(runId);
+  const admission = deps.projection.admission(authority);
   const decision = runLevelDecision({ status, childRetryKey: childRetry?.key, paused: surface?.pauseControl?.state === "paused",
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
   return serveRunProjection(RunDetailWireSchema, {
@@ -494,7 +482,7 @@ export function buildRunDetail(
     ...(childRetry === undefined ? {} : { childRetry }),
     ...(decision === undefined ? {} : { decision }),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
-    ...((authority.claimGeneration !== 0 && timelineEvents.length > 0) || authority.pause?.state !== "paused" ? {}
+    ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}
       : { heldBeforeStart: { queuedAt: authority.envelope.enqueuedAt, pausedAt: authority.pause.pausedAt } }),
     panelKind: panelKindOf(authority.envelope.shape, reviewAvailable),
     header: {
@@ -502,17 +490,17 @@ export function buildRunDetail(
       ...(authority.envelope.parent === undefined ? {} : { parentRunId: authority.envelope.parent.runId }),
       ...(authority.envelope.retryOf === undefined ? {} : { retryOf: authority.envelope.retryOf }),
       traceId: authority.envelope.traceId,
-      workflowId: authority.envelope.workflow,
-      ...(row === undefined ? {} : { actorId: row.queued.actorId }),
+      ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
+      ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
-      title: (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
+      title: readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
         ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
         ?? resolveSubjectTitle(
           descriptorView?.subjectProjection,
           { workflowId: authority.envelope.workflow, itemId: authority.envelope.itemId },
           checkpoints,
         )
-        ?? row?.queued.title ?? authority.envelope.runId,
+        ?? admission?.title ?? authority.envelope.runId),
       status,
       attempt: authority.envelope.attempt,
     },
@@ -550,7 +538,7 @@ export function buildRunDetail(
     ...(captures === undefined ? {} : { captures }),
 
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
-    availableSections: availableSections(row, authority, deps.trust, captures, reviewAvailable),
+    availableSections: availableSections(workflowAvailable, authority, deps.trust, captures, reviewAvailable),
   }, authority, id => deps.authority.getRun(id));
 }
 
@@ -566,166 +554,6 @@ export function runLevelDecision(facts: Readonly<{ status: string; childRetryKey
     return projectDecision("stalled", options);
   }
   return undefined;
-}
-
-const PANEL_SECTIONS = ["captures", "identity-gate", "parked-write", "failure", "workbook-writes"] as const;
-
-const workerExitBase = {
-  code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: z.enum(["settled", "failed"]),
-};
-const WorkerExitSchema = z.discriminatedUnion("outcome", [
-  z.strictObject({ ...workerExitBase, outcome: z.literal("stopped"), reason: z.enum(["operator", "shutdown", "logout", "reset", "remove", "fault"]).optional() }),
-  z.strictObject({ ...workerExitBase, outcome: z.literal("crashed"), failureCode: ErrorCatalogCodeSchema.optional() }),
-  z.strictObject({ ...workerExitBase, outcome: z.literal("setup-refused"), failureCode: WorkerSetupRefusalCodeSchema }),
-]);
-const WorkerMemberSchema = z.strictObject({
-  member: WorkerPoolMemberSchema, lifetimeId: z.string().min(1), version: z.int().nonnegative(),
-  state: z.enum(["starting", "running", "stopping", "exited"]), directive: WorkerDirectiveSchema,
-  pid: z.int().positive().optional(), startedAt: IsoInstantSchema, activity: WorkerActivitySchema.optional(),
-  browsers: z.array(WorkerBrowserObservationSchema), browserSystems: z.array(BrowserSystemIdSchema).optional(),
-  exit: WorkerExitSchema.optional(), held: z.enum(["exit-unobserved", "kill-undelivered"]).optional(),
-}).transform((view): WorkerMemberView => ({
-  ...view, pid: view.pid, activity: view.activity, exit: view.exit, held: view.held,
-}));
-const ProcessFactsSchema = z.strictObject({ operatorName: z.string(), workers: z.array(WorkerMemberSchema) });
-type ProcessFacts = z.output<typeof ProcessFactsSchema>;
-
-const RunReadRequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("detail"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
-  z.strictObject({ kind: z.literal("section"), runId: RunIdSchema, section: SectionNameSchema, cursor: z.string().optional() }),
-  z.strictObject({ kind: z.literal("panel"), runId: RunIdSchema, captures: RunCaptureAvailabilityWireSchema }),
-  z.strictObject({ kind: z.literal("log-search"), runId: RunIdSchema, query: RunLogSearchQuerySchema }),
-]);
-const messageRefusals = [TargetNotFoundError, SectionUnavailableError, LogIdentityRefusedError,
-  ProjectionDegradedError, DiagnosticBundleBytesMissingError, DiagnosticBundleCorruptError] as const;
-const catalogRefusals = [LogDisplayRefusedError, OcrReviewRefusedError, ProtectedSubjectDisplayRefusedError] as const;
-const WorkbookErrorCodeSchema = z.enum(ErrorCatalogCodeSchema.options.filter(
-  (code): code is Extract<ErrorCatalogCode, `WORKBOOK_${string}`> => code.startsWith("WORKBOOK_"),
-));
-const LaneReplySchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("served"), body: z.string() }),
-  z.strictObject({ state: z.literal("receipt-missing") }),
-  z.strictObject({ state: z.literal("workbook-refused"), code: WorkbookErrorCodeSchema }),
-  z.strictObject({ state: z.literal("refused"), name: z.string(), message: z.string() }),
-  z.strictObject({ state: z.literal("invalid"), issues: z.array(z.strictObject({
-    path: z.array(z.union([z.string(), z.number()])), message: z.string(),
-  })) }),
-]);
-type LaneReply = z.infer<typeof LaneReplySchema>;
-
-export class MissingLaneReceipt extends Error {}
-
-type ServedLaneProjection = ServedRunProjection<RunDetailWire | RunDetailSectionResponse | z.output<typeof RunLogSearchResponseSchema>>
-  | { detail: ServedRunProjection<RunDetailWire>; logs: ServedRunProjection<z.output<typeof NotePageSchema>>;
-      logsPosition: number; sections: readonly ServedRunProjection<RunDetailSectionResponse>[] };
-
-function laneReply(build: () => ServedLaneProjection): LaneReply {
-  try {
-    return { state: "served", body: JSON.stringify(build()) };
-  } catch (error: unknown) {
-    if (error instanceof MissingLaneReceipt) return { state: "receipt-missing" };
-    if (error instanceof WorkbookLibraryError) return { state: "workbook-refused", code: error.code };
-    if (error instanceof z.ZodError) return { state: "invalid", issues: error.issues.map(({ path, message }) =>
-      ({ path: path.map(key => typeof key === "symbol" ? String(key) : key), message })) };
-    if (error instanceof Error && [...messageRefusals, ...catalogRefusals].some(Refusal => error instanceof Refusal)) {
-      return { state: "refused", name: error.name, message: error.message };
-    }
-    throw error;
-  }
-}
-
-function throwLaneRefusal(name: string, message: string): never {
-  const CatalogRefusal = catalogRefusals.find(candidate => candidate.name === name);
-  if (CatalogRefusal !== undefined) throw new CatalogRefusal();
-  const Refusal = messageRefusals.find(candidate => candidate.name === name);
-  if (Refusal === undefined) throw new Error(`run-read-lane-unknown-refusal: ${name}`);
-  throw new Refusal(message);
-}
-
-interface RunDetailLaneResources {
-  readonly deps: RunDetailQueryDeps;
-  update(facts: ProcessFacts, through: number): void;
-}
-
-export function defineRunDetailLaneRead(module: string, compose: (context: LaneReadContext, facts: ProcessFacts) => RunDetailLaneResources) {
-  const laneResources = new WeakMap<AuthorityDatabase, RunDetailLaneResources & { noteScanCache: RunNoteScanCache }>();
-  return defineLaneRead(module, "run-detail", {
-    lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema,
-    run(context, request) {
-      const timeline = context.logs.timeline();
-      return timeline.withReadSnapshot(() => laneReply(() => {
-        const facts = ProcessFactsSchema.parse(context.processFacts);
-        let resources = laneResources.get(context.history);
-        if (resources === undefined) {
-          resources = { ...compose(context, facts), noteScanCache: createRunNoteScanCache() };
-          laneResources.set(context.history, resources);
-        }
-        const { deps, noteScanCache } = resources;
-        if (request.kind === "log-search") {
-          const run = requireTrustRun(deps.runReader, request.runId);
-          return serveRunProjection(RunLogSearchResponseSchema, searchRunStepNotes(run, request.query, timeline), run);
-        }
-        const logsPosition = timeline.highWaterMark();
-        resources.update(facts, logsPosition);
-        if (request.kind === "section") {
-          return buildRunSection(deps, request.runId, request.section, request.cursor, noteScanCache);
-        }
-        const detail = buildRunDetail(deps, request.runId, request.captures);
-        if (request.kind === "detail") return detail;
-        const logs = readWholePanelLogs(deps, request.runId, detail);
-        const sections = PANEL_SECTIONS.filter(name => name !== "captures" && detail.availableSections.includes(name))
-          .map(name => buildRunSection(deps, request.runId, name));
-        return { detail, logs, logsPosition, sections };
-      }));
-    },
-  });
-}
-
-type RunLaneDefinition = LaneReadDefinition<z.output<typeof RunReadRequestSchema>, LaneReply>;
-const runReadBindings = new WeakMap<RunDetailQueryDeps, {
-  lanes: DashboardReadLanes; definition: RunLaneDefinition; revision: number; facts?: string; waitForLogBatch?: () => Promise<void>;
-}>();
-
-export function bindRunDetailReadLane(deps: RunDetailQueryDeps, lanes: DashboardReadLanes, definition: RunLaneDefinition, waitForLogBatch?: () => Promise<void>): void {
-  runReadBindings.set(deps, { lanes, definition, revision: 0, waitForLogBatch });
-}
-
-const readOptions = (slot: string, signal?: AbortSignal, tab?: string) => ({
-  ...(signal === undefined ? {} : { signal }),
-  ...(tab === undefined ? {} : { slot: { subscriberId: tab, slot } }),
-});
-
-async function requestRunRead(
-  deps: RunDetailQueryDeps, request: z.input<typeof RunReadRequestSchema>, signal?: AbortSignal, tab?: string,
-): Promise<string | undefined> {
-  const binding = runReadBindings.get(deps);
-  if (binding === undefined) return undefined;
-  signal?.throwIfAborted();
-  await binding.waitForLogBatch?.();
-  signal?.throwIfAborted();
-  const withWorkers = request.kind === "panel" || (request.kind === "section" && request.section === "parked-write");
-  if (deps.operatorName === undefined) throw new Error("run-read-lane-operator-name-missing");
-  const facts = { operatorName: deps.operatorName(), workers: withWorkers ? deps.workerMembers?.() ?? [] : [] };
-  const key = JSON.stringify(facts);
-  if (key !== binding.facts) {
-    binding.facts = key;
-    binding.revision++;
-  }
-  const slot = request.kind === "section" ? `run-section:${request.section}` : request.kind === "log-search" ? "run-log-search" : "run-detail";
-  const response = await binding.lanes.read(binding.definition, RunReadRequestSchema.parse(request), {
-    ...readOptions(slot, signal, tab), processFacts: { revision: binding.revision, facts },
-  });
-  const reply = LaneReplySchema.parse(JSON.parse(response.body));
-  switch (reply.state) {
-    case "served": return reply.body;
-    case "receipt-missing": {
-      if (request.kind !== "section" || request.section !== "receipt") throw new Error("run-read-lane-unexpected-receipt-refusal");
-      return undefined;
-    }
-    case "workbook-refused": throw new WorkbookLibraryError(reply.code);
-    case "refused": return throwLaneRefusal(reply.name, reply.message);
-    case "invalid": throw new z.ZodError(reply.issues.map(issue => ({ ...issue, code: "custom" })));
-  }
 }
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
@@ -750,28 +578,42 @@ export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string
   return body ?? JSON.stringify(await readRunSection(deps, runId, section, cursor, signal));
 }
 
-export function readRunAttemptHistoryBody(deps: RunDetailQueryDeps, runId: string, request: ItemAttemptHistoryRequest,
-  signal?: AbortSignal, tab?: string): string | Promise<string> {
-  const lanes = runReadBindings.get(deps)?.lanes;
-  if (lanes !== undefined) return readItemAttemptHistoryBody(lanes, runId, request, readOptions("run-attempt-history", signal, tab));
-  if (deps.itemAttemptHistory === undefined) throw new SectionUnavailableError("same-item attempt history is not composed");
-  return JSON.stringify(deps.itemAttemptHistory.read(runId, request));
-}
-
-function readWholePanelLogs(deps: RunDetailQueryDeps, runId: string, detail: RunDetailWire) {
-  if (!detail.availableSections.includes("logs")) throw new SectionUnavailableError(`section logs is not available for run ${runId}`);
-  return buildRunLogsWhole(deps, runId, deps.projection.runFold(runId), requireTrustRun(deps.runReader, runId)).payload;
-}
-
-const LanePanelSchema = z.strictObject({
-  detail: RunDetailWireSchema, logs: NotePageSchema, logsPosition: z.number().int().nonnegative(), sections: z.array(RunDetailSectionResponseSchema),
-});
-
-export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader">, runId: string, notes: readonly TimelineEventRecord[]) {
-  return projectCommittedRunNotes(requireTrustRun(deps.runReader, runId), notes, id => {
+export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader" | "canonical" | "descriptors">, runId: string, notes: readonly TimelineEventRecord[]) {
+  const run = requireTrustRun(deps.runReader, runId);
+  return projectCommittedRunNotes(run, readStoredRunWorkflow(deps, run), notes, id => {
     const parent = deps.runReader?.read(id);
     return parent?.state === "present" ? parent.run : undefined;
   });
+}
+
+export async function readRunPanels(deps: RunDetailQueryDeps, ids: readonly string[], signal: AbortSignal, tab?: string) {
+  const runIds = RunPanelBatchIdsSchema.parse(ids);
+  if (!hasRunDetailReadLane(deps)) throw new SectionUnavailableError("run panel batch requires a log reader");
+  const targets = await withOperationProof(async () => {
+    const items = [];
+    for (const runId of runIds) {
+      signal.throwIfAborted();
+      items.push({ runId, captures: await readRunCaptureAvailability(deps, runId, signal) });
+    }
+    return items;
+  });
+  const body = await requestRunRead(deps, { kind: "panels", targets }, signal, tab);
+  if (body === undefined) throw new Error("run-read-lane-panel-body-missing");
+  const panels = LanePanelsSchema.parse(JSON.parse(body));
+  if (panels.length !== runIds.length || panels.some((panel, index) => panel.detail.runId !== runIds[index])) {
+    throw new LogIdentityRefusedError("run panel batch identities do not match the request");
+  }
+  const available = [];
+  for (const panel of panels) available.push(await completeLanePanel(deps, panel, signal));
+  return RunPanelBatchSchema.parse(available);
+}
+
+async function completeLanePanel(deps: RunDetailQueryDeps, panel: ReturnType<typeof LanePanelSchema.parse>, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>> {
+  signal.throwIfAborted();
+  const sections = panel.detail.captures?.state === "available"
+    ? [await readRunSection(deps, panel.detail.runId, "captures", undefined, signal), ...panel.sections] : panel.sections;
+  signal.throwIfAborted();
+  return { ...panel, state: "available", sections };
 }
 
 /** Everything the run panel holds, read by the same queries its routes serve. A refusal throws as the route's would. */
@@ -780,16 +622,14 @@ export async function readRunPanel(
   runId: string,
   signal: AbortSignal,
 ): Promise<Extract<RunPanel, { state: "available" }>> {
-  if (runReadBindings.has(deps)) {
+  if (hasRunDetailReadLane(deps)) {
     const captures = await readRunCaptureAvailability(deps, runId, signal);
     signal.throwIfAborted();
     const body = await requestRunRead(deps, { kind: "panel", runId, captures }, signal);
     if (body === undefined) throw new Error("run-read-lane-panel-body-missing");
     const panel = LanePanelSchema.parse(JSON.parse(body));
-    const sections = panel.detail.captures?.state === "available"
-      ? [await readRunSection(deps, runId, "captures", undefined, signal), ...panel.sections] : panel.sections;
-    signal.throwIfAborted();
-    return { state: "available", detail: panel.detail, logs: panel.logs, logsPosition: panel.logsPosition, sections };
+    if (panel.detail.runId !== runId) throw new LogIdentityRefusedError("run panel identity does not match the request");
+    return completeLanePanel(deps, panel, signal);
   }
   const detail = await readRunDetail(deps, runId, signal);
   signal.throwIfAborted();

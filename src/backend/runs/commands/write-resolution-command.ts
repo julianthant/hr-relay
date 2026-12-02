@@ -6,7 +6,7 @@ import { runTarget } from "../lifecycle/run-fan-out.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { requireRun, type RunCommand } from "./run-command-context.js";
+import { requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
 import { z } from "zod";
 
 type WriteResolutionCommand = Extract<RunCommand, { type: "recheck-write" | "resolve-write-absent" | "fail-read-back" }>;
@@ -46,6 +46,7 @@ export function executeWriteResolution(
       + `${String(request.target.expectedVersion)}; refresh before resolving the write`,
     );
   }
+  requireStoredRunWorkflow(dependencies, request, current);
   if (current.lifecycle.state !== "parked-write") {
     reject(
       request,

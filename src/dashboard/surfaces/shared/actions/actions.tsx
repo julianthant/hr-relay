@@ -102,14 +102,12 @@ export function FooterActions({
   target,
   onAction = NOOP_ACTION,
   onPreviewAction,
-  groupCount,
 }: {
   actions: readonly ActionDescriptorWire[];
   target: ActionTarget;
   onAction?: DashboardActionHandler;
   onPreviewAction?: (action: 'retry' | 'delete') => void;
   /** A group or batch card: Pause and Stop act on every member still running. */
-  groupCount?: number;
 }) {
   const footer = actionsAt(actions, "footer");
   // Pending runs from press until the row's revision moves; a confirmed action has its own dialog.
@@ -148,8 +146,7 @@ export function FooterActions({
         const holdPress = isFlipped || toggle && flip !== null && !flip.confirmed && flip.runId === target.runId && a.command !== flip.command;
         const shown = isFlipped ? (a.key === "pause" ? { key: "resume", label: "Resume", icon: "resume" as const } : { key: "pause", label: "Pause", icon: "pause" as const })
           : { key: a.key, label: a.label, icon: a.icon };
-        const label = groupCount === undefined ? shown.label
-          : shown.key === "pause" ? `Pause all ${groupCount}` : a.key === CANCEL_TREE_KEY ? `Stop all ${groupCount}` : shown.label;
+        const label = shown.label;
         return (
         <IconActionButton
           key={a.key}
@@ -158,7 +155,7 @@ export function FooterActions({
           icon={ICONS[shown.icon ?? "external"]}
           label={label}
           title={
-            a.key === CANCEL_TREE_KEY && groupCount === undefined
+            a.key === CANCEL_TREE_KEY
               ? CANCEL_TREE_TITLE
               : a.kind === "command" && a.confirm
                 ? `${label} — asks first`

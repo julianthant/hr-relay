@@ -21,6 +21,7 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import { LogFeedPadding, LogSkeleton, LogTimelineSkeleton } from "../../shared/loading/loading.js";
 import { RunStateChips, StartedByLine } from "../run-state-chips.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { queueRowTitle } from "../../queue/queue-model.js";
 import { SYSTEM_NAME } from "../../shared/status/system-chip-model.js";
 import { elapsedSecondsBetween } from "../../shared/status/format.js";
@@ -116,7 +117,8 @@ function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, review
   const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);
   const records = useMemo(() => reviewAvailable && recordCount !== undefined && onReview !== undefined ? { count: recordCount, open: onReview } : undefined, [reviewAvailable, recordCount, onReview]);
   const headerActions = useMemo(() => <MemberRunControls selection={selection} onAction={onAction} />, [selection, onAction]);
-  const status = useMemo(() => <RunStateChips row={selection.row} />, [selection.row]);
+  const status = useMemo(() => <>{selection.row.workflowUnavailable === true
+    && <span className="text-caption text-ui-muted">{UNAVAILABLE_WORKFLOW_LABEL}</span>}<RunStateChips row={selection.row} /></>, [selection.row]);
   const parentRun = selection.row.parent;
   const toolbar = useMemo(() => <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`} aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`} className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}{resource.snapshot?.detail.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}{resource.snapshot?.detail.childRetry !== undefined && <IconButton size="md" label={resource.snapshot.detail.childRetry.label}
     icon={<RotateCcw aria-hidden className="size-4" />} disabled={resource.onChildRetry === undefined} onClick={resource.onChildRetry} />}

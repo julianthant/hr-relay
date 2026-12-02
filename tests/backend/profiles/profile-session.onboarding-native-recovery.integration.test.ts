@@ -29,13 +29,15 @@ import { ProfileRegistryDocumentSchema, ProfileVerifierDocumentSchema, SignUpOpe
 import { observeProcessIdentity, ProcessStartIdentitySchema } from "../../../src/backend/storage/admission/process-identity.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
-import { composeProfileRuntime, initializeRegisteredPersonStores, RuntimeCustodyUncertainError } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
+import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { createDuoCredentialStore } from "../../../src/backend/storage/configuration/duo-credential-store.js";
 import type { DraftDuoBrowserOwner, DraftDuoCapability, ProfileOnboardingDuoProvider } from "../../../src/backend/profiles/onboarding-duo.js";
 import { ProfileOnboardingDuoProviderError } from "../../../src/backend/runtime/browser/onboarding-duo-provider.js";
 import { CanonicalCredentialHeadSchema, createCanonicalCredentials } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
-import { systemClock } from "../../../src/rules/time/clock.js";
+import { manualClock, systemClock } from "../../../src/rules/time/clock.js";
 import { createBrowserRoots } from "../../../src/backend/storage/browser-roots.js";
 import { createHistoricalIncompleteProfileFixture, convertHistoricalIncompleteProfileFixture } from "../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
 import { scaledMs } from "../../support/time-scale.js";
@@ -109,16 +111,16 @@ it("refuses a canonical Chromium orphan after owner SIGKILL before erasure, then
   if(primary!==undefined)throw primary.error;
 }, scaledMs(60000));
 
-async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, legacy = false) {
+async function privateDraftFixture(onboardingDuo?: ProfileOnboardingDuoProvider, legacy = false, clock = systemClock) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "draft-duo-recovery-")));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(root, name));
   const lifetime = await runtimeLifetimeLock();
   const machine = acquireEntrypointAdmission(root, "exclusive", lifetime), processLockRoot = join(root, rebuildRuntimeIsolation.processLockRoot);
   mkdirSync(processLockRoot, { recursive: true, mode: 0o700 });
-  const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock,
+  const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock,
     ...(onboardingDuo === undefined ? {} : { onboardingDuo }) });
   const fields = { firstName: "Recovery", lastName: "Fixture", email: "draft-recovery@ucsd.edu",
-    password: "disposable-draft-recovery", createdAt: new Date().toISOString() };
+    password: "disposable-draft-recovery", createdAt: clock.now().toISOString() };
   const signup = { ...fields, ucpathUsername: "draft-recovery-sso@ucsd.edu", ucpathPassword: "disposable-draft-ucpath" };
   const draft = legacy ? signUpWithLegacyOperation(machine.stateRoot, profile.session, fields) : profile.session.signUp(signup);
   if (draft.state !== "onboarding") throw new Error("fixture genuine draft required");
@@ -732,6 +734,7 @@ it("completes a recorded Finish at startup without reopening its draft", async (
 
 it("keeps a pending signup key unsigned until exact scoped proof confirms it, then burns failed signatures without undoing readiness", async () => {
   let capability: DraftDuoCapability | undefined;
+  const clock = manualClock(systemClock.now());
   const credentialId = randomBytes(24).toString("base64url"), enrollmentId = randomUUID();
   const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const provider: ProfileOnboardingDuoProvider = {
@@ -742,19 +745,19 @@ it("keeps a pending signup key unsigned until exact scoped proof confirms it, th
       capability = await bind({ contextId: randomBytes(16).toString("hex"), tabId: 1, origin: "https://fixture.duosecurity.com", rpId: "duosecurity.com" });
       await capability.persistPending({ credentialId, privateKeyPkcs8: pair.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
         publicKeySpki: pair.publicKey.export({ type: "spki", format: "der" }).toString("base64"), transport: "usb", isResidentCredential: true,
-        userHandle: "AQID", createdAt: new Date().toISOString() });
+        userHandle: "AQID", createdAt: clock.now().toISOString() });
       await capability.recordCeremony({ credentialId, requestId: enrollmentId });
       assert.equal(attempt.method, "key");
     },
   };
-  const f = await privateDraftFixture(provider);
+  const f = await privateDraftFixture(provider, false, clock);
   const admission = f.machine.admitProfile(f.draft.profileId);
   try {
     await f.profile.session.startOnboardingDuo(f.draft.token, f.draft.operationId, "key");
     assert.ok(capability);
     const request = { requestId: randomUUID(), credentialId, rpId: "duosecurity.com" as const, origin: capability.scope.origin, challenge: "AQID" };
     await assert.rejects(capability.signAssertion(request), /duo-ready-credential-required/u);
-    const store = createDuoCredentialStore(admission, systemClock);
+    const store = createDuoCredentialStore(admission, clock);
     assert.deepEqual(store.readForScope(capability.scope).map(row => row.state), ["pending"]);
     const headPath = join(f.machine.stateRoot, "machine", "credential-keys", `${f.draft.profileId}.json`);
     assert.equal(CanonicalCredentialHeadSchema.parse(JSON.parse(readFileSync(headPath, "utf8"))).counters.some(row => row.credentialId === credentialId), false);

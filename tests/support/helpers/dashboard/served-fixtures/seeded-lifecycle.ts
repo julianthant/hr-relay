@@ -11,13 +11,15 @@ import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-re
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import type { RunRecord } from "../../../../../src/models/run/record.js";
+import { runClaim, type RunRecord } from "../../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
 import { ReadActiveStatus } from "../../../../../src/models/workflows/person-lookup/read-active-status.js";
 import {
 BrowserSessionIdSchema,
 BrowserSystemIdSchema,
+IsoInstantSchema,
+LOCAL_OPERATOR_ACTOR_ID,
 WorkerIdSchema,
 WorkflowIdSchema,
 } from "../../../../../src/rules/identity/ids.js";
@@ -82,42 +84,46 @@ function enqueueRun(world: SeedWorld, spec: SeedSpec): RunRecord {
     ? undefined
     : { runId: uuidOf(spec.parentSeed), tracePrefix: traceOf(spec.parentSeed), edgeId: "members" };
 
-  const inserted = world.database.authority.runs.enqueue({
-    envelope: {
-      runId,
-      workflow: WORKFLOW_ID,
-      itemId: uuidOf(spec.seed + 5000),
-      traceId,
-      descriptorVersion: personLookupDescriptor.version,
-      contractFingerprint: CONTRACT_FINGERPRINT,
-      buildId: currentBuildId(),
-      resolvedInstance: { ucpath: "prod", crm: "prod" },
-      configFingerprint: CONFIG_FINGERPRINT,
-      configSnapshotId: CONFIG_SNAPSHOT_ID,
-      ...(parent === undefined ? {} : { parent }),
-      shape,
-      priority: "interactive",
-      dryRun: false,
-      attempt: 1,
-      enqueuedAt: SEEDED_NOW,
-    },
-    input: {
-      raw: { emplId: "10873698" },
-      parsed: {
-        schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
-        // Synthetic ordinary caller input, carrying the production admission source marker.
-        protectedBindings: [],
-        value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false },
+  const inserted = world.database.withAuthorityTransaction(({ runs, runStateFacts }) => {
+    const inserted = runs.enqueue({
+      envelope: {
+        runId,
+        workflow: WORKFLOW_ID,
+        itemId: uuidOf(spec.seed + 5000),
+        traceId,
+        descriptorVersion: personLookupDescriptor.version,
+        contractFingerprint: CONTRACT_FINGERPRINT,
+        buildId: currentBuildId(),
+        resolvedInstance: { ucpath: "prod", crm: "prod" },
+        configFingerprint: CONFIG_FINGERPRINT,
+        configSnapshotId: CONFIG_SNAPSHOT_ID,
+        ...(parent === undefined ? {} : { parent }),
+        shape,
+        priority: "interactive",
+        dryRun: false,
+        attempt: 1,
+        enqueuedAt: SEEDED_NOW,
       },
-      ingressSchemaHash: INGRESS_SCHEMA_HASH,
-    },
-    lifecycle: { state: "queued" },
-    claimGeneration: 0,
+      input: {
+        raw: { emplId: "10873698" },
+        parsed: {
+          schemaHash: deriveSchemaHash(PersonLookupCanonicalInput, "output"),
+          // Synthetic ordinary caller input, carrying the production admission source marker.
+          protectedBindings: [],
+          value: { mode: "search", crmCheck: true, emplId: "10873698", keepNonHdh: false, includeCrmDates: false },
+        },
+        ingressSchemaHash: INGRESS_SCHEMA_HASH,
+      },
+      lifecycle: { state: "queued" },
+      claimGeneration: 0,
 
-    runNumber: world.database.authority.runs.nextWorkflowRunNumber(WORKFLOW_ID),
-    version: 1,
-    createdAt: SEEDED_NOW,
-    updatedAt: SEEDED_NOW,
+      runNumber: world.database.authority.runs.nextWorkflowRunNumber(WORKFLOW_ID),
+      version: 1,
+      createdAt: SEEDED_NOW,
+      updatedAt: SEEDED_NOW,
+    });
+    runStateFacts.admit(runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: spec.title, subtitle: null });
+    return inserted;
   });
 
   world.spans.emit({
@@ -204,7 +210,14 @@ function reportWorker(world: SeedWorld, workerId: string, runId?: string): void 
 
 
 function taskSpan(world: SeedWorld, run: RunRecord, node: string, outcome?: "done" | "failed" | "skipped"): void {
-  const traceId = run.envelope.traceId;
+  const { traceId, runId, attempt } = run.envelope;
+  const claim = runClaim(run);
+  if (claim === undefined) throw new Error("fixture task has no claim");
+  const execution = `${traceId}/${node}#1`, at = IsoInstantSchema.parse(SEEDED_NOW);
+  world.database.withAuthorityTransaction(({ runStateFacts }) => {
+    runStateFacts.step(runId, claim, { kind: "step-started", attempt, execution, at, name: node });
+    if (outcome !== undefined) runStateFacts.step(runId, claim, { kind: "step-finished", attempt, execution, at, outcome, notRunReason: null });
+  });
   const base = {
     ts: SEEDED_NOW,
     workflow: WORKFLOW_ID,
@@ -594,7 +607,11 @@ export function startQueuedRun(world: SeedWorld): string {
 /** Step finishing: the running run's open task span ends. */
 export function finishRunningStep(world: SeedWorld): string {
   const run = seededRun(world, RUNNING_SEED);
-  const traceId = run.envelope.traceId;
+  const { runId, attempt, traceId } = run.envelope;
+  const claim = runClaim(run);
+  if (claim === undefined) throw new Error("fixture task has no claim");
+  world.database.authority.runStateFacts.step(runId, claim, { kind: "step-finished", attempt, execution: `${traceId}/searching#1`,
+    at: IsoInstantSchema.parse(SEEDED_NOW), outcome: "done", notRunReason: null });
   world.spans.emit({
     t: "span.ended", kind: "task", ts: SEEDED_NOW, workflow: WORKFLOW_ID, runId: run.envelope.runId, attempt: 1, traceId,
     spanPath: `${traceId}/searching#1`, outcome: "done",

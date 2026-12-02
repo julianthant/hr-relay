@@ -11,7 +11,7 @@ import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.j
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import * as custody from "../../../../src/backend/storage/maintenance/custody-availability.js";
-import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 
 const io = vi.hoisted(() => ({ afterMove: undefined as ((source: string, target: string) => void) | undefined,
   afterPublish: undefined as ((target: string) => void) | undefined, queries: 0, moves: 0, startupProbes: [] as string[] }));

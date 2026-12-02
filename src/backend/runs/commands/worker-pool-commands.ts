@@ -18,7 +18,7 @@ import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { replay } from "./command-replay.js";
-import { lifecycleRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { lifecycleRun, requireStoredRunWorkflow, resolveDescriptorOrReject } from "./run-command-context.js";
 import { executeCancel, type RunBasicCommand } from "./run-lifecycle-commands.js";
 
 export type WorkerMemberState = "absent" | "starting" | "running" | "stopping" | "exited";
@@ -143,7 +143,8 @@ export async function executeWorkerPoolCommand(
   transact(repositories => {
     if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
       || request.type === "stop-worker" || request.type === "resume-worker") repositories.runtimeConfig.requireSettingsCurrent();
-    if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker") {
+    if (request.type === "plan-worker-count" || request.type === "spawn-worker" || request.type === "retry-worker"
+      || request.type === "pause-worker" || request.type === "resume-worker" || request.type === "stop-worker") {
       resolveDescriptorOrReject(dependencies, request, request.target.workflowId);
     }
     if (request.type === "plan-worker-count" || request.type === "spawn-worker") {
@@ -292,6 +293,7 @@ export async function executeWorkerPoolCommand(
           ? claimedRunsOf(repositories, member.workerId).filter(run => run.pause === undefined && run.cancelRequested !== true)
           : workerPauseHeldRuns(repositories, member.workerId, "paused");
         const versionChanges: VersionChange[] = held.map(run => {
+          requireStoredRunWorkflow(dependencies, request, run);
           const runId = run.envelope.runId;
           const outcome = paused
             ? dependencies.lifecycle.pause({ commandId: workerPauseCommandId(member.workerId, run), runId, expectedVersion: run.version })

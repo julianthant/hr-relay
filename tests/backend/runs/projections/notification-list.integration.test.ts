@@ -24,12 +24,13 @@ function recordOf(event: z.input<typeof NotificationTriggerEventSchema>, seed: n
     createdAt: instantOffsetOf(0), updatedAt: at, lastSeenAt: at });
 }
 
-function project(w: DashboardWorld, source: Parameters<typeof notificationListProjection>[2]["source"] = () => undefined) {
+function project(w: DashboardWorld, source: Parameters<typeof notificationListProjection>[2]["source"] = () => undefined,
+  resolve: (workflowId: string) => unknown = () => personLookupDescriptor) {
   return notificationListProjection(w.authority.notifications, w.clock.nowMs(), {
-    source,
+    source, descriptors: { resolve },
     display: record => notificationDisplayContext(record, {
-      read: id => w.runReader.read(id), descriptor: () => personLookupDescriptor,
-      receipt: id => w.authority.getReceipt(id), presentation: w,
+      read: id => w.runReader.read(id), descriptor: id => resolve(id) === undefined ? undefined : personLookupDescriptor,
+      receipt: id => w.authority.getReceipt(id), presentation: w.authority, runStateFacts: w.authority.runStateFacts,
       checkpoints: { listByAttempt: (...args) => w.authority.listNotificationCheckpoints(...args) }, command: () => undefined,
     }),
     standing: { noticePark: () => undefined, runPark: () => undefined, storageConcern: () => undefined,
@@ -162,4 +163,24 @@ it("keeps publication identity across controls and snoozes a group only while ev
   assert.equal(expired.state, "read");
   assert.equal(expired.snoozedUntil, undefined);
   assert.equal(expired.publicationId, before.publicationId);
+});
+
+it("serves a retired workflow's stored gate summary neutral beside a registered one", async () => {
+  const w = await world();
+  const events = [
+    { kind: "gate-opened", runId: uuidOf(7301), workflowId: "person-lookup", gateId: "registered-gate" },
+    { kind: "gate-opened", runId: uuidOf(7302), workflowId: "retired-workflow", gateId: "retired-gate" },
+  ] as const;
+  const records = events.map((event, index) => recordOf(event, index + 1));
+  w.authority.notifications.push(...records);
+  const source = (id: string) => ({ actorId: "local-operator", notificationId: id, adopted: false,
+    event: events[records.findIndex(record => record.notificationId === id)] });
+  const rows = project(w, source, id => id === "person-lookup" ? personLookupDescriptor : undefined);
+  const summaryOf = (index: number) => rows.find(row => row.notificationId === records[index]?.notificationId);
+  const registered = summaryOf(0), retired = summaryOf(1);
+  assert.ok(registered?.kind === "notification" && retired?.kind === "notification");
+  assert.equal(registered.summary, records[0]?.summary);
+  assert.match(registered.summary, /registered-gate/u);
+  assert.equal(retired.summary, "Unavailable workflow. Open the run for details.");
+  assert.doesNotMatch(JSON.stringify(retired), /retired-workflow|retired-gate/u);
 });

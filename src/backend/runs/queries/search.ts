@@ -18,6 +18,8 @@ import { ReadLaneReadError } from "../../storage/sqlite/dashboard-read-host.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { resolveResultTitle, resolveSubjectTitle } from "../projections/run-subject-title.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
+import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { readStoredRunTitle, storedWorkflowView } from "./stored-run-read.js";
 import {
   CROSS_DATE_SEARCH_MATCH_ORDER,
   CROSS_DATE_SEARCH_MAX_MATCH_RANK,
@@ -55,6 +57,8 @@ export interface CrossDateSearchQueryDeps {
   readonly descriptors: {
     resolve(workflowId: string): CrossDateSearchDescriptorView | undefined;
   };
+  /** Every workflow `descriptors` resolves; a stored row of any other workflow is never matched by its workflow ID or subject. */
+  readonly registeredWorkflows?: readonly string[];
   readonly authority: {
     readSnapshot<Result>(read: (snapshot: CrossDateSearchAuthoritySnapshot) => Result): Result;
   };
@@ -385,16 +389,15 @@ function resultOf(
   const systems = Object.keys(record.envelope.resolvedInstance)
     .map((system) => BrowserSystemIdSchema.parse(system))
     .sort((left, right) => left.localeCompare(right));
+  const workflow = storedWorkflowView(() => descriptor, record.envelope.workflow);
+  const title = workflow.state === "registered" ? displayTitle : readStoredRunTitle(workflow, record, () => record.envelope.runId);
   return serveRunProjection(CrossDateSearchResultSchema, {
     runId: record.envelope.runId,
     traceId: record.envelope.traceId,
-    ...(displayTitle === undefined ? {} : { displayTitle }),
-    workflowId: record.envelope.workflow,
+    ...(title === undefined ? {} : { displayTitle: title }),
+    workflowId: descriptor === undefined ? UNAVAILABLE_WORKFLOW_ID : record.envelope.workflow,
     registration: descriptor === undefined
-      ? {
-        state: "unregistered",
-        reason: `workflow ${record.envelope.workflow} is not registered in this build`,
-      }
+      ? { state: "unregistered", reason: UNAVAILABLE_WORKFLOW_LABEL }
       : {
         state: "registered",
         label: descriptor.label,
@@ -418,7 +421,8 @@ function resultOf(
       ? { state: "present", value: canonicalUtcInstant(record.lifecycle.endedAt) }
       : { state: "absent", reason: `run ${record.envelope.runId} is ${record.lifecycle.state}, not terminal` },
     match: matchOf(matchRank),
-    metadata,
+    // The retained index derives a retired run's subject from its stored checkpoints.
+    metadata: workflow.state === "registered" ? metadata : { ...metadata, subject: { state: "unavailable", reason: "withheld" } },
   }, record, getRun);
 }
 
@@ -449,6 +453,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
         const sourceQuery = {
           q: query.q,
           scope: query.scope,
+          ...(deps.registeredWorkflows === undefined ? {} : { registeredWorkflows: deps.registeredWorkflows }),
           facets: { ...facets, ...(day === undefined ? {} : {
             day: { startsAt: pacificMidnight(day), endsBefore: pacificMidnight(nextCalendarDay(day)) },
           }) },
@@ -569,12 +574,7 @@ export function createCrossDateSearchService(deps: CrossDateSearchQueryDeps, exp
 }
 
 export function storedSearchQueuedTitle(database: Pick<AuthorityDatabase, "authority">, runId: string): string | undefined {
-  const [queued, duplicate] = database.authority.timelineEvents.page({ after: 0, runId, spanTypes: ["run.queued"], limit: 2 });
-  if (queued === undefined) return undefined;
-  if (duplicate !== undefined || queued.payload.kind !== "span" || queued.payload.event.t !== "run.queued") {
-    throw new Error(`search-queued-title-source-invalid: ${runId}`);
-  }
-  return queued.payload.event.title;
+  return database.authority.runStateFacts.admission(runId)?.title ?? undefined;
 }
 
 export function createAuthorityCrossDateSearchService(input: {
@@ -583,13 +583,14 @@ export function createAuthorityCrossDateSearchService(input: {
   clock: Pick<Clock, "now">;
   cursorSigningKey: Uint8Array;
   descriptors: { resolve(id: string): AnyWorkflowDescriptor | undefined };
+  registeredWorkflows?: readonly string[];
   queuedTitle: (runId: string) => string | undefined;
   /** Only for an export whose lane proves all its source tables unchanged between pages. */
   exportPageSize?: number;
 }): CrossDateSearchQueryService {
-  const { database, sourceIdentity, clock, cursorSigningKey, descriptors, queuedTitle, exportPageSize } = input;
+  const { database, sourceIdentity, clock, cursorSigningKey, descriptors, registeredWorkflows, queuedTitle, exportPageSize } = input;
   let exportGeneration: number | undefined;
-  return createCrossDateSearchService({ clock, cursorSigningKey, descriptors, sourceIdentity,
+  return createCrossDateSearchService({ clock, cursorSigningKey, descriptors, sourceIdentity, ...(registeredWorkflows === undefined ? {} : { registeredWorkflows }),
     authority: { readSnapshot: read => database.withAuthorityReadSnapshot(() => read({
       authorityGeneration: exportPageSize === undefined ? database.getMeta().authorityGeneration
         : exportGeneration ??= database.getMeta().authorityGeneration,

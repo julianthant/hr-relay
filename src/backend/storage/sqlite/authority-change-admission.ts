@@ -17,7 +17,7 @@ function selectRows(database: DatabaseSync, sql: string, ...values: SQLInputValu
   return RowsSchema.parse(database.prepare(sql).all(...values));
 }
 
-const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim"] as const;
+const COLUMN_KEY_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch"] as const;
 type ColumnKeys = Readonly<Partial<Record<typeof COLUMN_KEY_KINDS[number], string>>>;
 
 /** Rows of `table` whose column equals the key's value, for each key kind listed. */
@@ -48,6 +48,8 @@ function tableDependents(database: DatabaseSync, table: AuthorityTableName, key:
     case "assistant_actions": return byColumn(table, { chat: "chat_id" })(database, key);
     case "assistant_chains": return byColumn(table, { chain: "id", conversation: "conversation_id" })(database, key);
     case "assistant_chain_steps": return byColumn(table, { chain: "chain_id", proposal: "proposal_id", "session-claim": "session_claim_id" })(database, key);
+    case "assistant_messages": return byColumn(table, { watch: "id" })(database, key);
+    case "assistant_run_watches": return byColumn(table, { conversation: "conversation_id", watch: "id" })(database, key);
     case "run_results": case "run_receipts": case "timeline_events": case "run_search": return byColumn(table, { run: "run_id" })(database, key);
     default: return [];
   }
@@ -102,6 +104,7 @@ function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosur
   if (table === "workbook_payloads" && entry.op !== "delete") closure.payloads.add(String(rowKey[0]));
   const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
+  if (table === "assistant_messages" || table === "assistant_run_watches") closure.keys.add(`watch:${z.string().min(1).parse(rowKey[0])}`);
   if (entry.op !== "delete" && table !== RUN_REFERENCES_TABLE && validatedRowByRow(table)) {
     closure.rows.set(`${table}:${JSON.stringify(rowKey)}`, { table, rowKey });
   }

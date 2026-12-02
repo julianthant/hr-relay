@@ -446,18 +446,12 @@ function ocrPrivateLeaves(scope: EvidenceValueScope, ...paths: readonly string[]
 }
 
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [
-    ...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`),
-    ...open(scope, `${prefix}bytes`, `${prefix}mediaType`),
-  ];
+  return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
 
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [
-    ...ocrArtifactLeaves(scope, `${prefix}document.`),
-    ...open(scope, `${prefix}pageCount`),
-    ...ocrPrivateLeaves(scope, `${prefix}fingerprint`),
-  ];
+  return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
+    ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
 }
 
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
@@ -665,16 +659,14 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...open(taskOutput("workbooks/read-worksheet-row-choice"), "choice.decision"),
   ...ocrPrivateLeaves(taskOutput("workbooks/read-worksheet-row-choice"), "choice", "choice.referenceDigest", "choice.rows"),
   ...population(taskOutput("workbooks/read-reference"), "reference.snapshot.rows", "reference.snapshot.worksheets"),
-  ...["referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId", "reference.request.versionId", "reference.request.keys",
-    "reference.snapshot.libraryId", "reference.snapshot.versionId", "reference.snapshot.versionName", "reference.snapshot.type.id", "reference.snapshot.type.name",
-    "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"].map(path =>
-    ({ scope: taskOutput("workbooks/read-reference"), path, classification: "sensitive-hr", transform: "drop" })),
+  ...ocrPrivateLeaves(taskOutput("workbooks/read-reference"), "referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId",
+    "reference.request.versionId", "reference.request.keys", "reference.snapshot.libraryId", "reference.snapshot.versionId", "reference.snapshot.versionName",
+    "reference.snapshot.type.id", "reference.snapshot.type.name", "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"),
   { scope: taskOutput("crm/search-document-records"), path: "records", classification: "direct-identifier", transform: "digest" },
   { scope: taskOutput("crm/read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },
   ...[taskOutput("workflow:crm-doc-download/read-document-rows"), workflowResult("crm-doc-download-reference")].flatMap(scope => [
     ...population(scope, "people"), ...open(scope, "state"),
-    { scope, path: "referenceDigest", classification: "sensitive-hr", transform: "drop" },
-    { scope, path: "sourceDigests", classification: "sensitive-hr", transform: "drop" },
+    ...ocrPrivateLeaves(scope, "referenceDigest", "sourceDigests"),
   ]),
   ...[taskOutput("workflow:crm-doc-download/read-worksheet-archives"), workflowResult("crm-doc-download"), workflowResult("crm-doc-download-package-worksheets")].flatMap(scope => [
     ...population(scope, "worksheets", "collection.files"),

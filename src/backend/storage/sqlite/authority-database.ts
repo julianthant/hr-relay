@@ -95,6 +95,8 @@ import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { execMigrationStatement } from "./worker-custody-migration.js";
 import { withNativeRecordReadScope, runRecordColumns, runRecordFromRow, transitionRunRecord, transitionStoredRun, updateRunRecord } from "./run-record-row.js";
 import { createRunSearchIndex, readFailurePatternPage } from "./run-search-index.js";
+import { appendRunStateFact, createRunStateFacts, runStateFactFromRow, type RunAdmissionFact, type RunStepFact } from "./run-state-facts.js";
+import { predecessorRunSearchSources } from "./authority-inspection.js";
 import { continuationDelegationGroups } from "./run-continuation-delegation.js";
 import { ApplicationAdmissionHoldSchema, ApplicationAdmissionReleaseSchema, type ApplicationAdmissionRequestSchema, CanonicalPauseRequestSchema, RunClaimOutcomeSchema, RunClaimRequestSchema, RunHeartbeatOutcomeSchema, RunHeartbeatRequestSchema, RunInjectPatchesRequestSchema, RunItemQuerySchema, RunPresentationRequestSchema, RunPriorityBumpRequestSchema, RunRequeueRequestSchema, RunResumeRequestSchema, RunTransitionRequestSchema, RunUpdateOutcomeSchema, StartPlanConsumeOutcomeSchema, StartPlanConsumeRequestSchema, WorkerPoolPlanOutcomeSchema, WorkerPoolPlanRequestSchema, type RunClaimOutcome, type RunUpdateOutcome, type WorkerPoolPlanOutcome, type RunAdmission } from "./run-store-contracts.js";
 import { createRunSummaries } from "./run-summaries.js";
@@ -133,7 +135,7 @@ import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGR
 import { AuthorityCopyInspectionSchema, type AuthorityCopyInspection, type SpanAuthorityReadSnapshot, type SpanAuthorityRunRoot } from "./recovery-contracts.js";
 import { FailureTerminalizationReportSchema, FailureTerminalizationRequestSchema, SuccessTerminalizationReportSchema, SuccessTerminalizationRequestSchema, type FailureTerminalizationReport, type SuccessTerminalizationReport } from "./run-terminal-contracts.js";
 import { DiagnosticAttachmentStorageRecordSchema, type ArtifactOutboxStorageRecord, type DiagnosticAttachmentStorageRecord } from "./storage-records.js";
-import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport } from "./write-commit-contracts.js";
+import { applyWriteTransition, AtomicWriteCommitInputSchema, AtomicWriteCommitReportSchema, PermanentWriteResolutionSchema, ResolvedParkedWriteAbsenceInputSchema, ResolvedParkedWriteCommitInputSchema, WriteFenceInputSchema, WriteFenceRecordsSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema, type AtomicWriteCommitReport, type PermanentWriteResolution } from "./write-commit-contracts.js";
 import { type ChangeLogReader, changeLogHighWater, CHANGE_LOG_RETAINED_ENTRIES, readAuthorityChanges, validateAuthorityChanges, readSingletonImage, changeLogBaseline, validateAuthorityStore, admitChanges, CHANGE_LOG_PRUNE_INTERVAL_MS } from "./authority-change-admission.js";
 import { readIntPragma, AuthorityDatabaseOptionsSchema, type AuthorityDatabaseOpenModeSchema, existingDatabaseLocation, errorMessage, inspectionTableNames, readMetaRow, parseDiagnosticPageCount, readTextPragma, optimizeAuthorityPlanner, AUTHORITY_WAL_SIZE_LIMIT_BYTES, AuthorityMetaSchema, sqliteChanges, AuthoritySchemaInspectionSchema, CountRowSchema, configureWritableConnection, tableNames, type MetaRowSchema } from "./authority-connection.js";
 import { inspectStoredData, CredentialContextRequiredError, AuthoritySchemaVersionError, AuthorityFormatUnsupportedError, type StartupFailureClassification, isSqliteDamage, AuthorityWriterBusyError, AuthoritySnapshotChangedError } from "./authority-errors.js";
@@ -330,7 +332,6 @@ export class AuthorityDatabase implements Disposable {
   #terminalizationHooks: AuthorityTerminalizationHooks | undefined;
 
   #authorityCommitCallbacks: (() => void)[] = [];
-  #logWriteFailure: Error | undefined;
   #logPublisher: ((mutation: LogMutation) => void) | undefined;
   #debugAppendsOwnedByLogWriter = false;
   #lifecycleHooks: AuthorityLifecycleHooks | undefined;
@@ -906,7 +907,8 @@ export class AuthorityDatabase implements Disposable {
       const before = nonProjectionFingerprint(database);
       for (const statement of runSearchDefinitions(version)) database.exec(statement);
       database.exec("UPDATE database_states SET search_generation=NULL,search_state='invalid' WHERE id=1");
-      const index = createRunSearchIndex(database), generation = readMetaRow(database).authority_generation, now = clock.now().toISOString();
+      const index = createRunSearchIndex(database, predecessorRunSearchSources(database, version));
+      const generation = readMetaRow(database).authority_generation, now = clock.now().toISOString();
       const readRun = inspectionRunReader(version);
       index.installTracking();
       let published = index.rebuild({ restart: true, limit: 500 }, generation, now, readRun);
@@ -1723,9 +1725,17 @@ export class AuthorityDatabase implements Disposable {
     return Object.freeze({ database: fileIdentityObservation(this.#openedFileIdentity, { preserveSafeNumbers: true }) });
   }
 
+  /** A lost owner's fence unwinds its own savepoint, never releasing it, then returns the refusal. */
+  #unwindLostFence(work: () => PermanentWriteResolution): PermanentWriteResolution {
+    try { return this.withAuthorityTransaction(work); }
+    catch (error) { if (error instanceof WriteFenceLost) return error.resolution; throw error; }
+  }
+
   #failNativeClosure(errors: readonly unknown[]): never {
     const failure = retainAuthoritySourceClosure(errors, { database: this.#database, admission: this.#admission });
     this.#admission.retainSourceClosure(failure);
+    // The failed closure stays in custody; a lost owner's refusal still goes on unchanged.
+    if (isWorkerExecutionLost(errors[0])) throw errors[0];
     throw failure;
   }
 
@@ -1755,7 +1765,7 @@ export class AuthorityDatabase implements Disposable {
     if (this.#dashboardReadSources.size > 0) throw new Error("dashboard-background-reader-open");
     if (this.#transactionDepth !== 0) throw new Error("cannot close authority database during a transaction");
     let plannerFailure: { error: unknown } | undefined;
-    if (this.#logWriteFailure === undefined && this.#optimizeOnClose && !this.#database.isTransaction) {
+    if (this.#optimizeOnClose && !this.#database.isTransaction) {
       let admitted = false;
       try {
         this.#admitMutation();
@@ -1940,8 +1950,7 @@ export class AuthorityDatabase implements Disposable {
     through: number;
     retryConfigFingerprint: string | undefined;
     runIds: readonly string[];
-    timelineRunIds: readonly string[];
-    lastWorkerClaims: readonly { workerId: string; cursor: number | null }[];
+    workerIds: readonly string[];
     relationships: readonly { runId: string; parentId: string | null; workflowId: string; itemId: string; day: string }[];
     month: { from: string; to: string; counts: readonly { day: string; count: number }[] };
   }>): { through: number; kind: "full"; retryConfigFingerprint: string | undefined } | { through: number; kind: "unchanged" }
@@ -1985,10 +1994,7 @@ export class AuthorityDatabase implements Disposable {
           WHERE seq > ? AND op='insert' AND table_name IN ('commands','command_audits')
         ),
         observed_runs(id) AS (SELECT value FROM json_each(?)),
-        observed_timelines(key) AS (SELECT 'run:' || value FROM json_each(?)),
-        observed_claims(worker_id, cursor) AS (
-          SELECT json_extract(value, '$.workerId'), json_extract(value, '$.cursor') FROM json_each(?)
-        )
+        observed_workers(id) AS (SELECT value FROM json_each(?))
         SELECT 1 FROM ${CHANGE_LOG_TABLE} change WHERE seq > ? AND (
         table_name IN ('run_batches','run_delegations','delegation_dependencies','run_checkpoints',
           'gate_results','run_failures','run_receipts','write_intents','write_attempts','dryrun_results',
@@ -2021,18 +2027,15 @@ export class AuthorityDatabase implements Disposable {
               OR (c.family = 'run-lifecycle' AND json_extract(c.request_json,'$.operation') IN ('transition','delete')
                 AND json_extract(c.request_json,'$.request.runId') IN (SELECT id FROM changed_runs))
         )))
-        OR (table_name = 'timeline_events' AND (
-          EXISTS (SELECT 1 FROM json_each(change.keys_json) key WHERE key.value IN (SELECT key FROM observed_timelines))
-          OR CAST(json_extract(change.row_key, '$[0]') AS INTEGER) IN (SELECT cursor FROM observed_claims)
-          OR EXISTS (
-            SELECT 1 FROM timeline_events event JOIN observed_claims claim
-              ON claim.worker_id = json_extract(event.payload_json, '$.payload.event.workerId')
-            WHERE event.cursor = CAST(json_extract(change.row_key, '$[0]') AS INTEGER)
-              AND event.kind = 'run.claimed' AND event.cursor > COALESCE(claim.cursor, 0)
-          )
+        OR (table_name = 'run_state_facts' AND EXISTS (
+          SELECT 1 FROM json_each(change.keys_json) key
+          -- A deleted run's own facts go with its runs row, which the incremental path below reads.
+          WHERE (key.value IN (SELECT 'run:' || id FROM observed_runs)
+              AND NOT (change.op = 'delete' AND substr(key.value,5) IN (SELECT id FROM changed_runs)))
+            OR key.value IN (SELECT 'worker:' || id FROM observed_workers)
         ))
-      ) LIMIT 1`).get(previous.through, previous.through, JSON.stringify(previous.runIds), JSON.stringify(previous.timelineRunIds),
-        JSON.stringify(previous.lastWorkerClaims), previous.through);
+      ) LIMIT 1`).get(previous.through, previous.through, JSON.stringify(previous.runIds),
+        JSON.stringify(previous.workerIds), previous.through);
       if (sharedChange !== undefined) return full();
 
       const changedRuns = this.#database.prepare(`SELECT 1 FROM ${CHANGE_LOG_TABLE}
@@ -2532,19 +2535,14 @@ export class AuthorityDatabase implements Disposable {
       const titles = new Map<string, string>();
       if (input.untitled.length > 0) {
         if (readSingletonImage(this.#database).search_state !== "ready") throw new Error("run-search-index-rebuild-required");
-        // The search index retains the original queue publication, including its display title.
-        const rows = this.#database.prepare(`SELECT source.run_id AS runId,
-          json_extract(entry.value,'$.event.payload.event.runId') AS owner,
-          json_extract(entry.value,'$.event.payload.event.title') AS title
-          FROM json_each(?) selected CROSS JOIN run_search source ON source.run_id=selected.value
-          CROSS JOIN json_each(source.actor_source_json) entry
-          WHERE json_extract(entry.value,'$.kind')='queued' AND json_type(entry.value,'$.event.payload.event.title') IS NOT NULL
-          ORDER BY source.run_id,entry.key`).all(JSON.stringify(input.untitled));
-        const titleRow = z.strictObject({ runId: RunIdSchema, owner: RunIdSchema, title: z.string().min(1) });
-        for (const row of rows) {
-          const { runId, owner, title } = titleRow.parse(row);
-          if (owner !== runId) throw new Error("activity-run-title-owner-mismatch");
-          if (!titles.has(runId)) titles.set(runId, title);
+        // An indexed run's queue title is its admitted run-state fact.
+        const rows = this.#database.prepare(`SELECT fact.* FROM json_each(?) selected
+          CROSS JOIN run_search source ON source.run_id=selected.value
+          CROSS JOIN run_state_facts fact ON fact.run_id=source.run_id AND fact.kind='admitted'
+          ORDER BY fact.run_id,fact.cursor`).all(JSON.stringify(input.untitled));
+        for (const raw of rows) {
+          const { runId, fact } = runStateFactFromRow(raw);
+          if (fact.kind === "admitted" && fact.title !== null && fact.title !== "" && !titles.has(runId)) titles.set(runId, fact.title);
         }
       }
       return {
@@ -2677,8 +2675,6 @@ export class AuthorityDatabase implements Disposable {
     this.#debugAppendsOwnedByLogWriter = debugAppends === "writer-thread";
     return () => { if (this.#logPublisher === publish) this.#logPublisher = undefined; };
   }
-
-  refuseWritesAfterLogFailure(error: Error): void { this.#logWriteFailure ??= error; }
 
   #publishLogAfterCommit(mutation: LogMutation): void {
     const publish = this.#logPublisher;
@@ -3682,7 +3678,6 @@ export class AuthorityDatabase implements Disposable {
   }
 
   #withTransaction<Result>(mode: "authority" | "projection", work: () => Result, searchValidation: "all" | "progress" | "none" = "all"): Result {
-    if (this.#logWriteFailure !== undefined) throw this.#logWriteFailure;
     if (this.#historyOwner !== undefined) throw new Error("isolated-history-read-only");
     return withOperationProof(() => {
       if (this.#transactionDepth === 0) clearOperationProofSlots();
@@ -3711,6 +3706,7 @@ export class AuthorityDatabase implements Disposable {
         } finally { this.#transactionDepth -= 1; }
       }
       const slow = this.#beginSlowOperation(mode === "authority" ? "authority-transaction" : "projection-transaction");
+      let ownerLost = false;
       try {
         this.#admitMutation();
         const witnesses = new Map(outermostOperationProof()?.witnesses);
@@ -3772,7 +3768,13 @@ export class AuthorityDatabase implements Disposable {
         const callbacks = this.#authorityCommitCallbacks.splice(0);
         for (const callback of callbacks) callback();
         return result;
-      } finally { slow.finish(); }
+      } catch (error) {
+        ownerLost = isWorkerExecutionLost(error);
+        throw error;
+      } finally {
+        // A lost owner writes nothing more, not even a slow-operation debug event.
+        if (ownerLost) slow.settled(); else slow.finish();
+      }
     });
   }
 
@@ -3933,6 +3935,7 @@ export class AuthorityDatabase implements Disposable {
       this.#assertAdmissionLive();
 
       const slow = this.#beginSlowOperation("read-snapshot");
+      let ownerLost = false;
       try {
         const witnesses = new Map(outermostOperationProof()?.witnesses);
         this.#snapshotExternalDataVersion = readIntPragma(this.#database, "data_version");
@@ -3951,7 +3954,9 @@ export class AuthorityDatabase implements Disposable {
           this.#database.exec("COMMIT");
           return result;
         } catch (error) {
-          this.#database.exec("ROLLBACK");
+          ownerLost = isWorkerExecutionLost(error);
+          try { this.#database.exec("ROLLBACK"); }
+          catch (rollback) { this.#failNativeClosure([error, rollback]); }
           throw error;
         } finally {
           clearOperationProofSlots();
@@ -3962,9 +3967,12 @@ export class AuthorityDatabase implements Disposable {
           this.#projectionRowReads = undefined;
           this.#snapshotExternalDataVersion = undefined;
           this.#authorityDirty = false;
-          slow.finish();
+          slow.settled();
         }
-      } finally { slow.finish(); }
+      } finally {
+        // A lost owner writes nothing more, not even a slow-operation debug event.
+        if (!ownerLost) slow.finish();
+      }
     });
   }
 
@@ -4332,6 +4340,23 @@ export class AuthorityDatabase implements Disposable {
   bindAssistantEpoch(epoch: () => number): void { this.#assistantEpoch = epoch; }
 
   #buildAuthorityRepositories(): AuthorityRepositories {
+    const runStateFacts = createRunStateFacts(this.#database);
+    const appendRunFact = (runId: string, fact: RunAdmissionFact | RunStepFact, claim?: Parameters<AuthorityRepositories["runStateFacts"]["step"]>[1]) =>
+      this.#authorityWrite("run_state_facts", () => {
+        const raw = this.#database.prepare("SELECT * FROM main.runs WHERE id=?").get(runId);
+        if (raw === undefined) throw new Error("run-state-fact-owner-missing");
+        const run = runRecordFromRow(raw);
+        const owner = fact.kind === "admitted" ? undefined : runClaim(run);
+        if (fact.kind === "admitted" ? run.version !== 1 || run.lifecycle.state !== "queued"
+          : fact.attempt !== run.envelope.attempt || claim === undefined) {
+          throw new Error("run-state-fact-owner-mismatch");
+        }
+        if (fact.kind !== "admitted" && (owner === undefined
+          || claim?.workerId !== owner.workerId || claim.claimGeneration !== owner.claimGeneration)) {
+          throw new WorkerControlRefusal("worker-execution-lost");
+        }
+        return { result: undefined, changes: appendRunStateFact(this.#database, runId, fact) };
+      });
     const assistantPorts = { database: this.#database, read: <T>(work: () => T) => this.#withReadSnapshot(work),
       mutate: <T>(table: AuthorityTableName, work: () => Readonly<{ result: T; changes: number }>) => this.#authorityWrite(table, work),
       profileId: () => z.object({ profile_id: z.uuid() }).parse(this.#database.prepare("SELECT profile_id FROM database_states WHERE id=1").get()).profile_id };
@@ -4369,6 +4394,26 @@ export class AuthorityDatabase implements Disposable {
         },
         publishCommitted: mutation => this.#publishLogAfterCommit(mutation),
       }),
+      runStateFacts: {
+        list: runId => this.#withReadSnapshot(() => runStateFacts.list(runId)),
+        admission: runId => this.#withReadSnapshot(() => runStateFacts.admission(runId)),
+        lastClaim: workerId => this.#withReadSnapshot(() => runStateFacts.lastClaim(workerId)),
+        changes: after => this.#withReadSnapshot(() => {
+          const position = changeLogHighWater(this.#database);
+          if (after === undefined || after > position || position - after > 512) return { position, runIds: null };
+          if (after === position) return { position, runIds: [] };
+          const changes = readAuthorityChanges(this.#database, after, position - after);
+          if (changes.length !== position - after) return { position, runIds: null };
+          const runIds = new Set<string>();
+          for (const change of changes) {
+            if (!["runs", "run_state_facts", "run_checkpoints", "gate_results", "run_failures", "run_receipts", "deleted_runs"].includes(change.table)) continue;
+            for (const key of change.keys) if (key.startsWith("run:")) runIds.add(key.slice(4));
+          }
+          return { position, runIds: [...runIds] };
+        }),
+        admit: appendRunFact,
+        step: (runId, claim, fact) => appendRunFact(runId, fact, claim),
+      },
       runs: this.#buildRunRepository(),
       failures: Object.freeze({
         get: (failureId: string) => this.#readRecord("run_failures", failureId, FailureRecordSchema),
@@ -5234,10 +5279,10 @@ export class AuthorityDatabase implements Disposable {
         fenceAttempt: (input: unknown) => {
           const { intent, attempt, claim } = WriteFenceInputSchema.parse(input);
           if (intent.status !== "attempting") throw new Error("write fence requires an attempting intent");
-          return this.withAuthorityTransaction(() => {
+          return this.#unwindLostFence(() => {
             this.#assertBusinessWriteAdmission(intent);
             const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            if (refusal !== undefined) return fenceRefusal(refusal);
             const existing = this.#findPermanentWriteIntent(intent.system, intent.idempotencyKey);
             if (existing !== undefined) {
               return PermanentWriteResolutionSchema.parse({ state: "existing", intent: existing });
@@ -5252,9 +5297,9 @@ export class AuthorityDatabase implements Disposable {
           if (intent.status !== "attempting") {
             throw new Error(`re-fence of ${intent.writeIntentId} must present an attempting intent, not ${intent.status}`);
           }
-          return this.withAuthorityTransaction(() => {
+          return this.#unwindLostFence(() => {
             const refusal = this.#writeFenceRefusal(intent, claim);
-            if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            if (refusal !== undefined) return fenceRefusal(refusal);
             const stored = this.#readWrite(intent.writeIntentId, {});
             if (canonicalJsonStringify(stored.intent.status === "observed-present" ? null : stored.intent.occurrence ?? null)
               !== canonicalJsonStringify(intent.occurrence ?? null)) {
@@ -5702,6 +5747,9 @@ export class AuthorityDatabase implements Disposable {
         updatedAt: request.now,
       });
       this.#writeRunRow(claimed, "update");
+      this.#authorityWrite("run_state_facts", () => ({ result: undefined,
+        changes: appendRunStateFact(this.#database, claimed.envelope.runId,
+          { kind: "claimed", workerId: request.workerId, attempt: claimed.envelope.attempt, at: request.now }) }));
       return RunClaimOutcomeSchema.parse({ state: "claimed", run: claimed });
     });
   }
@@ -6501,7 +6549,7 @@ export class AuthorityDatabase implements Disposable {
     }
     try { this.#assertCurrentExecution(intent.runId, claim); }
     catch (error) {
-      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") return { reason: "lost" };
+      if (isWorkerExecutionLost(error)) return { reason: "lost" };
       throw error;
     }
     return undefined;
@@ -6650,4 +6698,20 @@ export class AuthorityDatabase implements Disposable {
 
   }
 
+}
+
+/** The owner check's refusal, or the typed refusal a caller raised from it with that refusal as its cause. */
+function isWorkerExecutionLost(error: unknown): boolean {
+  const lost = (value: unknown) => value instanceof WorkerControlRefusal && value.message === "worker-execution-lost";
+  return lost(error) || error instanceof Error && !(error instanceof AggregateError) && lost(error.cause);
+}
+
+class WriteFenceLost extends WorkerControlRefusal {
+  constructor(readonly resolution: PermanentWriteResolution) { super("worker-execution-lost"); }
+}
+
+function fenceRefusal(refusal: RunRecordRefusal): PermanentWriteResolution {
+  const resolution = PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+  if (refusal.reason === "lost") throw new WriteFenceLost(resolution);
+  return resolution;
 }

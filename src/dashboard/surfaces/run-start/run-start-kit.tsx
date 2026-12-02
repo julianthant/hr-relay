@@ -225,8 +225,6 @@ export function StageRail({
   );
 }
 
-
-
 /** Use declared field controls and schema refusals; do not invent another validation vocabulary. */
 export function StepOmissionFactsForm({
   step,

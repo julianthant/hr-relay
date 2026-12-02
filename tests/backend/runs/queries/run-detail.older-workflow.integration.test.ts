@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { buildRunDetail, buildRunSection, readCommittedRunNotes, readRunPanel, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../../../../src/backend/runs/commands/refusals.js";
 import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend/runs/queries/run-logs.js";
+import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { readRunLogs, projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
@@ -30,8 +31,11 @@ afterAll(() => profileFixtures.close());
 const { world, queuedEventOf, runRecordOf, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 afterEach(cleanup);
 
+// The Queue resolves the same registered workflow as run detail, so their served workflow IDs agree.
+const queueDescriptors = { resolve: (id: string) => id === personLookupModule.descriptor.id ? personLookupModule.descriptor : undefined };
+
 async function fixture(attempt = 1) {
-  const w = await world();
+  const w = await world({ descriptors: queueDescriptors });
   queuedEventOf(w, { seed: 81, attempt, descriptor: personLookupModule.descriptor });
   const run = w.authority.getRun(uuidOf(81));
   assert.ok(run);
@@ -124,7 +128,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
       listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: bundle.createdAt })) },
     artifactReader: { verify: async () => { throw new VerifiedArtifactSourceMissingError(); },
       prepare: async () => assert.fail("availability does not prepare a download") },
-  } }, runId, new AbortController().signal).then(panel => ({ panel, search: searchRunStepNotes(run, "unavailable", logReader) })).finally(close);
+  } }, runId, new AbortController().signal).then(panel => ({ panel, search: searchRunStepNotes(run, readStoredRunWorkflow(deps, run), "unavailable", logReader) })).finally(close);
   assert.equal(panel.detail.header.attempt, 2);
   assert.ok(panel.detail.captures?.state === "error");
   assert.equal(panel.detail.captures.code, "DIAGNOSTIC_BUNDLE_BYTES_MISSING");
@@ -141,7 +145,7 @@ it("opens a historical run's timeline from the log database when an earlier scre
 });
 
 it.each(["historical", "current"] as const)("checks unmapped observations when opening failed-run Logs (%s)", async definition => {
-  const w = await world();
+  const w = await world({ descriptors: queueDescriptors });
   const original = personLookupModule.descriptor;
   const at = w.clock.now().toISOString();
   const nodeId = "active-status";
@@ -425,4 +429,86 @@ it.each(["version", "fingerprint", "missing-version", "missing-fingerprint"] as 
   if (drift === "missing-version" || drift === "missing-fingerprint") assert.throws(readDetail, LogIdentityRefusedError);
   else assert.equal(readDetail().timeline.steps?.find(step => step.label === "Historical steps")?.members[0]?.nodeId, "outside-timeline");
   assert.equal(timelineReads, 1);
+});
+
+it("opens the run panel for a retained run whose workflow this build does not declare", async () => {
+  const { w, run, deps } = await fixture();
+  const at = w.clock.now().toISOString();
+  const nodeId = "searching";
+  const taskId = "ucpath/search-person-org";
+  taskEventsOf(w, 81, nodeId);
+  const identity = { ts: at, workflow: run.envelope.workflow, runId: run.envelope.runId, attempt: 1,
+    traceId: run.envelope.traceId, spanPath: `${run.envelope.traceId}/${nodeId}#1` };
+  w.writer.emit({ ...identity, t: "data.observed", observedAt: at, nodeId, taskId,
+    points: [{ direction: "read", field: "results", values: [{ key: "results", state: "allowed",
+      classification: "safe-diagnostic", transform: "allow", value: "retired-result" }] }] });
+  w.writer.emit({ ...identity, t: "transaction.fenced", node: nodeId, taskId });
+  w.writer.emit({ ...identity, t: "span.ended", kind: "task", outcome: "done" });
+  w.projection.ingestFromTimeline();
+
+  const unavailable = { ...deps, descriptors: { resolve: () => undefined } };
+  const panel = await readRunPanel(unavailable, run.envelope.runId, new AbortController().signal);
+  assert.equal(panel.detail.header.workflowUnavailable, true);
+  const logs = JSON.stringify(panel.logs);
+  assert.match(logs, /Unavailable for this historical run/u);
+  assert.match(logs, /transaction-fenced/u);
+  assert.doesNotMatch(JSON.stringify(panel), /retired-result/u);
+  const projected = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+  assert.match(JSON.stringify(projected.steps), /Unavailable for this historical run/u);
+  assert.deepEqual(buildRunSection(unavailable, run.envelope.runId, "context-data"), {
+    section: "context-data", payload: { runId: run.envelope.runId, state: "unavailable",
+      reason: "descriptor-unavailable", entries: [], observations: [] },
+  });
+});
+
+it("shows only neutral note metadata for an undeclared workflow in the Logs panel", async () => {
+  const { w, run, deps, descriptor } = await fixture();
+  queuedEventOf(w, { seed: 82, workflow: "retired-workflow" });
+  const retained = w.authority.getRun(uuidOf(82));
+  assert.ok(retained);
+  const notes = createNoteTimelineWriter({ repository: w.timeline, clock: w.clock });
+  const message = "Synthetic employee status note";
+  const fields = [{ key: "department", classification: "sensitive-hr", transform: "allow", value: "Synthetic research department" }];
+  for (const { envelope } of [run, retained]) {
+    const { runId, traceId, attempt, workflow } = envelope;
+    notes.emitNote({ workflow, address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message, fields });
+  }
+  const mixed = { ...deps, descriptors: { resolve: (id: string) => id === run.envelope.workflow ? descriptor : undefined } };
+  const logs = async (runId: string) => (await readRunPanel(mixed, runId, new AbortController().signal)).logs;
+  const registered = await logs(run.envelope.runId);
+  const unavailable = await logs(retained.envelope.runId);
+  assert.deepEqual(registered.notes.map(({ message, fields }) => ({ message, fields })),
+    [{ message, fields: [{ key: "department", kind: "text", value: "Synthetic research department" }] }]);
+  assert.deepEqual(unavailable.notes.map(({ message, fields }) => ({ message, fields })), [{ message: "Unavailable workflow", fields: undefined }]);
+  assert.doesNotMatch(JSON.stringify(unavailable.rows), /Synthetic employee status note|Synthetic research department/u);
+});
+
+it("serves a retired run's failure without its stored subject, page or cause prose beside a registered one", async () => {
+  const w = await world({ descriptors: queueDescriptors });
+  const at = w.clock.now().toISOString();
+  const failed = (seed: number, workflow: string, sentinel: string, digest: string) => {
+    const failure = FailureRecordSchema.parse({ ...failureRecordOf({ seed, code: "UNEXPECTED_PAGE_STATE", workflow }),
+      occurredAt: at, summary: `${sentinel} summary`, nodeId: "searching", taskId: "ucpath/search-person-org",
+      causeChain: [{ code: "UNEXPECTED_PAGE_STATE", summary: `${sentinel} cause`, role: "primary", transient: false }],
+      remediation: [{ kind: "operator-action", message: `${sentinel} remediation` }],
+      subject: { observed: { kind: "name", digest } }, page: { titleRedacted: `${sentinel} page` } });
+    queuedEventOf(w, { seed, workflow, lifecycle: { state: "terminal", outcome: "failed", failureId: failure.failureId, endedAt: at } });
+    w.authority.failures.set(failure.failureId, failure);
+    return failure;
+  };
+  const registered = failed(83, "person-lookup", "registered-sentinel", "cd".repeat(32));
+  const retired = failed(84, "retired-workflow", "retired-sentinel", "ef".repeat(32));
+  const deps: RunDetailQueryDeps = { runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
+    projection: w.projection, authority: w.authority, descriptors: queueDescriptors,
+    trust: { getFailure: id => w.authority.getFailure(id), countFailuresByFingerprint: () => 1,
+      ensureReceipt: () => { throw new Error("a failure read must not derive a receipt"); } } };
+  const served = (runId: string) => JSON.stringify(buildRunSection(deps, runId, "failure"));
+  const registeredBody = served(registered.runId);
+  assert.match(registeredBody, /registered-sentinel cause/u);
+  assert.match(registeredBody, /registered-sentinel remediation/u);
+  assert.match(registeredBody, /registered-sentinel page/u);
+  assert.match(registeredBody, /cdcdcd/u);
+  const retiredBody = served(retired.runId);
+  assert.match(retiredBody, /unavailable-workflow|Unavailable workflow/u);
+  assert.doesNotMatch(retiredBody, /retired-sentinel|retired-workflow|efefef|ucpath\/search-person-org/u);
 });

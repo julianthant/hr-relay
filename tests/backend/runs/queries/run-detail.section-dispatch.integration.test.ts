@@ -10,6 +10,7 @@ import { createNoteTimelineWriter } from "../../../../src/backend/storage/events
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunDetailSectionResponseSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { queuedEventOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
+import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -104,7 +105,8 @@ describe("run-detail section registration", () => {
       });
     }
 
-    const deps = depsOf(current);
+    // Notes of an unregistered workflow are redacted, so paging reads a registered one.
+    const deps = { ...depsOf(current), descriptors: { resolve: () => personLookupDescriptor } };
     const first = await readRunSection(deps, uuidOf(1), "logs");
     assert.equal(first.section, "logs");
     if (first.section !== "logs") throw new Error("expected Logs page");

@@ -442,7 +442,6 @@ function deriveReceipt(
   }));
   const gateResults = (input.gateResults ?? []).map((row) => GateResultRecordSchema.parse(row));
   for (const row of gateResults) {
-
     if (row.runId !== envelope.runId) {
       throw new Error(
         `gate result for "${row.gateId}" belongs to run ${row.runId}, not to run ${envelope.runId}; `
@@ -455,8 +454,8 @@ function deriveReceipt(
   for (const row of continuedGateResults) {
     const reference = envelope.continuation?.gates.find(reference => reference.nodeId === row.nodeId);
     const node = nodes.find(node => node.kind === "gate" && node.id === row.nodeId);
-    const decision = findGateDecision(envelope.workflow, row.gateId);
-    if (decision?.resolution.source !== "workbook-reference" || node?.kind !== "gate" || String(row.nodeId) !== String(row.gateId)
+    if (findGateDecision(envelope.workflow, row.gateId)?.resolution.source !== "workbook-reference"
+      || node?.kind !== "gate" || String(row.nodeId) !== String(row.gateId)
       || row.runId === envelope.runId || "source" in row || reference === undefined || reference.runId !== row.runId
       || reference.gateId !== row.gateId || reference.digest !== continuationEvidenceDigest(row)) {
       throw new Error("receipt-continued-gate-membership-invalid");
@@ -484,8 +483,6 @@ function deriveReceipt(
       || snapshot.revision !== reference.data.revision || ocrSnapshotDigest(snapshot) !== reference.data.digest
       || snapshot.approvedBy !== row.resolvedBy || snapshot.approvedAt !== row.resolvedAt) throw new OcrReviewRefusedError();
   }
-
-
   const bindingInput = {
     ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
     descriptor,
@@ -1398,7 +1395,6 @@ export type EnsureReceiptOutcome = Readonly<{
   state: "derived" | "existing";
   receipt: RunEvidenceReceipt;
 }>;
-
 
 export function ensureRunEvidenceReceipt(
   store: EvidenceReceiptStore,

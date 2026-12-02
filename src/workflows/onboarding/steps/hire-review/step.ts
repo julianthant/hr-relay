@@ -769,12 +769,10 @@ export function buildHireWrites(author: WorkflowAuthor<typeof OnboardingInput>, 
     const hireWrite = filed === undefined && proof === undefined
       ? omitted(hireGroup.key)
       : OnboardingResultSchema.shape.hireWrite.parse({ state: "verified", disposition: filed?.disposition, receipt: proof });
-    const result = {
-      plan: outputs["hire-plan"], subject: writePlan.subject,
+    const result = { plan: outputs["hire-plan"], subject: writePlan.subject,
       i9: existing ? { state: "not-required" as const }
         : { state: "verified" as const, ...I9RemoteProofSchema.parse(outputs["i9-remote-create"].output.receipt) },
-      hireWrite,
-    };
+      hireWrite };
     if (filled === undefined) return { ...result, state: "completed-with-manual-steps" as const, rosterAccess: omitted(masterGroup.key) };
     const applied = filled.state === "recorded" && filled.receiptState === "applied"
       || filled.state === "batch-recorded" && filled.rows.every(row => row.state === "recorded" && row.receiptState === "applied");

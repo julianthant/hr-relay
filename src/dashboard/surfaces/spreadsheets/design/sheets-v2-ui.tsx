@@ -96,12 +96,12 @@ export function SyncStatus({ sheet }: { sheet: Sheet }) {
   return failed ? <Tooltip content={`${syncFailureWhy(sheet)} (${stamp(sync.lastFinishedAt!)})`}>{line}</Tooltip> : line;
 }
 
-export type MenuAction = 'pin' | 'sync' | 'link' | 'clone' | 'rename' | 'delete' | 'download';
+export type MenuAction = 'pin' | 'sync' | 'link' | 'clone' | 'rename' | 'delete';
 /** Same menu on every row and on the detail page. */
 export function SheetMenu({ sheet, onAction, label }: { sheet: Sheet; onAction: (action: MenuAction) => void; label: string }) {
   const item = (action: MenuAction, text: string) => <DropdownMenuItem onSelect={() => onAction(action)}>{text}</DropdownMenuItem>;
   return <DropdownMenu><DropdownMenuTrigger render={<V2Icon label={`Actions for ${label}`}><MoreHorizontal aria-hidden className={dsIcon.lg} /></V2Icon>} /><DropdownMenuContent align="end" className={`min-w-[210px] ${MENU}`}>
-    {item('download', 'Download')}
+    {item('pin', sheet.pinned ? 'Unpin' : 'Pin')}
     {sheet.sharePoint && (sheet.sync?.state === 'running' ? <DropdownMenuItem disabled>Syncing…</DropdownMenuItem> : item('sync', sheet.sync?.lastResult === 'failed' ? 'Retry sync' : 'Sync now'))}
     {item('link', sheet.sharePoint ? 'Change SharePoint link…' : 'Link to SharePoint…')}
     {item('clone', 'Clone')}

@@ -10,7 +10,8 @@ import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 import { type DashboardHttpServer } from "../../../transports/http/http-server.js";
 import type { composeProfileRuntime } from "../storage-compose.js";
-import { RuntimeCustodyUncertainError,backupRegisteredPeopleAtCleanShutdown } from "../storage-compose.js";
+import { backupRegisteredPeopleAtCleanShutdown } from "../shutdown-backup.js";
+import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";
 import { type DashboardRuntime,type StartupCleanup,type StartupCustody } from "./runtime-contracts.js";
 import type { prepareDashboardRuntime } from "./runtime-resources.js";
@@ -30,7 +31,7 @@ export function retainPublicFailureCustody(error: Error, retainedCustodyFailures
   return custodyUnproved;
 }
 
-export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "profile" | "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<ReturnType<typeof prepareDashboardRuntime>, "settingsProcesses">> & { stopTimeline: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody }): DashboardRuntime {
+export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "profile" | "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<ReturnType<typeof prepareDashboardRuntime>, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody }): DashboardRuntime {
   const { profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopWorkerControl, shutdownRequested, noteWriter, server, gateParkTimer, historyTimer, watchTimer, custody } = input;
   const stepFailures: DashboardStopFailure[] = [];
   let producerClosure: Promise<void> | undefined, producersClosed = false;
@@ -44,6 +45,7 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
         try { await server.close(cause => stepFailures.push({ step: "transport-close", cause })); custody.transportClosed = true; } catch (error) { failures.push(error); }
       })();
       const timelineClosure = stopTimeline().catch((error: unknown) => { failures.push(error); });
+      const assistantClosure = input.stopAssistant?.().catch((error: unknown) => { failures.push(error); });
       clearInterval(diagnosticRetentionTimer);
       clearInterval(gateParkTimer);
       clearInterval(historyTimer);
@@ -61,9 +63,10 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
         stepFailures.push({ step: "stream-close", cause });
         if (!hub.subscriptionsClosed) failures.push(cause);
       }
-      await Promise.all([timelineClosure, notificationClosure, editorClosure, commandClosure]);
+      await Promise.all([timelineClosure, assistantClosure, notificationClosure, editorClosure, commandClosure]);
       // Lanes close after their readers stop and before restore, logout or shutdown closes the store they read.
-      try { await readLanes.close(); } catch (error) { failures.push(error); }
+      try { await readLanes.close(cause => stepFailures.push({ step: "read-lane-force-terminated", cause })); }
+      catch (error) { failures.push(error); }
       if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
       producersClosed = true;
     })();

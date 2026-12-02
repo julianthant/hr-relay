@@ -43,7 +43,7 @@ it("accepts browser Back from Settings while Duo setup is open", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  const button = (label: string) => [...host.querySelectorAll("button")].find(control => control.textContent === label);
+  const button = (label: string) => [...host.querySelectorAll("button")].find(control => (control.getAttribute("aria-label") ?? control.textContent) === label);
   const settings = () => host.querySelector('nav[aria-label="Settings sections"]');
   const errors: Error[] = [];
   const captureError = (event: ErrorEvent) => {

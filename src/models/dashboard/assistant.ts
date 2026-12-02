@@ -148,6 +148,7 @@ export const ASSISTANT_FAILURES = Object.freeze({
   CHATGPT_AUTH_EXPIRED: ERROR_CATALOG.CHATGPT_AUTH_EXPIRED.text,
   CHATGPT_AUTH_INVALID: ERROR_CATALOG.CHATGPT_AUTH_INVALID.text,
   CHATGPT_AUTH_UNAVAILABLE: ERROR_CATALOG.CHATGPT_AUTH_UNAVAILABLE.text,
+  CHATGPT_RENEWAL_REFUSED: ERROR_CATALOG.CHATGPT_RENEWAL_REFUSED.text,
   CHATGPT_USAGE_UNAVAILABLE: ERROR_CATALOG.CHATGPT_USAGE_UNAVAILABLE.text,
   CHATGPT_MODEL_UNAVAILABLE: ERROR_CATALOG.CHATGPT_MODEL_UNAVAILABLE.text,
   CHATGPT_MODELS_UNAVAILABLE: ERROR_CATALOG.CHATGPT_MODELS_UNAVAILABLE.text,
@@ -436,6 +437,26 @@ export type AssistantApprovalMode = z.infer<typeof AssistantApprovalModeSchema>;
 /** The prepared M1 send: the composer's approval pick travels with the message, never through model arguments. */
 export const AssistantM1RequestSchema = AssistantRequestSchema.extend({ approvalMode: AssistantApprovalModeSchema.default("ask") });
 export type AssistantM1Request = z.input<typeof AssistantM1RequestSchema>;
+export const ASSISTANT_TURN_QUEUE_MAX = 8;
+const QueueRevision = z.number().int().nonnegative();
+const TurnQueueTarget = { conversationId: z.uuid(), messageId: z.uuid() };
+export const AssistantTurnOperationSchema = z.discriminatedUnion("operation", [
+  z.strictObject({ operation: z.literal("enqueue"), request: AssistantM1RequestSchema, expectedQueueRevision: QueueRevision }),
+  z.strictObject({ operation: z.literal("edit"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision, message: AssistantM1RequestSchema.shape.message }),
+  z.strictObject({ operation: z.literal("remove"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision }),
+  z.strictObject({ operation: z.literal("stop"), ...TurnQueueTarget }),
+]);
+export type AssistantTurnOperation = z.input<typeof AssistantTurnOperationSchema>;
+export const AssistantTurnOperationResultSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("updated") }),
+  z.strictObject({ state: z.literal("refused"), code: FailureCode }),
+]);
+export type AssistantTurnOperationResult = z.infer<typeof AssistantTurnOperationResultSchema>;
+const QueuedMessageSchema = z.strictObject({ messageId: z.uuid(), message: AssistantM1RequestSchema.shape.message,
+  attachments: AssistantStoredMessageSchema.shape.attachments });
+export const AssistantTurnQueueSchema = z.strictObject({ revision: QueueRevision, activeId: z.uuid().nullable(),
+  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX) });
+export type AssistantTurnQueue = z.infer<typeof AssistantTurnQueueSchema>;
 /** One accepted turn's claim on one session start; its command is the only one the claim admits. */
 export const AssistantSessionClaimSchema = z.strictObject({
   actionId: z.uuid(), acceptedTurn: AssistantAcceptedTurnSchema, approvalMode: AssistantApprovalModeSchema, dryRun: z.boolean(),
@@ -537,7 +558,7 @@ export const AssistantM1MessagePayloadSchema = z.union([
   z.strictObject({ parts: AssistantReplyPartsSchema, recording: z.strictObject({ kind: z.literal("accepted-turn"), acceptedTurn: AssistantAcceptedTurnSchema,
     usage: z.union([z.strictObject({ state: z.literal("pending") }), AssistantTurnUsageSchema]),
   }) }),
-  z.strictObject({ parts: AssistantReplyPartsSchema, recording: z.strictObject({ kind: z.literal("reply"), acceptedMessageId: z.uuid() }) }),
+  z.strictObject({ parts: AssistantReplyPartsSchema, recording: z.strictObject({ kind: z.literal("reply"), acceptedMessageId: z.uuid(), navigation: AssistantDataTargetSchema.optional() }) }),
 ]).refine(payload => new TextEncoder().encode(JSON.stringify(payload)).byteLength <= 80_000, "assistant-message-payload-budget-exceeded");
 export type AssistantM1MessagePayload = z.infer<typeof AssistantM1MessagePayloadSchema>;
 
@@ -578,12 +599,14 @@ export const AssistantChainProgressSchema = z.strictObject({
 export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSchema.extend({
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
   chain: AssistantChainProgressSchema.optional(),
+  turnQueue: AssistantTurnQueueSchema.optional(),
 });
 export type AssistantM1ConversationWire = z.infer<typeof AssistantM1ConversationWireSchema>;
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;
 export const AssistantM1SettlementSchema = z.strictObject({ delivery: AssistantDeliverySchema.extract(["answered", "refused", "delivery-unknown"]),
   code: FailureCode.optional(), usage: AssistantTurnUsageSchema,
-  reply: z.strictObject({ id: z.uuid(), kind: z.enum(["answer", "proposal"]), parts: AssistantReplyPartsSchema, modelText: z.string().max(16_000), actionId: z.uuid().optional() }).optional(),
+  reply: z.strictObject({ id: z.uuid(), kind: z.enum(["answer", "proposal"]), parts: AssistantReplyPartsSchema, modelText: z.string().max(16_000), actionId: z.uuid().optional(),
+    navigation: AssistantDataTargetSchema.optional() }).optional(),
 }).refine(value => (value.delivery === "refused") === (value.code !== undefined)
   && (value.reply === undefined || (value.reply.kind === "proposal") === (value.reply.actionId !== undefined)), "assistant-settlement-mismatch");
 export type AssistantM1Settlement = z.infer<typeof AssistantM1SettlementSchema>;

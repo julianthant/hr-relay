@@ -120,7 +120,7 @@ jobs:
               - '**'
               - '!**/*.md'
             smoke:
-              - '{.github/workflows/checks.yml,playwright.smoke.config.ts,vite.dashboard.config.ts,config/dashboard-workflow-sources.json,package.json,package-lock.json,tsconfig.json,.node-version,scripts/build/**,src/**,tests/smoke/**,tests/support/helpers/dashboard/{smoke,served-fixtures,profiles}/**,tests/support/fixtures/{dashboard/**,dashboard-stream-seams.ts,explorer-seams.ts,intake-kernel-seams.ts,operator-command-fixtures.ts,phase1c-contract-fixtures.ts,phase1f-run-fixtures.ts,preflight-seams.ts,run-lifecycle-fixtures.ts},tests/support/helpers/{credential-keychain-process-preload.mjs,credential-keychain-fake.ts,seeded-dashboard-world.ts,admission-fixture.ts,backend/fake-worker-port.ts,backend/unused-worker-pool.ts,canonical-run-reader.ts,dashboard/static-assets.ts,registered-workflows.ts,run-integration-world.ts,synthetic-database-admission.ts,synthetic-storage-admission.ts,timeline-write-fixture.ts,write-fence-fixture.ts}}'
+              - '{.github/workflows/checks.yml,playwright.smoke.config.ts,vite.dashboard.config.ts,config/dashboard-workflow-sources.json,package.json,package-lock.json,tsconfig.json,.node-version,scripts/build/**,src/dashboard/**,src/backend/transports/http/{routes/{activity*,api*,commands*,data,explorer*,failure-status,notifications,ocr,operator-mutation-ingress,queue*,run-detail*,settings*,shell*,trust*,workbooks}.ts,subscriptions/**},tests/smoke/**,tests/support/helpers/dashboard/{smoke,served-fixtures,profiles}/**,tests/support/fixtures/{dashboard/**,dashboard-stream-seams.ts,explorer-seams.ts,intake-kernel-seams.ts,operator-command-fixtures.ts,phase1c-contract-fixtures.ts,phase1f-run-fixtures.ts,preflight-seams.ts,run-lifecycle-fixtures.ts},tests/support/helpers/{credential-keychain-process-preload.mjs,credential-keychain-fake.ts,seeded-dashboard-world.ts,admission-fixture.ts,backend/fake-worker-port.ts,backend/unused-worker-pool.ts,canonical-run-reader.ts,dashboard/static-assets.ts,registered-workflows.ts,run-integration-world.ts,synthetic-database-admission.ts,synthetic-storage-admission.ts,timeline-write-fixture.ts,write-fence-fixture.ts}}'
               - '!**/*.md'
               - '!**/*.test.ts'
       - uses: actions/github-script@v9
@@ -217,6 +217,15 @@ jobs:
       matrix: ${{ fromJSON(needs.changes.outputs.plan).ubuntu }}
     steps:
       - uses: actions/checkout@v7
+      - name: Select the source-size baseline
+        if: matrix.suite == 'architecture'
+        env:
+          BASE: ${{ github.base_ref || (inputs.kind == 'release' && 'main' || 'development') }}
+        run: |
+          git config --local relay.sizeCeilingsBase "$BASE"
+          if [ "$BASE" = development ]; then
+            git fetch --no-tags --depth=1 origin +refs/heads/development:refs/remotes/origin/development
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version

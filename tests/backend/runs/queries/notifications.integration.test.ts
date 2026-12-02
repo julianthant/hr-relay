@@ -10,12 +10,14 @@ import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/writ
 import { NOW, UUID_1, UUID_2, UUID_3, UUID_4, UUID_5, UUID_8, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { failureRecordOf,notificationRecordOf,runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
+const REGISTERED = { resolve: () => ({}) };
+
 describe("notification destinations", () => {
   it("resolves the canonical run date, checks actor, and refuses a deletion between lookups", () => {
     const run = runRecordOf({ seed: 1, enqueuedAt: "2026-07-03T18:00:00.000Z" });
     const row = notificationRecordOf({ seed: 1, title: "private title", lastSeenAt: run.createdAt });
     let deleted = false;
-    const query = createNotificationTargetQuery({ get: () => row, read: () => deleted ? { state: "absent", runId: run.envelope.runId } : { state: "present", disposition: "live", run }, failure: () => undefined, command: () => undefined, bulk: () => undefined });
+    const query = createNotificationTargetQuery({ get: () => row, read: () => deleted ? { state: "absent", runId: run.envelope.runId } : { state: "present", disposition: "live", run }, failure: () => undefined, command: () => undefined, bulk: () => undefined, descriptors: REGISTERED });
     expect(query(row.notificationId, "another-actor")).toMatchObject({ kind: "refused", reason: "wrong-actor" });
     expect(query(row.notificationId, row.actorId)).toEqual({ kind: "run", runId: run.envelope.runId, day: "2026-07-03" });
     deleted = true;
@@ -26,7 +28,7 @@ describe("notification destinations", () => {
     const hidden = runRecordOf({ seed: 3, enqueuedAt: "2026-07-03T18:00:00.000Z" });
     const host = runRecordOf({ seed: 4, enqueuedAt: "2026-07-04T18:00:00.000Z" });
     const row = notificationRecordOf({ seed: 3, title: "Records ready", lastSeenAt: hidden.createdAt });
-    const query = createNotificationTargetQuery({ get: () => row, read: () => ({ state: "present", disposition: "live", run: hidden }), failure: () => undefined, command: () => undefined, bulk: () => undefined,
+    const query = createNotificationTargetQuery({ get: () => row, read: () => ({ state: "present", disposition: "live", run: hidden }), failure: () => undefined, command: () => undefined, bulk: () => undefined, descriptors: REGISTERED,
       host: run => run === hidden ? host : undefined });
     expect(query(row.notificationId, row.actorId)).toEqual({ kind: "run", runId: host.envelope.runId, day: "2026-07-04", linkedRunId: hidden.envelope.runId });
   });
@@ -35,7 +37,7 @@ describe("notification destinations", () => {
     const run = runRecordOf({ seed: 2, enqueuedAt: failure.occurredAt, lifecycle: { state: "terminal", outcome: "failed", failureId: failure.failureId, endedAt: failure.occurredAt } });
     const row = notificationRecordOf({ seed: 2, title: "Failure", lastSeenAt: run.updatedAt });
     row.links = [{ kind: "failure", runId: run.envelope.runId, failureId: failure.failureId }];
-    const query = createNotificationTargetQuery({ get: () => row, read: () => ({ state: "present", disposition: "live", run }), failure: () => failure, command: () => undefined, bulk: () => undefined });
+    const query = createNotificationTargetQuery({ get: () => row, read: () => ({ state: "present", disposition: "live", run }), failure: () => failure, command: () => undefined, bulk: () => undefined, descriptors: REGISTERED });
     expect(query(row.notificationId, row.actorId)).toMatchObject({ kind: "failure", failureId: failure.failureId });
     row.links = [{ kind: "storage", diagnosticFingerprint: row.dedupeFingerprint }];
     expect(query(row.notificationId, row.actorId)).toEqual({ kind: "storage" });
@@ -58,7 +60,7 @@ describe("command destinations", () => {
     row.dedupeFingerprint = projection.dedupeFingerprint;
     return row;
   }
-  const base = { failure: () => undefined, read: () => ({ state: "present" as const, disposition: "live" as const, run: runRecordOf({ seed: 2, enqueuedAt: "2026-07-03T18:00:00.000Z" }) }), command: () => undefined, bulk: () => undefined };
+  const base = { failure: () => undefined, read: () => ({ state: "present" as const, disposition: "live" as const, run: runRecordOf({ seed: 2, enqueuedAt: "2026-07-03T18:00:00.000Z" }) }), command: () => undefined, bulk: () => undefined, descriptors: REGISTERED };
 
   it("resolves recovery before and after settlement, and a command result", () => {
     const recovery = notice("command-unknown");
@@ -72,6 +74,40 @@ describe("command destinations", () => {
     const gone = { ...base, read: () => ({ state: "absent" as const, runId: RunIdSchema.parse(UUID_2) }) };
     expect(createNotificationTargetQuery({ ...gone, get: () => settled, command: () => ({ request, state: "refused", result: applied }) })(settled.notificationId, settled.actorId)).toMatchObject({ kind: "refused", reason: "target-unavailable" });
     expect(createNotificationTargetQuery({ ...base, get: () => settled, command: () => ({ request, state: "admitted" }) })(settled.notificationId, settled.actorId)).toMatchObject({ kind: "refused", reason: "target-unavailable" });
+  });
+
+  it("refuses a retired workflow's gate command, which carries the stored gate and its answer", () => {
+    const gate = CommandRequestSchema.parse({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
+      target: { runId, gateId: "retired-gate-sentinel", expectedVersion: 1 }, payload: { result: { schemaHash: "a".repeat(64), value: "retired-answer-sentinel" } } });
+    const rejected = CommandResultSchema.parse({ state: "rejected", commandId, code: "invalid-state", message: "refused" });
+    const settled = notice("command-refused"), recovery = notice("command-unknown");
+    const retired = { ...base, descriptors: { resolve: () => undefined } };
+    const served = [
+      createNotificationTargetQuery({ ...retired, get: () => settled, command: () => ({ request: gate, state: "refused", result: rejected }) })(settled.notificationId, settled.actorId),
+      createNotificationTargetQuery({ ...retired, get: () => recovery, command: () => ({ request: gate, state: "admitted" }) })(recovery.notificationId, recovery.actorId),
+    ];
+    expect(served).toEqual([{ kind: "refused", reason: "target-unavailable" }, { kind: "refused", reason: "target-unavailable" }]);
+    expect(createNotificationTargetQuery({ ...base, get: () => settled, command: () => ({ request: gate, state: "refused", result: rejected }) })(settled.notificationId, settled.actorId))
+      .toMatchObject({ kind: "command-result", request: { target: { gateId: "retired-gate-sentinel" } } });
+  });
+
+  it("refuses a worker command whose target, affected targets or worker slot names a retired workflow", () => {
+    const pool = CommandRequestSchema.parse({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser",
+      type: "plan-worker-count", target: { workflowId: "retired-pool-sentinel", expectedVersion: 0 }, payload: { desiredWorkers: 1 } });
+    const browser = CommandRequestSchema.parse({ commandId, requestedAt: NOW, requestedBy: "local-operator", source: "dashboard", family: "worker-browser",
+      type: "refresh-browser", target: { workerId: "retired-pool-sentinel-worker-1", lifetimeId: UUID_2, expectedVersion: 1, browserSessionId: UUID_8 } });
+    const result = CommandResultSchema.parse({ state: "applied", commandId, affectedTargets: [{ family: "worker-pool", workflowId: "retired-pool-sentinel" }] });
+    const settled = notice("command-refused");
+    const rejected = CommandResultSchema.parse({ state: "rejected", commandId, code: "invalid-state", message: "refused" });
+    const registeredOnly = { resolve: (id: string) => id === "retired-pool-sentinel" ? undefined : {} };
+    const target = (request: typeof pool, served: typeof result, workerWorkflow?: (id: string) => string | undefined) => createNotificationTargetQuery({ ...base,
+      descriptors: registeredOnly, ...(workerWorkflow === undefined ? {} : { workerWorkflow }),
+      get: () => settled, command: () => ({ request, state: "refused", result: served }) })(settled.notificationId, settled.actorId);
+    expect([target(pool, rejected), target(browser, result), target(browser, rejected, () => "retired-pool-sentinel")])
+      .toEqual(Array.from({ length: 3 }, () => ({ kind: "refused", reason: "target-unavailable" })));
+    expect(target(browser, rejected, () => "person-lookup")).toMatchObject({ kind: "command-result" });
+    expect(createNotificationTargetQuery({ ...base, get: () => settled, command: () => ({ request: pool, state: "refused", result }) })(settled.notificationId, settled.actorId))
+      .toMatchObject({ kind: "command-result" });
   });
 
   it("serves write-resolution commands in public form that the HTTP resolver maps back to the retained command", () => {

@@ -15,7 +15,7 @@ export const CHANGE_LOG_SCHEMA_VERSION = 31;
  * reference was derived from; the others find the rows whose validator reads the changed row.
  */
 export const DependencyKeySchema = z.union([
-  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "family", "source"]), ":", z.string().min(1)]),
+  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch", "family", "source"]), ":", z.string().min(1)]),
   z.enum(["profile", "search-publication"]),
 ]);
 export type DependencyKey = z.infer<typeof DependencyKeySchema>;
@@ -61,13 +61,13 @@ export function currentRowKey(table: AuthorityTableName): readonly string[] {
     case "workbook_payloads": return ["digest"];
     case "auth_leases": return ["credential_key"];
     case "assistant_session_claims": return ["action_id"];
-    case "timeline_events": case "debug_events": return ["cursor"];
+    case "timeline_events": case "debug_events": case "run_state_facts": return ["cursor"];
     default: return ["id"];
   }
 }
 
 type Image = "OLD" | "NEW";
-const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim"] as const;
+const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch"] as const;
 type KeyColumns = Readonly<Partial<Record<typeof KEY_COLUMN_KINDS[number], string>>>;
 
 /** SQL for the keys a column emits: a text value becomes `<kind>:<value>`; anything else emits NULL, which readers drop. */
@@ -117,6 +117,7 @@ const TABLE_KEYS = deepFreeze<Record<CapturedTable, (image: Image) => string[]>>
   run_batches: none,
   deleted_runs: columns({ run: "run_id", command: "command_id" }),
   runs: columns({ run: "id", worker: "owner_worker_id" }),
+  run_state_facts: columns({ run: "run_id", worker: "worker_id" }),
   run_requests: none,
   run_delegations: columns({ run: "parent_run_id" }),
   delegation_dependencies: none,
@@ -219,6 +220,13 @@ export const ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS = deepFreeze(ASSISTANT_CHAI
   captureTriggers(table, { [kind]: id })[1],
 ]));
 
+/** Run-watch messages and their watches link by id; an update names the old id too, so the closure finds the other side of a renamed link by key. */
+export const WATCH_LINK_CAPTURE_SCHEMA_VERSION = 55;
+export const WATCH_LINK_UPDATE_STATEMENTS = deepFreeze((["assistant_messages", "assistant_run_watches"] as const).flatMap(table => [
+  `DROP TRIGGER ${table}_change_update`,
+  captureTriggers(table, { watch: "id" })[1],
+]));
+
 function runReferenceTriggers(table: RunReferenceSource): string[] {
   const links = (image: Image) => `INSERT OR IGNORE INTO ${RUN_REFERENCES_TABLE}(run_id,table_name,row_key) SELECT value,'${table}',${rowKey(table, image)} FROM (${runReferenceSelect(table, image)})`;
   const unlink = `DELETE FROM ${RUN_REFERENCES_TABLE} WHERE table_name='${table}' AND row_key=${rowKey(table, "OLD")}`;
@@ -243,7 +251,7 @@ function runReferenceCaptureTriggers(): string[] {
 
 const SOURCES = RunReferenceSourceSchema.options;
 /** Authority tables created after migration 31. */
-const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches"]);
+const TABLES_AFTER_CHANGE_LOG: ReadonlySet<AuthorityTableName> = new Set(["workbook_payloads", ...ASSISTANT_PHASE_ONE_TABLES, "assistant_applied_edits", ...ASSISTANT_CHAIN_TABLES, "assistant_run_watches", "run_state_facts"]);
 
 /**
  * Migration 31. Adds the change log and the run references with their backfill, the capture and reference triggers, and

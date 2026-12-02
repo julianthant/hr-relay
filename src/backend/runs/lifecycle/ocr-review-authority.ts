@@ -35,6 +35,16 @@ import type { z } from "zod";
 import type { RunRecordService } from "./run-record-service.js";
 
 function same(left: unknown, right: unknown): boolean { return canonicalJsonStringify(left) === canonicalJsonStringify(right); }
+
+export function ocrReviewDescriptor(repositories: AuthorityRepositories, owner: RunRecord,
+  resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): AnyWorkflowDescriptor | undefined {
+  const descriptor = resolve(owner.envelope.workflow);
+  if (descriptor === undefined) return undefined;
+  const parent = owner.envelope.workflow === "ocr" ? owner.envelope.parent : undefined;
+  const host = parent === undefined ? undefined : repositories.runs.get(parent.runId);
+  return host === undefined || resolve(host.envelope.workflow) !== undefined ? descriptor : undefined;
+}
+
 export function authenticateOcrOperator(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, run: RunRecord): "local-operator" {
   let root = run;
   const visited = new Set<string>();

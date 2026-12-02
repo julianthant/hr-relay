@@ -138,6 +138,50 @@ describe.skipIf(process.platform !== "darwin")("complete process and descriptor 
     assert.equal(query.mock.calls.length, 3);
   });
 
+  it("re-reads only the processes left unresolved by a full census", () => {
+    const query = vi.spyOn(profileProcessQuery, "spawnSync");
+    query.mockReturnValueOnce(result(" 123 synthetic-worker\n 124 synthetic-churn\n"))
+      .mockReturnValueOnce(result("p123\nf1\ntREG\nn/synthetic-other\np124\nf99\nnvnode: FD unavailable\n"))
+      .mockReturnValueOnce(result("p124\nf1\ntREG\nn/synthetic-churn\n"));
+    proveProfileRootsUnused([]);
+    assert.equal(query.mock.calls.length, 3);
+    assert.deepEqual(query.mock.calls[2]?.[1], ["-nP", "-F", "pftn", "-p", "124"]);
+  });
+
+  it("accepts an unresolved process that exited before its re-read", () => {
+    const query = vi.spyOn(profileProcessQuery, "spawnSync");
+    query.mockReturnValueOnce(result(" 124 synthetic-churn\n"))
+      .mockReturnValueOnce(result("p124\nf99\nnvnode: FD unavailable\n"))
+      .mockReturnValueOnce(result("", 1));
+    proveProfileRootsUnused([]);
+    assert.equal(query.mock.calls.length, 3);
+  });
+
+  it("refuses a re-read that fails, is empty on success, is truncated, matches a root or stays unavailable", () => {
+    for (const reread of [result("", 0), result("", 2), result("", 1, "lsof: failure"), result("p124\nf1\ntREG\nn/synthetic-churn\n", 0, "partial"),
+      result("p124\nf1\ntREG\nn/synthetic-churn", 1)]) {
+      const query = vi.spyOn(profileProcessQuery, "spawnSync");
+      query.mockReturnValueOnce(result(" 124 synthetic-churn\n"))
+        .mockReturnValueOnce(result("p124\nf99\nnvnode: FD unavailable\n")).mockReturnValueOnce(reread);
+      assert.throws(() => proveProfileRootsUnused([]), /closure-unproved/u);
+      assert.equal(query.mock.calls.length, 3); query.mockRestore();
+    }
+    const root = mkdtempSync(join(realpathSync(tmpdir()), "relay-process-closure-"));
+    try {
+      const matched = vi.spyOn(profileProcessQuery, "spawnSync");
+      matched.mockReturnValueOnce(result(" 124 synthetic-churn\n"))
+        .mockReturnValueOnce(result("p124\nf99\nnvnode: FD unavailable\n")).mockReturnValueOnce(result(`p124\nf2\ntREG\nn${join(root, "state.db")}\n`, 1));
+      assert.throws(() => proveProfileRootsUnused([root]), /closure-unproved/u);
+      matched.mockRestore();
+    } finally { rmSync(root, { recursive: true }); }
+    const query = vi.spyOn(profileProcessQuery, "spawnSync");
+    query.mockReturnValueOnce(result(" 124 synthetic-churn\n"))
+      .mockReturnValue(result("p124\nf99\nnvnode: FD unavailable\n"));
+    assert.throws(() => proveProfileRootsUnused([]), /closure-unproved/u);
+    assert.equal(query.mock.calls.length, 6);
+    assert.deepEqual(query.mock.calls[5]?.[1], ["-nP", "-F", "pftn", "-p", "124"]);
+  });
+
   it("refuses a root match in a later census even after an unresolved one", () => {
     const root = mkdtempSync(join(realpathSync(tmpdir()), "relay-process-closure-"));
     try {

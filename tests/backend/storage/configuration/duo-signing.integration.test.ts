@@ -1,4 +1,4 @@
-import { CanonicalCredentialHeadSchema } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
+import { CanonicalCredentialHeadSchema, createCanonicalCredentials } from "../../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import { z } from "zod";
 import nativeFs from "node:fs";
@@ -8,9 +8,15 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomUUID, verify } from "node:crypto";
 import { fork } from "node:child_process";
 import { once } from "node:events";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext } from "playwright";
 import { it, vi } from "vitest";
+import { copyDisposableProfile, copyWorkspace, rebindControlWorkspace } from "../../../../scripts/verify/prelogin-rehearsal.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { createDuoCredentialStore, DuoCredentialError } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
 import { provisionWorkflowDuo } from "../../../../src/backend/runtime/browser/workflow-duo-provider.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
@@ -33,8 +39,55 @@ async function setup() {
     publicKeySpki: keys.publicKey.export({ format: "der", type: "spki" }).toString("base64"), authenticator: { transport: "usb", isResidentCredential: true } });
   store.confirm(credentialId, scope);
   const request = { requestId: randomUUID(), credentialId, origin: scope.origin, rpId: "duosecurity.com" as const, challenge: "AQID" };
-  return { ...fixture, clock, store, keys, credentialId, request };
+  return { ...fixture, clock, store, keys, credentialId, request, scope };
 }
+
+it("admits both disposable copy types with intact protected authority and refuses to sign with the source Duo key", async () => {
+  const f = await setup();
+  const root = nativeFs.realpathSync(nativeFs.mkdtempSync(join(tmpdir(), "relay-duo-clones-")));
+  try {
+    const binding = f.admission.profileBinding;
+    const first = await f.store.sign(f.request);
+    const headPath = join("machine", "credential-keys", `${binding.profileId}.json`);
+    const sourceHeadPath = join(f.machine.stateRoot, headPath), sourceHead = nativeFs.readFileSync(sourceHeadPath);
+    const source = createCanonicalCredentials(f.admission);
+    const protectedRecord = source.readRecord("protected"), chatgptRecord = source.readRecord("chatgpt");
+    assert.ok(protectedRecord);
+    await f.closeController();
+
+    const bench = join(root, "bench"), rehearsal = join(root, "rehearsal");
+    nativeFs.mkdirSync(bench, { mode: 0o700 });
+    copyDisposableProfile(f.workspace, bench, "tracker");
+    copyWorkspace(f.workspace, rehearsal);
+    for (const workspace of [bench, rehearsal]) {
+      rebindControlWorkspace(workspace, workspace);
+      const lifetime = await RuntimeLifetimeLock.acquire(0);
+      let machine: RuntimeAdmission | undefined, admission: RuntimeAdmission | undefined;
+      try {
+        await initializeRegisteredPersonStores(workspace, lifetime, hostConfigFacts({}));
+        machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+        assert.equal(machine.readProfileRegistry().activeProfileId, binding.profileId);
+        admission = machine.admitProfile(binding.profileId);
+        assert.deepEqual(admission.profileBinding, binding);
+        const clone = createCanonicalCredentials(admission);
+        assert.deepEqual(clone.readRecord("protected"), protectedRecord);
+        assert.deepEqual(clone.readRecord("chatgpt"), chatgptRecord);
+        const signer = createDuoCredentialStore(admission, f.clock);
+        assert.ok(signer.credentials().some(key => key.credentialId === f.credentialId));
+        const refusal = { name: "DuoSetupRefusal", code: "DUO_DISPOSABLE_PROFILE_CLONE" };
+        assert.throws(() => signer.identity(), refusal);
+        await assert.rejects(signer.sign({ ...f.request, requestId: randomUUID() }), refusal);
+        await assert.rejects(signer.signForScope(f.request, f.scope), refusal);
+        await assert.rejects(signer.signStagedForScope(f.request, f.scope), refusal);
+        assert.throws(() => signer.reserveForAttempt(f.credentialId, randomUUID(), f.scope), refusal);
+        assert.throws(() => signer.provision(f.credentialId, f.scope), refusal);
+        assert.deepEqual(nativeFs.readFileSync(join(machine.stateRoot, headPath)), sourceHead);
+      } finally { admission?.release(); machine?.release(); await lifetime.close(); }
+    }
+    assert.deepEqual(nativeFs.readFileSync(sourceHeadPath), sourceHead);
+    assert.equal(first.signCount, Math.floor(f.clock.nowMs() / 1000));
+  } finally { await f.close(); nativeFs.rmSync(root, { recursive: true, force: true }); }
+});
 
 it("two independent workflow brokers sign through the same durable store with strictly advancing counts and real signature bytes", async () => {
   const f = await setup();

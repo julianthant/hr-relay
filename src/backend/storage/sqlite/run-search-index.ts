@@ -21,6 +21,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 
 import { runRecordFromRow } from "./run-record-row.js";
 import { CommandAuditRecordSchema } from "../../../rules/commands/commands.js";
+import { runStateFactFromRow, type RunAdmissionFact } from "./run-state-facts.js";
 const JsonRowSchema = z.object({ payload_json: z.string() });
 const CountSchema = z.object({ count: z.number().int().nonnegative() });
 const KeySchema = z.object({ id: z.string() });
@@ -55,11 +56,16 @@ export function readFailurePatternPage(database: DatabaseSync, hasArchive: boole
 
 const ActorSourcesSchema = z.array(z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("queued"), event: TimelineEventRecordSchema }),
+  z.strictObject({ kind: z.literal("admission"), runId: RunIdSchema, actorId: ActorIdSchema }),
   z.strictObject({ kind: z.literal("start-audit"), audit: CommandAuditRecordSchema }),
 ]));
 function sourceActors(sources: z.infer<typeof ActorSourcesSchema>, run: PredecessorRunRecord) {
   const id = run.envelope.runId;
   const actors = sources.map(source => {
+      if (source.kind === "admission") {
+        if (source.runId !== id) throw new Error("run-search-actor-source-invalid");
+        return source.actorId;
+      }
       if (source.kind === "queued") {
         const event = source.event;
         if (event.scope.kind !== "run" || event.scope.runId !== id || event.workflow !== run.envelope.workflow
@@ -117,8 +123,8 @@ function runSearchColumns(run: PredecessorRunRecord, metadata: z.infer<typeof Se
     metadata_json: canonicalJsonStringify(record), created_at: createdAt, updated_at: updatedAt };
 }
 
-export function copySeedSearchColumns(run: PredecessorRunRecord, queued: z.infer<typeof TimelineEventRecordSchema>, failureCode: string | null) {
-  const sources = ActorSourcesSchema.parse([{ kind: "queued", event: queued }]);
+export function copySeedSearchColumns(run: PredecessorRunRecord, admission: RunAdmissionFact, failureCode: string | null) {
+  const sources = ActorSourcesSchema.parse([{ kind: "admission", runId: run.envelope.runId, actorId: admission.actorId }]);
   const [actor] = sourceActors(sources, run);
   const metadata = SearchMetadataSchema.parse({ subject: { state: "unavailable", reason: "declaration-unavailable" },
     actor: { state: "available", value: actor }, version: run.envelope.descriptorVersion, failureCode,
@@ -288,7 +294,7 @@ function nextRunSearchState(state: RunSearchState, event: RunSearchEvent): RunSe
   return next.state;
 }
 
-export function createRunSearchIndex(database: DatabaseSync) {
+export function createRunSearchIndex(database: DatabaseSync, predecessorQueuedSources?: (runId: string) => readonly unknown[]) {
   const schemaVersion = z.object({ user_version: z.number() }).parse(database.prepare("PRAGMA user_version").get()).user_version;
   const hasOcrSubjects = schemaVersion >= OCR_SEARCH_TERMS_SCHEMA_VERSION;
   const searchColumns = `r.run_id AS id,r.workflow,r.trace,r.local_day,r.state,r.shape,r.dry_run,r.enqueued_ms,
@@ -320,7 +326,16 @@ export function createRunSearchIndex(database: DatabaseSync) {
   const retainedActorSources = (run: PredecessorRunRecord): z.infer<typeof ActorSourcesSchema> => {
     const id = run.envelope.runId;
     const sources: z.infer<typeof ActorSourcesSchema> = [];
-    for (const raw of database.prepare("SELECT payload_json FROM timeline_events WHERE run_id=? AND json_extract(payload_json,'$.payload.event.t')='run.queued' ORDER BY cursor").all(id)) sources.push({kind:"queued",event:parse(TimelineEventRecordSchema,raw)});
+    if (predecessorQueuedSources !== undefined) {
+      for (const raw of predecessorQueuedSources(id)) sources.push({kind:"queued",event:parse(TimelineEventRecordSchema,raw)});
+    } else {
+      const raw = database.prepare("SELECT * FROM run_state_facts WHERE run_id=? AND kind='admitted'").get(id);
+      if (raw !== undefined) {
+        const { runId, fact } = runStateFactFromRow(raw);
+        if (fact.kind !== "admitted") throw new Error("run-search-admission-source-invalid");
+        sources.push({ kind: "admission", runId, actorId: fact.actorId });
+      }
+    }
     // From schema 31 the audits naming the run are found through its references rather than by reading every audit.
     const audits = schemaVersion >= CHANGE_LOG_SCHEMA_VERSION
       ? `SELECT audit.payload_json FROM ${RUN_REFERENCES_TABLE} AS reference JOIN command_audits AS audit ON audit.id=json_extract(reference.row_key,'$[0]') WHERE reference.run_id=? AND reference.table_name='command_audits' AND`
@@ -329,7 +344,8 @@ export function createRunSearchIndex(database: DatabaseSync) {
     sourceActors(sources,run);
     return sources;
   };
-  const actorSourceKey = (source: z.infer<typeof ActorSourcesSchema>[number]) => source.kind === "queued" ? `queued:${source.event.eventId}` : `start-audit:${source.audit.auditId}`;
+  const actorSourceKey = (source: z.infer<typeof ActorSourcesSchema>[number]) => source.kind === "queued" ? `queued:${source.event.eventId}`
+    : source.kind === "admission" ? `admission:${source.runId}` : `start-audit:${source.audit.auditId}`;
   const validateActorSources = (run: PredecessorRunRecord, sources: z.infer<typeof ActorSourcesSchema>, retained = retainedActorSources(run)) => {
     const frozen = new Map(sources.map(source => [actorSourceKey(source),source]));
     if (frozen.size !== sources.length) throw new Error("run-search-actor-source-duplicate");
@@ -453,12 +469,13 @@ export function createRunSearchIndex(database: DatabaseSync) {
     installTracking() {
       prepareTemporaryState();
       database.exec("CREATE TEMP TABLE IF NOT EXISTS search_dirty(run_id TEXT PRIMARY KEY) WITHOUT ROWID");
-      const sources = ["runs","run_checkpoints","run_receipts","run_failures","diagnostic_snapshots","timeline_events"];
+      const sources = ["runs","run_checkpoints","run_receipts","run_failures","diagnostic_snapshots",
+        ...(predecessorQueuedSources === undefined ? ["run_state_facts"] : [])];
       for (const table of sources) for (const action of ["INSERT","UPDATE","DELETE"]) {
         const refs = action === "INSERT" ? ["NEW"] : action === "DELETE" ? ["OLD"] : ["OLD","NEW"];
-        const when = table === "timeline_events" ? ` WHEN ${refs.map(ref => `json_extract(${ref}.payload_json,'$.payload.event.t')='run.queued'`).join(" OR ")}` : "";
+        const when = table === "run_state_facts" ? ` WHEN ${refs.map(ref => `${ref}.kind='admitted'`).join(" OR ")}` : "";
         const inserts = refs.map(ref => `INSERT OR IGNORE INTO search_dirty SELECT ${ref}.${table === "runs" ? "id" : "run_id"} WHERE ${ref}.${table === "runs" ? "id" : "run_id"} IS NOT NULL;`).join(" ");
-        const actors = table === "timeline_events" ? refs.map(ref => `INSERT OR IGNORE INTO search_actor_dirty SELECT ${ref}.run_id WHERE ${ref}.run_id IS NOT NULL;`).join(" ") : "";
+        const actors = table === "run_state_facts" ? refs.map(ref => `INSERT OR IGNORE INTO search_actor_dirty SELECT ${ref}.run_id WHERE ${ref}.run_id IS NOT NULL;`).join(" ") : "";
         database.exec(`CREATE TEMP TRIGGER IF NOT EXISTS search_dirty_${table}_${action} AFTER ${action} ON main.${table}${when} BEGIN ${inserts} ${actors} END`);
       }
       for (const action of ["INSERT", "UPDATE", "DELETE"]) {
@@ -535,10 +552,13 @@ export function createRunSearchIndex(database: DatabaseSync) {
       const clauses: string[] = [], parameters: (string | number)[] = [];
       const add = (sql: string, ...values: (string | number)[]) => { clauses.push(sql); parameters.push(...values); };
       const { facets, q, scope } = request;
-      const fields = { run: "s.id", trace: "s.trace", workflow: "s.workflow", subject: "s.subject", actor: "lower(s.actor)" };
+      // A workflow this build lacks keeps its stored workflow ID and subject out of matching, ranking, facets and coverage.
+      const registered = request.registeredWorkflows === undefined ? "1" : `s.workflow IN (${request.registeredWorkflows.map(id => `'${id}'`).join(",") || "NULL"})`;
+      const fields = { run: "s.id", trace: "s.trace", workflow: `CASE WHEN ${registered} THEN s.workflow END`, subject: `CASE WHEN ${registered} THEN s.subject END`, actor: "lower(s.actor)" };
       const stores = includeHistory ? ["main", "history"] : ["main"];
       const childRuns = stores.map(store => `SELECT 1 FROM ${store}.runs r WHERE r.id=s.id AND r.parent_id IS NOT NULL`).join(" UNION ALL ");
       add(`NOT (s.workflow='ocr' AND EXISTS(${childRuns}))`);
+      if (facets.workflow !== undefined) add(registered);
       for (const [field, value] of Object.entries({ workflow: facets.workflow, state: facets.state, shape: facets.shape, actor: facets.actor, version: facets.version, failure: facets.failure })) if (value !== undefined) add(`s.${field}=?`, value);
       if (facets.from !== undefined) add("s.local_day>=?", facets.from);
       if (facets.to !== undefined) add("s.local_day<=?", facets.to);
@@ -551,7 +571,7 @@ export function createRunSearchIndex(database: DatabaseSync) {
       if (facets.evidence === "none") add("s.receipt=0 AND s.failure IS NULL AND s.diagnostic=0");
 
       const ocrDigest = hasOcrSubjects && q.length > 0 && (scope === "all" || scope === "subject") ? ocrSubjectDigest(q) : undefined;
-      const ocrMatch = "instr(s.ocr_subject_terms,?)>0";
+      const ocrMatch = `(${registered} AND instr(s.ocr_subject_terms,?)>0)`;
       let searchRows = `SELECT ${searchColumns} FROM run_search r`;
       const searchParameters: string[] = [];
       if (schemaVersion >= RUN_SEARCH_FTS_SCHEMA_VERSION) {
@@ -578,8 +598,8 @@ export function createRunSearchIndex(database: DatabaseSync) {
       }
       if (facets.subject !== undefined) {
         const subject = facets.subject.toLowerCase();
-        if (hasOcrSubjects) add(`(instr(s.subject,?)>0 OR ${ocrMatch})`, subject, `|${ocrSubjectDigest(subject)}|`);
-        else add("instr(s.subject,?)>0", subject);
+        if (hasOcrSubjects) add(`(instr(${fields.subject},?)>0 OR ${ocrMatch})`, subject, `|${ocrSubjectDigest(subject)}|`);
+        else add(`instr(${fields.subject},?)>0`, subject);
       }
       const where = clauses.join(" AND ");
       const rankParameters: string[] = [];
@@ -596,7 +616,7 @@ export function createRunSearchIndex(database: DatabaseSync) {
       });
       const rank = q.length === 0 ? "0" : `CASE ${rankClauses.join(" ")} ELSE NULL END`;
       const bindings = [...(q.length === 0 ? [] : rankParameters), ...searchParameters, ...parameters];
-      const matched = `WITH ranked AS (SELECT id,payload_json,subject,actor,enqueued_ms,${rank} AS match_rank FROM (${searchRows}) s WHERE ${where})`;
+      const matched = `WITH ranked AS (SELECT id,payload_json,${fields.subject} AS subject,actor,enqueued_ms,${rank} AS match_rank FROM (${searchRows}) s WHERE ${where})`;
       const after = request.after;
       const afterSql = after === undefined ? "" : "AND (match_rank>? OR (match_rank=? AND enqueued_ms<?) OR (match_rank=? AND enqueued_ms=? AND id>?))";
       const cursorBindings = after === undefined ? [] : [after.matchRank, after.matchRank, Date.parse(after.enqueuedAt), after.matchRank, Date.parse(after.enqueuedAt), after.runId];
@@ -642,13 +662,17 @@ export function rebindAssistantM1RunSearchRow(input: unknown, run: PredecessorRu
     nextAudits.set(audit.auditId, audit);
   }
   sourceActors(canonical, run);
-  const key = (source: z.infer<typeof ActorSourcesSchema>[number]) => source.kind === "queued" ? `queued:${source.event.eventId}` : `audit:${source.audit.auditId}`;
+  const key = (source: z.infer<typeof ActorSourcesSchema>[number]) => {
+    if (source.kind === "admission") throw new Error("run-search-predecessor-actor-source-invalid");
+    return source.kind === "queued" ? `queued:${source.event.eventId}` : `audit:${source.audit.auditId}`;
+  };
   const expected = new Map(canonical.map(source => [key(source), canonicalJsonStringify(source)]));
   if (expected.size !== canonical.length || new Set(sources.map(key)).size !== sources.length || sources.length !== canonical.length
     || sources.some(source => expected.get(key(source)) !== canonicalJsonStringify(source))) throw new Error("run-search-actor-source-mismatch");
   if (sources.length === 0) return row;
   return { ...row, actor_source_json: canonicalJsonStringify(sources.map(source => {
     if (source.kind === "queued") return source;
+    if (source.kind === "admission") throw new Error("run-search-predecessor-actor-source-invalid");
     const audit = nextAudits.get(source.audit.auditId);
     if (audit === undefined) throw new Error("run-search-audit-source-missing");
     return { kind: "start-audit", audit };

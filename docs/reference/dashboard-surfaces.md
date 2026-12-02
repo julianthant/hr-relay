@@ -106,6 +106,11 @@ source, and sheet targets show explicit unavailable states.
 
 ## Queue
 
+Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
+The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
+rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.
+Logs read the timeline independently.
+
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The focus toolbar sorts and filters the same row
 population. Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
@@ -513,8 +518,10 @@ not an end-user field.
 `ChatGptAccountContext` provides `ChatGptAccountPort`; its default is a memory preview. Continue
 with ChatGPT invokes `signIn` directly with plan use requested. There is no intermediate dashboard
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
-with plan-use state separate from identity. Known expired sessions can Disconnect through the same
-acknowledged sign-out action; unknown unavailable state never implies stored credentials. OCR diagnostics
+with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
+which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
+and development copies) it reads `Reconnect not allowed on this copy` with Disconnect. A failed check
+reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
 persistence require the backend account adapter. A displayed preview identity never proves plan access.

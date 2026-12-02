@@ -49,7 +49,8 @@ it("admits a store written by the pre-initials build as retired history without 
   try {
     const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
     const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-    const { initializeRegisteredPersonStores, composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+    const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+    const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
     const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
     const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");
     const { testRunService } = await import("../../../support/fixtures/run-lifecycle-fixtures.js");
@@ -120,7 +121,7 @@ type PredecessorStore = Awaited<ReturnType<typeof predecessorSeparationsRerun>>;
 
 async function startupOnce(f: PredecessorStore) {
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
-  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   try { await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, CLOCK); } finally { await lifetime.close(); }
 }

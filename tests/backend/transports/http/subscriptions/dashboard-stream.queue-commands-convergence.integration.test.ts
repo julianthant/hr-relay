@@ -27,6 +27,7 @@ import {
   type DashboardWorld,
   uuidOf,
 } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
 const worlds: DashboardWorld[] = [];
 const hubs: DashboardStreamHub[] = [];
@@ -101,7 +102,7 @@ describe("Stream convergence: authoritative snapshots across create, delete, and
     const service = new RunRecordService({ database: w.database, clock: w.clock, ids: { uuid: unexpected }, publishQueued: unexpected });
     const projection = createOperatorProjection({
       database: w.database, stateRoot: w.stateRoot, clock: w.clock, appVersion: APP_VERSION, descriptorSetHash: DESCRIPTOR_SET_HASH,
-      ledger: createTransactionHistory(w.database.authority), workerMembers: () => [], descriptors: { resolve: () => undefined },
+      ledger: createTransactionHistory(w.database.authority), workerMembers: () => [], descriptors: { resolve: () => personLookupDescriptor },
       reader: {
         read: runId => service.read(runId), list: query => service.list(query),
         withRunTreeSnapshot: (ids, read) => service.withRunTreeSnapshot(ids, read),

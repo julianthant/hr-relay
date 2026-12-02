@@ -13,6 +13,8 @@ export interface AssistantToolContext {
   readonly conversationId: string;
   /** This turn's masked operator message; typed names and links must appear in it verbatim. */
   readonly operatorText: string;
+  /** Bind a fresh standalone start to the workflow requested on this turn. */
+  readonly selectWorkflow?: (value: string) => string;
   readonly editReads?: Map<string, string>;
   assertCurrent(): void;
   /** The turn's captured authority (composition, model policy, account) without its request signal. */

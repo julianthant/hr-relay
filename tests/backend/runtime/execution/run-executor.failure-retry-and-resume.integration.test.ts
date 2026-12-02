@@ -3,7 +3,8 @@ import { createDebugEventWriter } from "../../../../src/backend/logs/debug-event
 import { DiagnosticBundleSchema } from "../../../../src/models/trust/diagnostic.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { lifecycleCommandId, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { WorkerControlRefusal } from "../../../../src/models/run/worker-control.js";
 import { runClaim } from "../../../../src/models/run/record.js";
 import { directUcpathSearchFixtureTask, registryWithUcpathSearch, createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { DatabaseSync } from "node:sqlite";
@@ -12,7 +13,7 @@ import { setImmediate } from "node:timers";
 import { afterEach, describe, it } from "vitest";
 import { executeClaimedRun } from "../../../../src/backend/runtime/execution/run-executor.js";
 import { RUN_ID, WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { happySessionHarness, healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
+import { happySessionHarness, healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, recordingLogger, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const profiles = createProfileFixtureSet();
 afterAll(() => profiles.close());
@@ -108,8 +109,32 @@ describe("failure, retry, and resume", () => {
     assert.deepEqual(runDebugRecords(database), []);
   });
 
-  it.each(["append", "mirror"] as const)("keeps the committed failure and its bundle when the failure event %s faults, then raises the fault", async (fault) => {
+  it("abandons on the owner refusal when discarding the failure bundle also faults", async () => {
     const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
+    const { database, clock } = harness.authority;
+    const bundles = { persisted: 0, discarded: 0 };
+    const diagnostics: NonNullable<Parameters<typeof executeClaimedRun>[0]["diagnostics"]> = {
+      captureForFailure: async (context) => DiagnosticBundleSchema.parse({ bundleId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", runId: RUN_ID,
+        origin: { kind: "failure", failureId: context.failure.failureId }, createdAt: clock.now().toISOString(), contentDigest: "a".repeat(64),
+        configFingerprint: context.configFingerprint, descriptorFingerprint: context.descriptorFingerprint,
+        redaction: { fields: [], warnings: [] }, attachments: [], retention: { kind: "pinned", reason: "write-recovery" } }),
+      persist: (bundle) => { bundles.persisted += 1; return bundle; },
+      discard: () => { bundles.discarded += 1; throw new Error("synthetic bundle discard fault"); },
+    };
+    // Failure admission's owner check refuses, converted exactly as the run service converts it.
+    const lifecycle = { ...harness.deps.lifecycle, terminalize: (): never => { throw ownerLostRefusal(new WorkerControlRefusal("worker-execution-lost")); } };
+    const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
+
+    const outcome = await executeClaimedRun({ ...harness.deps, lifecycle, diagnostics }, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "abandoned");
+    assert.equal(outcome.state === "abandoned" ? outcome.reason : undefined, "run lifecycle lost");
+    assert.deepEqual(bundles, { persisted: 0, discarded: 1 });
+    assert.equal(database.authority.runs.get(RUN_ID)?.lifecycle.state, "running");
+  });
+
+  it.each(["append", "mirror"] as const)("keeps the committed failure and its bundle and reports a failure event %s fault", async (fault) => {
+    const harness = await executorHarness({ sessions: failingUcpath(), stores: registryWithUcpathSearch(directUcpathSearchFixtureTask) });
+    const logger = recordingLogger();
     const { database, clock } = harness.authority;
     const timeline = database.authority.timelineEvents;
     const debugEvents = fault === "append"
@@ -131,7 +156,9 @@ describe("failure, retry, and resume", () => {
     };
     const claimed = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
 
-    await assert.rejects(executeClaimedRun({ ...harness.deps, debugEvents, diagnostics }, { ...claimed, signal: SIGNAL }), new RegExp(`debug-${fault}-fault`, "u"));
+    const outcome = await executeClaimedRun({ ...harness.deps, debugEvents, diagnostics, log: logger.log }, { ...claimed, signal: SIGNAL });
+    assert.equal(outcome.state, "failed");
+    assert.ok(logger.entries().includes("warn:Settlement diagnostic delivery failed."));
     const run = database.authority.runs.get(RUN_ID);
     assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" && run.lifecycle.failureId !== undefined);
     assert.equal(database.authority.failures.get(run.lifecycle.failureId)?.diagnosticBundleId, bundleId);

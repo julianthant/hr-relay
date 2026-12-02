@@ -11,18 +11,16 @@ import { NotificationTargetSchema } from "../../../../models/notifications/notif
 import { createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { ocrHostRun } from "../../../runs/queries/ocr-record-members.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
-import type { RunTimelineEvidenceSource } from "../../../runs/queries/run-timeline-compatibility.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { defineLaneRead, type DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import { SERVER_REGISTRY } from "../../registries/workflow-registry.js";
 import type { createDashboardApp } from "../../../transports/http/routes/api.js";
 import type { prepareDashboardRuntime } from "./runtime-resources.js";
 import type { composeShell } from "./shell.js";
-import type { composeWriteSafety } from "./write-safety.js";
 import { AuthoritySnapshotChangedError } from "../../../storage/sqlite/authority-errors.js";
 
-type NotificationWiringInput = Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "clock" | "lifecycle" | "descriptors"> & Pick<ReturnType<typeof composeWriteSafety>, "runDetailDeps">;
-const RUN_EVIDENCE = ["runs", "deleted_runs", "run_checkpoints", "run_receipts", "gate_results", "timeline_events"] as const;
+type NotificationWiringInput = Pick<ReturnType<typeof prepareDashboardRuntime>, "database" | "clock" | "lifecycle" | "descriptors">;
+const RUN_EVIDENCE = ["runs", "deleted_runs", "run_checkpoints", "run_receipts", "gate_results", "run_state_facts"] as const;
 const SHARED_ROW_EVIDENCE = ["notification_states", "commands", "command_audits"] as const;
 const LIST_SOURCES = ["notifications", ...SHARED_ROW_EVIDENCE, ...RUN_EVIDENCE] as const;
 
@@ -43,23 +41,27 @@ export function composeNotificationReads(database: NotificationWiringInput["data
 }
 
 /** The target `GET /notifications/{id}/target` serves, over the history connection and its run reader. */
-export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">) {
-  return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get,
+export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">, descriptors: { resolve(workflowId: string): unknown }) {
+  return createNotificationTargetQuery({ get: history.authority.notifications.get, read: id => reader.read(id), failure: history.authority.failures.get, descriptors,
     host: run => history.withAuthorityReadSnapshot(() => ocrHostRun(history.authority, run)),
     command: commandId => history.authority.commands.readForNotice(commandId),
+    workerWorkflow: workerId => history.authority.workerSlots.get(workerId)?.workflow,
     bulk: bulkCommandId => { const acceptance = history.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: history.authority.commands.listBulkChildren(bulkCommandId) }; } });
 }
 
 type NotificationProjectionInput = Pick<NotificationWiringInput, "database" | "descriptors"> & {
   lifecycle: Pick<RunRecordService, "read">;
-  runDetailDeps: RunTimelineEvidenceSource;
 };
 
-function createProjectionDependencies({ database, lifecycle, descriptors, runDetailDeps }: NotificationProjectionInput) {
+function createProjectionDependencies({ database, lifecycle, descriptors }: NotificationProjectionInput) {
   const runEvidence = database.trackAuthorityRuns(RUN_EVIDENCE);
   const commandById = (id: string) => database.authority.commands.get(id);
   const display = createNotificationDisplayContext({
-      presentation: runDetailDeps,
+      presentation: {
+        listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
+        listGateResults: runId => database.authority.gateResults.listByRun(runId),
+      },
+      runStateFacts: database.authority.runStateFacts,
       read: id => lifecycle.read(id),
       descriptor: id => descriptors.resolve(id),
       receipt: id => database.authority.evidenceReceipts.findByRun(id),
@@ -86,7 +88,7 @@ function createProjectionDependencies({ database, lifecycle, descriptors, runDet
       return commands.get(id);
     };
     const revision = runEvidence() ?? (() => undefined);
-    return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source,
+    return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },
       notificationPublications: { latest: source },
@@ -180,6 +182,7 @@ const NotificationLaneRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("target"), id: NotificationIdSchema, actor: ActorIdSchema }),
 ]);
 
+const laneDescriptors = { resolve: (workflowId: string) => SERVER_REGISTRY[workflowId]?.descriptor };
 const laneProjectors = new WeakMap<AuthorityDatabase, ReturnType<typeof createNotificationListProjector>>();
 
 /** The notification GETs, built and validated in the lane: the list, the collection target and a row's destination. */
@@ -188,15 +191,11 @@ const notificationLaneRead = defineLaneRead(import.meta.url, "notifications", {
   run({ native, history, nowMs }, request) {
     if (request.kind === "collection") return NotificationCollectionTargetSchema.parse(native.authority.notifications.collection(request.actor, request.operation));
     const reader = createRunReadLaneReader(history);
-    if (request.kind === "target") return NotificationTargetSchema.parse(createHistoryNotificationTarget(history, reader)(request.id, request.actor));
+    if (request.kind === "target") return NotificationTargetSchema.parse(createHistoryNotificationTarget(history, reader, laneDescriptors)(request.id, request.actor));
     let projector = laneProjectors.get(history);
     if (projector === undefined) {
-      const runDetailDeps: RunTimelineEvidenceSource = { timeline: history.authority.timelineEvents, authority: {
-        listCheckpoints: (workflowId, itemId) => history.authority.runCheckpoints.listByItem(workflowId, itemId),
-        listGateResults: runId => history.authority.gateResults.listByRun(runId),
-      } };
-      projector = createNotificationListProjector({ database: history, lifecycle: reader, runDetailDeps,
-        descriptors: { resolve: workflowId => SERVER_REGISTRY[workflowId]?.descriptor } }, composeNotificationReads(native, history).list);
+      projector = createNotificationListProjector({ database: history, lifecycle: reader,
+        descriptors: laneDescriptors }, composeNotificationReads(native, history).list);
       laneProjectors.set(history, projector);
     }
     return z.array(NotificationWireSchema).parse(projector.project(request.actor, nowMs));

@@ -1,3 +1,4 @@
+import { flushSettlementDiagnostics } from "../execution/settlement-diagnostics.js";
 import { readRunCheckpoint } from "../../storage/sqlite/run-continuation.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
@@ -43,6 +44,7 @@ import {
 } from "../../../rules/identity/ids.js";
 import type { ActorId, BrowserSystemId, Fingerprint, TaskId } from "../../../rules/identity/ids.js";
 import { runClaim, RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
+import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey, repeatEvidenceDigest, repeatProofDigest } from "../../../models/run/rerun.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -92,7 +94,7 @@ import {
 } from "../../storage/sqlite/write-commit-contracts.js";
 import type { SessionNeed } from "../../../models/sessions/session.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
-import type { SpanEmitter } from "../../logs/span-emitter.js";
+import type { ExecutorSpanEvent, SpanEmitter } from "../../logs/span-emitter.js";
 import { ExecutorSpanEventSchema } from "../../logs/span-emitter.js";
 import { redactObservedDataPoints } from "../../logs/observed-data.js";
 import { requestedParkedWriteRecheck, WriteParkedError } from "../execution/run-execution-write.js";
@@ -241,10 +243,10 @@ export interface WriteSequencerHooks {
   afterSequencedStep?(step: SequencedWriteCommitStep): void;
 }
 
-import { lifecycleCommandId, requireLifecycleApplied, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
+import { isOwnerLost, lifecycleCommandId, ownerLostRefusal, requireLifecycleApplied, rethrowIfOwnerLost, RunLifecycleRefusedError, type RunContinuationPort, type WorkerRunLifecyclePort } from "../../runs/lifecycle/run-record-service.js";
 
 export interface WriteSequencerDependencies {
-  readonly beforeConfirmedWrite?: () => Promise<void>;
+  readonly flushDiagnostics?: () => Promise<void>;
   readonly lifecycle: Pick<WorkerRunLifecyclePort, "workerTransition">;
   readonly stores: TaskStoreRegistry;
   readonly authority: WriteSequencerAuthority;
@@ -847,27 +849,21 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
 
   type ProbeRole = "probe" | "reuse-probe";
   type TransactionTaskRole = ProbeRole | "prepare" | "commit" | "verify";
-  type BufferedCommitLog = Readonly<{ level: keyof TaskLogger; message: string; fields?: Readonly<Record<string, string | number | boolean>> }>;
+  type StepOutcome = "done" | "failed" | "cancelled";
+  type BufferedTaskLog = Readonly<{ level: keyof TaskLogger; message: string; fields?: Readonly<Record<string, string | number | boolean>> }>;
 
   function reportDiagnosticFailure(context: WriteSequencerContext): void {
-    try { context.onDiagnosticDeliveryFailure?.(); } catch { /* diagnostic health is non-authoritative */ }
+    try {
+      if (context.onDiagnosticDeliveryFailure !== undefined) context.onDiagnosticDeliveryFailure();
+      else deps.log.warn("Transaction diagnostic delivery failed.", { nodeId: String(context.node.id) });
+    } catch { /* diagnostic health is non-authoritative */ }
   }
 
-  const taskCtxCommon = (
-    taskId: TaskId,
-    signal: AbortSignal,
-    recordData: (point: DataPoint | readonly DataPoint[]) => void,
-    context?: WriteSequencerContext,
-    bufferedLogs?: BufferedCommitLog[],
-  ) => ({ ...taskCtx(taskId, signal, recordData, bufferedLogs === undefined ? context === undefined ? deps.log : {
-    debug(message, fields) { try { deps.log.debug(message, fields); } catch { reportDiagnosticFailure(context); } },
-    info(message, fields) { try { deps.log.info(message, fields); } catch { reportDiagnosticFailure(context); } },
-    warn(message, fields) { try { deps.log.warn(message, fields); } catch { reportDiagnosticFailure(context); } },
-  } : {
-    debug(message, fields) { bufferedLogs.push({ level: "debug", message, ...(fields === undefined ? {} : { fields }) }); },
-    info(message, fields) { bufferedLogs.push({ level: "info", message, ...(fields === undefined ? {} : { fields }) }); },
-    warn(message, fields) { bufferedLogs.push({ level: "warn", message, ...(fields === undefined ? {} : { fields }) }); },
-  }) });
+  const bufferTaskLog = (record: (entry: BufferedTaskLog) => void): TaskLogger => ({
+    debug(message, fields) { record({ level: "debug", message, ...(fields === undefined ? {} : { fields }) }); },
+    info(message, fields) { record({ level: "info", message, ...(fields === undefined ? {} : { fields }) }); },
+    warn(message, fields) { record({ level: "warn", message, ...(fields === undefined ? {} : { fields }) }); },
+  });
 
   function transactionTaskSpanPath(context: WriteSequencerContext, role: TransactionTaskRole): string {
     const base = `${TraceIdSchema.parse(context.run.envelope.traceId)}/${String(context.node.id)}`;
@@ -880,13 +876,12 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     return `${base}/${role}#${String(generation)}`;
   }
 
-  function emitObservedBatch(
+  function observedBatchEvent(
     context: WriteSequencerContext,
     role: TransactionTaskRole,
     taskId: TaskId,
     batch: BoundedTaskRecordBatch,
-    deliverySafe = false,
-  ): void {
+  ): ExecutorSpanEvent {
     const envelope = context.run.envelope;
     const trace = TraceIdSchema.parse(envelope.traceId);
     const execution = {
@@ -901,7 +896,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       RecordedDataPointSchema.parse({ ...point, execution, recordedAt: batch.recordedAt })));
     const spanPath = transactionTaskSpanPath(context, role);
     const redacted = redactObservedDataPoints(taskId, points, { runInput: context.run.input, spanPath });
-    const event = ExecutorSpanEventSchema.parse({
+    return ExecutorSpanEventSchema.parse({
       t: "data.observed",
       ts: batch.recordedAt,
       workflow: context.descriptor.id,
@@ -915,25 +910,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       observedAt: batch.recordedAt,
       points: redacted,
     });
-    if (deliverySafe) {
-      try { deps.emitter.emit(event); }
-      catch { reportDiagnosticFailure(context); }
-    } else deps.emitter.emit(event);
   }
-
-  const invokeTransactionTask = (
-    context: WriteSequencerContext,
-    role: TransactionTaskRole,
-    taskId: TaskId,
-    signal: AbortSignal,
-    run: (innerSignal: AbortSignal, recordData: (point: DataPoint | readonly DataPoint[]) => void) => Promise<unknown>,
-  ) => invokeBoundedTask(
-    deps,
-    taskId,
-    signal,
-    run,
-    (batch) => emitObservedBatch(context, role, taskId, batch, role === "verify"),
-  );
 
   function resolvedInstanceFor(context: WriteSequencerContext, system: string): string {
     const instance = context.run.envelope.resolvedInstance[BrowserSystemIdSchema.parse(system)];
@@ -1056,32 +1033,64 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     return PageStateIdSchema.parse(Reflect.get(prepareOutput, "stagedPageState"));
   }
 
-  function emitTaskSpan(
+  function recordTaskSpan(
     context: WriteSequencerContext,
     role: TransactionTaskRole,
-    event: "span.started" | "span.ended",
-    outcome?: "done" | "failed" | "cancelled",
-    deliverySafe = false,
-  ): void {
+    outcome?: StepOutcome,
+  ): ExecutorSpanEvent {
     const envelope = context.run.envelope;
     const trace = TraceIdSchema.parse(envelope.traceId);
     const spanPath = transactionTaskSpanPath(context, role);
-    const span = ExecutorSpanEventSchema.parse({
-      t: event,
+    const at = instant();
+    const identity = { attempt: envelope.attempt, execution: spanPath, at };
+    try {
+      deps.authority.authority.runStateFacts.step(envelope.runId, context.claim, outcome === undefined
+        ? { kind: "step-started", ...identity, name: role }
+        : { kind: "step-finished", ...identity, outcome, notRunReason: null });
+    } catch (error) { throw ownerLostRefusal(error); }
+    return ExecutorSpanEventSchema.parse({
+      t: outcome === undefined ? "span.started" : "span.ended",
       kind: "task",
-      ts: instant(),
+      ts: at,
       workflow: context.descriptor.id,
       runId: envelope.runId,
       attempt: envelope.attempt,
       traceId: trace,
       spanPath,
       parentSpanPath: trace,
-      ...(event === "span.started" ? { name: role } : { outcome: outcome ?? "done" }),
+      ...(outcome === undefined ? { name: role } : { outcome }),
     });
-    if (deliverySafe) {
-      try { deps.emitter.emit(span); }
+  }
+
+  function startTaskStep(context: WriteSequencerContext, role: TransactionTaskRole) {
+    const start = recordTaskSpan(context, role);
+    let reportStartDeliveryFailure: (() => void) | undefined;
+    try { deps.emitter.emit(start); }
+    catch { reportStartDeliveryFailure = () => reportDiagnosticFailure(context); }
+    return (outcome: StepOutcome) => {
+      const end = recordTaskSpan(context, role, outcome);
+      reportStartDeliveryFailure?.();
+      return end;
+    };
+  }
+
+  function bufferTaskStep(context: WriteSequencerContext, role: TransactionTaskRole) {
+    const recordFinish = startTaskStep(context, role);
+    const deliveries: (() => void)[] = [];
+    const log = bufferTaskLog(entry => deliveries.push(() => deps.log[entry.level](entry.message, entry.fields)));
+    const observe = (taskId: TaskId, batch: BoundedTaskRecordBatch) => {
+      const event = observedBatchEvent(context, role, taskId, batch);
+      deliveries.push(() => deps.emitter.emit(event));
+    };
+    const finish = (outcome: StepOutcome) => {
+      const end = recordFinish(outcome);
+      for (const deliver of deliveries) {
+        try { deliver(); } catch { reportDiagnosticFailure(context); }
+      }
+      try { deps.emitter.emit(end); }
       catch { reportDiagnosticFailure(context); }
-    } else deps.emitter.emit(span);
+    };
+    return { log, observe, finish };
   }
 
   function failureMessage(error: unknown): string {
@@ -1114,14 +1123,18 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     context: WriteSequencerContext,
     role: TransactionTaskRole,
     taskFailure: unknown,
+    finish: (outcome: StepOutcome) => void,
   ): unknown {
+    rethrowIfOwnerLost(taskFailure);
     try {
       const current = role === "verify" ? undefined : deps.authority.authority.runs.get(context.run.envelope.runId);
       const interrupted = current !== undefined
         && (context.signal.aborted || current.pause?.state === "requested" || current.cancelRequested === true);
-      emitTaskSpan(context, role, "span.ended", interrupted ? "cancelled" : "failed");
+      finish(interrupted ? "cancelled" : "failed");
       return taskFailure;
     } catch (spanFailure) {
+      // The closing fact's owner check saw the claim lost: that refusal passes on unchanged.
+      if (isOwnerLost(spanFailure)) return spanFailure;
       return aggregateSecondaryFailure(
         taskFailure,
         spanFailure,
@@ -1139,9 +1152,10 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     recheck?: Readonly<{ transactionId?: string }>,
   ): Promise<RuntimeProbeVerdict> {
     const instance = resolvedInstanceFor(context, systemOf(commitContract.id));
-    emitTaskSpan(context, role, "span.started");
+    const step = bufferTaskStep(context, role);
+    let verdict: RuntimeProbeVerdict;
     try {
-      const verdict = await executeIdempotencyProbe(deps, {
+      verdict = await executeIdempotencyProbe({ ...deps, log: step.log }, {
         commitContract,
         commitInput,
         parkedRecheck: recheck !== undefined,
@@ -1149,13 +1163,13 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         instance,
         signal: context.signal,
         screenshotOwner: { nodeId: String(context.node.id), attempt: context.run.envelope.attempt, log: context.captureLog ?? deps.log },
-        onRecord: (taskId, batch) => emitObservedBatch(context, role, taskId, batch),
+        onRecord: step.observe,
       });
-      emitTaskSpan(context, role, "span.ended", "done");
-      return verdict;
     } catch (error) {
-      throw preserveTaskFailure(context, role, error);
+      throw preserveTaskFailure(context, role, error, step.finish);
     }
+    step.finish("done");
+    return verdict;
   }
 
   async function readPrewriteProbe(
@@ -1170,6 +1184,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     try {
       verdict = await runLiveProbe(context, commitContract, commitInput, role);
     } catch (error) {
+      rethrowIfOwnerLost(error);
       throw new WriteSafetyAuthorityError(
         `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
           + "refusing to fence or click because the target state is unknown",
@@ -1259,7 +1274,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     outputValue: JsonValue;
     recordObservedPresent?: unknown;
   }>): Promise<unknown> {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     const { context, commitContract } = input;
     const envelope = context.run.envelope;
     const now = instant();
@@ -1319,6 +1333,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       });
       requireLifecycleApplied(applied);
     });
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     return {
       disposition: "already-present",
       proofSource: input.proofSource,
@@ -1462,6 +1477,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     context: WriteSequencerContext,
     failure: PostFenceWriteFailure,
     cause: Error = failure,
+    deliverCommitEnd?: () => void,
   ): Promise<never> {
     let closeFailure: string | undefined;
     try {
@@ -1469,7 +1485,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     } catch (error) {
       closeFailure = error instanceof Error ? error.message : "non-Error";
     }
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     const now = instant();
     const envelope = context.run.envelope;
     deps.authority.withAuthorityTransaction((repositories) => {
@@ -1511,6 +1526,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       });
       requireLifecycleApplied(applied);
     });
+    deliverCommitEnd?.();
+    await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
     if (closeFailure !== undefined) {
       try {
         deps.log.warn("browser close before write park failed", { writeIntentId: failure.writeIntentId, error: closeFailure });
@@ -1531,8 +1548,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     proofSource: "normal-output" | "recovery-probe",
     proofValue: JsonValue,
     outputValue: JsonValue,
+    deliverCommitEnd?: () => void,
   ) {
-    if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
     try {
       const commitContract = context.node.commit.uses;
       const built = buildCommittedSettlement({
@@ -1550,6 +1567,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           checkpoint: built.checkpoint, commit: built.commit,
         }, { kind: "advance-running", claim: context.claim, claimedAt: claimedAtFor(context), port: deps.lifecycle }, deps.hooks);
       });
+      deliverCommitEnd?.();
+      await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
       return built.outcome;
     } catch (error) {
       throw new PostFenceWriteFailure({
@@ -1639,32 +1658,29 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     }
 
     let verdict: z.output<ReturnType<typeof probeVerdictSchema>>;
-    let verifySpanStarted = false;
+    let verifyStep: ReturnType<typeof bufferTaskStep> | undefined;
     try {
       const verifyTask = requireTask(completion.verify.taskId, `${completion.kind} verifier`);
       const verifyInput: unknown = verifyTask.contract.input.parse(input.commitInput);
-      emitTaskSpan(input.context, "verify", "span.started", undefined, true);
-      verifySpanStarted = true;
-      const { raw } = await invokeTransactionTask(
-        input.context,
-        "verify",
+      const step = bufferTaskStep(input.context, "verify");
+      verifyStep = step;
+      const { raw } = await invokeBoundedTask(
+        deps,
         completion.verify.taskId,
         input.signal,
         (innerSignal, recordData) => {
           const run = RunnableTaskSchema.parse(verifyTask.impl.run);
           return run({
             input: verifyInput,
-            ctx: { ...taskCtxCommon(completion.verify.taskId, innerSignal, recordData, input.context), driver: input.driver },
+            ctx: { ...taskCtx(completion.verify.taskId, innerSignal, recordData, step.log), driver: input.driver },
           });
         },
+        batch => step.observe(completion.verify.taskId, batch),
       );
       await input.captureScreenshot();
       verdict = probeVerdictSchema(completion.proofSchema).parse(verifyTask.contract.output.parse(raw));
-      emitTaskSpan(input.context, "verify", "span.ended", "done", true);
     } catch (error) {
-      const preserved = verifySpanStarted
-        ? preserveTaskFailure(input.context, "verify", error)
-        : error;
+      const preserved = verifyStep === undefined ? error : preserveTaskFailure(input.context, "verify", error, verifyStep.finish);
       throw postFence(
         "unknown",
         `${completion.verify.taskId} could not set up or verify the landing state after the click`,
@@ -1674,6 +1690,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         preserved,
       );
     }
+    verifyStep.finish("done");
     if (verdict.state !== "present") {
       const parkCode: WriteIntentParkCode = verdict.state === "ambiguous" ? "ambiguous" : "unknown";
       throw postFence(
@@ -1783,7 +1800,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       }
     }
     if (verdict.state === "absent" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
-      if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
       context.signal.throwIfAborted();
       const resolvedAt = instant();
       if (context.run.envelope.buildId === currentBuildId() && isFreshParkedWriteAbsence(intent, verdict.evidence, resolvedAt)) {
@@ -1797,6 +1813,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
               bindingProofDigest: intent.bindingProofDigest, idempotencyKeyDigest: intent.idempotencyKeyDigest,
               runId: intent.runId, runAttempt: intent.runAttempt, decision: "absent", resolvedAt } });
           if (resolved.status !== "retryable") throw new Error("parked-write-absence-settlement-required");
+          await flushSettlementDiagnostics(deps.flushDiagnostics, deps.log);
           return { disposition: "retry-after-read" as const, intent: resolved, probeCompletedAt };
         } catch (error) {
           return parkAfterFence(context, new PostFenceWriteFailure({ writeIntentId: intent.writeIntentId, generation: intent.generation,
@@ -2090,34 +2107,40 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     const afterPrepareSpanPath = `${trace}/${String(node.id)}/prepare`;
 
     let retainedIntent: AttemptingIntent | undefined;
+    let commitEnd: ExecutorSpanEvent | undefined;
+    const deliverCommitEnd = () => {
+      if (commitEnd === undefined) return;
+      try { deps.emitter.emit(commitEnd); }
+      catch { reportDiagnosticFailure(context); }
+    };
     const commitInLease: TransactionDriverOperation<unknown> = (driver, ownership, captureScreenshot) => {
       const performCommitAndVerify = async () => {
         const leaseId = deps.ids.uuid();
 
         /* beat ② — prepare stages the page; output is preview data only */
-        emitTaskSpan(context, "prepare", "span.started");
+        const prepareStep = bufferTaskStep(context, "prepare");
         let prepareOutput: unknown;
         try {
-          const { raw } = await invokeTransactionTask(
-            context,
-            "prepare",
+          const { raw } = await invokeBoundedTask(
+            deps,
             prepareContract.id,
             ownership.signal,
             (innerSignal, recordData) => {
               const runImpl = RunnableTaskSchema.parse(prepareTask.impl.run);
               return runImpl({
                 input: prepareInput,
-                ctx: { ...taskCtxCommon(prepareContract.id, innerSignal, recordData, context), driver,
+                ctx: { ...taskCtx(prepareContract.id, innerSignal, recordData, prepareStep.log), driver,
                   captureScreenshot: () => captureScreenshot("step") },
               });
             },
+            batch => prepareStep.observe(prepareContract.id, batch),
           );
           await captureScreenshot("step");
           prepareOutput = prepareContract.output.parse(raw);
-          emitTaskSpan(context, "prepare", "span.ended", "done");
         } catch (error) {
-          throw preserveTaskFailure(context, "prepare", error);
+          throw preserveTaskFailure(context, "prepare", error, prepareStep.finish);
         }
+        prepareStep.finish("done");
         const stagedPageState = stagedPageStateOf(prepareOutput, prepareContract);
 
         /* beat ③ — kernel-owned fresh binding proof on this exact page */
@@ -2138,7 +2161,6 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         /* beat ④ — probe→fence budget, then the durable CAS before any click */
         assertProbeFresh();
         // Buffer fallible span and data sinks until the commit callback settles; none may interrupt fence-to-click.
-        emitTaskSpan(context, "commit", "span.started");
         const fencedAt = instant();
         const deferredFenceEvent = ExecutorSpanEventSchema.parse({
           t: "transaction.fenced",
@@ -2190,20 +2212,28 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           outcome: { state: "attempting" },
           recordedAt: fencedAt,
         });
-        if (deps.beforeConfirmedWrite !== undefined) await deps.beforeConfirmedWrite();
+        const recordCommitFinish = startTaskStep(context, "commit");
         let fencedRecord: WriteIntentRecord;
-        if (ownership.signal.aborted) {
-          throw ownership.signal.reason instanceof Error
-            ? ownership.signal.reason
-            : new Error(`${commitContract.id} was cancelled before its write fence`);
-        }
-        refuseRequestedCancellation(context);
+        const lost: { refusal?: RunLifecycleRefusedError } = {};
         try {
+          // A failed log channel may still settle authority, but cannot admit a new external click.
+          if (deps.flushDiagnostics !== undefined) await deps.flushDiagnostics();
+          if (ownership.signal.aborted) {
+            throw ownership.signal.reason instanceof Error
+              ? ownership.signal.reason
+              : new Error(`${commitContract.id} was cancelled before its write fence`);
+          }
+          refuseRequestedCancellation(context);
           const resolution = deps.authority.withAuthorityTransaction(({ writeIntents }) => {
             const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
             const result = refenceExpectedVersion === undefined
               ? writeIntents.fenceAttempt(fence)
               : writeIntents.refenceRetryable({ ...fence, expectedVersion: refenceExpectedVersion });
+            if (result.state === "refused" && result.refusal.reason === "lost") {
+              // A lost owner fenced nothing: unwind as the owner check's refusal, so the transaction does no commit-side work.
+              lost.refusal = new RunLifecycleRefusedError(result);
+              throw new WorkerControlRefusal("worker-execution-lost");
+            }
             assertProbeFresh();
             return result;
           });
@@ -2216,10 +2246,15 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           }
           fencedRecord = resolution.intent;
         } catch (error) {
-          throw preserveTaskFailure(context, "commit", error);
+          if (lost.refusal !== undefined) throw lost.refusal;
+          throw preserveTaskFailure(context, "commit", error, outcome => {
+            const end = recordCommitFinish(outcome);
+            try { deps.emitter.emit(end); } catch { reportDiagnosticFailure(context); }
+          });
         }
         if (fencedRecord.status !== "attempting") {
           // Keep corrupt fence-result checks outside the pre-fence catch; no emitter may run after a claimed fence.
+          commitEnd = recordCommitFinish("failed");
           throw new PostFenceWriteFailure({
             writeIntentId: fencedRecord.writeIntentId,
             generation: fencedRecord.generation,
@@ -2236,29 +2271,36 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         }
         const fenced: AttemptingIntent = fencedRecord;
         retainedIntent = fenced;
-        ownership.retainAfterFence();
 
         /* beat ⑤ — the external commit under the minted capability */
-        const capability = mintMutationCapability(fenced.generation, fenced.bindingProofDigest, () => probeDeadline - deps.clock.monotonicMs());
         const bufferedCommitObservations: BoundedTaskRecordBatch[] = [];
-        const bufferedCommitLogs: BufferedCommitLog[] = [];
+        const bufferedCommitLogs: BufferedTaskLog[] = [];
+        const commitLog = bufferTaskLog(entry => bufferedCommitLogs.push(entry));
         let commitSettlement:
           | Readonly<{ state: "done"; raw: unknown }>
           | Readonly<{ state: "failed"; error: unknown }>;
-        const commitInvocation = beginBoundedTask(
-          deps,
-          commitContract.id,
-          ownership.signal,
-          (innerSignal, recordData) => {
-            const runImpl = RunnableTaskSchema.parse(commitTask.impl.run);
-            assertProbeFresh();
-            return runImpl({
-              input: commitInput,
-              ctx: { ...taskCtxCommon(commitContract.id, innerSignal, recordData, context, bufferedCommitLogs), driver, mutation: capability },
-            });
-          },
-          (batch) => bufferedCommitObservations.push(batch),
-        );
+        let commitInvocation: BoundedTaskInvocation;
+        try {
+          ownership.retainAfterFence();
+          const capability = mintMutationCapability(fenced.generation, fenced.bindingProofDigest, () => probeDeadline - deps.clock.monotonicMs());
+          commitInvocation = beginBoundedTask(
+            deps,
+            commitContract.id,
+            ownership.signal,
+            (innerSignal, recordData) => {
+              const runImpl = RunnableTaskSchema.parse(commitTask.impl.run);
+              assertProbeFresh();
+              return runImpl({
+                input: commitInput,
+                ctx: { ...taskCtx(commitContract.id, innerSignal, recordData, commitLog), driver, mutation: capability },
+              });
+            },
+            (batch) => bufferedCommitObservations.push(batch),
+          );
+        } catch (error) {
+          commitEnd = recordCommitFinish("failed");
+          throw error;
+        }
         try {
           const { raw } = await commitInvocation.bounded;
           commitSettlement = { state: "done", raw };
@@ -2276,6 +2318,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           commitSettlement = { state: "failed", error: failure };
         }
 
+        commitEnd = recordCommitFinish(commitSettlement.state);
         let captureFailure: Readonly<{ error: unknown }> | undefined;
         try { await captureScreenshot("after-submit"); }
         catch (error) { captureFailure = { error }; reportDiagnosticFailure(context); }
@@ -2285,14 +2328,8 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           for (const entry of bufferedCommitLogs) deps.log[entry.level](entry.message, entry.fields);
           deps.emitter.emit(deferredFenceEvent);
           for (const batch of bufferedCommitObservations) {
-            emitObservedBatch(context, "commit", commitContract.id, batch);
+            deps.emitter.emit(observedBatchEvent(context, "commit", commitContract.id, batch));
           }
-          emitTaskSpan(
-            context,
-            "commit",
-            "span.ended",
-            commitSettlement.state === "done" ? "done" : "failed",
-          );
         } catch (error) {
           emissionFailure = { error };
         }
@@ -2372,7 +2409,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       return completeProtectedWrite({
         performCommitAndVerify,
         settleVerified: async proof => {
-          const settled = await settleVerified(context, proof.intent, "normal-output", proof.proofValue, proof.outputValue);
+          const settled = await settleVerified(context, proof.intent, "normal-output", proof.proofValue, proof.outputValue, deliverCommitEnd);
           // A later lease cleanup failure cannot park a durably committed Save.
           retainedIntent = undefined;
           return settled;
@@ -2397,12 +2434,14 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
         },
       );
     } catch (error) {
+      // Before the fence nothing is retained, so a lost owner leaves; after it, recovery keeps its path.
+      if (retainedIntent === undefined) rethrowIfOwnerLost(error);
       if (error instanceof PostFenceWriteFailure) {
-        return parkAfterFence(context, error);
+        return parkAfterFence(context, error, error, deliverCommitEnd);
       }
       if (error instanceof AggregateError && error.cause instanceof PostFenceWriteFailure
         && error.cause.authorityReason.evidence.kind === "settlement") {
-        return parkAfterFence(context, error.cause, error);
+        return parkAfterFence(context, error.cause, error, deliverCommitEnd);
       }
       if (retainedIntent !== undefined) {
         const failure = new PostFenceWriteFailure({
@@ -2416,7 +2455,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           authorityReason: authorityReason(context.run, "post-fence-session-exception", "session", authorityExceptionDetail(error)),
           cause: error,
         });
-        return parkAfterFence(context, failure);
+        return parkAfterFence(context, failure, failure, deliverCommitEnd);
       }
       if (error instanceof FenceLostRaceError) {
         // The staged page is already poison-closed. Route the race winner:
@@ -2561,6 +2600,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
       try {
         verdict = await runLiveProbe(context, commitContract, commitInput);
       } catch (error) {
+        rethrowIfOwnerLost(error);
         throw new WriteSafetyAuthorityError(
           `preview probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} failed; `
             + "the preview refuses because the real run could not prove a safe target state",
@@ -2632,28 +2672,28 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
     return deps.sessions.withDriver(need, instance, context.signal, async (driver, captureScreenshot) => {
       const prepareInput: unknown = prepareContract.input.parse(context.previewBinding?.prepare ?? node.prepare.bind(context.scope));
       if (!usesSamples && containsDryRunSample(prepareInput)) throw new TaskError(prepareContract.id, "DRY_RUN_SAMPLE_UNDECLARED", "Dry-run sample values require declared preview provenance.");
-      emitTaskSpan(context, "prepare", "span.started");
+      const prepareStep = bufferTaskStep(context, "prepare");
       let prepareOutput: unknown;
       try {
-        const { raw } = await invokeTransactionTask(
-          context,
-          "prepare",
+        const { raw } = await invokeBoundedTask(
+          deps,
           prepareContract.id,
           context.signal,
           (innerSignal, recordData) => {
             const runImpl = RunnableTaskSchema.parse(prepareTask.impl.run);
             return runImpl({
               input: prepareInput,
-              ctx: { ...taskCtxCommon(prepareContract.id, innerSignal, recordData, context), driver,
+              ctx: { ...taskCtx(prepareContract.id, innerSignal, recordData, prepareStep.log), driver,
                 captureScreenshot: () => captureScreenshot() },
             });
           },
+          batch => prepareStep.observe(prepareContract.id, batch),
         );
         prepareOutput = prepareContract.output.parse(raw);
-        emitTaskSpan(context, "prepare", "span.ended", "done");
       } catch (error) {
-        throw preserveTaskFailure(context, "prepare", error);
+        throw preserveTaskFailure(context, "prepare", error, prepareStep.finish);
       }
+      prepareStep.finish("done");
       const stagedPageState = stagedPageStateOf(prepareOutput, prepareContract);
       const observedAt = instant();
       const subjectSpec = commitContract.subject;
@@ -2676,6 +2716,7 @@ export function createWriteSequencer(deps: WriteSequencerDependencies): Producti
           if (proof.kind !== "subject-match") throw new Error("person subject produced a non-subject proof");
           subject = { state: "match", evidence: proof.expected };
         } catch (error) {
+          rethrowIfOwnerLost(error);
           throw new Error(
             `dry-run subject observation for "${node.id}" did not match; the real write would refuse to fence: `
             + `${error instanceof Error ? error.message : "non-Error"}`,

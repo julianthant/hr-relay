@@ -12,6 +12,7 @@ export interface ApplicationUpdateHost {
 
 export function createApplicationLifecycle(input: Readonly<{
   database: AuthorityDatabase;
+  workflowRegistered?: (workflowId: string) => boolean;
   requestQuit(): void;
   updateHost?: ApplicationUpdateHost;
   onFailure(error: unknown): void;
@@ -29,8 +30,11 @@ export function createApplicationLifecycle(input: Readonly<{
     return ApplicationLifecycleSchema.parse({ runtimeGeneration: runtime.generation,
       state: applicationStateOf({ quitting, admission: admission.state }), pause: applicationPauseOf(active),
       targets: active.map(run => ({ runId: run.envelope.runId, expectedVersion: run.version,
-        ...(run.pause === undefined ? {} : { pause: run.pause }), pauseUnavailable: interruptTransition(run, { kind: "pause" }).state === "refused" })),
+        ...(run.pause === undefined ? {} : { pause: run.pause }), pauseUnavailable: input.workflowRegistered?.(run.envelope.workflow) === false
+          || interruptTransition(run, { kind: "pause" }).state === "refused" })),
       update: input.updateHost === undefined ? "installer-unavailable" : busy || blocked ? "deferred" : input.updateHost.pending() ? "pending" : "idle",
+      ...(active.some(run => run.lifecycle.state !== "parked-write" && input.workflowRegistered?.(run.envelope.workflow) === false)
+        ? { quitUnavailable: true } : {}),
     });
   });
   const observeQuit = () => {

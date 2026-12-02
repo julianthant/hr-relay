@@ -89,14 +89,15 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   let lastWall = clock.nowMs(), leaseExpiry = Infinity;
   let safetyAt = clock.monotonicMs() + 60_000;
 
-  // Fold whatever span history already exists before serving a single count.
+  // Admit the authority snapshot before serving counts.
   const fold = startStartupObservation("timeline-fold");
-  projection.rebuildFromTimeline();
+  projection.rebuildFromAuthority();
   const initialHealth = projection.health();
   fold?.(initialHealth.state === "degraded" ? "failed" : "completed");
   if (initialHealth.state === "degraded") {
     throw new Error(`dashboard refused to start over a degraded projection: ${initialHealth.lastError ?? "unknown"}`);
   }
+  projection.rebuildFromTimeline();
   // A timeline composed without the runtime's lanes owns a navigation lane for its own lifetime.
   const lanes = readLanes ?? createDashboardReadHost({ admission, database, clock, lanes: ["navigation"] });
   const reader = createDashboardBackgroundReader(lanes);
@@ -145,7 +146,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
       const now = clock.nowMs(), elapsed = clock.monotonicMs();
       const safety = elapsed >= safetyAt;
       const leaseDue = now >= leaseExpiry || now < lastWall;
-      const degraded = projection.health().state === "degraded";
+      const degraded = projection.logHealth().state === "degraded" || projection.health().state === "degraded";
       const current = safety || leaseDue || degraded ? database.capturedChangeKey() : database.pollCapturedChangeKey();
       const unchanged = !("state" in key) && key.changeLogSeq === current.changeLogSeq && key.schemaCookie === current.schemaCookie;
       const currentLog = input.logs?.committedRevision();
@@ -154,6 +155,7 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
         lastWall = now;
         return;
       }
+      if (!unchanged || projection.health().state === "degraded") projection.ingestAuthority();
       if (pending !== undefined) {
         checkAfterRead = true;
         // Initial worker validation can take longer than the timeline's publication deadline.

@@ -10,6 +10,7 @@ import {
   healthyCrmDriver,
   healthyUcpathDriver,
   personLookupQueuedRun,
+  recordingLogger,
   sessionFactoryHarness,
 } from "../../../support/helpers/phase1f-executor-harness.js";
 
@@ -42,11 +43,13 @@ it.each([
   database.authority.runs.enqueue(personLookupQueuedRun());
   const failure = new Error("synthetic heartbeat write failure");
   const closeFailure = new Error("synthetic browser close failure");
+  const logger = recordingLogger();
   const cancelledTaskSpanFailure = new Error("synthetic cancelled task span write failure");
   const workerEndSpanFailure = new Error("synthetic worker end span write failure");
   let claims = 0;
   const settled = runWorkerLoop({
     ...h.deps,
+    log: logger.log,
     emitter: {
       emit(event) {
         if (throwSpans && event.t === "span.ended") {
@@ -102,8 +105,9 @@ it.each([
       assert.equal(heartbeatError.cause, failure);
       assert.ok(browserError instanceof WorkerSessionClosureUnprovedError);
       assert.ok(browserError.errors.includes(closeFailure));
-      assert.deepEqual(drainErrors, throwSpans ? [cancelledTaskSpanFailure, workerEndSpanFailure] : []);
+      assert.deepEqual(drainErrors, []);
     }
+    assert.equal(logger.entries().filter(entry => entry === "warn:Settlement diagnostic delivery failed.").length, throwSpans ? 2 : 0);
     assert.ok(sessions.closeReasons().includes("poisoned"));
     if (!throwSpans) {
       assert.ok(h.emitter.events().some(event => event.t === "span.ended" && event.kind === "task" && event.outcome === "cancelled"));

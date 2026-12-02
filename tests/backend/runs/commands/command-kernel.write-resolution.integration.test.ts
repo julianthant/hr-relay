@@ -62,6 +62,23 @@ describe("write resolution", () => {
     assert.equal(harness.database.authority.runs.get(parked.runId)?.lifecycle.state, "queued");
   });
 
+  it("refuses every parked-write command when the stored workflow is undeclared", async () => {
+    const harness = await createHarness(undefined, { descriptors: [] });
+    const parked = await parkOnWrite(harness);
+    for (const type of ["recheck-write", "resolve-write-absent", "fail-read-back"] as const) {
+      const result = harness.kernel.execute(runCommand(type, parked.runId, parked.version, {
+        target: { runId: parked.runId, expectedVersion: parked.version, writeIntentId: parked.intent.writeIntentId,
+          writeAttemptId: parked.intent.currentAttemptId, bindingProofDigest: parked.intent.bindingProofDigest,
+          intentGeneration: parked.intent.generation },
+        payload: { occurrenceKeyDigest: parked.intent.idempotencyKeyDigest },
+      }));
+      assert.ok(result.state === "rejected");
+      assert.equal(result.code, "target-not-found");
+    }
+    assert.deepEqual(harness.writeCalls, []);
+    assert.equal(harness.database.authority.runs.get(parked.runId)?.version, parked.version);
+  });
+
   it("CAS-conflicts on a stale version and rejects a stale intent generation", async () => {
     const harness = await createHarness();
     const parked = await parkOnWrite(harness);

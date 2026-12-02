@@ -14,6 +14,7 @@ import { personLookupDescriptor, separationsDescriptor } from "../../../support/
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
+const personLookupOnly = { resolve: (workflow: string) => workflow === "person-lookup" ? personLookupDescriptor : undefined };
 const {world, runRecordOf, queuedEventOf, CLAIM, otherConnection, appendOther, seedWorld, cleanup } = createRunQueueProjectionTestWorld(profileFixtures.create);
 
 function corruptLatest(w: DashboardWorld): void {
@@ -55,6 +56,11 @@ describe("THE run/queue projection", () => {
       ["active", "pending", "pending", "pending", "pending", "pending", "pending"]);
 
     w.writer.emit({ ...base, t: "gate.opened", spanPath: traceOf(1), gate: "identity-approval", ts: instantOffsetOf(0, 3_000) });
+    const enqueuedAt = w.authority.getRun(uuidOf(1))?.envelope.enqueuedAt;
+    assert.ok(enqueuedAt);
+    w.authority.put(runRecordOf({ seed: 1, workflow: "separations", enqueuedAt,
+      lifecycle: { state: "parked-gate", gateId: "identity-approval", parkedAt: instantOffsetOf(0, 3_000), resumeAt: "identity-approval" },
+      claimGeneration: 1, version: 3 }));
     assert.deepEqual(w.projection.queueSurface(uuidOf(1))?.pipeline.map(({ state }) => state),
       ["active", "pending", "pending", "blocked", "pending", "pending", "pending"]);
 
@@ -103,7 +109,7 @@ describe("THE run/queue projection", () => {
 
   it("projects a current lifetime claim from authority and never opens a browser from a span", async () => {
 
-    const w = await world();
+    const w = await world({ descriptors: personLookupOnly });
     declareProjectionWorker(w.authority, "person-lookup-worker-1", 1);
     w.authority.putWorkerMember(workerMemberOf(w.authority, { activity: { state: "busy", runId: uuidOf(1) }, version: 7 }));
     w.writer.emit({
@@ -135,7 +141,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("keeps observed browser spans from fabricating current physical ownership", async () => {
-    const w = await world();
+    const w = await world({ descriptors: personLookupOnly });
     declareProjectionWorker(w.authority, "person-lookup-worker-1", 1);
     w.authority.putWorkerMember(workerMemberOf(w.authority));
     const spanPath = `worker/person-lookup/person-lookup-worker-1/browser:ucpath#${uuidOf(50)}`;
@@ -160,7 +166,7 @@ describe("THE run/queue projection", () => {
   });
 
   it("splits an exited member by its observed outcome and serves the terminal facts", async () => {
-    const w = await world();
+    const w = await world({ descriptors: personLookupOnly });
     declareProjectionWorker(w.authority, "person-lookup-worker-1", 1);
     declareProjectionWorker(w.authority, "person-lookup-worker-2", 2);
     w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId: "person-lookup-worker-1", state: "exited", version: 4,
@@ -287,8 +293,9 @@ describe("THE run/queue projection", () => {
     queuedEventOf(w, { seed: 1 });
     corruptLatest(w);
     w.projection.rebuildFromTimeline();
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /timeline rebuild failed/);
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /timeline rebuild failed/);
+    assert.equal(w.projection.health().state, "live");
   });
 
 
@@ -372,15 +379,16 @@ describe("THE run/queue projection", () => {
       spanPath: "worker/other-worker", ts: w.clock.now().toISOString(), name: "Worker" });
     corruptLatest(w);
     w.projection.ingestFromTimeline();
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /timeline ingest failed/);
-    assert.equal(w.scheduledRebuilds.length, 1);
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /timeline ingest failed/);
     // The line is real history on disk, so recovery cannot succeed either —
     // it refuses the same line by name instead of quietly reading past it.
-    w.scheduledRebuilds[0]();
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /timeline rebuild failed/);
-    assert.throws(() => w.projection.buildDashboardDayWire(DAY), /degraded and refuses to serve counts/);
+    w.projection.ingestFromTimeline();
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /timeline rebuild failed/);
+    assert.throws(() => w.projection.runLogSnapshot(uuidOf(1)), /log projection is degraded/);
+    assert.equal(w.projection.health().state, "live");
+    assert.deepEqual(w.scheduledRebuilds, []);
   });
 
   it("a rebuild resets the tail cursors, so replayed history is never refolded", async () => {
@@ -407,9 +415,10 @@ describe("THE run/queue projection", () => {
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...CLAIM }, claimGeneration: 1 }));
     claimEventOf(w, 1); // canonical queued -> running: snapshot
     taskEventsOf(w, 1, "searching"); // still running: patch
+    // Each timeline batch also publishes its runs' log notice ahead of the authority publication.
     const kinds = w.changes.map(({ kind }) => kind);
-    assert.deepEqual(kinds, ["snapshot", "snapshot", "patch"]);
-    const patch = w.changes[2];
+    assert.deepEqual(kinds, ["runs", "snapshot", "runs", "snapshot", "runs", "patch"]);
+    const patch = w.changes[5];
     if (patch.kind !== "patch") assert.fail("expected a patch change");
     assert.equal(patch.day, DAY);
     assert.equal(patch.patch.operation, "replace-queue-surface");

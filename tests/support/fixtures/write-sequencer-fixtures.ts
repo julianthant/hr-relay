@@ -294,6 +294,8 @@ export interface WriteFixtureWorld {
   /** Throw only after the probe has recorded its observation. */
   probeThrowsAfterRecord?: Error;
   probeWait?: Promise<void>;
+  /** When set, closing the browser session throws it (cleanup fault). */
+  closeThrows?: Error;
   /** Mutation control: author one unclassified point and require a loud refusal. */
   recordUndeclaredProbeField: boolean;
   /** Mutation control: author one unclassified commit point after the click. */
@@ -733,7 +735,10 @@ export function writeFixtureSessions(world: WriteFixtureWorld): SessionFactoryHa
   const harness = sessionFactoryHarness({ ucpath: () => createFixtureDriver(world) });
   return { ...harness, factory: { ...harness.factory, open: async input => {
     const resource = await harness.factory.open(input);
-    return { ...resource, screenshot: async () => ({ state: "available" as const, sessionId: resource.sessionId,
+    return { ...resource, close: async closeInput => {
+      if (world.closeThrows !== undefined) throw world.closeThrows;
+      return resource.close(closeInput);
+    }, screenshot: async () => ({ state: "available" as const, sessionId: resource.sessionId,
       pageVersion: 1, observedAt: WRITE_FIXTURE_NOW, bytes: new Uint8Array([137, 80, 78, 71]), width: 1280, height: 720 }) };
   } } };
 }

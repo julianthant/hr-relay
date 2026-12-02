@@ -941,8 +941,10 @@ describe("control-command-single-path", () => {
           continue;
         }
         if (path === "src/backend/runs/queries/run-detail/gate-park.ts" && token === "commandAudits") {
-          const uses = content.match(/\bcommandAudits\.[A-Za-z]+/gu) ?? [];
-          if (uses.length !== 1 || uses[0] !== "commandAudits.parkedWriteChecks") violations.push(`${path} may only read its run's parked-write check audits`);
+          const uses = content.match(/\bcommandAudits\b/gu) ?? [];
+          if (uses.length !== 1 || !content.includes("readStoredParkedWriteChecks(deps, authority, repositories?.commandAudits)")) {
+            violations.push(`${path} may only hand its command audits to the stored parked-write check read`);
+          }
           continue;
         }
         if (expectedSettingsAuditReads !== undefined && token === "commandAudits") {

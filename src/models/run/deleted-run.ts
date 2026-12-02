@@ -15,7 +15,7 @@ export const DeletedRunOriginSchema = z.enum(["queue", "storage"]);
 
 export const DeletedRunTableSchema = z.enum([
   "delegation_dependencies", "run_delegations", "diagnostic_files", "diagnostic_snapshots",
-  "run_receipts", "run_results", "run_failures", "timeline_events", "gate_results",
+  "run_receipts", "run_results", "run_failures", "run_state_facts", "timeline_events", "gate_results",
   "run_checkpoints", "dryrun_results", "notifications", "run_search", "runs",
 ]);
 

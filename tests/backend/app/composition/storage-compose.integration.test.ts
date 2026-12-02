@@ -1,7 +1,7 @@
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import { backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { restoreNewestPersonBackup } from "../../../../src/backend/app/composition/storage-compose.js";
+import { restoreNewestPersonBackup } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
