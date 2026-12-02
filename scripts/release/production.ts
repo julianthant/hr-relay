@@ -173,7 +173,7 @@ export function productionRelease(report: (message: string) => void) {
       await holdStoppedDashboard();
     },
     deploy,
-    async lookupPerson() {
+    lookupPerson: async () => {
       token = undefined;
       await signIn();
       await probeProductionPersonLookup(query);
@@ -236,7 +236,7 @@ export function productionRelease(report: (message: string) => void) {
           }
         } catch (rollbackError) {
           const failure = error instanceof Error ? error.message : "The production release check failed.";
-          throw new AggregateError([error, rollbackError], `${failure} Local rollback could not be confirmed.`);
+          throw new Error(`${failure} Local rollback could not be confirmed.`, { cause: rollbackError });
         }
         throw error;
       }

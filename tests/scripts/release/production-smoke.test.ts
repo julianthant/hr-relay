@@ -275,16 +275,21 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>,
   const child = Object.assign(new EventEmitter(), { pid: 4321, exitCode: null, signalCode: null, unref: vi.fn() });
   let running = false;
   let head: string | undefined;
-  const lock = {
-    assertHeld: vi.fn(),
-    close: vi.fn(async () => { operations.push("unlock"); }),
-  };
   vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "signed-out" })));
   vi.mocked(homedir).mockReturnValue(home);
   vi.mocked(acquireRuntimeLifetimeLock).mockImplementation(async () => {
+    const actual = await vi.importActual<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(
+      "../../../src/backend/storage/admission/lifetime-lock.js",
+    );
+    const lock = await actual.acquireRuntimeLifetimeLock(0);
+    const close = lock.close.bind(lock);
+    vi.spyOn(lock, "close").mockImplementation(async () => {
+      await close();
+      operations.push("unlock");
+    });
     operations.push("lock");
-    return lock as Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>;
+    return lock;
   });
   vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
     expect(pid).toBe(-child.pid);
@@ -344,8 +349,8 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>,
   const github = githubRelease("42", run, report);
   const production = productionRelease(report);
   return {
-    attempted, before, operations, report, checkout, lock,
-    async release() {
+    attempted, before, operations, report, checkout,
+    release: async () => {
       try {
         await runRelease(false, {
           printPlan: () => {},
@@ -366,11 +371,15 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>,
 describe("failed production release", () => {
   it("checks the fixed subject under the release lock before spawning the dashboard", async () => {
     const lookup = vi.fn(async () => {});
-    const check = vi.fn(async () => ({ exitCode: 1 as const, output: privateDiagnostic }));
-    const { before, checkout, lock, operations, release, report } = failedRelease(true, lookup, check);
+    const checked = vi.fn();
+    const { before, checkout, operations, release, report } = failedRelease(true, lookup, async (lock, root) => {
+      lock.assertHeld();
+      checked(root);
+      return { exitCode: 1, output: privateDiagnostic };
+    });
 
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at Person Lookup test-data check.");
-    expect(check).toHaveBeenCalledExactlyOnceWith(lock, checkout);
+    expect(checked).toHaveBeenCalledExactlyOnceWith(checkout);
     expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
     expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
     expect(operations).not.toContain("start dashboard");
