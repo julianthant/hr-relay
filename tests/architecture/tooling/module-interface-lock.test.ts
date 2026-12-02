@@ -50,7 +50,7 @@ function resolveImport(importer: string, specifier: string, sources: Sources): s
   const raw = specifier.startsWith("@/") ? `src/dashboard/${specifier.slice(2)}`
     : specifier.startsWith(".") ? posix.join(posix.dirname(importer), specifier) : undefined;
   if (raw === undefined) return undefined;
-  return [raw, raw.replace(/\.js$/u, ".ts"), raw.replace(/\.js$/u, ".tsx"), `${raw}/index.ts`]
+  return [raw, raw.replace(/\.js$/u, ".ts"), raw.replace(/\.js$/u, ".tsx"), `${raw}/index.ts`, `${raw}/index.tsx`]
     .find(candidate => sources.has(candidate));
 }
 
@@ -217,8 +217,12 @@ describe("module interface lock", () => {
   });
 
   it("lets the module's own files and mirrored tests use its private files", () => {
-    const text = fixtureText("outside-private").replace("./kit/helper.js", "./helper.js");
-    assert.deepEqual(fixture({ "src/kit/other.ts": text, "tests/kit/helper.test.ts": text }), []);
+    const sibling = fixtureText("outside-private").replace("./kit/helper.js", "./helper.js");
+    const mirrored = fixtureText("outside-private").replace("./kit/helper.js", "../../src/kit/helper.js");
+    assert.deepEqual(fixture({ "src/kit/other.ts": sibling, "tests/kit/helper.test.ts": mirrored }), []);
+    assert.deepEqual(fixture({ "tests/other/helper.test.ts": mirrored }), [
+      "tests/other/helper.test.ts: imports private src/kit/helper.ts; import src/kit/kit.ts instead.",
+    ]);
   });
 
   it("admits an exactly frozen outside import and rejects a stale one", () => {
