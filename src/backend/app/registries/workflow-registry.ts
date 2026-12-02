@@ -17,14 +17,16 @@ import {
   workflowRoleRegistry,
 } from "../../../workflow-kit/validation/workflow-module-audit.js";
 import { taskStoreRegistry } from "./task-registry.js";
-import { CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
+import { ASSISTANT_ONLY_WORKFLOWS, CHILD_ONLY_WORKFLOWS, createWorkflowDescriptorRegistry, PUBLIC_WORKFLOWS, WORKFLOW_REGISTRATIONS } from "../../../workflows/registry.js";
 
 /** Binds one registered definition to the exact stores its contracts name. */
 export function composeRegisteredWorkflow(definition: AnyWorkflowDefinition): WorkflowModule {
   return composeWorkflowModule(compileWorkflow(definition), taskStoreRegistry.stores);
 }
 
-export const WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze(PUBLIC_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
+/** Standalone runtime modules for both operator and Assistant starts. */
+export const WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS]
+  .map(({ definition }) => composeRegisteredWorkflow(definition)));
 export const CHILD_ONLY_WORKFLOW_MODULES: readonly WorkflowModule[] = Object.freeze(CHILD_ONLY_WORKFLOWS.map(({ definition }) => composeRegisteredWorkflow(definition)));
 export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
   publicEntries: readonly PublicModule[],
@@ -61,7 +63,7 @@ export function createWorkflowRegistry<PublicModule extends WorkflowModule>(
 }
 
 const registry = createWorkflowRegistry(WORKFLOW_MODULES, CHILD_ONLY_WORKFLOW_MODULES);
-/** Resolve a public workflow, or refuse with its registered alternatives. */
+/** Resolve a standalone workflow, or refuse with its registered alternatives. */
 export const workflowModuleOf = registry.moduleOf;
 
 export function workflowQueueCapabilities(workflowId: string): Readonly<{
@@ -153,6 +155,6 @@ export function descriptorSetHash(fingerprints: readonly string[]): Fingerprint 
   );
 }
 
-/** The workflows the dashboard bootstrap lists: every public workflow and each child workflow that offers review. */
+/** Bootstrap metadata for standalone workflows and each child workflow that offers review. */
 export const DASHBOARD_CATALOG_MODULES = Object.freeze(READABLE_WORKFLOW_MODULES.filter(module => WORKFLOW_MODULES.some(publicModule => publicModule === module)
   || module.descriptor.capabilities?.review === true));

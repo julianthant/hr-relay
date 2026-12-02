@@ -4,7 +4,8 @@ import { describe, it } from "vitest";
 import { RunWorkbookReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../src/models/dashboard/workbooks.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_NAME_FIELDS } from "../../../src/models/workflows/onboarding/roster.js";
-import { bindOnboardingRoster } from "../../../src/rules/onboarding/roster.js";
+import { bindOnboardingRosterSources } from "../../../src/rules/onboarding/roster.js";
+import type { SchemaBoundCanonicalValue } from "../../../src/models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 
@@ -25,7 +26,8 @@ const boundReference = (value: unknown = reference, selection?: { sheetId: strin
       libraryId: parsed.snapshot.libraryId, versionId: "selected", selectedRow: selection },
       snapshot: { ...parsed.snapshot, versionId: "selected", versionName: "Selected" } } };
 };
-const bind = (value: unknown = reference, selection?: { sheetId: string; rowId: string }) => bindOnboardingRoster(boundReference(value, selection), key, capturedAt);
+const bindHeld = (value: SchemaBoundCanonicalValue) => bindOnboardingRosterSources([value], key, capturedAt).roster;
+const bind = (value: unknown = reference, selection?: { sheetId: string; rowId: string }) => bindHeld(boundReference(value, selection));
 const withValues = (changed: Record<string, unknown>) => ({ ...reference, snapshot: { ...reference.snapshot,
   rows: [{ ...reference.snapshot.rows[0], matches: [{ ...reference.snapshot.rows[0].matches[0], values: changed }] }] } });
 const resolvedReferences = (changed: Record<string, unknown>) => {
@@ -50,20 +52,20 @@ describe("Onboarding roster reference mapping", () => {
     }
   });
 
-  it("keeps missing/ambiguous states, validates every candidate and refuses duplicate or foreign membership", () => {
+  it("keeps missing and ambiguous states and refuses duplicate, foreign or wrong-key membership", () => {
     const missing = bind({ ...reference, snapshot: { ...reference.snapshot, rows: [{ key, state: "missing", matches: [] }] } });
     assert.equal(missing.state, "resolve-required"); if (missing.state !== "resolve-required") throw new Error("missing not held");
     assert.equal(missing.reason, "row-missing");
-    const second = { ...reference.snapshot.rows[0].matches[0], rowId: "second" };
+    const second = { ...reference.snapshot.rows[0].matches[0], rowId: "second", values: { ...values, fullName: "Second Hire" } };
     const ambiguous = { ...reference, snapshot: { ...reference.snapshot,
       rows: [{ key, state: "ambiguous", matches: [...reference.snapshot.rows[0].matches, second] }] } };
     assert.equal(bind(ambiguous).state, "resolve-required");
     for (const candidate of [{ ...second, sheetId: "foreign" }, { ...second, rowId: "person" },
-      { ...second, values: { ...values, fullName: false } }]) {
+      { ...second, values: { ...values, email: "other@example.test" } }]) {
       assert.throws(() => bind({ ...ambiguous, snapshot: { ...ambiguous.snapshot,
         rows: [{ key, state: "ambiguous", matches: [...reference.snapshot.rows[0].matches, candidate] }] } }));
     }
-    assert.throws(() => bindOnboardingRoster({ schemaHash: FingerprintSchema.parse("b".repeat(64)), value: RunWorkbookReferenceSchema.parse(reference) }, key, capturedAt));
+    assert.throws(() => bindHeld({ schemaHash: FingerprintSchema.parse("b".repeat(64)), value: RunWorkbookReferenceSchema.parse(reference) }));
   });
 
   it("binds the exact selected physical row in matched and ambiguous references", () => {
@@ -88,12 +90,12 @@ describe("Onboarding roster reference mapping", () => {
   it("reads retained fifth references without selectors but does not grant historical name-only captures new outputs", () => {
     const fifth = (value: unknown) => ({ schemaHash: deriveSchemaHash(RunWorkbookSelectedRowReferenceSchema, "output"),
       value: RunWorkbookSelectedRowReferenceSchema.parse(value) });
-    assert.equal(bindOnboardingRoster(fifth(reference), key, capturedAt).state, "resolved");
+    assert.equal(bindHeld(fifth(reference)).state, "resolved");
     for (const state of ["missing", "ambiguous"] as const) {
       const row = reference.snapshot.rows[0];
-      const matches = state === "missing" ? [] : [...row.matches, { ...row.matches[0], rowId: "second" }];
+      const matches = state === "missing" ? [] : [...row.matches, { ...row.matches[0], rowId: "second", values: { ...values, fullName: "Second Hire" } }];
       const retained = fifth({ ...reference, snapshot: { ...reference.snapshot, rows: [{ key, state, matches }] } });
-      assert.equal(bindOnboardingRoster(retained, key, capturedAt).state, "resolve-required");
+      assert.equal(bindHeld(retained).state, "resolve-required");
     }
     const names = { request: { ...reference.request, fields: [...ONBOARDING_ROSTER_NAME_FIELDS] },
       snapshot: { ...reference.snapshot, type: { ...reference.snapshot.type, fields: [...ONBOARDING_ROSTER_NAME_FIELDS] },
@@ -106,7 +108,7 @@ describe("Onboarding roster reference mapping", () => {
     for (const schema of [RunWorkbookReferenceSchema, RunWorkbookSelectedRowReferenceSchema]) {
       for (const retainedValue of [names, eleven]) {
         const retained = { schemaHash: deriveSchemaHash(schema, "output"), value: schema.parse(retainedValue) };
-        assert.throws(() => bindOnboardingRoster(retained, key, capturedAt), /onboarding-roster-reference-invalid/u);
+        assert.throws(() => bindHeld(retained), /onboarding-roster-reference-invalid/u);
       }
     }
   });
@@ -119,7 +121,7 @@ describe("Onboarding roster reference mapping", () => {
       rows: [{ key, state: "missing", matches: [] }] } }, { sheetId: "people", rowId: "person" }), /run workbook reference must retain its exact requested values and membership/u);
   });
 
-  it("validates the whole selected reference, including unselected candidates", () => {
+  it("validates captured membership and the name cells used for the hire", () => {
     const selection = { sheetId: "people", rowId: "person" };
     for (const changed of [
       { ...reference, request: { ...reference.request, keys: ["other@example.test"] } },
@@ -137,10 +139,26 @@ describe("Onboarding roster reference mapping", () => {
       assert.throws(() => bind({ ...reference, snapshot: { ...reference.snapshot,
         rows: [{ key, state: "matched", matches: [{ ...reference.snapshot.rows[0].matches[0], values: changed }] }] } }, selection));
     }
-    for (const candidate of [{ ...reference.snapshot.rows[0].matches[0] },
-      { ...reference.snapshot.rows[0].matches[0], rowId: "second", values: { ...values, fullName: false } }]) {
-      assert.throws(() => bind({ ...reference, snapshot: { ...reference.snapshot,
-        rows: [{ key, state: "ambiguous", matches: [...reference.snapshot.rows[0].matches, candidate] }] } }, selection));
-    }
+    const person = reference.snapshot.rows[0].matches[0];
+    const ambiguous = (other: typeof person) => ({ ...reference, snapshot: { ...reference.snapshot,
+      rows: [{ key, state: "ambiguous", matches: [person, other] }] } });
+    assert.throws(() => bind(ambiguous(person), selection));
+    const blank = ambiguous({ ...person, rowId: "second", values: { ...values, fullName: "" } });
+    assert.equal(bind(blank).state, "resolve-required");
+    assert.equal(bind(blank, selection).state, "resolved");
+    assert.throws(() => bind(blank, { sheetId: "people", rowId: "second" }));
+  });
+
+  it("uses one explicitly picked sheet and retains agreeing copies from every selected sheet", () => {
+    const person = reference.snapshot.rows[0].matches[0];
+    const archive = { ...reference, snapshot: { ...reference.snapshot, worksheets: [{ sheetId: "archive", name: "Archive" }],
+      rows: [{ key, state: "matched", matches: [{ ...person, sheetId: "archive" }] }] } };
+    const archivePick = boundReference(archive, { sheetId: "archive", rowId: "person" });
+    const first = boundReference(reference);
+    const result = bindOnboardingRosterSources([first, archivePick], key, capturedAt);
+    assert.equal(result.roster.state === "resolved" && result.roster.row.binding.sheetId, "archive");
+    assert.deepEqual(result.copies.map(copy => copy.sheetId), ["people"]);
+    assert.throws(() => bindOnboardingRosterSources([boundReference(reference, { sheetId: "people", rowId: "person" }), archivePick], key, capturedAt));
+    assert.throws(() => bindOnboardingRosterSources([first, first], key, capturedAt));
   });
 });

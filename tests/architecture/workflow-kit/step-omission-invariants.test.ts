@@ -365,7 +365,7 @@ const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: readonly st
   "work-study::ucpath-auth": { asserted: ["paypath-position"], omitted: [] },
   "work-study::transaction": { asserted: [], omitted: ["save-transaction", "transaction-plan"] },
   "i9-check-start::documents": { asserted: [], omitted: ["read-approved-records", "read-documents", "read-people"] },
-  "i9-check-start::roster-reference": { asserted: [], omitted: ["read-reference", "read-requests"] },
+  "i9-check-start::roster-reference": { asserted: [], omitted: ["read-reference", "read-reference-conflicts", "read-requests", "worksheet-row-choice"] },
   "i9-check-start::retention": { asserted: [], omitted: ["check-people", "read-rows"] },
   "i9-check-start::publication": { asserted: [], omitted: [], manual: ["publish-results", "save-workbook"] },
   "emergency-contact::members": { asserted: [], omitted: ["members", "read-result"] },
@@ -402,7 +402,8 @@ const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly<{ asse
   },
   [I9_CHECK_START_ID]: {
     asserted: [],
-    omitted: ["check-people", "publish-results", "read-approved-records", "read-documents", "read-people", "read-reference", "read-requests", "read-rows", "save-workbook"],
+    omitted: ["check-people", "publish-results", "read-approved-records", "read-documents", "read-people", "read-reference",
+      "read-reference-conflicts", "read-requests", "read-rows", "save-workbook", "worksheet-row-choice"],
   },
   [EC_ID]: { asserted: [], omitted: ["members", "read-result"] },
   [EC_MEMBER_ID]: {
@@ -618,8 +619,8 @@ describe("step-omission invariants", () => {
       assert.deepEqual(sorted(whole.manual.keys()), expectedWhole.manual ?? [], `${id}: whole-descriptor nodes done by hand changed`);
     }
     assertSweptEveryDeclaration(audited, "planner sweep");
-    const expectedGated = [SEPARATIONS_ID, PERSON_LOOKUP_ID, ONBOARDING_ID, WORK_STUDY_ID, EC_MEMBER_ID, FIXTURE_ID, "crm-doc-download"];
-    assert.deepEqual(sorted(wholeDescriptorsAudited), sorted([...expectedGated, I9_CHECK_START_ID, EC_ID]), "the whole-descriptor sweep visited the wrong descriptors");
+    const expectedGated = [SEPARATIONS_ID, PERSON_LOOKUP_ID, ONBOARDING_ID, WORK_STUDY_ID, I9_CHECK_START_ID, EC_ID, EC_MEMBER_ID, FIXTURE_ID, "crm-doc-download"];
+    assert.deepEqual(sorted(wholeDescriptorsAudited), sorted(expectedGated), "the whole-descriptor sweep visited the wrong descriptors");
     assert.deepEqual(sorted(gatedDescriptors), sorted(expectedGated), "the gated descriptors the ALWAYS-GATE sweep covers changed");
   });
 });
