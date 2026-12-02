@@ -11,9 +11,10 @@ import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
+import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as workStudy } from "./work-study/index.js";
 
-/** Workflows the operator starts, in Run picker order. */
+/** Public standalone workflows, in dashboard order. */
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
   separations,
@@ -23,6 +24,8 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   crmDocDownload,
   emergencyContact,
 ] as const);
+
+export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
 /** Workflows that run only as a parent's delegated children. */
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
@@ -34,7 +37,7 @@ export const CHILD_ONLY_WORKFLOWS = Object.freeze([
   onbase,
 ] as const);
 
-export const WORKFLOW_REGISTRATIONS = Object.freeze([...PUBLIC_WORKFLOWS, ...CHILD_ONLY_WORKFLOWS]);
+export const WORKFLOW_REGISTRATIONS = Object.freeze([...PUBLIC_WORKFLOWS, ...ASSISTANT_ONLY_WORKFLOWS, ...CHILD_ONLY_WORKFLOWS]);
 
 export function createWorkflowDescriptorRegistry(
   publicDescriptors: readonly AnyWorkflowDescriptor[],

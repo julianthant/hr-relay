@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import type {
 PersonOrgAssignmentDetails,
-PersonOrgDetail,
 PersonOrgPagePort,
 PersonOrgSearchPageOutcome,
 PersonOrgViewTogglePort,
 } from "../../../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import type { PersonOrgDetail } from "../../../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import {
 assignmentDetailsToCells,
 buildLastFirstSearchNames,
@@ -53,9 +53,11 @@ function detail(
   return {
     observedEid,
     displayedName,
-    cells: [[...assignmentDetailsToCells(assignment(overrides))]],
+    instances: [{
+      cells: [[...assignmentDetailsToCells(assignment(overrides))]],
+      dates: { startDate: "", terminationDate: "", terminationReason: "" },
+    }],
     employmentInstances: "already-complete",
-    startDate: "", terminationDate: "", terminationReason: "",
   };
 }
 
@@ -413,10 +415,51 @@ describe("strict UCPath Person Org operation", () => {
     assert.deepEqual(harness.calls, [`eid:${EID_A}`]);
   });
 
-  it("never overwrites a mismatched observed EID with the query", async () => {
-    const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_B, "Wrong Person") }] });
+  it.each(["detail", "grid"] as const)("retains both SDCMP assignments for the same EID in %s mode only when requested", async kind => {
+    const first = detail(EID_A, "John Smith");
+    const second = detail(EID_A, "John Smith", { emplRecord: "1", hrStatus: "Inactive", jobCodeDescription: "Second assignment" });
+    const other = detail(EID_A, "John Smith", { emplRecord: "2", hrStatus: "Inactive", businessUnit: "LACMP", jobCodeDescription: "Other campus assignment" });
+    const observed: PersonOrgDetail = { ...first, instances: [first.instances[0], second.instances[0], other.instances[0]] };
+    const rows = parsePersonOrgGridRows([
+      [EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""],
+      [EID_A, "2", "Inactive", "LACMP", "004921", "Other campus assignment", "Smith", "John Smith", ""],
+    ]);
+    const outcome: PersonOrgSearchPageOutcome = kind === "detail" ? { kind, detail: observed } : { kind, rows };
+    const makePage = () => pageHarness({ outcomes: [outcome], details: { 0: observed } });
+    const input = { kind: "by-eid", emplId: EID_A } as const;
+    const preferred = await searchPersonOrgWithPagePort(() => undefined, makePage().port, input);
+    const assignments = await searchPersonOrgWithPagePort(() => undefined, makePage().port, input, true);
+    assert.deepEqual(preferred.results.map(row => row.jobTitle), ["Dining Assistant"]);
+    assert.deepEqual(assignments.results.map(row => [row.emplId, row.jobTitle, row.employeeStatus]),
+      [[EID_A, "Dining Assistant", "active"], [EID_A, "Second assignment", "inactive"]]);
+  });
+
+  it.each(["detail", "grid"] as const)("finds no SDCMP assignments when %s shows only another business unit", async kind => {
+    const observed = detail(EID_A, "John Smith", { businessUnit: "LACMP" });
+    const rows = parsePersonOrgGridRows([[EID_A, "0", "Active", "LACMP", "004921", "Dining Assistant", "Smith", "John Smith", ""]]);
+    const outcome: PersonOrgSearchPageOutcome = kind === "detail" ? { kind, detail: observed } : { kind, rows };
+    const harness = pageHarness({ outcomes: [outcome] });
+    const input = { kind: "by-eid", emplId: EID_A } as const;
+    const result = await searchPersonOrgWithPagePort(() => undefined, harness.port, input, true);
+    assert.deepEqual(result.results, []);
+    assert.equal(result.selection.status, "not-found");
+    assert.deepEqual(harness.calls, [`eid:${EID_A}`]);
+
+    const preferred = await searchPersonOrgWithPagePort(() => undefined, pageHarness({ outcomes: [outcome] }).port, input);
+    assert.equal(preferred.selection.status, kind === "detail" ? "resolved" : "not-found");
+  });
+
+  it("refuses a matching SDCMP grid row whose detail has no SDCMP assignment", async () => {
+    const rows = parsePersonOrgGridRows([[EID_A, "0", "Active", "SDCMP", "004921", "Dining Assistant", "Smith", "John Smith", ""]]);
+    const harness = pageHarness({ outcomes: [{ kind: "grid", rows }], details: { 0: detail(EID_A, "John Smith", { businessUnit: "LACMP" }) } });
+    await assert.rejects(searchPersonOrgWithPagePort(() => undefined, harness.port, { kind: "by-eid", emplId: EID_A }, true),
+      /SDCMP results row has no matching assignment in detail/);
+  });
+
+  it.each([undefined, true] as const)("refuses a mismatched observed EID with retainAssignments=%s", async retainAssignments => {
+    const harness = pageHarness({ outcomes: [{ kind: "detail", detail: detail(EID_B, "Wrong Person", { businessUnit: "LACMP" }) }] });
     await assert.rejects(
-      searchPersonOrgWithPagePort(() => undefined, harness.port, { kind: "by-eid", emplId: EID_A }),
+      searchPersonOrgWithPagePort(() => undefined, harness.port, { kind: "by-eid", emplId: EID_A }, retainAssignments),
       new RegExp(`expected ${directIdentifierDisplay(EID_A)} but observed ${directIdentifierDisplay(EID_B)}`),
     );
   });
@@ -465,7 +508,12 @@ describe("strict UCPath Person Org operation", () => {
     const base: PersonOrgPagePort = { search: async () => ({ kind: "grid", rows }), drill: async index => detail(index === 0 ? EID_A : EID_B, index === 0 ? "John Smith" : "John Smith", { department: index === 0 ? "HOUSING/DINING/HOSPITALITY" : "CHEMISTRY" }), returnToResults: async () => rows };
     await assert.rejects(searchPersonOrgWithPagePort(() => undefined, { ...base, returnToResults: async () => [rows[0]] }, { kind: "by-name", name: "Smith, John", keepNonHdh: false }), /results changed/);
     let drills = 0;
-    await assert.rejects(searchPersonOrgWithPagePort(() => undefined, { ...base, drill: async index => { drills++; return { ...await base.drill(index), startDate: drills === 3 ? "10/01/2026" : "" }; } }, { kind: "by-name", name: "Smith, John", keepNonHdh: false }), /selected detail changed/);
+    await assert.rejects(searchPersonOrgWithPagePort(() => undefined, { ...base, drill: async index => {
+      const observed = await base.drill(index);
+      if (++drills !== 3) return observed;
+      const [first, ...rest] = observed.instances;
+      return { ...observed, instances: [{ ...first, dates: { ...first.dates, startDate: "10/01/2026" } }, ...rest] };
+    } }, { kind: "by-name", name: "Smith, John", keepNonHdh: false }), /selected detail changed/);
   });
 
   it("keeps the reviewed non-HDH option explicit", async () => {

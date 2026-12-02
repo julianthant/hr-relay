@@ -48,3 +48,57 @@ it("submits only the Kuali Employee ID through the Person Org interpreter", asyn
     await browser.close();
   }
 });
+
+it.each(["detail", "grid"] as const)("reads the second employment instance's termination date from %s", async outcome => {
+  const eid = "10800000";
+  const instance = (section: number, grid: number, record: string, unit: string, date: string) => `
+    <table id="ACE_$ICField94$${String(section)}"><tr><td>
+      <span id="PER_INST_EMP_VW_LAST_HIRE_DT$${String(section)}">01/01/2025</span>
+      <span id="PER_INST_EMP_VW_TERMINATION_DT$${String(section)}">${date}</span>
+      <span id="PER_INST_EMP_VW_DESCR$${String(section)}">Appointment ended</span>
+      <table id="tdgbrPER_ASGN_EMP_VW$${String(grid)}">
+        <tr><td>${record}</td><td>01/01/2025</td><td>Terminated</td><td>${unit}</td>
+          <td>40000000</td><td>100000</td><td>Library</td><td>001234</td><td>Assistant ${record}</td>
+          <td></td><td>0.50</td><td>Student</td></tr>
+      </table>
+    </td></tr></table>`;
+  const searchPage = `
+    <input id="UC_ORG_SUM_VW_EMPLID">
+    <input id="UC_ORG_SUM_VW_PARTNER_LAST_NAME">
+    <input id="UC_ORG_SUM_VW_NAME_DISPLAY">
+    <button id="PTS_CFG_CL_WRK_PTS_SRCH_BTN" onclick="location.href='/${outcome}'">Search</button>`;
+  const resultsPage = `
+    <div id="win0divPTS_CFG_CL_STD_RSLGP$0"><span>View All</span></div>
+    <table id="tdgbrPTS_CFG_CL_STD_RSL$0">
+      <tr><td>${eid}</td><td>7</td><td>Terminated</td><td>SDCMP</td><td>001234</td><td>Assistant 7</td>
+        <td>Example</td><td>Pat Example</td>
+        <td><a id="PTS_CFG_CL_RSLT_PTS_DRILLIN$40$$IMG$0" href="/detail">Detail</a></td></tr>
+    </table>`;
+  const detailPage = `
+    <span id="PERSON_NPC_VW_EMPLID">${eid}</span><span id="PERSON_NAME_NAME">Pat Example</span>
+    <div id="win0div$ICField94GP$0"><span>View All</span></div>
+    ${instance(0, 3, "2", "LACMP", "02/01/2025")}
+    ${instance(4, 9, "7", "SDCMP", "09/01/2025")}
+    <button onclick="location.href='/grid'">Return to Search</button>`;
+  const pages = new Map([["/search", searchPage], ["/grid", resultsPage], ["/detail", detailPage]]);
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ serviceWorkers: "block" });
+    await page.route("**/*", route => route.fulfill({
+      contentType: "text/html",
+      body: pages.get(new URL(route.request().url()).pathname) ?? `
+        <a href="#search" role="link" steplabel="Person Organizational Summary">Person Organizational Summary</a>
+        <iframe id="main_target_win0" src="/search"></iframe>`,
+    }));
+    const input = SearchPersonOrgInputSchema.parse({ kind: "by-eid", emplId: eid });
+    const driver = createUcpathPersonOrgDriver(() => undefined, page);
+    const result = await driver.searchPersonOrg(input, true);
+    assert.deepEqual(result.results.map(row => [row.jobTitle, row.terminationDate]),
+      [["Assistant 7", "09/01/2025"]]);
+    const preferred = await driver.searchPersonOrg(input);
+    assert.deepEqual(preferred.results.map(row => [row.jobTitle, row.terminationDate]),
+      [["Assistant 7", "02/01/2025"]]);
+  } finally {
+    await browser.close();
+  }
+});

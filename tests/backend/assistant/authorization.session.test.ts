@@ -15,7 +15,7 @@ const refused = (error: unknown) => error instanceof AssistantToolRefusal && err
 
 it("declares one tier per offered tool and refuses a tier its kind cannot carry", () => {
   const unused = () => { throw new Error("unused"); };
-  const plugins = [...createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, notifications: unused, workbooks: unused,
+  const plugins = [...createAssistantPlugins({ findLookupRuns: unused, runReferenceLabel: unused, search: unused, runDetail: unused, ucpathCheckResult: unused, notifications: unused, workbooks: unused,
     attachment: unused, settings: unused, facts: unused }), sessionsPlugin()];
   const tiers = new Set(assistantToolRegistry(plugins).tools.map(tool => tool.tier));
   assert.deepEqual([...tiers].sort(), ["read", "session"]);
