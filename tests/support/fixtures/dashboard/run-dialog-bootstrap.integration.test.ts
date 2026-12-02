@@ -3,6 +3,7 @@ import { it } from "vitest";
 import snapshot from "./run-dialog-bootstrap.json" with { type: "json" };
 import workStudy from "./run-dialog-work-study.json" with { type: "json" };
 import separations from "./run-dialog-separations.json" with { type: "json" };
+import onboarding from "./run-dialog-onboarding.json" with { type: "json" };
 import { FIXTURE_BOOTSTRAP } from "./fixture-bootstrap.js";
 import { REGENERATE_RUN_DIALOG_WORKFLOWS, serializeRunDialogWorkflow } from "./run-dialog-workflow-fixtures.js";
 
@@ -16,6 +17,10 @@ it("the Work-Study entry saved for the cancelled-rerun stories is the served one
 
 it("the Separations entry saved for the Steps stories is the served one", async () => {
   assert.deepEqual(separations, JSON.parse(await serializeRunDialogWorkflow("separations")), `Regenerate with ${REGENERATE_RUN_DIALOG_WORKFLOWS}`);
+});
+
+it("the Onboarding steps and rows saved for the worksheet stories are the served ones", async () => {
+  assert.deepEqual(onboarding, JSON.parse(await serializeRunDialogWorkflow("onboarding")), `Regenerate with ${REGENERATE_RUN_DIALOG_WORKFLOWS}`);
 });
 
 it("the intake sessions saved for the Run dialog stories are the served fixture sessions", async () => {

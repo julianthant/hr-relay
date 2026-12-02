@@ -25,7 +25,7 @@ import { stageTerminationTask } from "./tasks/stage-termination.js";
 import { matchPendingTerminationsTask } from "./tasks/match-pending-terminations.js";
 import { matchExistingTerminationTask } from "./tasks/match-existing-termination.js";
 import { readJobSummaryTask } from "./tasks/read-job-summary.js";
-import { searchPersonOrgTask } from "./tasks/search-person-org.js";
+import { searchPersonOrgAssignmentsTask, searchPersonOrgTask } from "./tasks/search-person-org.js";
 import { verifyPendingTerminationsClearedTask } from "./tasks/verify-pending-terminations-cleared.js";
 import { verifyTerminationTask } from "./tasks/verify-termination.js";
 import { readPendingTerminationSetTask } from "./tasks/read-pending-termination-set.js";
@@ -47,6 +47,7 @@ export const ucpathStore = defineBrowserStore(
     stagePayPathWorkStudy: stagePayPathWorkStudyTask, submitPayPathWorkStudy: submitPayPathWorkStudyTask,
     probePayPathWorkStudy: matchPayPathWorkStudyTask, verifyPayPathWorkStudy: verifyPayPathWorkStudyTask,
     searchPersonOrg: searchPersonOrgTask,
+    searchPersonOrgAssignments: searchPersonOrgAssignmentsTask,
     readJobSummary: readJobSummaryTask,
     probeTermination: matchExistingTerminationTask,
     prepareTermination: stageTerminationTask,

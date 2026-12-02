@@ -8,6 +8,7 @@ import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check
 import { I9CheckRowSchema } from "../../../src/models/workflows/i9-check/check.js";
 import { I9CheckCanonicalInput } from "../../../src/models/workflows/i9-check/input.js";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { buildRunWorkbookSection } from "../../../src/backend/runs/workbooks.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { deriveRunEvidenceReceipt } from "../../../src/backend/runs/provenance/evidence-receipt.js";
 import { buildRunDetail } from "../../../src/backend/runs/queries/run-detail.js";
@@ -20,6 +21,68 @@ import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { deriveEvidenceEntryId } from "../../../src/models/trust/evidence-identity.js";
 import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-page/input.js";
 import { READ_AT } from "../../support/fixtures/ocr/source-pages.js";
+import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
+
+describe("I-9 Start worksheet choices", () => {
+  const world = createI9CheckStartWorld();
+  afterAll(world.cleanup);
+
+  it.each([
+    { multiSheet: "conflicting", rerun: false },
+    { multiSheet: "conflicting", rerun: true },
+    { multiSheet: "blank-pps-id", rerun: false },
+  ] as const)("takes the selected second-sheet values ($multiSheet, interrupted Rerun $rerun)", async ({ multiSheet, rerun }) => {
+    const f = await world.fixture({ multiSheet });
+    const signal = new AbortController().signal;
+    for (let index = 0; index < 2; index++) {
+      await f.canonical.execute(f.run, signal);
+      f.approveNext();
+    }
+    const { run: parked } = await f.canonical.execute(f.run, signal);
+    assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
+    const authority = f.database.authority;
+    assert.equal(authority.runs.listChildren(parked.envelope.runId).filter(child => child.envelope.workflow === "i9-check").length, 0);
+    const choice = buildRunWorkbookSection(authority, parked).referenceChoices?.[0];
+    assert.ok(choice?.resolution.state === "available");
+    assert.equal(choice.key, "10000001");
+    const decision = choice.resolution.decision?.options[0]?.input;
+    assert.ok(decision?.kind === "candidate");
+    expect(Object.fromEntries(decision.table.columns.map(({ id, label }) => [id, label]))).toEqual({
+      row: "Row", eid: "Employee ID", ppsEid: "PPS ID", separationDate: "Separation Date", "roster.action": "Action",
+    });
+    const { candidates, target } = choice.resolution;
+    const choose = (sheetId: string) => {
+      const row = candidates.find(row => row.sheetId === sheetId);
+      assert.ok(row?.referenceDigest !== undefined && row.workbookVersion !== undefined);
+      return f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+        family: "run", type: "resolve-workbook-reference-row", source: "run-detail", target,
+        payload: { referenceDigest: row.referenceDigest, workbookVersion: row.workbookVersion, sheetId: row.sheetId, rowId: row.rowId } });
+    };
+    if (multiSheet === "blank-pps-id") {
+      const refused = choose("history");
+      assert.ok(refused.state === "rejected" && refused.code === "invalid-state", JSON.stringify(refused));
+      assert.match(refused.message, /retention roster row is invalid/u);
+      const stillParked = authority.runs.get(parked.envelope.runId);
+      assert.deepEqual(stillParked?.lifecycle, parked.lifecycle);
+      assert.equal(stillParked?.version, parked.version);
+      assert.equal(authority.gateResults.get(`${parked.envelope.runId}:worksheet-row-choice`), undefined);
+    }
+    const result = choose("archive");
+    assert.equal(result.state, "applied", JSON.stringify(result));
+    const continued = rerun ? rerunAfterWorksheetChoice(f, f.root.descriptor, parked) : undefined;
+    const active = continued?.rerun ?? f.run;
+    const settled = await f.canonical.execute(active, signal);
+    assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "done");
+    const stored = authority.runResults.get(active.envelope.runId); assert.ok(stored);
+    const output = I9CheckStartResultSchema.parse(stored.result.value);
+    expect(output.tracker.rows.map(row => row.ppsEid)).toEqual(["000067890", "000012345"]);
+    if (continued !== undefined) {
+      assert.ok(stored.dependencies.some(dependency => dependency.state === "delegation-resolved" && dependency.nodeId === "read-documents"
+        && dependency.parentRunId === parked.envelope.runId));
+      assertContinuedWorksheetReceipt(f, f.root.descriptor, continued);
+    }
+  });
+});
 
 describe("I-9 Start with typed OCR values", () => {
   const world = createI9CheckStartWorld();
@@ -63,7 +126,7 @@ describe("I-9 Start with typed OCR values", () => {
 describe("one I-9 PDF Start through admitted children", () => {
   const world = createI9CheckStartWorld();
   let f: Awaited<ReturnType<typeof world.fixture>>;
-  beforeAll(async () => { f = await world.fixture(); });
+  beforeAll(async () => { f = await world.fixture({ multiSheet: true }); });
   afterAll(world.cleanup);
 
   it("i9-check-start/pdfs — admits two original PDFs as children of one parent", async () => {
@@ -121,7 +184,8 @@ describe("one I-9 PDF Start through admitted children", () => {
     expect(output.tracker.rows.map(row => row.ppsEid)).toEqual(["000012345", "000012345"]);
     expect(output.reference.snapshot).toMatchObject({ libraryId: f.referenceId, version: f.selectedReference.version,
       versionId: f.selectedReference.versionId, versionName: "Fall review", worksheets: [{ sheetId: "history", name: "Action History" }] });
-    expect(output.reference.snapshot.rows.map(row => row.matches.map(match => [match.sheetId, match.rowId]))).toEqual([[["history", "person-0"]], [["history", "person-1"]]]);
+    expect(output.reference.snapshot.rows.map(row => row.matches.map(match => [match.sheetId, match.rowId]))).toEqual([[["history", "person-0"]], []]);
+    expect(output.referenceSources?.map(source => source.reference.snapshot.worksheets[0]?.sheetId)).toEqual(["history", "archive"]);
     expect(f.readRefusals).toEqual(new Set(["missing run", "foreign claim", "altered input", "foreign type", "altered fields"]));
     expect(output.people.map(person => person.sources.length)).toEqual([2, 2]);
     for (const document of f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "ocr")) {
@@ -150,6 +214,7 @@ describe("one I-9 PDF Start through admitted children", () => {
     expect(f.database.readProfileResourceCustody().writeIntents).toHaveLength(0);
     const people = f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
     expect(people).toHaveLength(2);
+    expect(people.map(child => I9CheckCanonicalInput.parse(child.input.parsed.value).roster.rows.map(row => row.eid))).toEqual([["10000001"], ["10000002"]]);
     expect(people.map(child => I9CheckCanonicalInput.parse(child.input.parsed.value).person.dob)).toEqual(["2001-02-03", "2001-02-03"]);
     expect(f.database.authority.delegationManifests.listByParentRun(f.run.envelope.runId)).toHaveLength(2);
   });
@@ -260,7 +325,7 @@ describe("I-9 Check Start omissions", () => {
     { step: "publication", omitted: ["publication"], review: true },
   ])("settles the $step omission without saving or projecting the tracker", async ({ step, omitted, review }) => {
     const signal = new AbortController().signal;
-    const f = await world.fixture({ selection: {
+    const f = await world.fixture({ ...(step === "roster-reference" ? { multiSheet: "conflicting" as const } : {}), selection: {
       selectedStepKeys: ["documents", "roster-reference", "retention", "publication"].filter(key => !omitted.includes(key)),
       stepOmissions: omitted.map(key => ({ step: key, facts: {} })),
     } });
@@ -285,6 +350,7 @@ describe("I-9 Check Start omissions", () => {
     expect(f.projections).toEqual([]);
     expect(database.authority.writeIntents.listByRun(runId)).toEqual([]);
     expect(database.authority.runs.listChildren(runId).some(child => child.envelope.workflow === "i9-check")).toBe(publication);
+    if (step === "roster-reference") expect(database.authority.gateResults.get(`${runId}:worksheet-row-choice`)).toBeUndefined();
     if (!review) expect(database.authority.runs.listChildren(runId)).toEqual([]);
 
     const { receipt } = deriveRunEvidenceReceipt({ descriptor, run, result,

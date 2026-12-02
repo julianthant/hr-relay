@@ -62,6 +62,7 @@ export function createAssistantSessionAuthorization(ports: AssistantSessionPorts
       if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined) throw sessionRefusal();
       const support = workflowDryRunSupport(descriptor);
       const dryRun = !(support.state === "unsupported" && support.reason === "no-transaction-node");
+      if (descriptor.surfaces.inputRun?.assistantOnly === true && dryRun) throw sessionRefusal();
       if (dryRun && (approvalMode !== "full-access" || support.state !== "supported")) throw sessionRefusal();
       // A dry run exists only through Full access; turning it off stops the start at every later boundary.
       const stillAllowed = () => { assertCurrent(); if (dryRun && !ports.fullAccessAllowed()) throw sessionRefusal(); };
