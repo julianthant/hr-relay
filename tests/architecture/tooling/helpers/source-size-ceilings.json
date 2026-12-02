@@ -47,7 +47,7 @@
     "src/models/trust/evidence-classification.ts": 1289,
     "src/rules/commands/commands.ts": 1077,
     "src/workflow-kit/workflow-definition.ts": 1769,
-    "src/workflow-kit/workflow.ts": 1420,
+    "src/workflow-kit/workflow.ts": 1247,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
     "tests/architecture/logs/helpers/redaction-surface-audit.ts": 2135,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 1654,

@@ -1,5 +1,4 @@
 import type { EvidenceSchemaReader } from "../models/storage/evidence-schema-admission.js";
-import type { RunRecord } from "../models/run/record.js";
 import { WorkbookReferenceLookupSchema, type WorkbookReferenceLookup, type RunWorkbookReference } from "../models/dashboard/workbooks.js";
 import { PlannedRunOutputSchema, type PlannedRunOutput } from "../models/dashboard/run-outputs.js";
 import { WorkbookRequirementDeclarationSchema, type WorkflowWorkbookRequirement } from "../models/dashboard/workbook-library.js";
@@ -10,7 +9,7 @@ import { retainedRunProtectedBindings } from "../models/write-safety/protected-i
 import { ProtectedInputDeclarationSchema, protectedDeclarationPaths, type ProtectedInputDeclaration } from "../models/write-safety/protected-input.js";
 import { z } from "zod";
 import { validateFailureCorrections, validateGateCorrections, type FailureCorrection, type GateCorrection } from "../models/workflow/failure-correction.js";
-import { JsonValueSchema, canonicalJsonStringify } from "../rules/validation/canonical-json.js";
+import { JsonValueSchema } from "../rules/validation/canonical-json.js";
 import type {
   AnyTaskContract,
 } from "../models/task/task-contract.js";
@@ -124,9 +123,11 @@ import {
   type WorkflowTerminalResultExecution,
   type WorkflowTerminalRun,
 } from "./workflow-terminal.js";
+import { createWorkflowDelegation } from "./workflow-delegation.js";
 
 export { runtimeNodeLabel } from "./workflow-projections.js";
 export type { WorkflowTerminalResultExecution } from "./workflow-terminal.js";
+export type { DelegationAccountingPlan } from "./workflow-delegation.js";
 
 // The factory validates each source and condition path.
 export interface DetailProjectionSpec<S> {
@@ -460,132 +461,6 @@ export function workflowPreviewDependencyIds(descriptor: AnyWorkflowDescriptor, 
   ])];
 }
 
-export function bindWorkflowDelegationTargets(descriptors: readonly AnyWorkflowDescriptor[]): void {
-  const all = new Map(descriptors.map(descriptor => [String(descriptor.id), descriptor]));
-  if (all.size !== descriptors.length) throw new Error("workflow delegation registry has duplicate identifiers");
-  const bindings = new Map(descriptors.map(descriptor => {
-    projectionStateOf(descriptor);
-    const targets = new Map<string, AnyWorkflowDescriptor>();
-    for (const node of descriptorRuntimeNodes(descriptor)) {
-      if (node.kind !== "child-run") continue;
-      const target = all.get(node.target.id);
-      if (target === undefined) throw new Error(`workflow delegation target ${node.target.id} is not registered`);
-      projectionStateOf(target);
-      if (deriveSchemaHash(target.input, "input") !== deriveSchemaHash(node.target.input, "input")
-        || workflowTerminalResultExecution(target).schemaHash !== deriveSchemaHash(node.target.result, "output")) throw new Error("delegation-target-contract-mismatch");
-      targets.set(String(node.id), target);
-    }
-    checkChildStartRows(descriptor, targets);
-    return [descriptor, targets] as const;
-  }));
-  const qualified = new Map<AnyWorkflowDescriptor, Readonly<{ support: WorkflowDryRunSupport; depth: number }>>();
-  const visiting = new Set<AnyWorkflowDescriptor>();
-  const visit = (descriptor: AnyWorkflowDescriptor): Readonly<{ support: WorkflowDryRunSupport; depth: number }> => {
-    if (visiting.has(descriptor)) throw new Error(`workflow delegation cycle at ${descriptor.id}`);
-    const retained = qualified.get(descriptor);
-    if (retained !== undefined) return retained;
-    visiting.add(descriptor);
-    const own = projectionStateOf(descriptor).ownDryRun;
-    let support: WorkflowDryRunSupport = own, depth = 1;
-    const targets = bindings.get(descriptor);
-    if (targets === undefined) throw new Error("delegation-target-registration-unavailable");
-    for (const [nodeId, target] of targets) {
-      const { support: child, depth: childDepth } = visit(target);
-      depth = Math.max(depth, 1 + childDepth);
-      if (child.state === "unsupported" && child.reason !== "no-transaction-node") {
-        support = child.reason === "descendant-declares-unsupported" ? child
-          : Object.freeze({ state: "unsupported", reason: "descendant-declares-unsupported", workflowId: target.id, nodeId: child.nodeId });
-      } else if (child.state === "supported" && support.state === "unsupported" && support.reason === "no-transaction-node") {
-        support = Object.freeze({ state: "supported", firstDelegationNodeId: nodeId });
-      }
-    }
-    if (depth > 16) throw new Error(`workflow delegation depth exceeds 16 at ${descriptor.id}`);
-    if (own.state === "unsupported" && own.reason === "node-declares-unsupported") support = own;
-    visiting.delete(descriptor);
-    const result = Object.freeze({ support, depth }); qualified.set(descriptor, result);
-    return result;
-  };
-  for (const descriptor of descriptors) {
-    visit(descriptor);
-    const existing = projectionStateOf(descriptor).targets, targets = bindings.get(descriptor);
-    if (targets === undefined || existing !== undefined && (existing.size !== targets.size
-      || [...existing].some(([id, target]) => targets.get(id) !== target))) throw new Error("delegation-target-registration-changed");
-  }
-  for (const [descriptor, targets] of bindings) {
-    const state = projectionStateOf(descriptor);
-    state.targets = targets; state.support = visit(descriptor).support;
-  }
-}
-
-/** The bound descriptor of a workflow this one delegates to, as its start rows name it. */
-export function workflowDelegatedDescriptor(descriptor: AnyWorkflowDescriptor, workflow: string): AnyWorkflowDescriptor {
-  const targets = projectionStateOf(descriptor).targets;
-  if (targets === undefined) throw new Error(`${descriptor.id} delegation targets are not bound`);
-  const found = [...targets.values()].find((target) => String(target.id) === workflow);
-  if (found === undefined) throw new Error(`${descriptor.id} does not delegate to ${workflow}`);
-  return found;
-}
-
-/** Child members show every node of each named child's steps exactly once; a child target is a whole child step with manual entry, targeted once. */
-function checkChildStartRows(descriptor: AnyWorkflowDescriptor, targets: ReadonlyMap<string, AnyWorkflowDescriptor>): void {
-  const id = String(descriptor.id);
-  const children = new Map([...targets.values()].map((target) => [String(target.id), target]));
-  const covered = new Map<string, string>();
-  const targeted = new Set<string>();
-  const named = new Set<string>();
-  const childOf = (workflow: string): AnyWorkflowDescriptor => {
-    const child = children.get(workflow);
-    if (child === undefined) throw new Error(`${id}: start rows name child workflow "${workflow}", which is not bound`);
-    return child;
-  };
-  for (const row of descriptor.startRows) {
-    for (const member of row.members) {
-      if (member.workflow === undefined) continue;
-      const child = childOf(member.workflow);
-      named.add(member.workflow);
-      const step = child.timeline.find(({ key }) => key === member.step);
-      if (step === undefined) throw new Error(`${id}: start row "${row.key}" names step "${member.step}", which is not on the timeline of child workflow "${member.workflow}"`);
-      const childNodes = descriptorRuntimeNodes(child);
-      for (const nodeId of member.nodes ?? step.nodes.map((node) => String(node.id))) {
-        if (!step.nodes.some((node) => String(node.id) === nodeId)) throw new Error(`${id}: start row "${row.key}" names node "${nodeId}", which is not in step "${member.step}" of child workflow "${member.workflow}"`);
-        const node = nodeByIdOrThrow(String(child.id), childNodes, NodeIdSchema.parse(nodeId), `start row "${row.key}"`);
-        if (member.phase !== undefined && node.kind !== "transaction") throw new Error(`${id}: start row "${row.key}" names the ${member.phase} phase of ${node.kind} node "${nodeId}" of child workflow "${member.workflow}"`);
-        const phases = node.kind === "transaction" ? member.phase === undefined ? ["prepare", "commit"] : [member.phase] : [undefined];
-        for (const phase of phases) {
-          const unit = `${phase === undefined ? "" : `the ${phase} phase of `}node "${nodeId}" of child workflow "${member.workflow}"`;
-          const other = covered.get(unit);
-          if (other !== undefined) throw new Error(`${id}: start rows "${other}" and "${row.key}" both show ${unit}`);
-          covered.set(unit, row.key);
-        }
-      }
-    }
-    if (row.target?.workflow === undefined) continue;
-    const child = childOf(row.target.workflow);
-    const manual = child.stepOmissions.find(({ step }) => step === row.target?.step);
-    if (manual === undefined || manual.ownStartOnly === true) {
-      throw new Error(`${id}: start row "${row.key}" targets step "${row.target.step}" of child workflow "${row.target.workflow}", which declares no manual entry`);
-    }
-    targeted.add(`${row.target.workflow}/${row.target.step}`);
-  }
-  for (const workflow of named) {
-    const child = childOf(workflow);
-    const childNodes = descriptorRuntimeNodes(child);
-    for (const step of child.timeline) {
-      for (const { id: nodeId } of step.nodes) {
-        const node = nodeByIdOrThrow(String(child.id), childNodes, NodeIdSchema.parse(String(nodeId)), "start rows");
-        const units = node.kind === "transaction" ? ["the prepare phase of ", "the commit phase of "] : [""];
-        for (const unit of units) if (!covered.has(`${unit}node "${nodeId}" of child workflow "${workflow}"`)) {
-          throw new Error(`${id}: no start row shows ${unit}node "${nodeId}" of step "${step.key}" of child workflow "${workflow}"`);
-        }
-      }
-    }
-    for (const { step, ownStartOnly } of child.stepOmissions) {
-      if (ownStartOnly === true) continue;
-      if (!targeted.has(`${workflow}/${step}`)) throw new Error(`${id}: step "${step}" of child workflow "${workflow}" takes typed values, but no start row targets it`);
-    }
-  }
-}
-
 // Lookups use ingress; run callbacks use bound canonical input.
 export interface WorkflowPlanning {
   readonly requiredWorkbookFields: readonly string[];
@@ -619,62 +494,14 @@ const TERMINAL_RESULTS = new WeakMap<object, WorkflowTerminalResultExecution>();
 const { sealTerminalRecord, assertWorkflowRunResultAuthorization } = createTerminalResultAuthority();
 export { assertWorkflowRunResultAuthorization };
 
-export interface DelegationAccountingPlan {
-  readonly joinNodeId: string;
-  readonly target: AnyWorkflowDescriptor;
-  readonly recompute: readonly string[];
-  readonly retain: readonly string[];
-}
-
-function delegationAccountingPlan(descriptor: AnyWorkflowDescriptor): DelegationAccountingPlan | undefined {
-  const nodes = descriptorRuntimeNodes(descriptor), state = projectionStateOf(descriptor);
-  if ((descriptor.artifactProjections?.length ?? 0) > 0
-    || nodes.some(node => node.kind !== "child-run" && (node.kind !== "task" || node.uses.effect !== "read"))) return;
-  const joins = nodes.flatMap(node => {
-    if (node.kind !== "child-run" || node.await !== "terminal" || node.join !== "all-settled"
-      || node.policy.afterChildRetry !== "manual-parent-resume") return [];
-    const target = state.targets?.get(String(node.id));
-    return target !== undefined && workflowDryRunSupport(target).state === "supported" ? [{ node, target }] : [];
-  });
-  const join = joins.length === 1 ? joins[0] : undefined;
-  if (join === undefined) return;
-  const affected = new Set<string>([join.node.id]);
-  for (const node of nodes) if (node.dependsOn.some(id => affected.has(id))) affected.add(node.id);
-  const accounting = nodes.filter(node => affected.has(node.id) && node.id !== join.node.id);
-  if (accounting.length === 0 || accounting.some(node => node.kind !== "task" || node.uses.effect !== "read"
-    || node.uses.provenance.default !== "derived")
-    || workflowTerminalResultExecution(descriptor).dependsOn.some(id => !affected.has(id))) return;
-  return Object.freeze({ joinNodeId: join.node.id, target: join.target, recompute: Object.freeze(accounting.map(node => String(node.id))),
-    retain: Object.freeze(nodes.filter(node => !affected.has(node.id)).map(node => String(node.id))) });
-}
-
-const DELEGATION_REFRESH_AUTHORIZATIONS = new WeakMap<object, Readonly<{ descriptor: AnyWorkflowDescriptor; run: string; accounting?: DelegationAccountingPlan }>>();
-
-export function authorizeWorkflowDelegationRefresh(descriptor: AnyWorkflowDescriptor, run: RunRecord): object | undefined {
-  const state = projectionStateOf(descriptor);
-  if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-    || descriptor.contractFingerprint !== run.envelope.contractFingerprint) throw new Error("delegation-refresh-definition-mismatch");
-  if (descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run") && state.targets === undefined) throw new Error("delegation-refresh-target-authority-unavailable");
-  const support = workflowDryRunSupport(descriptor);
-  const accounting = delegationAccountingPlan(descriptor);
-  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && accounting === undefined) return undefined;
-  const authorization = Object.freeze({});
-  DELEGATION_REFRESH_AUTHORIZATIONS.set(authorization,{ descriptor, run: canonicalJsonStringify(run), ...(accounting === undefined ? {} : { accounting }) });
-  return authorization;
-}
-
-export function assertWorkflowDelegationRefreshAuthorization(authorization: object | undefined, run: RunRecord): AnyWorkflowDescriptor {
-  const bound = authorization === undefined ? undefined : DELEGATION_REFRESH_AUTHORIZATIONS.get(authorization);
-  if (bound === undefined || bound.run !== canonicalJsonStringify(run)) throw new Error("delegation-refresh-factory-authorization-unavailable");
-  const support = workflowDryRunSupport(bound.descriptor);
-  if ((support.state !== "unsupported" || support.reason !== "no-transaction-node") && bound.accounting === undefined) throw new Error("delegation-refresh-transactions-unsupported");
-  return bound.descriptor;
-}
-
-export function workflowDelegationAccounting(authorization: object, run: RunRecord): DelegationAccountingPlan | undefined {
-  assertWorkflowDelegationRefreshAuthorization(authorization, run);
-  return DELEGATION_REFRESH_AUTHORIZATIONS.get(authorization)?.accounting;
-}
+const {
+  bindWorkflowDelegationTargets, workflowDelegatedDescriptor, authorizeWorkflowDelegationRefresh,
+  assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting,
+} = createWorkflowDelegation({ projectionStateOf, descriptorRuntimeNodes, workflowDryRunSupport, workflowTerminalResultExecution });
+export {
+  bindWorkflowDelegationTargets, workflowDelegatedDescriptor, authorizeWorkflowDelegationRefresh,
+  assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting,
+};
 
 /** The planning view captured when the descriptor was built. Fails loud if it was not. */
 export function workflowPlanning(descriptor: object): WorkflowPlanning {
