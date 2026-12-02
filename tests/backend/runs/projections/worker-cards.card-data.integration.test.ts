@@ -95,7 +95,7 @@ describe("worker card data the Sessions panel reads", () => {
         claimEventOf(w, 4); taskEventsOf(w, 4, "ghost-step", "done"); endRun(w, 4, "cancelled", false);
       }, undefined],
       ["no-steps-recorded", w => { queuedEventOf(w, { seed: 5 }); claimEventOf(w, 5); endRun(w, 5, "cancelled", false); }, "none"],
-      ["run-unavailable", w => { queuedEventOf(w, { seed: 6 }); claimEventOf(w, 6); w.authority.records.delete(uuidOf(6)); }, "none"],
+      ["run-unavailable", w => { queuedEventOf(w, { seed: 6 }); claimEventOf(w, 6); w.authority.records.delete(uuidOf(6)); }, undefined],
     ];
     for (const [reason, seed, descriptors] of cases) {
       const w = await world({ descriptors: { resolve: () => descriptors === "none" ? undefined : personLookupDescriptor } });
