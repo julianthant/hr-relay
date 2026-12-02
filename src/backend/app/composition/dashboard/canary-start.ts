@@ -3,7 +3,7 @@ import { dirname, extname, resolve } from "node:path";
 import { z } from "zod";
 import type { StartPlanIngress } from "../../../../models/dashboard/start-plan.js";
 import { decodeEditableWorkbook } from "../../../../models/dashboard/workbooks.js";
-import { TestDataLocalConfigError } from "../../../../models/config/test-data.js";
+import { isOrdinaryPersonLookupCanary, TestDataLocalConfigError } from "../../../../models/config/test-data.js";
 import { EmergencyContactInputSchema } from "../../../../models/workflows/emergency-contact/input.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../models/workflows/i9-check/start.js";
 import { REFERENCE_CHECK_ID } from "../../../../models/processing/workbooks/reference-fields.js";
@@ -17,7 +17,7 @@ import { OCR_UPLOAD_MAX_BYTES, type OcrSourceService } from "../../../runs/comma
 import { RerunRefusedError } from "../../../runs/start/rerun.js";
 import type { WorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { createTestDataInputSource, readTestDataShared, testDataLocalPath } from "../../registries/test-data.js";
-import { resolveWorkflowDryRunCanary, TestTargetRegistryDefectError } from "../../registries/test-target-registry.js";
+import { resolvePersonLookupTestTarget, resolveWorkflowDryRunCanary, TestTargetRegistryDefectError } from "../../registries/test-target-registry.js";
 
 function refuse(message: string): never {
   throw new RerunRefusedError("invalid-value", message);
@@ -63,6 +63,15 @@ export function createCanaryStartAdmission(deps: Readonly<{
     const registry = readTestDataShared(deps.repoRoot).subjects;
     let canary: ReturnType<typeof resolveWorkflowDryRunCanary>;
     try {
+      if (isOrdinaryPersonLookupCanary(ingress)) {
+        if (!z.strictObject({}).safeParse(ingress.submissions[0]).success || ingress.selectedStepKeys !== undefined
+          || ingress.stepOmissions !== undefined || ingress.workbookReferences !== undefined || ingress.requestedInstance !== undefined) {
+          return refuse("Release Person Lookup accepts only the fixed test subject.");
+        }
+        const lookup = resolvePersonLookupTestTarget(registry, label, createTestDataInputSource(localPath));
+        if (lookup.state === "blocked") return refuse(lookup.reason);
+        return { ingress: { ...ingress, submissions: [JsonValueSchema.parse(lookup.canonicalInput)] }, bindings: lookup.protectedBindings };
+      }
       canary = resolveWorkflowDryRunCanary(registry, label, ingress.workflowId, createTestDataInputSource(localPath));
     } catch (error) {
       if (!(error instanceof TestDataLocalConfigError) && !(error instanceof TestTargetRegistryDefectError)) throw error;
