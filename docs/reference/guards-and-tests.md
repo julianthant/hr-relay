@@ -500,9 +500,10 @@ folder fails when it imports a private file through an import, export,
 `import()` call or `import()` type; existing imports are frozen as exact `frozenImports` pairs. The guard
 also fails a file under `src/` or `scripts/` whose statements are only imports and re-exports, unless
 it is a listed interface, `src/dashboard/ds/ui.tsx`, or one of the frozen `frozenReexportFiles`. A
-frozen entry that no longer matches fails. Architecture shards for development reject a frozen entry
-missing from development's manifest. A pair for a newly listed module or private file must already be
-an import on development.
+frozen entry that no longer matches fails. Architecture shards for development check each entry new
+to the manifest against development: a frozen re-export-only file must already only re-export there,
+and a frozen pair must already be an import there; a pair whose target development already listed as
+private is refused, so those lists only shrink.
 
 ### 5.1 Required source scanners
 

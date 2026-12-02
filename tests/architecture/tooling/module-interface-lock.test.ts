@@ -126,13 +126,21 @@ function auditReexports(manifest: Manifest, sources: Sources): string[] {
   return violations;
 }
 
-type ImportedOnDevelopment = (importer: string, target: string) => boolean;
+type Tree = Pick<Sources, "has" | "get">;
 
-function auditShrink(head: Manifest, base: Manifest, importedOnDevelopment: ImportedOnDevelopment): string[] {
+function importsOnDevelopment(importer: string, target: string, development: Tree): boolean {
+  const text = development.get(importer);
+  return text !== undefined &&
+    specifiers(parse(importer, text)).some(specifier => resolveImport(importer, specifier, development) === target);
+}
+
+// Entries new to the manifest must already exist on development; frozen lists only shrink.
+function auditShrink(head: Manifest, base: Manifest, development: Tree): string[] {
   const violations: string[] = [];
   for (const file of head.frozenReexportFiles) {
-    if (!base.frozenReexportFiles.includes(file)) {
-      violations.push(`${file}: re-export-only exception is not on development; the list can only shrink.`);
+    const text = development.get(file);
+    if (!base.frozenReexportFiles.includes(file) && (text === undefined || !isReexportOnly(parse(file, text)))) {
+      violations.push(`${file}: not a re-export-only file on development; freeze only an existing one.`);
     }
   }
   for (const module of head.modules) {
@@ -141,7 +149,7 @@ function auditShrink(head: Manifest, base: Manifest, importedOnDevelopment: Impo
       if (previous?.frozenImports.some(old => old.importer === entry.importer && old.target === entry.target)) continue;
       if (previous && isPrivate(entry.target, previous)) {
         violations.push(`${entry.importer} -> ${entry.target}: frozen import is not on development; the list can only shrink.`);
-      } else if (!importedOnDevelopment(entry.importer, entry.target)) {
+      } else if (!importsOnDevelopment(entry.importer, entry.target, development)) {
         violations.push(`${entry.importer} -> ${entry.target}: no such import on development; freeze only an existing import.`);
       }
     }
@@ -156,13 +164,11 @@ function git(args: string[]): string {
 function auditDevelopment(head: Manifest): string[] {
   const commit = git(["rev-parse", "--verify", `${DEVELOPMENT}^{commit}`]).trim();
   const paths = new Set(git(["ls-tree", "-r", "--name-only", commit, "--", ...IMPORT_ROOTS]).split("\n"));
-  // The introducing branch freezes today's re-export-only files from development.
+  const read = (path: string) => paths.has(path) ? git(["show", `${commit}:${path}`]) : undefined;
   const base = paths.has(MANIFEST_PATH)
     ? manifestSchema.parse(JSON.parse(git(["show", `${commit}:${MANIFEST_PATH}`])))
-    : { modules: [], frozenReexportFiles: head.frozenReexportFiles };
-  return auditShrink(head, base, (importer, target) => paths.has(importer) &&
-    specifiers(parse(importer, git(["show", `${commit}:${importer}`])))
-      .some(specifier => resolveImport(importer, specifier, paths) === target));
+    : { modules: [], frozenReexportFiles: [] };
+  return auditShrink(head, base, { has: path => paths.has(path), get: read });
 }
 
 const fixtureText = (name: string) =>
@@ -245,6 +251,8 @@ describe("module interface lock", () => {
     const designSystem = `import "./ds.css";\n${fixtureText("reexport-only")}`;
     assert.deepEqual(fixture({ [DESIGN_SYSTEM_BARREL]: designSystem }), []);
     assert.deepEqual(fixture({ "src/mixed.ts": `${fixtureText("reexport-only")}export const local = 1;\n` }), []);
+    const styled = `import "./styled.css";\n${fixtureText("outside-interface")}`;
+    assert.deepEqual(fixture({ "src/styled.ts": styled, "src/styles-only.ts": "import \"./styled.css\";\n" }), []);
   });
 
   it("admits a frozen re-export-only file and rejects a stale entry", () => {
@@ -264,20 +272,31 @@ describe("module interface lock", () => {
     ]);
   });
 
-  it("lets frozen lists only shrink against development", () => {
+  it("freezes only re-export files and imports that already exist on development", () => {
     const base: Manifest = { modules: [KIT], frozenReexportFiles: ["src/old.ts"] };
+    const development = new Map([
+      ["src/kit/kit.ts", fixtureText("kit/kit")],
+      ["src/kit/helper.ts", fixtureText("kit/helper")],
+      ["src/kit/extra.ts", "export const extra = 1;\n"],
+      ["src/outside.ts", fixtureText("outside-interface")],
+      ["src/legacy.ts", fixtureText("outside-private").replace("./kit/helper.js", "./kit/extra.js")],
+      ["src/barrel.ts", fixtureText("reexport-only")],
+      ["src/converted.ts", fixtureText("outside-interface")],
+    ]);
+    assert.deepEqual(auditShrink({ modules: [KIT], frozenReexportFiles: ["src/barrel.ts"] }, base, development), []);
+    assert.deepEqual(auditShrink({ modules: [KIT], frozenReexportFiles: ["src/new.ts", "src/converted.ts"] }, base, development), [
+      "src/new.ts: not a re-export-only file on development; freeze only an existing one.",
+      "src/converted.ts: not a re-export-only file on development; freeze only an existing one.",
+    ]);
     const added = { importer: "src/outside.ts", target: "src/kit/helper.ts" };
-    const existing = (importer: string, target: string) => importer === "src/outside.ts" && target === "src/kit/extra.ts";
-    assert.deepEqual(auditShrink({ modules: [KIT], frozenReexportFiles: [] }, base, existing), []);
-    assert.deepEqual(auditShrink({ modules: [{ ...KIT, frozenImports: [added] }], frozenReexportFiles: ["src/old.ts", "src/new.ts"] }, base, existing), [
-      "src/new.ts: re-export-only exception is not on development; the list can only shrink.",
+    assert.deepEqual(auditShrink({ modules: [{ ...KIT, frozenImports: [added] }], frozenReexportFiles: [] }, base, development), [
       "src/outside.ts -> src/kit/helper.ts: frozen import is not on development; the list can only shrink.",
     ]);
-    const newlyPrivate = { importer: "src/outside.ts", target: "src/kit/extra.ts" };
-    const listedNow = { ...KIT, private: [...KIT.private, "src/kit/extra.ts"], frozenImports: [newlyPrivate] };
-    assert.deepEqual(auditShrink({ modules: [listedNow], frozenReexportFiles: [] }, base, existing), []);
+    const existing = { importer: "src/legacy.ts", target: "src/kit/extra.ts" };
+    const listedNow = { ...KIT, private: [...KIT.private, "src/kit/extra.ts"], frozenImports: [existing] };
+    assert.deepEqual(auditShrink({ modules: [listedNow], frozenReexportFiles: [] }, base, development), []);
     const newModule = { ...KIT, folder: "src/new", frozenImports: [added] };
-    assert.deepEqual(auditShrink({ modules: [newModule], frozenReexportFiles: [] }, base, existing), [
+    assert.deepEqual(auditShrink({ modules: [newModule], frozenReexportFiles: [] }, base, development), [
       "src/outside.ts -> src/kit/helper.ts: no such import on development; freeze only an existing import.",
     ]);
   });
