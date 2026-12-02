@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, linkSync } from "node:fs";
-import { createConnection, createServer, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, sameDirectory, statDirectory } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { createPrivateDirectory, writePrivateStage } from "../../src/backend/storage/private-path.js";
@@ -15,6 +16,7 @@ import { windowsProgramFilesRoots } from "../../src/models/config/secrets.js";
 import { publishWindowsPrivateFile } from "../../src/backend/storage/windows-private-path.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { RelayPublicFailure, relayFailureReason } from "./relay-backend.js";
+import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "./launcher-bind.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const TokenSchema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -45,19 +47,58 @@ function readBroker(directory: string) {
   catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
 }
 
+const LIVE_WAIT_MS = 5000;
+
+function sameOwner(pid: number, identity: z.infer<typeof ProcessStartIdentitySchema>): boolean {
+  const observed = observeProcessIdentity(pid);
+  return observed.state === "alive" && observed.identity.platform === identity.platform && observed.identity.startToken === identity.startToken;
+}
+
+function launcherLockPort(options: RelayLauncherOptions): number {
+  return options.lockPort ?? profileLauncherPort();
+}
+
+/** Opens the window of the launcher that holds the bind, waiting for it to publish its broker. */
+async function openLiveRelay(directory: string): Promise<void> {
+  const deadline = Date.now() + LIVE_WAIT_MS;
+  for (;;) {
+    const broker = readBroker(directory);
+    if (broker !== undefined && sameOwner(broker.value.pid, broker.value.identity)) {
+      const response = await requestBroker(directory, "open");
+      if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
+      return;
+    }
+    if (Date.now() > deadline) throw new Error("relay-launcher-not-ready");
+    await new Promise(resolve => { setTimeout(resolve, 50); });
+  }
+}
+
 function publishBroker(directory: string, bytes: Buffer): void {
+  if (!publishExclusive(directory, "broker.json", bytes)) throw new Error("relay-launcher-publication-failed");
+}
+
+/** Publishes a complete private file under name, or returns false when the name already exists. */
+function publishExclusive(directory: string, name: string, bytes: Buffer): boolean {
   const stage = join(directory, `broker.${randomBytes(16).toString("hex")}.stage`);
   writePrivateStage(stage, bytes);
   const staged = readPrivateFile(stage, { label: "launcher", maxBytes: 4096 });
   if (staged === undefined) throw new Error("relay-launcher-control-unpublished");
   let releaseStage = true;
   try {
-    const target = join(directory, "broker.json");
+    const target = join(directory, name);
     if (process.platform === "win32") {
       try {
         publishWindowsPrivateFile(stage, target);
-      } catch (error) { releaseStage = !hasUnprovedSourceClosure(error); throw new Error("relay-launcher-publication-failed", { cause: error }); }
-    } else linkSync(stage, target);
+      } catch (error) {
+        releaseStage = !hasUnprovedSourceClosure(error);
+        if (releaseStage && existsSync(target)) return false;
+        throw new Error("relay-launcher-publication-failed", { cause: error });
+      }
+    } else {
+      try { linkSync(stage, target); }
+      catch (error) { if (error instanceof Error && "code" in error && error.code === "EEXIST") return false; throw error; }
+    }
+    return true;
   } finally { if (releaseStage) removeExactPath(stage, staged.identity, true, "relay-launcher-control-changed"); }
 }
 
@@ -81,18 +122,6 @@ function readFrame(socket: Socket, receive: (value: unknown) => void): void {
   });
 }
 
-async function prepareBackend(): Promise<void> {
-  const child = spawn(process.execPath, ["--import", "tsx", join(repositoryRoot, "scripts", "build", "windows-observer-policy.ts")],
-    { cwd: repositoryRoot, stdio: "inherit" });
-  await new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code, signal) => {
-      if (code === 0 && signal === null) resolve();
-      else reject(new Error("relay-build-preparation-failed"));
-    });
-  });
-}
-
 export async function openRelayWindow(directory: string, port: number = rebuildRuntimeIsolation.backendPort): Promise<void> {
   if (process.platform !== "win32") throw new Error("relay-edge-window-requires-windows");
   const bases = windowsProgramFilesRoots().filter((base): base is string => base !== undefined);
@@ -108,30 +137,47 @@ export async function openRelayWindow(directory: string, port: number = rebuildR
 
 export interface RelayLauncherOptions {
   readonly directory?: string;
+  readonly lockPort?: number;
+  /** The profile bind this process already holds; the launcher owns and closes it from here. */
+  readonly bind?: Server;
+  /** The bundle folder whose backend this start runs; the shared dist/backend by default. */
+  readonly outdir?: string;
   readonly backendArguments?: readonly string[];
-  readonly prepare?: () => Promise<void>;
+  /** Runs while this start holds the profile bind, which it receives, before the backend starts. */
+  readonly prepare?: (bind: Server) => Promise<void>;
   readonly openWindow?: (directory: string) => Promise<void>;
   readonly signals?: EventEmitter;
   readonly write?: (message: string) => void;
   readonly writeError?: (message: string) => void;
 }
 
+/** Opens a live launcher's window; false, touching nothing, when no live launcher owns the broker. relay.cmd serializes it with startup. */
+async function reopenRelay(directory: string): Promise<boolean> {
+  const broker = readBroker(directory);
+  if (broker === undefined || !sameOwner(broker.value.pid, broker.value.identity)) return false;
+  const response = await requestBroker(directory, "open");
+  if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
+  return true;
+}
+
+/** Reopen's answer when no live launcher owns the broker. */
+export const RELAY_NOT_RUNNING = 3;
+
 export async function startRelay(options: RelayLauncherOptions = {}): Promise<number> {
   const directory = options.directory ?? controlDirectory();
-  const prior = readBroker(directory);
-  if (prior !== undefined) {
-    const observed = observeProcessIdentity(prior.value.pid);
-    if (observed.state === "alive" && observed.identity.platform === prior.value.identity.platform
-      && observed.identity.startToken === prior.value.identity.startToken) {
-      const response = await requestBroker(directory, "open");
-      if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
-      return 0;
-    }
-    removeBroker(directory, prior);
-  }
+  if (options.bind !== undefined && !holdsLauncherBind(options.bind, launcherLockPort(options))) throw new Error("relay-launcher-bind-unproved");
+  const lock = options.bind ?? await bindLauncherLock(launcherLockPort(options));
+  if (lock === undefined) { await openLiveRelay(directory); return 0; }
+  try { return await runLauncher(directory, options, lock); }
+  finally { await closeServer(lock); }
+}
+
+async function runLauncher(directory: string, options: RelayLauncherOptions, bind: Server): Promise<number> {
   if (!noSymlinkAncestry(dirname(directory), new Map())) createPrivateDirectory(dirname(directory), { recursive: true, mode: 0o700 });
   createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
   statDirectory(directory, "launcher", 0o700);
+  const stale = readBroker(directory);
+  if (stale !== undefined) removeBroker(directory, stale);
   const self = observeProcessIdentity(process.pid);
   if (self.state !== "alive") throw new Error("relay-launcher-identity-unavailable");
   const token = randomBytes(32).toString("hex");
@@ -202,8 +248,10 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      await (options.prepare ?? prepareBackend)();
-      child = spawn(process.execPath, options.backendArguments ?? ["--import", "tsx", join(repositoryRoot, "scripts", "dev", "relay-backend.ts")],
+      // Runs only in the bind owner, never in a start that lost the bind.
+      await options.prepare?.(bind);
+      child = spawn(process.execPath, options.backendArguments
+        ?? (options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(options.outdir, "relay-backend.js")]),
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = child;
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
@@ -269,9 +317,7 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
 async function requestBroker(directory: string, action: "stop" | "open"): Promise<StopResult> {
   const broker = readBroker(directory);
   if (broker === undefined) throw new Error("relay-launcher-not-running");
-  const parent = observeProcessIdentity(broker.value.pid);
-  if (parent.state !== "alive" || parent.identity.platform !== broker.value.identity.platform
-    || parent.identity.startToken !== broker.value.identity.startToken) throw new Error("relay-launcher-owner-gone");
+  if (!sameOwner(broker.value.pid, broker.value.identity)) throw new Error("relay-launcher-owner-gone");
   const nonce = randomBytes(32).toString("hex");
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: broker.value.port });
@@ -300,7 +346,13 @@ export async function stopRelay(directory = controlDirectory()): Promise<z.infer
 export async function runRelayCommand(args: readonly string[] = process.argv.slice(2), options: RelayLauncherOptions = {}): Promise<number> {
   const write = options.write ?? (message => { process.stdout.write(`${message}\n`); });
   try {
-    if (args.length > 1 || args[0] !== undefined && args[0] !== "start" && args[0] !== "stop") throw new Error("relay-invalid-command");
+    // relay.cmd passes its own arguments after reopen, so the probe accepts exactly what start accepts.
+    const reopen = args[0] === "reopen";
+    const command = reopen ? args.slice(1) : args;
+    if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "serve", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
+    if (reopen) return await reopenRelay(options.directory ?? controlDirectory()) ? 0 : RELAY_NOT_RUNNING;
+    // npm run dashboard:prod serves without the Edge window: each start, including a second one, prints the address.
+    if (args[0] === "serve") return await startRelay({ openWindow: async () => { write(`Relay is serving http://127.0.0.1:${String(rebuildRuntimeIsolation.backendPort)}.`); }, ...options });
     if (args[0] !== "stop") return await startRelay(options);
     write("Relay is stopping; waiting for active work to drain.");
     const result = await stopRelay(options.directory);
@@ -312,7 +364,6 @@ export async function runRelayCommand(args: readonly string[] = process.argv.sli
   }
 }
 
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+if (isBackendEntrypoint(import.meta.url)) {
   process.exitCode = await runRelayCommand();
 }
