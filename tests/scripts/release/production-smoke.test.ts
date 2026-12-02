@@ -196,16 +196,21 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
   const child = Object.assign(new EventEmitter(), { pid: 4321, exitCode: null, signalCode: null, unref: vi.fn() });
   let running = false;
   let head: string | undefined;
-  const lock = {
-    assertHeld: vi.fn(),
-    close: vi.fn(async () => { operations.push("unlock"); }),
-  };
   vi.stubGlobal("process", Object.create(process, { platform: { value: "darwin" } }));
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ state: "signed-out" })));
   vi.mocked(homedir).mockReturnValue(home);
   vi.mocked(acquireRuntimeLifetimeLock).mockImplementation(async () => {
+    const actual = await vi.importActual<typeof import("../../../src/backend/storage/admission/lifetime-lock.js")>(
+      "../../../src/backend/storage/admission/lifetime-lock.js",
+    );
+    const lock = await actual.acquireRuntimeLifetimeLock(0);
+    const close = lock.close.bind(lock);
+    vi.spyOn(lock, "close").mockImplementation(async () => {
+      await close();
+      operations.push("unlock");
+    });
     operations.push("lock");
-    return lock as Awaited<ReturnType<typeof acquireRuntimeLifetimeLock>>;
+    return lock;
   });
   vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
     expect(pid).toBe(-child.pid);
@@ -266,7 +271,7 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
   const production = productionRelease(report);
   return {
     attempted, before, operations, report,
-    async release() {
+    release: async () => {
       try {
         await runRelease(false, {
           printPlan: () => {},
