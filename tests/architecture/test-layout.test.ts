@@ -95,7 +95,7 @@ function testLayoutViolations(
 
 const TWIN_LINE_LIMIT = 400;
 const UNTWINNED_LIST = "tests/architecture/support/helpers/untwinned-sources.json";
-const TWIN_TAIL = /^(?:[\w-]+\.)*(?:integration\.)?test\.tsx?$/u;
+const TWIN_TAIL = /^(?:[\w-]+\.)?(?:integration\.)?test\.tsx?$/u;
 const NAMED_TEST = /\btests\/[\w./-]+\.test\.tsx?\b/u;
 
 function lineCount(text: string): number {
@@ -170,6 +170,7 @@ describe("test layout", () => {
     for (const near of [
       [], ["tests/backend/a/thing-other.test.ts"], ["tests/backend/a/thing/part.test.ts"],
       ["tests/a/thing.test.ts"], ["tests/backend/a/thing.helper.ts"],
+      ["tests/backend/a/thing.a.b.test.ts"],
     ]) assert.deepEqual(twinViolations(big, near, {}), [missing]);
     assert.deepEqual(twinViolations(big, [covering], { [source]: `Covered by ${covering}.` }), []);
     const unnamed = `${source}: entry in ${UNTWINNED_LIST} needs a reason naming the existing test file that covers it`;

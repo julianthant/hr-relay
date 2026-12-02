@@ -19,7 +19,7 @@
   "src/backend/transports/http/subscriptions/stream-outbox.ts": "Covered through the dashboard stream in tests/backend/transports/http/subscriptions/dashboard-stream.change-envelope.integration.test.ts.",
   "src/dashboard/app/loaded-app.tsx": "Rendered through the dashboard app in tests/dashboard/app/dashboard-app.pause.test.ts.",
   "src/dashboard/kit/kit-page.tsx": "Design-system specimen page; its bundle is checked by tests/architecture/dashboard/dashboard-wire-boundary.test.ts.",
-  "src/dashboard/surfaces/sessions/session-panel-model.ts": "Covered through the session panel in tests/dashboard/surfaces/sessions/session-panel.integration.test.ts.",
+  "src/dashboard/surfaces/sessions/session-panel-model.ts": "Covered through the worker card in tests/dashboard/surfaces/sessions/worker-card.pause-state.test.ts.",
   "src/models/dashboard/explorer.ts": "Covered through the explorer query in tests/backend/runs/queries/explorer.test.ts.",
   "src/models/failures/error-catalog-task.ts": "Covered through the catalog in tests/models/failures/error-catalog.test.ts.",
   "src/workflow-kit/validation/scenario-execution.ts": "Covered through task scenarios in tests/workflow-kit/task.integration.test.ts.",
