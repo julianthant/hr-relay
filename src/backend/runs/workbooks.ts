@@ -577,8 +577,7 @@ function resolveBatchReference(repositories: AuthorityRepositories, run: RunReco
   if (appended.state === "queued") throw new Error("workbook-reference-row-selection-not-evidence");
   selections.set(command.target.key, { candidate, record: appended.record });
   const complete = completeBatchChoice(data, selections);
-  return complete === undefined ? { state: "pending" as const }
-    : complete;
+  return complete ?? { state: "pending" as const };
 }
 
 function buildReferenceChoices(repositories: AuthorityRepositories, run: RunRecord, answer: DecisionAnswerer | undefined) {

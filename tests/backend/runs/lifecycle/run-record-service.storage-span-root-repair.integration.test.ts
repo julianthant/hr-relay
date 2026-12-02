@@ -202,7 +202,7 @@ describe("offline missing run.queued recovery", () => {
         .all(f.run.envelope.runId).map(timelineEventFromRow).map(({ cursor: _cursor, ...record }) => record);
     };
     const timelinePath = join(f.stateRoot, "timeline.db");
-    await assert.rejects(() => f.service.repair({ runId: f.run.envelope.runId }, f.operation), /UNIQUE constraint failed: timeline_events\.cursor/u);
+    await assert.rejects(() => f.service.repair({ runId: f.run.envelope.runId }, f.operation), /log-database-row-collision/u);
     const marked = readRoots(f.authorityPath, "run_evidence");
     assert.equal(marked.length, 1);
     const root = marked[0];
