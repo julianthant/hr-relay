@@ -27,6 +27,13 @@ function isComponentInitializer(node: ts.Expression | undefined): boolean {
   return false;
 }
 
+function isFunctionInitializer(node: ts.Expression | undefined): boolean {
+  let current = node;
+  while (current !== undefined && (ts.isParenthesizedExpression(current) || ts.isAsExpression(current)
+    || ts.isSatisfiesExpression(current) || ts.isNonNullExpression(current))) current = current.expression;
+  return current !== undefined && (ts.isArrowFunction(current) || ts.isFunctionExpression(current));
+}
+
 /** Every exported binding of `text` that would stop Fast Refresh at this module, and every hook it declares. */
 export function refreshBoundaryViolations(fileName: string, text: string): string[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -83,7 +90,7 @@ export function refreshBoundaryViolations(fileName: string, text: string): strin
   const visit = (node: ts.Node): void => {
     const name = ts.isFunctionDeclaration(node) ? node.name?.text
       : ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
-        && node.initializer !== undefined && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))
+        && isFunctionInitializer(node.initializer)
         ? node.name.text : undefined;
     if (name !== undefined && isHookName(name)) out.push(`hook: \`${name}\` is declared in a view file; move it to a sibling *-model.ts`);
     ts.forEachChild(node, visit);
@@ -121,6 +128,7 @@ describe("dashboard refresh boundary (ref frontend-backend-integration)", () => 
       "hook: `useThing` is declared in a view file; move it to a sibling *-model.ts",
       "hook: `useLocalThing` is declared in a view file; move it to a sibling *-model.ts",
       "hook: `useArrowThing` is declared in a view file; move it to a sibling *-model.ts",
+      "hook: `useCounter` is declared in a view file; move it to a sibling *-model.ts",
     ]);
     const clean = readFileSync(join(REPO_ROOT, FIXTURE_ROOT, "refresh-boundary-clean.tsx"), "utf8");
     expect(refreshBoundaryViolations("refresh-boundary-clean.tsx", clean)).toEqual([]);

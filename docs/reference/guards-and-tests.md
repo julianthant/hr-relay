@@ -472,10 +472,11 @@ The workflow-ID guard (`no-workflow-id-branches`) admits registered ids in gener
 files listed with a reason for named ids; a new branch elsewhere, a stale entry or a missing reason fails.
 
 `composition-wiring-only` (`tests/architecture/app/composition-wiring-only.test.ts`) keeps files under
-`src/backend/app/composition/` to wiring. A SQL string, a `prepare` or `exec` call with a literal
-statement, or a `withAuthorityTransaction` callback that does more than make one call fails. A
-forwarded port such as `work => database.withAuthorityTransaction(work)` passes. Today's sites are
-frozen per file with a reason; a new site, a changed count or a stale entry fails. `dashboard-refresh-boundary`
+`src/backend/app/composition/` to wiring. A SQL string in any case, a one-argument `prepare` or
+`exec` statement call, or a `withAuthorityTransaction` callback that does more than one call with
+plain references as arguments fails. A forwarded port such as
+`work => database.withAuthorityTransaction(work)` passes. Today's sites are frozen by identity (file,
+enclosing declarations and kind) with a reason each; a new site or a stale entry fails. `dashboard-refresh-boundary`
 also fails a function named `use*` declared in a surface or app `.tsx` file, exported or not; hooks
 live in the sibling `*-model.ts`.
 

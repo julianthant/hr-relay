@@ -36,8 +36,11 @@ function useLocalThing(): number {
 /** an unexported arrow hook */
 const useArrowThing = (): number => useLocalThing();
 
+/** a parenthesized arrow hook */
+const useCounter = ((): number => useState(0)[0]);
+
 export function Counter(): ReactElement {
-  return <b>{useArrowThing()}</b>;
+  return <b>{useArrowThing()}{useCounter()}</b>;
 }
 
 export { reexported };
