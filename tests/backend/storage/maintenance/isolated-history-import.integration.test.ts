@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -396,6 +396,50 @@ it("archives a schema-56 backup's historical step notes from its state.db timeli
     expect(archive.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='note' AND run_id=? AND payload_json LIKE '%Historical step from schema 56%'")
       .get(runId)?.count).toBe(1);
   } finally { archive.close(); }
+});
+
+it("imports the verified timeline when the original is replaced during archive materialization", async () => {
+  const source = await openCurrentWorld(), copy = await openCurrentWorld();
+  source.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const run = runRecordOf({ seed: 606, enqueuedAt: clock.now().toISOString() });
+  source.database.authority.runs.enqueue(run);
+  const captured = captureLogs(source.database);
+  const { runId, attempt, traceId } = run.envelope;
+  createNoteTimelineWriter({ repository: source.database.authority.timelineEvents, clock }).emitNote({
+    workflow: "person-lookup", address: { runId, attempt, traceId, spanPath: traceId },
+    level: "step", message: "Verified source note",
+  });
+  captured.unbind();
+  const note = captured.timeline().find(record => record.payload.kind === "note");
+  assert.ok(note);
+  const files = openLogDatabases(source.authorityPath, source.stateRoot);
+  try { files.apply(captured.mutations); } finally { files.close(); }
+  const { manifest, manifestPath } = await takeBackup(source);
+  const timeline = join(source.backupDirectory, `${manifest.backupFileName}.timeline.db`);
+  const replacement = join(source.backupDirectory, "replacement.sqlite");
+  copyFileSync(timeline, replacement);
+  {
+    using raw = new DatabaseSync(replacement);
+    assert.equal(raw.prepare("DELETE FROM timeline_events WHERE id=?").run(note.eventId).changes, 1);
+  }
+  const prepare: unknown = Reflect.get(DatabaseSync.prototype, "prepare");
+  assert.ok(typeof prepare === "function");
+  let replaced = false;
+  const swap = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
+    if (!replaced && basename(this.location() ?? "").startsWith(".imported-history-")
+      && sql.startsWith("INSERT INTO timeline_events VALUES(")) {
+      renameSync(replacement, timeline);
+      replaced = true;
+    }
+    return Reflect.apply(prepare, this, [sql]);
+  });
+  try {
+    await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath, binding: source.admission.profileBinding },
+      destination: copy.admission.profileBinding }, clock);
+  } finally { swap.mockRestore(); }
+  expect(replaced).toBe(true);
+  using archive = new DatabaseSync(join(copy.stateRoot, "files", "imported-history.sqlite"), { readOnly: true });
+  expect(archive.prepare("SELECT id FROM timeline_events WHERE kind='note' AND run_id=?").all(runId).map(row => row.id)).toEqual([note.eventId]);
 });
 
 it("refreshes imported runs beside copy-created runs and starts the dashboard on a schema-39 archive with no imported work or outbound requests", async () => {

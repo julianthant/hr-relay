@@ -78,7 +78,7 @@ export function runIndex(database: DatabaseSync, name: "runs_day_idx" | "runs_wo
   return historyValidation.has(database) ? "" : `INDEXED BY ${name}`;
 }
 
-/** `timelineLog` is the source's own `timeline.db`; without one the archive's log holds the run evidence alone. */
+/** `timelineLog` is a private verified backup or migrated predecessor log. */
 export function writeHistoryArchive(source: DatabaseSync, path: string, binding: ProfileDatabaseBinding, at: IsoInstant, timelineLog?: string) {
   return materializeHistoryArchive(source, path, binding, at, timelineLog);
 }
@@ -94,7 +94,7 @@ function writeArchivedLog(source: DatabaseSync, archive: DatabaseSync, timelineL
     return z.object({ count: z.number().int() }).parse(archive.prepare("SELECT count(*) AS count FROM timeline_events").get()).count;
   }
   const runs = new Set(archive.prepare("SELECT id FROM runs").all().map(row => z.object({ id: z.string() }).parse(row).id));
-  // The source is a closed backup snapshot: an immutable open reads it without creating -wal or -shm beside it.
+  // The verified image is self-contained, so read it without creating SQLite companions.
   const logUrl = pathToFileURL(timelineLog);
   logUrl.search = "mode=ro&immutable=1";
   const log = new DatabaseSync(logUrl, { readOnly: true });

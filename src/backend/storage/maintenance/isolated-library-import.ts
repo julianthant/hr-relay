@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { applicationDataWorkspace } from "../../app/config/runtime-isolation.js";
 import { isUpgradeableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
@@ -102,14 +102,16 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
     throw new IsolatedLibraryImportRefusedError("source-schema-upgrade-unsupported");
   }
   isolatedBackupScratchRoot(admission, manifestPath);
-  const verified = readVerifiedBackupManifestAtPath(admission, manifestPath, { kind: "profile", binding: expected }, (database): SourceLibrary => {
-    if (database.prepare("PRAGMA user_version").get()?.user_version !== version) {
+  const verified = readVerifiedBackupManifestAtPath(admission, manifestPath, { kind: "profile", binding: expected }, (database, observed, verifiedTimeline): SourceLibrary => {
+    if (canonicalJsonStringify(observed) !== canonicalJsonStringify(manifest) || database.prepare("PRAGMA user_version").get()?.user_version !== version) {
       throw new IsolatedLibraryImportRefusedError("source-backup-changed");
     }
     const read = (source: typeof database, adoptedTimelineLog?: string): SourceLibrary => {
-      // The backup's own timeline log, verified with it, carries the notes and spans its state no longer holds.
-      stage?.(source, manifest.createdAt, manifest.logFiles === undefined ? adoptedTimelineLog
-        : join(dirname(manifestPath), `${manifest.backupFileName}.timeline.db`));
+      if (stage !== undefined) {
+        const timelineLog = verifiedTimeline ?? adoptedTimelineLog;
+        if (timelineLog === undefined) throw new IsolatedLibraryImportRefusedError("source-timeline-unavailable");
+        stage(source, observed.createdAt, timelineLog);
+      }
       const repository = createWorkbookLibraryRepository({ database: source, read: work => work(),
         mutate: () => { throw new Error("isolated-library-import-source-read-only"); } });
       const entries = repository.catalog();
@@ -127,7 +129,6 @@ function readVerifiedSourceLibrary(admission: RuntimeAdmission, manifestPath: st
     return version === CURRENT_AUTHORITY_SCHEMA_VERSION ? read(database)
       : withUpgradedBackupCopy(admission, database, version, expected, clock.now().toISOString(), read);
   });
-  if (canonicalJsonStringify(verified.manifest) !== canonicalJsonStringify(manifest)) throw new IsolatedLibraryImportRefusedError("source-backup-changed");
   return { manifest: verified.manifest, library: verified.value };
 }
 
