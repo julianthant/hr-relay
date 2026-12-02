@@ -20,9 +20,9 @@ function root(node: ReactNode) {
   const markup = renderToStaticMarkup(node);
   const open = /^<([a-z0-9]+)((?:\s[^>]*)?)>/u.exec(markup);
   assert.ok(open, markup);
-  const attrs = Object.fromEntries([...open[2]!.matchAll(/([\w-]+)="([^"]*)"/gu)].map((m) => [m[1]!, m[2]!]));
+  const attrs = Object.fromEntries([...open[2].matchAll(/([\w-]+)="([^"]*)"/gu)].map((m) => [m[1], m[2]]));
   const { class: cls = "", ...rest } = attrs;
-  return { tag: open[1]!, classes: cls.split(/\s+/u).filter(Boolean).sort(), attrs: rest, markup };
+  return { tag: open[1], classes: cls.split(/\s+/u).filter(Boolean).sort(), attrs: rest, markup };
 }
 
 const sorted = (cls: string) => cls.split(/\s+/u).filter(Boolean).sort();
@@ -66,14 +66,14 @@ describe("Panel family markup", () => {
   });
 
   it("PanelToolbar is a labelled group in either variant", () => {
-    const base = root(h(PanelToolbar, { label: "Filters" }, "x"));
+    const base = root(h(PanelToolbar, { label: "Filters", children: "x" }));
     assert.equal(base.tag, "div");
     assert.deepEqual(base.attrs, { "data-slot": "card-content", role: "group", "aria-label": "Filters" });
     assert.deepEqual(
       base.classes,
       sorted("flex shrink-0 items-center gap-[var(--ds-space-tight)] overflow-x-auto border-b px-[var(--ds-space-base)] min-h-[var(--ds-h-bar)] border-[color:var(--ds-border-subtle)]"),
     );
-    const body = root(h(PanelToolbar, { label: "Filters", variant: "body" }, "x"));
+    const body = root(h(PanelToolbar, { label: "Filters", variant: "body", children: "x" }));
     assert.deepEqual(body.attrs, base.attrs);
     assert.deepEqual(
       body.classes,
@@ -97,10 +97,10 @@ describe("Panel family markup", () => {
 
   it("composes header, toolbar, body and footer in order inside the section", () => {
     const markup = renderToStaticMarkup(
-      h(Panel, null, h(PanelHeader, { title: "T", headingLevel: 2 }), h(PanelToolbar, { label: "F" }, "t"), h(PanelBody, null, "b"), h(PanelFooter, null, "f")),
+      h(Panel, null, h(PanelHeader, { title: "T", headingLevel: 2 }), h(PanelToolbar, { label: "F", children: "t" }), h(PanelBody, null, "b"), h(PanelFooter, null, "f")),
     );
     const order = ["<section", "<header", "<h2", 'role="group"', ">b</div>", "<footer", "</section>"].map((s) => markup.indexOf(s));
-    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), markup);
+    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), markup);
   });
 });
 
@@ -144,7 +144,7 @@ describe("Card family markup", () => {
     assert.equal(body.tag, "div");
     assert.deepEqual(body.attrs, { "data-slot": "card-content" });
     assert.deepEqual(body.classes, sorted("block min-w-0 flex-none gap-0 px-[var(--ds-space-cozy)] py-[var(--ds-space-base)]"));
-    assert.ok(root(h(CardBody, { grow: true }, "x")).classes.includes("grow"));
+    assert.ok(root(h(CardBody, { grow: true, children: "x" })).classes.includes("grow"));
 
     const cardBase = root(h(CardBase, null, "x"));
     assert.equal(cardBase.tag, "div");
@@ -165,6 +165,6 @@ describe("Card family markup", () => {
       h(Card, null, h(CardHeader, null, "h"), h(CardBody, null, "b"), h(CardBase, null, "base"), h(CardFooter, null, "f")),
     );
     const order = ['data-slot="card"', 'data-slot="card-header"', 'data-slot="card-content"', "mt-auto", 'data-slot="card-footer"'].map((s) => markup.indexOf(s));
-    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1]!)), markup);
+    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), markup);
   });
 });
