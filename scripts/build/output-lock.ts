@@ -1,0 +1,98 @@
+// Node builtins and koffi only: the Electron shell imports this module directly.
+import { randomUUID } from "node:crypto";
+import { closeSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+export const GENERATION_NAME = /^[a-f0-9]{64}$/u;
+const PIN = /^pin\.[a-f0-9-]{36}$/u;
+const PIN_STAGE = /^pin\.[a-f0-9-]{36}\.[a-f0-9-]{36}\.tmp$/u;
+const LOCK_FILE = ".build.lock";
+const LOCK_TIMEOUT_MS = 300_000;
+
+interface Koffi { load(path: string): { func(signature: string): (...args: unknown[]) => unknown }; address(value: unknown): bigint }
+
+let tryLock: ((path: string) => (() => void) | undefined) | undefined;
+
+/** One attempt at the exclusive lock on a file; a release, or undefined while another holder has it. The OS releases it when the holder dies. */
+function lockAttempt(): (path: string) => (() => void) | undefined {
+  if (tryLock !== undefined) return tryLock;
+  const loaded: unknown = createRequire(import.meta.url)("koffi");
+  if (typeof loaded !== "object" || loaded === null || typeof Reflect.get(loaded, "load") !== "function" || typeof Reflect.get(loaded, "address") !== "function") {
+    throw new Error("relay-build-lock-unavailable");
+  }
+  const koffi = loaded as Koffi;
+  if (process.platform === "win32") {
+    const kernel = koffi.load("C:\\Windows\\System32\\kernel32.dll");
+    const create = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
+    const close = kernel.func("int __stdcall CloseHandle(void *)");
+    tryLock = path => {
+      // GENERIC_READ | GENERIC_WRITE, no sharing, OPEN_ALWAYS: a second open fails until this handle closes.
+      const handle = create(path, 0xC0000000, 0, null, 4, 0x80, null);
+      const address = koffi.address(handle);
+      if (address === 0n || address === -1n || address === 0xffffffffffffffffn) return undefined;
+      return () => { close(handle); };
+    };
+  } else {
+    const libc = koffi.load(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6");
+    const flock = libc.func("int flock(int, int)");
+    tryLock = path => {
+      const fd = openSync(path, "a", 0o600);
+      // LOCK_EX | LOCK_NB on this open file description; closing it releases the lock.
+      if (flock(fd, 2 | 4) === 0) return () => { closeSync(fd); };
+      closeSync(fd);
+      return undefined;
+    };
+  }
+  return tryLock;
+}
+
+/** Runs `work` while holding the output folder's one build lock: every publish, pointer switch, pin and prune of that folder happens under it. */
+export async function withOutputLock<T>(outdir: string, work: () => T | Promise<T>, timeoutMs = LOCK_TIMEOUT_MS): Promise<T> {
+  const attempt = lockAttempt(), path = join(outdir, LOCK_FILE);
+  let release = attempt(path);
+  for (const deadline = Date.now() + timeoutMs; release === undefined; release = attempt(path)) {
+    if (Date.now() >= deadline) throw new Error("relay-build-lock-timeout: another build of this folder did not finish");
+    await sleep(50);
+  }
+  try { return await work(); } finally { release(); }
+}
+
+/** The generation folder the output's `current` pointer names; undefined when none is published. */
+export function currentGeneration(outdir: string): string | undefined {
+  try { const id = readFileSync(join(outdir, "current"), "utf8"); return GENERATION_NAME.test(id) ? join(outdir, id) : undefined; }
+  catch { return undefined; }
+}
+
+/** Names a generation as in use by these processes; write it under the output lock so no prune runs between reading and pinning. Replaces `path` when given. */
+export function writePin(outdir: string, generation: string, pids: readonly number[], path = join(outdir, `pin.${randomUUID()}`)): string {
+  const stage = `${path}.${randomUUID()}.tmp`;
+  writeFileSync(stage, JSON.stringify({ generation, pids }), { flag: "wx", mode: 0o600 });
+  renameSync(stage, path);
+  return path;
+}
+
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error instanceof Error && "code" in error && error.code === "EPERM"; }
+}
+
+/** Generation names that a live process pins; pins whose processes all died, and their interrupted stages, are removed. Call under the output lock. */
+export function pinnedGenerations(outdir: string): Set<string> {
+  const pinned = new Set<string>();
+  for (const name of readdirSync(outdir)) {
+    const path = join(outdir, name);
+    if (PIN_STAGE.test(name)) { rmSync(path, { force: true }); continue; }
+    if (!PIN.test(name)) continue;
+    let pin: unknown;
+    try { pin = JSON.parse(readFileSync(path, "utf8")); } catch { pin = undefined; }
+    const generation: unknown = typeof pin === "object" && pin !== null ? Reflect.get(pin, "generation") : undefined;
+    const pids: unknown = typeof pin === "object" && pin !== null ? Reflect.get(pin, "pids") : undefined;
+    const live = typeof generation === "string" && GENERATION_NAME.test(generation) && Array.isArray(pids)
+      && pids.some(pid => Number.isSafeInteger(pid) && typeof pid === "number" && pid > 0 && alive(pid));
+    if (live) pinned.add(generation);
+    else rmSync(path, { force: true });
+  }
+  return pinned;
+}

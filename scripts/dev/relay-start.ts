@@ -56,12 +56,6 @@ export function publishedGeneration(outdir: string): string | undefined {
   catch { return undefined; }
 }
 
-/** Takes the profile bind first, then reads the published generation, so no build can prune it until the caller closes the bind; undefined while another process holds the bind. */
-export async function holdPublishedGeneration(outdir: string, port = profileLauncherPort()): Promise<{ lock: Server; generation: string | undefined } | undefined> {
-  const lock = await bind(port, socket => { socket.destroy(); });
-  return lock === undefined ? undefined : { lock, generation: publishedGeneration(outdir) };
-}
-
 /** One build under the bind this process holds, in a child that exits when it is done; the name of the generation it published. */
 function compile(lock: Server, lockPort: number, outdir: string, write: (message: string) => void): Promise<string> {
   const child = fork(join(ROOT, "scripts", "build", "backend.ts"), ["bound"], { cwd: ROOT, execArgv: ["--import", "tsx"], stdio: ["ignore", "inherit", "inherit", "ipc"] });

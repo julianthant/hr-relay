@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -8,7 +8,8 @@ import { afterAll, it } from "vitest";
 import { createServer } from "node:net";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
 import { buildBackend, buildRelay } from "../../../scripts/build/backend.js";
-import { holdPublishedGeneration, publishedGeneration } from "../../../scripts/dev/relay-start.js";
+import { publishedGeneration } from "../../../scripts/dev/relay-start.js";
+import { withOutputLock, writePin } from "../../../scripts/build/output-lock.js";
 
 // Inside the checkout, so the bundles resolve packages from its node_modules as dist/backend does.
 const cache = fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url));
@@ -29,7 +30,7 @@ it("emits one runnable bundle per entry that loads without tsx and keeps source 
   const generation = join(outdir, id);
   assert.equal(publishedGeneration(outdir), generation);
   const entries = Object.keys(BACKEND_ENTRIES).map(name => `${name}.js`).sort();
-  assert.deepEqual(readdirSync(outdir).sort(), [id, "current"].sort());
+  assert.deepEqual(readdirSync(outdir).sort(), [id, "current", ".build.lock"].sort());
   assert.deepEqual(readdirSync(generation).sort(), [...entries, "app"].sort());
   assert.deepEqual(readdirSync(join(generation, "app")).sort(), entries);
   assert.match(readFileSync(join(generation, "relay.js"), "utf8"), /enableCompileCache\([\s\S]*await import\("\.\/app\/relay\.js"\);/u);
@@ -87,7 +88,7 @@ it("switches to a new immutable generation without disturbing a reader, an inter
       "the generation a reader holds is never rewritten");
     assert.equal(loads(reader), 0, "a reader pinned to the replaced generation still loads it");
     assert.equal(loads(join(target, second)), 0);
-    assert.deepEqual(readdirSync(target).sort(), [first, second, "backend.manual.old", "current", "current.keep.tmp", "notes.next", `${"c".repeat(64)}.manual.next`].sort(),
+    assert.deepEqual(readdirSync(target).sort(), [first, second, ".build.lock", "backend.manual.old", "current", "current.keep.tmp", "notes.next", `${"c".repeat(64)}.manual.next`].sort(),
       "only interrupted stages and generations older than the replaced one are removed");
     assert.deepEqual(readdirSync(root).sort(), ["bundle", "bundle.manual.next", "bundle.manual.old"]);
 
@@ -142,34 +143,60 @@ it("builds the shared bundles only while holding the profile bind", { timeout: 1
   }
 });
 
-it("keeps a generation another profile holds launchable across later builds into the same folder", { timeout: 180_000 }, async () => {
-  const [held, building] = [await freePort(), await freePort()];
-  const target = mkdtempSync(join(cache, "relay-held-generation-"));
-  const build = (lockPort: number, peer: number) => buildRelay({ lockPort, peerPorts: [peer], outdir: target, write: () => undefined });
-  const launches = (generation: string) => spawnSync(process.execPath, ["--input-type=module", "-e",
+/** Whether a fresh child loads the launcher from this generation. */
+function launches(generation: string): boolean {
+  return spawnSync(process.execPath, ["--input-type=module", "-e",
     "await import(process.argv[1]); const launcher = await import(process.argv[2]); process.stdout.write(typeof launcher.runRelayCommand);",
     pathToFileURL(join(generation, "relay.js")).href, pathToFileURL(join(generation, "app", "relay.js")).href], { encoding: "utf8" }).stdout === "function";
+}
+
+it("publishes one generation from simultaneous cold builds on two profiles sharing one folder", { timeout: 120_000 }, async () => {
+  const [first, second] = [await freePort(), await freePort()];
+  const target = mkdtempSync(join(cache, "relay-two-profiles-"));
   try {
-    // Generation A, live under the first profile: published under another name, so the second profile's build B is new bytes.
-    const b = await build(held, building);
-    const a = join(target, "a".repeat(64));
+    const ids = await Promise.all([first, second].map(lockPort => buildRelay({ lockPort, outdir: target, write: () => undefined })));
+    assert.equal(ids[0], ids[1], "the second build reuses the identical generation");
+    assert.deepEqual(readdirSync(target).sort(), [ids[0], "current", ".build.lock"].sort());
+    assert.equal(publishedGeneration(target), join(target, ids[0]));
+    assert.ok(launches(join(target, ids[0])), "a child loads from the final pointer");
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+it("reads the current generation under the build lock and prunes only unpinned generations that are neither current nor replaced", { timeout: 120_000 }, async () => {
+  const [first, second] = [await freePort(), await freePort()];
+  const target = mkdtempSync(join(cache, "relay-pinned-generation-"));
+  const build = (lockPort: number) => buildRelay({ lockPort, outdir: target, write: () => undefined });
+  try {
+    const b = await build(first);
+    // Other generations, named apart from b so the builds below are new bytes to them: a is pinned by this live process, c and d are not.
+    const [a, c, d] = ["a", "c", "d"].map(letter => join(target, letter.repeat(64)));
     renameSync(join(target, b), a);
+    cpSync(a, c, { recursive: true });
+    cpSync(a, d, { recursive: true });
+    writePin(target, basename(a), [process.pid]);
+    writePin(target, basename(d), [2 ** 31 - 2]);
     writeFileSync(join(target, "current"), basename(a));
-    // The Electron shell's hold: bind first, then the generation it starts its sidecar from.
-    const shell = await holdPublishedGeneration(target, held);
-    assert.ok(shell !== undefined);
-    assert.equal(shell.generation, a);
-    assert.equal(await holdPublishedGeneration(target, held), undefined, "a second holder of that profile is refused");
-    await assert.rejects(build(held, building), /relay-build-bind-held/u);
-    // The second profile publishes B, then builds B again, which would remove A as older than the generation it replaced.
-    assert.equal(await build(building, held), b);
-    assert.equal(await build(building, held), b);
-    assert.ok(existsSync(a), "a build under another profile leaves the live generation");
-    assert.ok(launches(a), "a child still launches from the live generation");
-    await new Promise<void>(resolve => { shell.lock.close(() => { resolve(); }); });
-    assert.equal(await build(building, held), b);
-    assert.equal(existsSync(a), false, "the generation goes once no profile runs");
-    assert.ok(launches(join(target, b)));
+    // Another profile's build waits on the lock while the pointer moves to c: it must retain c as the generation it replaces, not a stale read.
+    let release = () => undefined as void;
+    const held = withOutputLock(target, () => new Promise<void>(resolve => { release = resolve; }));
+    const waiting = build(second);
+    await new Promise(resolve => setTimeout(resolve, 2_000));
+    writeFileSync(join(target, "current"), basename(c));
+    release();
+    await held;
+    assert.equal(await waiting, b);
+    assert.equal(publishedGeneration(target), join(target, b));
+    assert.ok(existsSync(c), "the generation current when the build took the lock is kept as the one it replaced");
+    assert.equal(existsSync(d), false, "a generation pinned only by a dead process is pruned");
+    // A repeat build on the first profile replaces b with b: c is no longer the replaced one, a is still pinned.
+    assert.equal(await build(first), b);
+    assert.equal(existsSync(c), false);
+    assert.ok(existsSync(a), "a pinned older generation survives later builds");
+    assert.ok(launches(a), "a child loads from the pinned older generation");
+    assert.ok(launches(join(target, b)), "a child loads from the final pointer");
+    assert.equal(readdirSync(target).filter(name => name.startsWith("pin.")).length, 1, "the dead pin is gone");
   } finally {
     rmSync(target, { recursive: true, force: true });
   }

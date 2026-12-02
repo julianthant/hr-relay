@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { createWriteStream, mkdirSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { app, BrowserWindow, dialog } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
-import { holdPublishedGeneration } from "../scripts/dev/relay-start.ts";
+import { currentGeneration, withOutputLock, writePin } from "../scripts/build/output-lock.ts";
 
 // Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
 const STOP_TIMEOUT_MS = 5 * 60_000;
@@ -53,16 +53,24 @@ function sidecar(): { node: string; root: string } {
 
 async function startBackend(): Promise<void> {
   const { node, root } = sidecar();
-  // The shell holds the profile bind until the sidecar exits, so no build prunes the generation it runs from; npm run build:backend publishes it.
-  const held = await holdPublishedGeneration(join(root, "dist", "backend"));
-  if (held === undefined) { showFailure("Relay is already running or building for this profile. Quit it, then start Relay again."); return; }
-  const { lock, generation } = held;
-  if (generation === undefined) { lock.close(); showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
+  // npm run build:backend publishes the generation. In a checkout the shell pins it under the build lock, so no build prunes it while the shell or
+  // sidecar lives; a packaged app's resources are never rebuilt.
+  const outdir = join(root, "dist", "backend");
+  if (currentGeneration(outdir) === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
+  const pinned = app.isPackaged ? { generation: currentGeneration(outdir), pin: undefined } : await withOutputLock(outdir, () => {
+    const current = currentGeneration(outdir);
+    return { generation: current, pin: current === undefined ? undefined : writePin(outdir, basename(current), [process.pid]) };
+  });
+  const { generation, pin } = pinned;
+  if (generation === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
+  const unpin = () => { if (pin !== undefined) rmSync(pin, { force: true }); };
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
   const child = spawn(node, [join(generation, "relay-backend.js")],
     { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
   backend = child;
+  // The sidecar may outlive a crashed shell, so it pins the generation too.
+  if (pin !== undefined && child.pid !== undefined) writePin(outdir, basename(generation), [process.pid, child.pid], pin);
   child.stderr?.pipe(log, { end: false });
   let address: string | undefined;
   let ready = false;
@@ -85,7 +93,7 @@ async function startBackend(): Promise<void> {
   });
   child.once("error", error => {
     // A failed spawn emits no exit, so it must release the backend here or Quit waits on it forever.
-    if (child.pid === undefined) { backend = undefined; lock.close(); log.end(`${error.message}\n`); }
+    if (child.pid === undefined) { backend = undefined; unpin(); log.end(`${error.message}\n`); }
     else log.write(`${error.message}\n`);
     showFailure(`The backend could not start: ${error.message}`);
   });
@@ -94,7 +102,7 @@ async function startBackend(): Promise<void> {
     try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
     log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     backend = undefined;
-    lock.close();
+    unpin();
     const clean = code === 0 && signal === null && receipt !== undefined;
     // A clean exit nobody asked for is the dashboard's own Quit.
     if (clean) { app.exit(0); return; }
