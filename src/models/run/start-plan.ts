@@ -1,7 +1,7 @@
 import { PlannedRunOutputSchema } from "../dashboard/run-outputs.js";
 import { valueFreeProtectedData, valueFreeProtectedInput, type ProtectedInputBinding } from "../write-safety/protected-input.js";
 import { StartSupersedeTargetsSchema } from "./start-supersede.js";
-import { StartTestSubjectSchema } from "../config/test-data.js";
+import { isOrdinaryPersonLookupCanary, StartTestSubjectSchema } from "../config/test-data.js";
 /** The start plan — what a `start-run` command consumes: planning and starting are two steps, and refusals ride the plan as data. */
 import { RerunPlanSchema, type RerunPlan } from "./rerun.js";
 import { createHash } from "node:crypto";
@@ -99,7 +99,7 @@ export const StartPlanRecordSchema = z.strictObject({
   createdAt: IsoInstantSchema,
   updatedAt: IsoInstantSchema,
 }).superRefine((plan, context) => {
-  if (plan.testSubject !== undefined && !plan.dryRun) {
+  if (plan.testSubject !== undefined && !plan.dryRun && !isOrdinaryPersonLookupCanary(plan)) {
     context.addIssue({ code: "custom", path: ["dryRun"], message: "a test subject requires a dry run" });
   }
   if (plan.planned.length === 0 && plan.refused.length === 0) {

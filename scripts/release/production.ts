@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
+import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import {
   acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock,
 } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -14,7 +15,7 @@ import { ProfileLoginRequestSchema, PublicProfileStateSchema } from "../../src/m
 import { ApplicationCommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { remote, type PublishedReleaseTarget } from "./github.js";
-import { probeProductionDashboard, type ProductionReleaseTarget } from "./production-smoke.js";
+import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError, type ProductionReleaseTarget } from "./production-smoke.js";
 import { waitForIdleDashboard } from "./release.js";
 
 const { backendPort, lockPort } = rebuildRuntimeIsolation;
@@ -172,18 +173,28 @@ export function productionRelease(report: (message: string) => void) {
       await holdStoppedDashboard();
     },
     deploy,
-    async restartDashboard({ previous, ...target }: PublishedReleaseTarget, postSmokeLookup?: () => Promise<void>) {
+    lookupPerson: async () => {
+      token = undefined;
+      await signIn();
+      await probeProductionPersonLookup(query);
+      report("Production Person Lookup passed with zero write intents, write attempts, and confirmed operations.");
+    },
+    async restartDashboard({ previous, ...target }: PublishedReleaseTarget, postSmokeLookup?: () => Promise<void>,
+      checkLookupSubject?: (lock: RuntimeLifetimeLock, checkout: string) => Promise<TestDataCommandOutcome>) {
       let child: ChildProcess | undefined;
       let shutdown: Promise<void> | undefined;
       const stop = () => shutdown ??= stopSpawnedDashboard(child?.pid);
       try {
-        const directory = mkdtempSync(join(tmpdir(), "relay-release-"));
-        const log = join(directory, "dashboard.log");
-        await close();
-        report(`Starting the production dashboard. Startup log ${log}`);
         await probeProductionDashboard({
           checkout, origin, target, git, stop,
+          ...(checkLookupSubject === undefined ? {} : { checkLookupSubject: () => {
+            if (lock === undefined) throw new Error("Stopped dashboard custody is required before the test-data check.");
+            return checkLookupSubject(lock, checkout);
+          } }),
           async waitForSignedOut() {
+            await close();
+            const log = join(mkdtempSync(join(tmpdir(), "relay-release-")), "dashboard.log");
+            report(`Starting the production dashboard. Startup log ${log}`);
             const fd = openSync(log, "wx", 0o600);
             let startupError: Error | undefined;
             try {
@@ -210,7 +221,10 @@ export function productionRelease(report: (message: string) => void) {
           },
         }, report);
         try { await postSmokeLookup?.(); }
-        catch (error) { throw new Error("Production release lookup failed.", { cause: error }); }
+        catch (error) {
+          if (error instanceof ProductionSmokeError) throw error;
+          throw new Error("Production release lookup failed.", { cause: error });
+        }
       } catch (error) {
         try {
           await stop();
@@ -228,7 +242,7 @@ export function productionRelease(report: (message: string) => void) {
         }
         throw error;
       }
-      report("The production dashboard is ready for sign-in.");
+      report(postSmokeLookup === undefined ? "The production dashboard is ready for sign-in." : "The production dashboard is ready.");
     },
     close,
   };

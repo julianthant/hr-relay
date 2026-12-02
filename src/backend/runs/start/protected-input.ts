@@ -41,7 +41,7 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
   const privateValues: string[] = [];
   const privateNameWords = new Set<string>();
   for (const { name, inputPath } of runInput?.parsed.protectedBindings ?? []) {
-    if (name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow" && name !== "onboardingCanaryI9Name") continue;
+    if (name !== "personLookupCanaryEid" && name !== "workStudyCanaryEid" && name !== "onboardingCanaryRosterRow" && name !== "onboardingCanaryI9Name") continue;
     const input = runInput?.parsed.value;
     const value: unknown = input !== null && typeof input === "object" ? Reflect.get(input, inputPath) : undefined;
     if (typeof value !== "string" || value.length === 0) throw new Error(`protected input ${name} is absent`);
@@ -50,7 +50,7 @@ export function createCanaryEvidenceRedactor(runInput?: RunInputStorage): (field
       continue;
     }
     privateValues.push(value);
-    if (name === "workStudyCanaryEid") continue;
+    if (name === "personLookupCanaryEid" || name === "workStudyCanaryEid") continue;
 
     const { roster } = OnboardingCanonicalValueSchema.parse(input);
     const binding = roster.state === "resolved" ? roster.row.binding : roster.binding;
