@@ -493,6 +493,17 @@ fetch `origin/development` and reject increases to existing entries or to any ba
 Staging and production check their own checkout and baseline. Reduce size by moving a job behind
 its own module interface or deleting lines.
 
+The `module-interface-lock` guard (`tests/architecture/tooling/module-interface-lock.test.ts`) reads
+`tests/architecture/tooling/helpers/module-interfaces.json`. Each entry names a module folder, its
+interface files and its private file globs. A file under `src/`, `scripts/` or `tests/` outside the
+folder and its mirrored test folder fails when it imports a private file through an import, export,
+`import()` call or `import()` type; existing imports are frozen as exact `frozenImports` pairs. The guard
+also fails a file under `src/` or `scripts/` whose statements are only imports and re-exports, unless
+it is a listed interface, `src/dashboard/ds/ui.tsx`, or one of the frozen `frozenReexportFiles`. A
+frozen entry that no longer matches fails. Architecture shards for development reject a frozen entry
+missing from development's manifest, except imports of files the development manifest did not list
+as private.
+
 ### 5.1 Required source scanners
 
 `tests/architecture/tooling/helpers/ratchet-arms.ts` owns the nine scanners named in

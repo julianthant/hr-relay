@@ -73,6 +73,11 @@ src/
 └── cli.ts
 ```
 
+A deepened module keeps its moved implementation in private files that only its own folder and
+mirrored tests import; callers use its interface file. A deepening ticket lists its module folder,
+interface files and private file globs in `tests/architecture/tooling/helpers/module-interfaces.json`
+in the same pull request.
+
 ### Backend
 
 `storage/maintenance/account-deletion.ts` owns captured local-account erasure and startup continuation.
