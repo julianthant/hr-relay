@@ -46,17 +46,12 @@ function specifiers(source: ts.SourceFile): string[] {
   return found;
 }
 
-function resolveImport(importer: string, specifier: string, sources: Sources): string | undefined {
+function resolveImport(importer: string, specifier: string, sources: { has(path: string): boolean }): string | undefined {
   const raw = specifier.startsWith("@/") ? `src/dashboard/${specifier.slice(2)}`
     : specifier.startsWith(".") ? posix.join(posix.dirname(importer), specifier) : undefined;
   if (raw === undefined) return undefined;
   return [raw, raw.replace(/\.js$/u, ".ts"), raw.replace(/\.js$/u, ".tsx"), `${raw}/index.ts`, `${raw}/index.tsx`]
     .find(candidate => sources.has(candidate));
-}
-
-// A module's own files and its mirrored tests may use its private files.
-function isInside(file: string, module: Module): boolean {
-  return file.startsWith(`${module.folder}/`) || file.startsWith(`tests/${module.folder.replace(/^src\//u, "")}/`);
 }
 
 function isPrivate(file: string, module: Module): boolean {
@@ -95,7 +90,7 @@ function auditPrivateImports(manifest: Manifest, sources: Sources): string[] {
       const target = resolveImport(importer, specifier, sources);
       if (target === undefined) continue;
       for (const module of manifest.modules) {
-        if (isInside(importer, module) || !isPrivate(target, module)) continue;
+        if (importer.startsWith(`${module.folder}/`) || !isPrivate(target, module)) continue;
         const frozen = module.frozenImports.find(entry => entry.importer === importer && entry.target === target);
         if (frozen) used.add(JSON.stringify(frozen));
         else violations.add(`${importer}: imports private ${target}; import ${module.interfaces.join(" or ")} instead.`);
@@ -131,7 +126,9 @@ function auditReexports(manifest: Manifest, sources: Sources): string[] {
   return violations;
 }
 
-function auditShrink(head: Manifest, base: Manifest): string[] {
+type ImportedOnDevelopment = (importer: string, target: string) => boolean;
+
+function auditShrink(head: Manifest, base: Manifest, importedOnDevelopment: ImportedOnDevelopment): string[] {
   const violations: string[] = [];
   for (const file of head.frozenReexportFiles) {
     if (!base.frozenReexportFiles.includes(file)) {
@@ -140,11 +137,12 @@ function auditShrink(head: Manifest, base: Manifest): string[] {
   }
   for (const module of head.modules) {
     const previous = base.modules.find(entry => entry.folder === module.folder);
-    if (previous === undefined) continue;
     for (const entry of module.frozenImports) {
-      const wasFrozen = previous.frozenImports.some(old => old.importer === entry.importer && old.target === entry.target);
-      if (isPrivate(entry.target, previous) && !wasFrozen) {
+      if (previous?.frozenImports.some(old => old.importer === entry.importer && old.target === entry.target)) continue;
+      if (previous && isPrivate(entry.target, previous)) {
         violations.push(`${entry.importer} -> ${entry.target}: frozen import is not on development; the list can only shrink.`);
+      } else if (!importedOnDevelopment(entry.importer, entry.target)) {
+        violations.push(`${entry.importer} -> ${entry.target}: no such import on development; freeze only an existing import.`);
       }
     }
   }
@@ -155,10 +153,16 @@ function git(args: string[]): string {
   return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-function developmentManifest(): Manifest | undefined {
+function auditDevelopment(head: Manifest): string[] {
   const commit = git(["rev-parse", "--verify", `${DEVELOPMENT}^{commit}`]).trim();
-  if (git(["ls-tree", "--name-only", commit, "--", MANIFEST_PATH]) === "") return undefined;
-  return manifestSchema.parse(JSON.parse(git(["show", `${commit}:${MANIFEST_PATH}`])));
+  const paths = new Set(git(["ls-tree", "-r", "--name-only", commit, "--", ...IMPORT_ROOTS]).split("\n"));
+  // The introducing branch freezes today's re-export-only files from development.
+  const base = paths.has(MANIFEST_PATH)
+    ? manifestSchema.parse(JSON.parse(git(["show", `${commit}:${MANIFEST_PATH}`])))
+    : { modules: [], frozenReexportFiles: head.frozenReexportFiles };
+  return auditShrink(head, base, (importer, target) => paths.has(importer) &&
+    specifiers(parse(importer, git(["show", `${commit}:${importer}`])))
+      .some(specifier => resolveImport(importer, specifier, paths) === target));
 }
 
 const fixtureText = (name: string) =>
@@ -188,12 +192,11 @@ describe("module interface lock", () => {
     const sources = new Map(files.map(path => [path, readFileSync(path, "utf8")]));
     assert.ok(manifest.modules.length > 0 && sources.size > 0, "the guard must scan listed modules and source files");
     const target = git(["config", "--local", "--default", "development", "--get", "relay.sizeCeilingsBase"]).trim();
-    const base = target === "development" ? developmentManifest() : undefined;
     const violations = [
       ...auditManifest(manifest, sources),
       ...auditPrivateImports(manifest, sources),
       ...auditReexports(manifest, sources),
-      ...(base ? auditShrink(manifest, base) : []),
+      ...(target === "development" ? auditDevelopment(manifest) : []),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
   });
@@ -216,13 +219,15 @@ describe("module interface lock", () => {
     ]);
   });
 
-  it("lets the module's own files and mirrored tests use its private files", () => {
+  it("lets only the module's own files use its private files", () => {
     const sibling = fixtureText("outside-private").replace("./kit/helper.js", "./helper.js");
+    assert.deepEqual(fixture({ "src/kit/other.ts": sibling }), []);
     const mirrored = fixtureText("outside-private").replace("./kit/helper.js", "../../src/kit/helper.js");
-    assert.deepEqual(fixture({ "src/kit/other.ts": sibling, "tests/kit/helper.test.ts": mirrored }), []);
-    assert.deepEqual(fixture({ "tests/other/helper.test.ts": mirrored }), [
-      "tests/other/helper.test.ts: imports private src/kit/helper.ts; import src/kit/kit.ts instead.",
+    assert.deepEqual(fixture({ "tests/kit/helper.test.ts": mirrored }), [
+      "tests/kit/helper.test.ts: imports private src/kit/helper.ts; import src/kit/kit.ts instead.",
     ]);
+    const frozen = { ...KIT, frozenImports: [{ importer: "tests/kit/helper.test.ts", target: "src/kit/helper.ts" }] };
+    assert.deepEqual(fixture({ "tests/kit/helper.test.ts": mirrored }, frozen), []);
   });
 
   it("admits an exactly frozen outside import and rejects a stale one", () => {
@@ -262,14 +267,18 @@ describe("module interface lock", () => {
   it("lets frozen lists only shrink against development", () => {
     const base: Manifest = { modules: [KIT], frozenReexportFiles: ["src/old.ts"] };
     const added = { importer: "src/outside.ts", target: "src/kit/helper.ts" };
-    assert.deepEqual(auditShrink({ modules: [KIT], frozenReexportFiles: [] }, base), []);
-    assert.deepEqual(auditShrink({ modules: [{ ...KIT, frozenImports: [added] }], frozenReexportFiles: ["src/old.ts", "src/new.ts"] }, base), [
+    const existing = (importer: string, target: string) => importer === "src/outside.ts" && target === "src/kit/extra.ts";
+    assert.deepEqual(auditShrink({ modules: [KIT], frozenReexportFiles: [] }, base, existing), []);
+    assert.deepEqual(auditShrink({ modules: [{ ...KIT, frozenImports: [added] }], frozenReexportFiles: ["src/old.ts", "src/new.ts"] }, base, existing), [
       "src/new.ts: re-export-only exception is not on development; the list can only shrink.",
       "src/outside.ts -> src/kit/helper.ts: frozen import is not on development; the list can only shrink.",
     ]);
     const newlyPrivate = { importer: "src/outside.ts", target: "src/kit/extra.ts" };
     const listedNow = { ...KIT, private: [...KIT.private, "src/kit/extra.ts"], frozenImports: [newlyPrivate] };
+    assert.deepEqual(auditShrink({ modules: [listedNow], frozenReexportFiles: [] }, base, existing), []);
     const newModule = { ...KIT, folder: "src/new", frozenImports: [added] };
-    assert.deepEqual(auditShrink({ modules: [listedNow, newModule], frozenReexportFiles: [] }, base), []);
+    assert.deepEqual(auditShrink({ modules: [newModule], frozenReexportFiles: [] }, base, existing), [
+      "src/outside.ts -> src/kit/helper.ts: no such import on development; freeze only an existing import.",
+    ]);
   });
 });
