@@ -29,6 +29,7 @@ auditReviewedCatchDefaults,
 auditRebuildRatchetArm,
 rebuildRatchetFixture,
 REQUIRED_REBUILD_RATCHET_NAMES,
+LAYERING_RATCHET,
 } from "./helpers/ratchet-arms.js";
 import { REVIEWED_CATCH_DEFAULTS, type ReviewedCatchDefault } from "./helpers/reviewed-catch-defaults.js";
 
@@ -679,14 +680,29 @@ describe("reviewed architecture guard manifest", () => {
       writeFixture(root, "src/workflows/alpha/workflow.ts", 'import type { repository } from "../../backend/storage/repository.js"; export type Workflow = typeof repository;\n');
       writeFixture(root, "src/dashboard/view.tsx", 'import { boot } from "../backend/app/boot.js"; export const view = boot;\n');
       writeFixture(root, "src/backend/app/boot.ts", 'import { view } from "../../dashboard/view.js"; export const boot = view;\n');
+      writeFixture(root, "src/dashboard/lazy.tsx", 'export const lazy = () => import("../backend/storage/repository.js");\n');
+      writeFixture(root, "src/dashboard/typed.tsx", 'export type Typed = typeof import("../backend/storage/repository.js").repository;\n');
       assert.deepEqual([...auditRebuildRatchetArm("control-layering", root, [["workflows/alpha/steps/read/step.ts", "backend/app/boot.ts"]]).violations].sort(), [
         "backend/app/boot.ts: forbidden direction imports dashboard/view.tsx",
+        "dashboard/lazy.tsx: forbidden direction imports backend/storage/repository.ts",
+        "dashboard/typed.tsx: forbidden direction imports backend/storage/repository.ts",
         "dashboard/view.tsx: forbidden direction imports backend/app/boot.ts",
         "stale layering ratchet: workflows/alpha/steps/read/step.ts -> backend/app/boot.ts",
         "workflows/alpha/steps/read/step.ts: forbidden direction imports backend/app/boot.ts",
         "workflows/alpha/workflow.ts: forbidden direction imports backend/storage/repository.ts",
       ]);
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("pins the layering exceptions, including the approved parent-to-child workflow delegations", () => {
+    assert.deepEqual(LAYERING_RATCHET, [
+      ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
+      ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
+      ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
+      ["workflows/emergency-contact/steps/read-document/step.ts", "workflows/ocr/steps/source-pages/step.ts"],
+      ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
+      ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
+    ]);
   });
 
   it("allows only listed cross-workflow delegation imports and rejects stale entries", () => {

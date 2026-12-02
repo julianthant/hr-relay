@@ -355,6 +355,11 @@ function moduleSpecifiers(file: string, runtimeOnly = false): string[] {
       }
       specs.push(node.moduleSpecifier.text);
     }
+    if (runtimeOnly) return;
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+      && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) specs.push(node.arguments[0].text);
+    if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
+      && ts.isStringLiteral(node.argument.literal)) specs.push(node.argument.literal.text);
   });
   return specs;
 }
@@ -409,7 +414,7 @@ const WORKFLOW_DELEGATIONS: readonly LayeringImport[] = [
   ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
 ];
 
-const LAYERING_RATCHET: readonly LayeringImport[] = [
+export const LAYERING_RATCHET: readonly LayeringImport[] = [
   ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
   ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
   ...WORKFLOW_DELEGATIONS,
