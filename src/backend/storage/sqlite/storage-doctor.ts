@@ -18,6 +18,7 @@ type SpanEventWire,
 } from "../../../models/events/types.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { systemClock } from "../../../rules/time/clock.js";
+import { NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -242,16 +243,21 @@ function validateRunEventAgainstRoot(
   const issue = (detail: string) => addStreamIssue(root, `${event.t} at ${location} ${detail}`);
   const task = (event.t === "span.started" || event.t === "span.ended") && event.kind === "task";
   const key = task ? `${String(event.attempt)}\0${event.spanPath}` : undefined;
+  const expectedRootPath = root.queued.spanPath;
+  const rootPrefix = `${expectedRootPath}/`;
   const timestampMs = Date.parse(event.ts);
   const failedEnd = root.priorFailedRunEnd;
   root.priorFailedRunEnd = undefined;
-  // The old executor appended a failed task's end after committing its run's end.
+  const taskPath = failedEnd !== undefined && key !== undefined && event.spanPath.startsWith(rootPrefix)
+    ? /^([^/#]+)#([1-9]\d*)\.([1-9]\d*)$/u.exec(event.spanPath.slice(rootPrefix.length)) : null;
+  // A matching late task end must fit immediately before the failed run end.
   const lateFailedTaskEnd = native
     && failedEnd !== undefined
     && key !== undefined
     && event.t === "span.ended" && event.outcome === "failed"
     && failedEnd.pid === event.pid && root.taskSpans.get(key) === event.pid
-    && /#([1-9]\d*)\.[1-9]\d*$/u.exec(event.spanPath)?.[1] === String(failedEnd.claimGeneration)
+    && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
+    && PositiveIntSchema.safeParse(Number(taskPath[3])).success
     && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
   if (native && event.t === "run.requeued") root.terminal = false;
   if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
@@ -277,27 +283,21 @@ function validateRunEventAgainstRoot(
   if (event.workflow !== root.queued.workflow) issue("workflow does not match root workflow");
   if (event.traceId !== root.queued.traceId) issue(`traceId ${event.traceId} does not match root ${root.queued.traceId}`);
   if (event.attempt !== root.finalAttempt) issue(`attempt ${String(event.attempt)} does not match current root attempt ${String(root.finalAttempt)}`);
-  const expectedRootPath = root.queued.spanPath;
   const taskScoped = task || event.t === "transaction.fenced" || event.t === "data.observed";
   if (taskScoped && event.parentSpanPath !== root.queued.traceId) issue("parentSpanPath must equal run root traceId");
   if (isRootLevelRunEvent(event)) {
     if (event.parentSpanPath !== undefined) issue("unexpectedly names a root parentSpanPath");
     if (event.spanPath !== expectedRootPath) issue("spanPath does not match the run root spanPath");
-  } else if (!event.spanPath.startsWith(`${expectedRootPath}/`)) {
+  } else if (!event.spanPath.startsWith(rootPrefix)) {
     issue("spanPath is not beneath the run root spanPath");
   }
-  if (event.parentSpanPath !== undefined
-    && event.parentSpanPath !== expectedRootPath
-    && !event.parentSpanPath.startsWith(`${expectedRootPath}/`)) {
+  if (event.parentSpanPath !== undefined && event.parentSpanPath !== expectedRootPath && !event.parentSpanPath.startsWith(rootPrefix)) {
     issue("parentSpanPath is outside the run root spanPath");
   }
   if (event.t === "run.requeued") {
     if (native && event.nextAttempt === event.attempt) return;
     if (event.nextAttempt <= event.attempt) {
-      addStreamIssue(
-        root,
-        `run.requeued at ${location} next attempt ${String(event.nextAttempt)} did not strictly increase after ${String(event.attempt)}`,
-      );
+      issue(`next attempt ${String(event.nextAttempt)} did not strictly increase after ${String(event.attempt)}`);
       return;
     }
     const itemKey = `${root.queued.workflow}\u0000${root.queued.itemId}`;

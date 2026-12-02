@@ -14,6 +14,8 @@ it.each([
   { name: "a failed task from another claim", variant: "wrong-claim", expected: "degraded" },
   { name: "a failed task from another process", variant: "wrong-pid", expected: "degraded" },
   { name: "a failed task that predates its start", variant: "early-timestamp", expected: "degraded" },
+  { name: "a nested task path", variant: "nested-path", expected: "degraded" },
+  { name: "a task path with an invalid node ID", variant: "invalid-node", expected: "degraded" },
 ] as const)("checks a historical failed run end followed by $name", async ({ variant, expected }) => {
   const root = await testRoot();
   const authorityPath = join(root, "state.db");
@@ -28,7 +30,8 @@ it.each([
   const { runId, attempt, traceId, workflow } = failed.envelope;
   const identity = { workflow, runId, attempt, traceId };
   const writer = (pid: number) => createTimelineEmitter({ repository: database.authority.timelineEvents, clock: CLOCK, pid });
-  const taskPath = `${traceId}/crm-dates#${variant === "wrong-claim" ? "2" : "1"}.1`;
+  const node = variant === "nested-path" ? "outer/inner" : variant === "invalid-node" ? "not_a_node" : "crm-dates";
+  const taskPath = `${traceId}/${node}#${variant === "wrong-claim" ? "2" : "1"}.1`;
   const taskStartedAt = variant === "early-timestamp" ? AFTER_NOW : NOW;
   writer(4242).emit({ ...identity, t: "span.started", kind: "task", ts: taskStartedAt, spanPath: taskPath,
     parentSpanPath: traceId, name: "CRM dates" });
