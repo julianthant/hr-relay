@@ -30,6 +30,7 @@ import { DiagnosticBundleWireSchema } from "../../../../src/models/dashboard/dia
 import { WorkflowExplorerWireSchema } from "../../../../src/models/dashboard/explorer.js";
 import { DashboardDayWireSchema, QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { OcrCommandResultWireSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../../src/models/dashboard/run-panel-batch.js";
 import { WorkerCommandResultWireSchema } from "../../../../src/models/dashboard/worker-command-result.js";
 import { CrossDateSearchPageSchema } from "../../../../src/models/dashboard/search.js";
 import { EditableSettingsPathSchema, EditableSettingsWireSchema } from "../../../../src/models/dashboard/settings-editor.js";
@@ -778,6 +779,8 @@ export const REDACTION_SURFACES: readonly RedactionSurface[] = Object.freeze([
   { id: "wire/rerun-warning", egress: "operator-loopback", module: "src/models/dashboard/rerun-warning.ts", schema: RerunWarningWireSchema },
   { id: "wire/run-detail", egress: "operator-loopback", module: "src/models/dashboard/run-detail.ts", schema: RunDetailWireSchema },
   { id: "wire/run-detail-section", egress: "operator-loopback", module: "src/models/dashboard/run-detail.ts", schema: RunDetailSectionResponseSchema },
+  { id: "request/run-panel-batch", egress: "operator-loopback", module: "src/models/dashboard/run-panel-batch.ts", schema: RunPanelBatchIdsSchema },
+  { id: "wire/run-panel-batch", egress: "operator-loopback", module: "src/models/dashboard/run-panel-batch.ts", schema: RunPanelBatchSchema },
   { id: "wire/queue-surface", egress: "operator-loopback", module: "src/models/dashboard/projection.ts", schema: QueueSurfaceWireSchema },
   { id: "wire/dashboard-day", egress: "operator-loopback", module: "src/models/dashboard/projection.ts", schema: DashboardDayWireSchema },
   { id: "wire/stream-envelope", egress: "operator-loopback", module: "src/models/dashboard/subscription.ts", schema: DashboardStreamEnvelopeSchema },
@@ -2025,7 +2028,19 @@ const PUBLICATION_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
     .filter(entry => carried.has(entry.path));
 })();
 
-export const SURFACE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze([...ROUTE_LEAF_ORIGINS, ...RUN_PANEL_LEAF_ORIGINS, ...PUBLICATION_LEAF_ORIGINS]);
+const RUN_PANEL_BATCH_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
+  const carried = new Set(decidableLeaves(RunPanelBatchSchema).map(({ path }) => path));
+  const prefix = "rows[].value.";
+  return RUN_PANEL_LEAF_ORIGINS.flatMap(entry => {
+    if (!entry.path.startsWith(prefix)) return [];
+    const path = `[].${entry.path.slice(prefix.length)}`;
+    return carried.has(path) ? [{ ...entry, surface: "wire/run-panel-batch", path }] : [];
+  });
+})();
+
+export const SURFACE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze([
+  ...ROUTE_LEAF_ORIGINS, ...RUN_PANEL_LEAF_ORIGINS, ...RUN_PANEL_BATCH_LEAF_ORIGINS, ...PUBLICATION_LEAF_ORIGINS,
+]);
 
 /* ── 7. module dispositions ───────────────────────────────────────────────── */
 
@@ -2057,6 +2072,7 @@ export const SURFACE_MODULE_DISPOSITIONS: readonly SurfaceModuleDisposition[] = 
     { module: "src/models/dashboard/queue-parent.ts", state: "no-surface", reason: "Only opaque run identity and closed visibility; complete Queue text leaves are audited through projection.ts." },
     { module: "src/models/dashboard/projection.ts", state: "audited", reason: "the queue row and day projection are the operator's main surface" },
     { module: "src/models/dashboard/run-detail.ts", state: "audited", reason: "run detail and its sections carry everything one run touched" },
+    { module: "src/models/dashboard/run-panel-batch.ts", state: "audited", reason: "A bounded list of run IDs selects the existing audited Run Detail panel leaves on operator loopback." },
     { module: "src/models/dashboard/ucpath-findings.ts", state: "no-surface", reason: "Retained findings are audited through their containing run-detail section on operator loopback." },
     { module: "src/models/dashboard/calendar.ts", state: "audited", reason: "bounded dates, counts and generation only; no run or person data" },
     { module: "src/models/dashboard/activity-selection.ts", state: "audited", reason: "The served Activity report embeds a signed range/generation/digest token; strings are authored tokens only." },
