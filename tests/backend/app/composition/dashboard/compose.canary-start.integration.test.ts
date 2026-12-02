@@ -8,6 +8,7 @@ import { startAdmissionFixture } from "../../../../support/helpers/backend/start
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
 import { WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
+import { withTriggersDropped } from "../../../../support/fixtures/storage/predecessor-worker-custody.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { ExplainRunViewSchema } from "../../../../../src/backend/runs/explain/explain-run.js";
@@ -100,19 +101,27 @@ it("admits the fixed ordinary Person Lookup and serves private, run-scoped relea
     const intent = { ...WRITE_INTENT_ATTEMPTING, runId: canary.runId, workflowId: ingress.workflowId, itemId: run.envelope.itemId };
     const attempt = { ...WRITE_ATTEMPT, runId: canary.runId };
     f.context.admission.assertAuthorityDatabase(f.profile.path);
-    {
-      using raw = new DatabaseSync(f.profile.path);
+    using raw = new DatabaseSync(f.profile.path);
+    raw.exec("BEGIN IMMEDIATE");
+    raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,
+      generation, run_id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
+        intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
+    raw.prepare(`INSERT INTO write_attempts (id, intent_id, generation, run_id, payload_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(attempt.writeAttemptId, attempt.writeIntentId, attempt.generation,
+        attempt.runId, canonicalJsonStringify(attempt), attempt.recordedAt);
+    raw.exec("COMMIT");
+    try {
+      assert.deepEqual(await readCounts(), { writeIntents: 1, writeAttempts: 1, confirmedOperations: 0 });
+    } finally {
+      // Restore the isolated store before shutdown proves there is no in-flight write.
       raw.exec("BEGIN IMMEDIATE");
-      raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,
-        generation, run_id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
-          intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
-      raw.prepare(`INSERT INTO write_attempts (id, intent_id, generation, run_id, payload_json, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)`).run(attempt.writeAttemptId, attempt.writeIntentId, attempt.generation,
-          attempt.runId, canonicalJsonStringify(attempt), attempt.recordedAt);
+      withTriggersDropped(raw, ["write_attempts", "write_intents"], () => {
+        assert.equal(Number(raw.prepare("DELETE FROM write_attempts WHERE id = ?").run(attempt.writeAttemptId).changes), 1);
+        assert.equal(Number(raw.prepare("DELETE FROM write_intents WHERE id = ?").run(intent.writeIntentId).changes), 1);
+      });
       raw.exec("COMMIT");
     }
-    assert.deepEqual(await readCounts(), { writeIntents: 1, writeAttempts: 1, confirmedOperations: 0 });
   } finally { await f.close(); }
 });
 
