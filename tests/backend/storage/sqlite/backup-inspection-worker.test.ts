@@ -25,7 +25,7 @@ vi.mock("node:worker_threads", async () => {
   return { Worker, isMainThread: true, parentPort: null, workerData: null };
 });
 
-const { answerInspectionRequest, inspectBackupFileOffThread, workerExecArgv } = await import("../../../../src/backend/storage/sqlite/backup-inspection-worker.js");
+const { answerInspectionRequest, inspectBackupFileOffThread } = await import("../../../../src/backend/storage/sqlite/backup-inspection-worker.js");
 type StubWorker = import("node:events").EventEmitter & { terminated: boolean; previousExited: boolean; options: { execArgv: string[]; env: Record<string, string>; workerData: { path: string } } };
 const StubWorker = (await import("node:worker_threads")).Worker as unknown as { started: StubWorker[] };
 
@@ -135,12 +135,5 @@ describe("backup inspection worker", () => {
     expect(next.options.workerData.path).toBe("/backups/c.sqlite");
     next.emit("message", { kind: "inspected", inspection: verdict }); next.emit("exit", 0);
     expect(await after).toEqual({ value: verdict });
-  });
-
-  it("starts the worker with the TypeScript loader by absolute URL and the parent's export conditions", () => {
-    const argv = workerExecArgv(["--conditions", "development", "--conditions=node", "--require", "x.cjs"]);
-    expect(argv.slice(0, 3)).toEqual(["--conditions=development", "--conditions=node", "--import"]);
-    expect(argv[3]).toMatch(/^file:\/\/.*\/tsx\//u);
-    expect(argv).toHaveLength(4);
   });
 });

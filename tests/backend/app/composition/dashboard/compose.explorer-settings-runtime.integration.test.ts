@@ -8,6 +8,7 @@ import { personLookupDescriptor } from "../../../../support/helpers/registered-w
 import assert from "node:assert/strict";
 import { fsyncSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, it, vi } from "vitest";
 import { productionWorkerLaunch } from "../../../../../src/backend/app/composition/dashboard/compose.js";
@@ -22,6 +23,7 @@ import { ProtectedSettingsCommandRequestSchema, SettingsCommandRequestSchema, Wo
 import { manualClock, systemClock } from "../../../../../src/rules/time/clock.js";
 import { settingsSetOperations } from "../../../../support/fixtures/settings-operation-fixtures.js";
 import { scaledMs } from "../../../../support/time-scale.js";
+import { workerExecArgv } from "../../../../../src/backend/app/host/backend-entry.js";
 import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../../../src/backend/runtime/build-id.js";
 
 const { cleanups, composeDashboardRuntime, readRuntimeSettingsRevision, readPersistedSettings, createProfileFixture, cleanup } = createDashboardPortTestWorld(() => {
@@ -97,7 +99,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
 
     const launch = productionWorkerLaunch("/repo");
     assert.equal(launch.command, process.execPath);
-    assert.deepEqual([...launch.prefixArgs], ["--import", "tsx", "/repo/scripts/dev/secure-env-bootstrap.ts", "cli"]);
+    assert.deepEqual([...launch.prefixArgs], [...workerExecArgv([]), fileURLToPath(new URL("../../../../../scripts/dev/secure-env-bootstrap.ts", import.meta.url)), "cli"]);
     assert.equal(launch.cwd, "/repo");
     assert.ok(!launch.prefixArgs.some((arg) => arg.endsWith(join("src", "cli.ts"))));
   });

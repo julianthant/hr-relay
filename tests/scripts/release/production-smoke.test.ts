@@ -304,7 +304,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
     return true;
   });
   vi.mocked(spawn).mockImplementation((program, args) => {
-    expect([program, ...(args ?? [])]).toEqual(["npm", "run", "dashboard:prod"]);
+    expect([program, ...(args ?? [])]).toEqual([process.execPath, join(checkout, "scripts", "dev", "relay-start.ts"), "serve"]);
     operations.push("start dashboard");
     running = true;
     return child as unknown as ReturnType<typeof spawn>;
@@ -317,7 +317,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
   vi.mocked(execFileSync).mockImplementation((program, args = []) => {
     const command = args.join(" ");
     if (program === "lsof") return `n${checkout}`;
-    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : "scripts/dev/secure-env-bootstrap.ts cli dashboard --prod";
+    if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : `node ${join(checkout, "dist", "backend", "a".repeat(64), "relay-backend.js")}`;
     operations.push(`${program} ${command}`.replace(` -C ${checkout}`, ""));
     if (program === "npm") return "";
     if (command === `-C ${checkout} rev-parse --show-toplevel`) return checkout;
@@ -406,7 +406,7 @@ describe("failed production release", () => {
       `git rev-parse refs/tags/${attempted.tag}^{commit}`, "stop dashboard", "lock",
       "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
       `git fetch origin refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
-      `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "unlock",
+      `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
     ]);
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout is at ${before.tag}. The dashboard is stopped.`);
