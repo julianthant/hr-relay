@@ -366,7 +366,7 @@ describe("Duo re-enrolment transition authority", () => {
     assert.deepEqual([reopened.operationId, reopened.step], [operationId, "ready"]);
   });
 
-  it("rejects a ready draft whose reported completion lacks operator proof", async () => {
+  it("rejects a ready draft whose portal receipt names a different key", async () => {
     const world = await createWorld();
     const session = world.open({ idleFence });
     const active = await world.signUp(session, fields);
@@ -377,12 +377,13 @@ describe("Duo re-enrolment transition authority", () => {
     const operation = world.machine.readProfileOperations().find(entry => entry.operationId === operationId);
     assert.ok(operation?.kind === "duo-reenrol");
     const [attempt] = operation.draft.attempts;
-    assert.ok(attempt?.operatorConfirmedAt !== undefined && attempt.providerClosedAt !== undefined);
-    world.machine.publishProfileOperation({ ...operation, draft: { ...operation.draft, attempts: [{ ...attempt, operatorConfirmedAt: undefined }] } });
+    assert.ok(attempt?.ceremony);
+    const portal = { ...attempt.ceremony, credentialId: randomUUID(), acceptance: "portal-accepted" as const };
+    world.machine.publishProfileOperation({ ...operation, draft: { ...operation.draft, attempts: [{ ...attempt, portal }] } });
 
     const draft = session.readDuoReenrol(active.token, operationId);
     assert.equal(draft.step, "ready");
-    assert.equal(draft.methods.key.operatorConfirmed, false);
+    assert.equal(draft.methods.key.portalAccepted, true);
     await assert.rejects(session.commitDuoReenrol(active.token, operationId), { message: "profile-onboarding-incomplete" });
     assert.equal(session.duoReenrolCommitHeld(active.profileId), false);
     assert.deepEqual(session.readDuoKeys(active.token), savedKeys);
