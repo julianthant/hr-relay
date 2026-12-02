@@ -110,8 +110,8 @@ it('pins the explanation of each linked panel kind', () => {
     group: 'Opening it lists the people it holds, attention first, and you can open any one of them from there.',
     member: 'Opening it walks the set — previous, next, and a checked mark so you keep your place in it.',
   };
-  const host = draw(surfaceWith({ status: 'running', linkedRuns: Object.keys(explanations).map(panelKind => ({
-    runId: base.runId, partitionDay: '2026-08-03', workflowId: base.workflowId, label: panelKind, panelKind, status: 'running' })) }));
+  const host = draw(surfaceWith({ status: 'running', linkedRuns: Object.keys(explanations).map((panelKind, index) => ({
+    runId: `00000000-0000-4000-8000-00000000142${index}`, partitionDay: '2026-08-03', workflowId: base.workflowId, label: panelKind, panelKind, status: 'running' })) }));
   assert.deepEqual([...host.querySelectorAll('[data-demo-row-link]')].map(link => link.getAttribute('title')),
     Object.entries(explanations).map(([kind, text]) => `${kind} — this run delegated to it and is waiting on it. ${text}`));
 });
