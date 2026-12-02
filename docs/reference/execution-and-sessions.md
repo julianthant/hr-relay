@@ -434,8 +434,10 @@ and stopped maintenance with `RUNTIME_OLD_BUILD_ARTIFACTS`.
 
 The Darwin OS census in `src/backend/storage/maintenance/process-closure.ts` observes a filesystem
 descriptor only when its name is a non-NUL absolute path equal to its normalized resolution. A
-snapshot with an unresolved filesystem descriptor proves nothing; up to five descriptor snapshots
-are taken, and only a fully resolved one proves the roots unused. A root match in any snapshot refuses.
+process read with an unresolved filesystem descriptor proves nothing. After one full snapshot, only the
+unresolved processes are read again with `lsof -p`, up to five reads in all; an exited process counts as
+resolved, and the roots are proved unused only when every process has had one fully resolved read. A root
+match in any read refuses.
 
 ### Offline cancellation of never-claimed queued runs
 
