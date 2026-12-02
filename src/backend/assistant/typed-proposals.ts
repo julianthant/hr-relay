@@ -255,7 +255,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
 
   function startable(workflowId: string, dryRun: boolean) {
     const descriptor = ports.descriptors.resolve(workflowId);
-    if (descriptor === undefined || !ports.served(descriptor.id) || (dryRun && workflowDryRunSupport(descriptor).state !== "supported")) refuse();
+    if (!descriptor || !ports.served(descriptor.id) || descriptor.surfaces.inputRun?.assistantOnly || (dryRun && workflowDryRunSupport(descriptor).state !== "supported")) refuse();
     return descriptor;
   }
   /** One row's own plan with the reviewed options; refuses anything beyond exactly that row. */

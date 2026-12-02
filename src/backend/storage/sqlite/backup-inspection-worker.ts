@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
+import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { createPrivateDirectory, fsyncPath } from "../private-path.js";
@@ -74,7 +75,7 @@ function runOnWorkerThread<Value>(request: unknown, signal: AbortSignal | undefi
         scratchDirectory = createScratchDirectory();
       } catch (error) { releaseTurn(); fail(new Error("backup-inspection-scratch-failed", { cause: error })); return; }
       try {
-        worker = new Worker(new URL("./backup-inspection-worker.js", import.meta.url), { name: "relay-backup-inspection", execArgv: workerExecArgv(),
+        worker = new Worker(backendEntry(new URL("./backup-inspection-worker.js", import.meta.url)), { name: "relay-backup-inspection", execArgv: workerExecArgv(),
           // os.tmpdir() reads the thread's own environment, so the snapshot copy lands in the folder removed on its exit.
           env: { ...workerBootstrapEnvironment(), TMPDIR: scratchDirectory, TMP: scratchDirectory, TEMP: scratchDirectory },
           workerData: request });
@@ -170,17 +171,6 @@ async function runLogBackup(input: z.input<typeof LogBackupRequestSchema>, signa
 function abortReason(signal: AbortSignal | undefined): Error {
   const reason: unknown = signal?.reason;
   return reason instanceof Error ? reason : new DOMException("backup inspection stopped", "AbortError");
-}
-
-/** The worker needs the TypeScript loader explicitly: a test runner's fork has none to inherit, and a bare `tsx` would resolve from a changed cwd. */
-export function workerExecArgv(parentExecArgv: readonly string[] = process.execArgv): string[] {
-  const conditions: string[] = [];
-  for (let index = 0; index < parentExecArgv.length; index++) {
-    const argument = parentExecArgv[index];
-    if (argument.startsWith("--conditions=")) conditions.push(argument);
-    else if ((argument === "--conditions" || argument === "-C") && index + 1 < parentExecArgv.length) conditions.push(`--conditions=${parentExecArgv[++index]}`);
-  }
-  return [...conditions, "--import", import.meta.resolve("tsx")];
 }
 
 /** Named like the snapshot copies, so a folder left by a hard-killed process is removed by the next start's sweep. */

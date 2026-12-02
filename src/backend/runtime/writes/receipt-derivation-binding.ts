@@ -158,11 +158,12 @@ export function evaluateReceiptDerivationBinding(
     node.kind === "transaction" ? [String(node.commit.uses.id)] : []));
   const graphGaps: string[] = [];
   const delegationIds = new Set<string>();
+  const delegationOwners = new Set([run.envelope.runId, ...(run.envelope.continuation?.sources.map(source => source.runId) ?? [])]);
   for (const evidence of input.delegations ?? []) {
     const node = nodes.find(candidate => candidate.id === evidence.nodeId);
     const retained = result?.dependencies.find(dependency => dependency.nodeId === evidence.nodeId);
     if (delegationIds.has(evidence.nodeId) || node?.kind !== "child-run"
-      || evidence.parentRunId !== run.envelope.runId || evidence.manifest.parentRunId !== run.envelope.runId
+      || !delegationOwners.has(evidence.parentRunId) || evidence.manifest.parentRunId !== evidence.parentRunId
       || evidence.edgeId !== node.edgeId || evidence.manifest.edgeId !== node.edgeId
       || (input.schemaReader?.({ kind: "delegation-input", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.inputSchemaHash, deriveSchemaHash(node.target.input, "input")) ?? evidence.manifest.inputSchemaHash) !== deriveSchemaHash(node.target.input, "input")
       || (input.schemaReader?.({ kind: "delegation-result", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.resultSchemaHash, deriveSchemaHash(node.target.result, "output")) ?? evidence.manifest.resultSchemaHash) !== deriveSchemaHash(node.target.result, "output")

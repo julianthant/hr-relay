@@ -13,7 +13,7 @@ import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admi
 import { acquireRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { ReadLaneWriteRefusedError, RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { workerBootstrapEnvironment } from "../../../../src/models/config/secrets.js";
-import { workerExecArgv } from "../../../../src/backend/storage/sqlite/backup-inspection-worker.js";
+import { workerExecArgv } from "../../../../src/backend/app/host/backend-entry.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySnapshotChangedError } from "../../../../src/backend/storage/sqlite/authority-errors.js";

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
+import type { TestDataCommandOutcome } from "../../src/backend/app/test-data/compose.js";
 import {
   acquireRuntimeLifetimeLock, RuntimeAlreadyRunningError, type RuntimeLifetimeLock,
 } from "../../src/backend/storage/admission/lifetime-lock.js";
@@ -13,8 +14,8 @@ import { ApplicationLifecycleSchema } from "../../src/models/dashboard/applicati
 import { ProfileLoginRequestSchema, PublicProfileStateSchema } from "../../src/models/profiles/public-profile.js";
 import { ApplicationCommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { systemClock } from "../../src/rules/time/clock.js";
-import { remote } from "./github.js";
-import { probeProductionDashboard, type ProductionReleaseTarget } from "./production-smoke.js";
+import { remote, type PublishedReleaseTarget } from "./github.js";
+import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError, type ProductionReleaseTarget } from "./production-smoke.js";
 import { waitForIdleDashboard } from "./release.js";
 
 const { backendPort, lockPort } = rebuildRuntimeIsolation;
@@ -46,6 +47,13 @@ async function stopSpawnedDashboard(pid: number | undefined): Promise<void> {
   }
 }
 
+// relay-start.ts spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`.
+function runsBundledBackend(pid: string, checkout: string): boolean {
+  const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const [generation, entry, ...rest] = (command.split(` ${join(checkout, "dist", "backend")}/`)[1] ?? "").split("/");
+  return /^[a-f0-9]{64}$/u.test(generation ?? "") && entry === "relay-backend.js" && rest.length === 0;
+}
+
 export function productionRelease(report: (message: string) => void) {
   let checkout: string;
   let lock: RuntimeLifetimeLock | undefined;
@@ -69,8 +77,7 @@ export function productionRelease(report: (message: string) => void) {
       throw new Error("Could not prove exclusive dashboard listener ownership.");
     }
     const cwd = execFileSync("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n").at(-1);
-    const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-    if (cwd !== `n${checkout}` || !command.endsWith("scripts/dev/secure-env-bootstrap.ts cli dashboard --prod")) {
+    if (cwd !== `n${checkout}` || !runsBundledBackend(pid, checkout)) {
       throw new Error("The dashboard listener is not the production dashboard in the production checkout.");
     }
     return pid;
@@ -123,6 +130,28 @@ export function productionRelease(report: (message: string) => void) {
     await lock?.close();
     lock = undefined;
   };
+  const holdStoppedDashboard = async () => {
+    const deadline = systemClock.monotonicMs() + startupTimeoutMs;
+    while (lock === undefined) {
+      try { lock = await acquireRuntimeLifetimeLock(lockPort); }
+      catch (error) {
+        if (!(error instanceof RuntimeAlreadyRunningError) || systemClock.monotonicMs() >= deadline) throw error;
+        await sleep(pollMs);
+      }
+    }
+    if (listener() !== undefined) throw new Error("The production dashboard still owns its HTTP listener.");
+  };
+  const deploy = ({ tag, commit }: ProductionReleaseTarget) => {
+    if (lock === undefined) throw new Error("Stopped dashboard custody is required before deployment.");
+    lock.assertHeld();
+    cleanCheckout();
+    git("fetch", "origin", `refs/tags/${tag}:refs/tags/${tag}`);
+    if (git("rev-parse", `refs/tags/${tag}^{commit}`) !== commit) throw new Error("The fetched tag does not match the verified release commit.");
+    git("switch", "--detach", `refs/tags/${tag}`);
+    npm("ci");
+    npm("run", "web:build");
+    npm("run", "build:backend");
+  };
 
   return {
     async stopIdleDashboard() {
@@ -148,62 +177,79 @@ export function productionRelease(report: (message: string) => void) {
           }
         }
       }
-      const deadline = systemClock.monotonicMs() + startupTimeoutMs;
-      while (lock === undefined) {
-        try { lock = await acquireRuntimeLifetimeLock(lockPort); }
-        catch (error) {
-          if (!(error instanceof RuntimeAlreadyRunningError) || systemClock.monotonicMs() >= deadline) throw error;
-          await sleep(pollMs);
-        }
-      }
-      if (listener() !== undefined) throw new Error("The production dashboard still owns its HTTP listener.");
+      await holdStoppedDashboard();
     },
-    deploy({ tag, commit }: ProductionReleaseTarget) {
-      if (lock === undefined) throw new Error("Stopped dashboard custody is required before deployment.");
-      lock.assertHeld();
-      cleanCheckout();
-      git("fetch", "origin", `refs/tags/${tag}:refs/tags/${tag}`);
-      if (git("rev-parse", `refs/tags/${tag}^{commit}`) !== commit) throw new Error("The fetched tag does not match the promotion merge commit.");
-      git("switch", "--detach", `refs/tags/${tag}`);
-      npm("ci");
-      npm("run", "web:build");
+    deploy,
+    lookupPerson: async () => {
+      token = undefined;
+      await signIn();
+      await probeProductionPersonLookup(query);
+      report("Production Person Lookup passed with zero write intents, write attempts, and confirmed operations.");
     },
-    async restartDashboard(target: ProductionReleaseTarget) {
-      const directory = mkdtempSync(join(tmpdir(), "relay-release-"));
-      const log = join(directory, "dashboard.log");
-      await close();
-      report(`Starting the production dashboard. Startup log ${log}`);
+    async restartDashboard({ previous, ...target }: PublishedReleaseTarget, postSmokeLookup?: () => Promise<void>,
+      checkLookupSubject?: (lock: RuntimeLifetimeLock, checkout: string) => Promise<TestDataCommandOutcome>) {
       let child: ChildProcess | undefined;
-      await probeProductionDashboard({
-        checkout, origin, target, git,
-        async waitForSignedOut() {
-          const fd = openSync(log, "wx", 0o600);
-          let startupError: Error | undefined;
-          try {
-            child = spawn("npm", ["run", "dashboard:prod"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] });
-            child.once("error", error => { startupError = error; });
-            child.unref();
-          } finally { closeSync(fd); }
-          const deadline = systemClock.monotonicMs() + startupTimeoutMs;
-          while (systemClock.monotonicMs() < deadline) {
-            if (startupError !== undefined) throw startupError;
-            const pid = spawnedListener(child);
-            if (pid !== undefined) {
-              const response = await fetch(`${origin}/api/v1/profile/state`, { signal: AbortSignal.timeout(5000), redirect: "error" });
-              const state: unknown = await response.json();
-              if (response.ok && PublicProfileStateSchema.safeParse(state).data?.state === "signed-out") return pid;
-              throw new Error("The production listener did not return the expected ready state.");
+      let shutdown: Promise<void> | undefined;
+      const stop = () => shutdown ??= stopSpawnedDashboard(child?.pid);
+      try {
+        await probeProductionDashboard({
+          checkout, origin, target, git, stop,
+          ...(checkLookupSubject === undefined ? {} : { checkLookupSubject: () => {
+            if (lock === undefined) throw new Error("Stopped dashboard custody is required before the test-data check.");
+            return checkLookupSubject(lock, checkout);
+          } }),
+          async waitForSignedOut() {
+            await close();
+            const log = join(mkdtempSync(join(tmpdir(), "relay-release-")), "dashboard.log");
+            report(`Starting the production dashboard. Startup log ${log}`);
+            const fd = openSync(log, "wx", 0o600);
+            let startupError: Error | undefined;
+            try {
+              child = spawn(process.execPath, [join(checkout, "scripts", "dev", "relay-start.ts"), "serve"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] });
+              child.once("error", error => { startupError = error; });
+              child.unref();
+            } finally { closeSync(fd); }
+            const deadline = systemClock.monotonicMs() + startupTimeoutMs;
+            while (systemClock.monotonicMs() < deadline) {
+              if (startupError !== undefined) throw startupError;
+              const pid = spawnedListener(child);
+              if (pid !== undefined) {
+                const response = await fetch(`${origin}/api/v1/profile/state`, { signal: AbortSignal.timeout(5000), redirect: "error" });
+                const state: unknown = await response.json();
+                if (response.ok && PublicProfileStateSchema.safeParse(state).data?.state === "signed-out") return pid;
+                throw new Error("The production listener did not return the expected ready state.");
+              }
+              await sleep(pollMs);
             }
-            await sleep(pollMs);
+            throw new Error("Production dashboard startup could not be confirmed within 60 seconds.");
+          },
+          assertListener(pid) {
+            if (child === undefined || spawnedListener(child) !== pid) throw new Error("The production dashboard listener changed during the smoke.");
+          },
+        }, report);
+        try { await postSmokeLookup?.(); }
+        catch (error) {
+          if (error instanceof ProductionSmokeError) throw error;
+          throw new Error("Production release lookup failed.", { cause: error });
+        }
+      } catch (error) {
+        try {
+          await stop();
+          await holdStoppedDashboard();
+          const main = `GitHub main remains at the new merge ${target.commit}.`;
+          if (previous === undefined) {
+            report(`${main} No previous release tag was found. The dashboard is stopped.`);
+          } else {
+            deploy(previous);
+            report(`${main} The production checkout is at ${previous.tag}. The dashboard is stopped.`);
           }
-          throw new Error("Production dashboard startup could not be confirmed within 60 seconds.");
-        },
-        assertListener(pid) {
-          if (child === undefined || spawnedListener(child) !== pid) throw new Error("The production dashboard listener changed during the smoke.");
-        },
-        stop: () => stopSpawnedDashboard(child?.pid),
-      }, report);
-      report("The production dashboard is ready for sign-in.");
+        } catch (rollbackError) {
+          const failure = error instanceof Error ? error.message : "The production release check failed.";
+          throw new Error(`${failure} Local rollback could not be confirmed.`, { cause: rollbackError });
+        }
+        throw error;
+      }
+      report(postSmokeLookup === undefined ? "The production dashboard is ready for sign-in." : "The production dashboard is ready.");
     },
     close,
   };

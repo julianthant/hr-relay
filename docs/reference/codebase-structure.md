@@ -14,12 +14,12 @@ This map names the current source, test, and documentation owners. Relay runs lo
 | `docs/guides/` | Workflow authoring guide. |
 | `docs/guides/windows.md` | Windows launcher steps. |
 | `docs/guard-inventory.json` | Guard owners and reasons. |
-| `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started through `scripts/dev/relay-backend.ts` and stopped through its IPC stop receipt. |
+| `electron/` | Electron shell (`npm run app`): one sandboxed dashboard window, single-instance lock, and the Node 26 sidecar backend started from the published `dist/backend` generation (`npm run build:backend`) and stopped through its IPC stop receipt. |
 | `fast-duo/` | Dashboard-owned Chromium enrollment and backend-signed workflow login runtimes. |
 | `scripts/` | Development, build, test, and release commands enter through the root `package.json` scripts. |
 | `scripts/bench/` | Local performance probes use `queue-day.ts`, `read-lanes.ts`, and the other entry scripts listed in `README.md`. |
-| `scripts/build/` | Source-tool preparation and independent checks. |
-| `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
+| `scripts/build/` | Source-tool preparation and independent checks. `backend.ts` bundles every process and thread entry into `dist/backend/`. |
+| `scripts/dev/` | Dashboard launch and secure environment bootstrap. `relay-start.ts` is the plain-Node start that holds the profile bind and builds under it; `relay.ts` owns the Windows production launcher and private loopback stop broker; `relay-backend.ts` reports shutdown only after bootstrap releases its lifetime. Root `relay.cmd` selects portable Node. `tests/support/processes/relay-drain-child.ts` supplies the controlled write-drain proof. |
 | `scripts/test/` | Shared typed CI selection/proof/timing-history policy (`ci-plan.ts`), duration-balanced CI file selection, shared full-Chromium installation preflight (`chromium-preflight.ts`), direct-execution detection, suite policy, and artifact policy; `pc.ts` owns leased PC execution and receipts, and dependency-free `pc-source.ts` owns filtered Git deltas and source identity. |
 | `.github/workflows/` | `checks.yml` owns the shared fast, portable, release and full plans. `development.yml` posts the `development` result for Task pushes. `pr.yml` posts `PR metadata` for development PRs and the `development` result for non-Task heads. `full.yml` runs the scheduled or dispatched full plan on development. `staging.yml` and staging releases through `production.yml` run the portable plan and require a green full run through `scripts/ci/full-run.ts`. Hotfix and manual releases add macOS native proofs. |
 | `scripts/verify/` | Repository privacy and test-target verification. |
@@ -31,7 +31,15 @@ This map names the current source, test, and documentation owners. Relay runs lo
 `npm run build:observer-policy` prepares the ignored Windows observer policy artifact under
 `node_modules/.cache/relay/`; runtime package prehooks and the Vitest/Vite configs call it. [Guards and tests](guards-and-tests.md#contract-fingerprints-and-build-id)
 owns the contract fingerprint and build id.
-`npm run web:build` produces the dashboard bundle in `dist/`.
+`npm run web:build` produces the dashboard bundle in `dist/`. `npm run build:backend` bundles every entry that
+`src/backend/app/host/backend-entry.ts` registers into a generation folder, `dist/backend/<hash of its bytes>/app/`, each behind an `<entry>.js` file beside `app/` that
+turns on Node's compile cache; packages stay in `node_modules`. `dist/backend/current` names the published generation. Only `buildRelay` writes `dist/backend`, and only while it holds
+the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
+`scripts/dev/relay-start.ts` under plain Node: it takes the bind first, builds in a short-lived tsx child that receives the bind, and
+only then imports and runs that generation's launcher on it. A generation is written in a staging folder, renamed to its name and never
+changed again; replacing the `current` pointer file is the one switch. A running Relay starts every process from its own generation. A start
+that loses the bind waits on the bind for the generation the owner names, reopens the owner from it, and never launches. So the production backend runs with no tsx; development runs the TypeScript source through tsx. Every process and thread start resolves
+its entry through `backend-entry.ts`.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#conventions) own worktree naming and lifecycle.
 
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.
@@ -136,7 +144,7 @@ Paths in this table are relative to `src/backend/`.
 | `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. |
 | `systems/new-kronos/` | Import `task-registry.ts` for New Kronos tasks or `session-provider.ts` for its authenticated session. |
 | `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. |
-| `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. |
+| `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. `person-org-operation.ts` owns searches, identity checks, and assignment selection. `person-org-detail.ts` reads dates and rows from employment instances using the detail recipe exported by `ui-registry.ts` from `ui-person-org-detail.ts`. |
 | `systems/browser-shared/` | Shared sign-in, authenticated application, and action-note behavior. `ucsd-sso-guard.ts` owns the browser-context guard installed at launch and used to bind credential submission to the proved SSO form and POST. |
 | `systems/ui-task-links.ts` | Explorer task attribution from system registries. |
 | `transports/` | CLI commands bind through files such as `cli/transactions.ts`, and dashboard HTTP binds through `http/http-server.ts`. |
@@ -150,6 +158,7 @@ Paths in this table are relative to `src/backend/`.
 | `workbooks/workbook-library-error.ts` | Shared workbook failure class, used by library services, stored-data validation and transport adapters. Error codes and display text remain in `models/failures/error-catalog.ts`. |
 | `workbooks/workflow-workbook-service.ts` | Creates a table workbook or patches a captured reference through the admitted library provider, composed in `app/composition/worker/run-resources.ts`. Original records and operation receipts supply replay proof. |
 | `runs/workbooks.ts` | Authenticates captured workbook references, run-bound patches, native receipt events, Logs row choices and live-revalidated resolution commands. |
+| `runs/workbook-references.ts` | Reads retained reference snapshots and authenticates the worksheet evidence offered for run decisions. |
 
 ### Dashboard and shared packages
 
@@ -187,12 +196,13 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/dashboard/activity-population.ts` | Canonical Analytics population, selected browse, export and AP1 snapshot schemas. `activity-selection.ts` owns the nested AS1 report selection used by summary and XLSX exports. |
 | `src/models/workflows/person-lookup/result.ts` | Person Lookup terminal result schema shared by its definition, retained CRM proof and OCR outcome fold. |
 | `src/models/config/` | Settings grammar, isolation shape, and immutable configuration snapshots. `authority-schema-versions.ts` owns the authority application id and schema-version lists. `person-preferences.ts` owns the strict person appearance/shell values and neutral defaults; snapshot preference fingerprints are independent of execution config fingerprints. |
+| `src/models/config/dashboard-workflow-sources.ts` | Closed source policy for public, Assistant-only, and hidden dashboard workflows. Its startup parser checks source values against the workflow declarations. |
 | `src/models/workflow/review-spec.ts` | Strict step-owned Explorer page, line, field-source and branch-label declarations. `src/models/dashboard/explorer-review-spec.ts` owns their generated wire shape. |
 | `src/models/workflow/dry-run.ts` | Browser-safe preview stage accounting, typed sample provenance and reserved sample detection. |
 | `src/workflow-kit/fingerprints.ts` | Pure, browser-safe workflow contract and task implementation fingerprints, and `WORKFLOW_KIT_VERSION`. `backend/runtime/build-id.ts` owns the worker-scoped app build id. |
 | `src/models/events/` | Timeline, stored confirmed-action, and confirmation-proof schemas. |
 | `src/models/dashboard/assistant-usage.ts` | Pure per-call and turn token accounting shared by assistant replies, account transport and numeric debug events. |
-| `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. |
+| `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. `evidence-classification.ts` registers the classification declarations in `ucpath-read-evidence.ts` for Person Org and Check in UCPath. |
 | `src/rules/identity/logical-item.ts` | Browser-safe logical-item derivation, shared with runtime identity minting through `identifiers.ts`. |
 | `src/rules/identity/stable-uuid.ts` | Browser-safe deterministic UUID derivation shared with the runtime `identifiers.ts` entry; native and browser callers use the same digest and UUID bits. |
 | `src/rules/runs/run-status.ts` | Shared run status and task/category state derivation for Queue, Logs, Activity and native summary filtering. |
@@ -353,6 +363,7 @@ and `tests/support/helpers/dashboard/mounted-rerun-world.ts`; each test owns its
 launch imports and content-addressed loading; `guards-and-tests.md` owns its cache contract.
 `tests/support/helpers/backend/runtime-lifetime.ts` owns temporary kernel listeners for tests;
 `tests/support/helpers/backend/public-profile-shell.ts` owns fresh public-profile roots and the canonical signup/Duo request sequence shared by shell and first-run completion proofs.
+`tests/support/helpers/backend/served-assistant.ts` owns the signed-in dashboard fixture shared by the Assistant composition suites. `compose.assistant-ucpath-check.integration.test.ts` proves the served Assistant reads the settled job row.
 `tests/backend/runs/lifecycle/run-record-service.write-parking.integration.test.ts` owns write-park journal and event atomicity.
 
 | Behavior | Test owner |
@@ -407,6 +418,8 @@ Workflow execution uses the signed-in dashboard Run and its canonical start-plan
 `src/models/config/assistant-model-preference.ts` owns model slug and preference validation shared by command and assistant schemas. `src/models/dashboard/assistant.ts` owns the profile preference record and served assistant action contract. `src/backend/storage/sqlite/assistant-model-preference.ts` owns its authenticated singleton and command/audit history checks. The existing command kernel and command service own the operator-only asynchronous preparation boundary and compare-and-swap mutation; account/composition preparation is required before that command becomes available.
 
 `src/rules/spreadsheets/workbook-io.ts` owns shared library XLSX/CSV IO, structural admission, retained cell metadata and deterministic intake export through `@shbernal/ts-xlsx`. Its sibling `spreadsheet-inflate-limit.ts` refuses an xlsx whose parts inflate past one shared byte limit, counted while the bytes inflate, before workbook XML is parsed. Its sibling `workbook-size.ts` shares populated-cell and grid limits with saved-workbook validation. Its sibling `cell-text.ts` holds `cellText` with no library import, so the dashboard's first screen reads cell text without the XLSX and CSV libraries. Its sibling `column-mapping.ts` finds worksheets with the same header row and copies one worksheet's column mapping to them, for the dashboard and the copy-mapping route. Imported formulas or metadata outside the editable model mark the workbook for named master-edit refusal. The dashboard editor owns editing/rendering behavior and consumes this browser-safe boundary.
+
+`src/rules/spreadsheets/reference-rows.ts` compares captured values for matching keys across selected worksheets and reports conflicts that need a row choice. Its sibling `ocr-roster.ts` captures the OCR roster across the selected worksheets and binds the chosen rows to that capture.
 
 `transports/http/routes/debug-responses.ts` observes terminal HTTP failure responses through the existing debug writer.
 

@@ -25,6 +25,7 @@ import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/star
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
+import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
 import { deriveStableUuid, deriveTraceId } from "../../src/rules/identity/identifiers.js";
 import { BrowserSystemIdSchema, LOCAL_OPERATOR_ACTOR_ID, NodeIdSchema } from "../../src/rules/identity/ids.js";
 import { capturedInstantClock, systemClock } from "../../src/rules/time/clock.js";
@@ -33,6 +34,7 @@ import { projectRunTimeline } from "../../src/workflow-kit/workflow-definition.j
 import { descriptorRuntimeNodes, workflowProjections, type AnyWorkflowDescriptor } from "../../src/workflow-kit/workflow.js";
 import { CopySampleSessionSchema, SAMPLE_WORKER_ORDINAL_FLOOR, sampleWorkerId, type CopySampleSession } from "../../src/backend/app/composition/dashboard/copy-samples.js";
 import configuredWorkflowSources from "../../config/dashboard-workflow-sources.json" with { type: "json" };
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../src/models/config/dashboard-workflow-sources.js";
 
 const CopyProfileSchema = z.enum(["development", "staging"]);
 type CopyProfile = z.infer<typeof CopyProfileSchema>;
@@ -44,7 +46,7 @@ type LiveState = typeof liveStates[number];
 type SeedSlot = Readonly<{ workflow: AnyWorkflowDescriptor; state: SeedState; day: string }>
   | Readonly<{ workflow: AnyWorkflowDescriptor; state: LiveState; day: string; live: Readonly<{ order: number; workerId?: string; sessionId?: string }> }>;
 const dayMs = 86_400_000;
-const workflowSources = z.record(z.string(), z.enum(["served", "hidden"])).parse(configuredWorkflowSources);
+const workflowSources = WorkflowSourcePolicySchema.parse(configuredWorkflowSources);
 
 /** The instant today began in Pacific time; on a DST day wall-clock hours and elapsed hours differ by one. */
 export function pacificDayStart(now: Date): number {
@@ -180,6 +182,7 @@ const seedInputs = new Map<string, unknown>([
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,
     roster: null, onbaseFiling: "skip",
   }],
+  [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
 ]);
 
 function seedInput(workflow: AnyWorkflowDescriptor): RunRecord["input"] {
@@ -408,7 +411,7 @@ export function planCopySeed(input: Readonly<{ now: Date; existing: readonly Run
   capabilities: QueueCapabilities; profileId: string; buildId: string }>) {
   const { now, profileId } = input;
   const descriptors = input.modules.map(({ descriptor }) => descriptor);
-  const live = planLiveRuns(now, descriptors.filter(descriptor => workflowSources[descriptor.id] === "served"), input.capabilities, profileId);
+  const live = planLiveRuns(now, descriptors.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id])), input.capabilities, profileId);
   const todayStart = pacificDayStart(now);
   const seedInputsByWorkflow = new Map<AnyWorkflowDescriptor, RunRecord["input"]>();
   const runs = [...planSeedRuns(now, input.existing, descriptors), ...live.slots].map(slot => {

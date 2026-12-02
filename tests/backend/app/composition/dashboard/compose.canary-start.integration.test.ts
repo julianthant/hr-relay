@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { singleAppliedRunId } from "../../../../support/fixtures/operator-command-fixtures.js";
+import { WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
+import { withTriggersDropped } from "../../../../support/fixtures/storage/predecessor-worker-custody.js";
 import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
+import { ExplainRunViewSchema } from "../../../../../src/backend/runs/explain/explain-run.js";
 import { StartPlanWireSchema } from "../../../../../src/models/dashboard/start-plan.js";
 import { RerunValuesResponseSchema } from "../../../../../src/models/dashboard/rerun-values.js";
 import { RunDetailSectionResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
@@ -17,11 +21,109 @@ import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../../src/models
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
 import { REFERENCE_CHECK_ID } from "../../../../../src/models/processing/workbooks/reference-fields.js";
 import { writeWorkbookXlsx } from "../../../../../src/rules/spreadsheets/workbook-io.js";
+import { canonicalJsonStringify } from "../../../../../src/rules/validation/canonical-json.js";
 
 vi.mock("../../../../../src/backend/runs/start/ocr-readiness.js", async importOriginal => ({
   ...await importOriginal<typeof import("../../../../../src/backend/runs/start/ocr-readiness.js")>(),
   createOcrStartReadiness: () => ({ ocrProviderAvailable: () => true, prepareOcrProvider: async () => {} }),
 }));
+
+it("admits the fixed ordinary Person Lookup and serves private, run-scoped release evidence", async () => {
+  const f = await startAdmissionFixture();
+  try {
+    const root = f.profile.workspace;
+    const sample = "tests/support/fixtures/documents/synthetic-sample.pdf";
+    mkdirSync(dirname(join(root, sample)), { recursive: true });
+    mkdirSync(join(root, "config"), { recursive: true });
+    copyFileSync(sample, join(root, sample));
+    copyFileSync("config/test-data.json", join(root, "config", "test-data.json"));
+    const eid = "10000001";
+    const now = f.clock.now().toISOString();
+    writeFileSync(join(root, "config", "test-data.local.json"), JSON.stringify({
+      schemaVersion: 1, files: {}, inputs: { personLookupCanaryEid: { value: eid, valueId: randomUUID(), updatedAt: now } },
+    }), { mode: 0o600 });
+
+    const ingress = { workflowId: "person-lookup", testSubject: "person-lookup-canary", submissions: [{}], dryRun: false };
+    for (const change of [
+      { submissions: [{ emplId: eid }] },
+      { selectedStepKeys: ["lookup"] },
+      { dryRun: true },
+      { workflowId: "work-study", testSubject: "work-study-canary" },
+    ]) {
+      const refused = await f.post("start-plans", { ...ingress, ...change });
+      assert.equal(refused.status, 409);
+    }
+
+    const start = async (request: unknown) => {
+      const response = await f.post("start-plans", request);
+      const body = await response.text();
+      assert.equal(response.status, 200, body);
+      const plan = StartPlanWireSchema.parse(JSON.parse(body));
+      assert.deepEqual(plan.refused, []);
+      assert.equal(plan.planned.length, 1);
+      const result = CommandResultSchema.parse(await (await f.post("commands", {
+        commandId: randomUUID(), family: "start", type: "start-run", source: "run-start",
+        requestedBy: "local-operator", requestedAt: now,
+        target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints,
+      })).json());
+      assert.equal(result.state, "applied");
+      return { body, plan, runId: singleAppliedRunId(result) };
+    };
+    const canary = await start(ingress);
+    assert.equal(canary.body.includes(eid), false);
+    assert.equal(canary.plan.dryRun, false);
+    assert.equal(canary.plan.planned[0]?.title, "Protected test subject");
+    const db = f.context.database;
+    const run = db.authority.runs.get(canary.runId);
+    assert.ok(run);
+    assert.equal(run.input.parsed.protectedBindings[0]?.name, "personLookupCanaryEid");
+    const origin = `http://127.0.0.1:${String(f.dashboard.port)}`;
+    const explain = (runId: string, query = "") => fetch(`${origin}/api/v1/runs/${runId}/explain${query}`, { headers: { origin } });
+    const readCounts = async () => {
+      const response = await explain(canary.runId);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      const body = await response.text();
+      assert.equal(body.includes(eid), false);
+      const view = ExplainRunViewSchema.parse(JSON.parse(body));
+      assert.equal(view.runId, canary.runId);
+      assert.equal(view.workflowId, ingress.workflowId);
+      assert.equal(view.dryRun, false);
+      return view.writeSafetyCounts;
+    };
+    assert.deepEqual(await readCounts(), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+    assert.equal((await explain(canary.runId, `?cursor=lc:${"a".repeat(64)}:1`)).status, 409);
+    const ordinary = await start({ workflowId: ingress.workflowId, dryRun: false, submissions: [{ emplId: "10000002" }] });
+    assert.equal((await explain(ordinary.runId)).status, 404);
+    const other = await start({ workflowId: "separations", dryRun: true, submissions: [{ documentNumber: "4510" }] });
+    assert.equal((await explain(other.runId)).status, 404);
+
+    const intent = { ...WRITE_INTENT_ATTEMPTING, runId: canary.runId, workflowId: ingress.workflowId, itemId: run.envelope.itemId };
+    const attempt = { ...WRITE_ATTEMPT, runId: canary.runId };
+    f.context.admission.assertAuthorityDatabase(f.profile.path);
+    using raw = new DatabaseSync(f.profile.path);
+    raw.exec("BEGIN IMMEDIATE");
+    raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,
+      generation, run_id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
+        intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
+    raw.prepare(`INSERT INTO write_attempts (id, intent_id, generation, run_id, payload_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).run(attempt.writeAttemptId, attempt.writeIntentId, attempt.generation,
+        attempt.runId, canonicalJsonStringify(attempt), attempt.recordedAt);
+    raw.exec("COMMIT");
+    try {
+      assert.deepEqual(await readCounts(), { writeIntents: 1, writeAttempts: 1, confirmedOperations: 0 });
+    } finally {
+      // Restore the isolated store before shutdown proves there is no in-flight write.
+      raw.exec("BEGIN IMMEDIATE");
+      withTriggersDropped(raw, ["write_attempts", "write_intents"], () => {
+        assert.equal(Number(raw.prepare("DELETE FROM write_attempts WHERE id = ?").run(attempt.writeAttemptId).changes), 1);
+        assert.equal(Number(raw.prepare("DELETE FROM write_intents WHERE id = ?").run(intent.writeIntentId).changes), 1);
+      });
+      raw.exec("COMMIT");
+    }
+  } finally { await f.close(); }
+});
 
 it("admits four canaries through signed-in dry-run Start and withholds private inputs", async () => {
   const f = await startAdmissionFixture();

@@ -189,7 +189,7 @@ jobs:
         working-directory: fast-duo
       - run: npm test
         working-directory: fast-duo
-      - run: npm run build:observer-policy
+      - run: npm run build:backend
 
   privacy:
     name: privacy
@@ -304,7 +304,9 @@ jobs:
       matrix: ${{ fromJSON(needs.changes.outputs.plan).macos }}
     steps:
       # Spotlight indexing competes with the tests for the runner's three CPUs.
-      - run: sudo mdutil -a -i off
+      - name: Disable Spotlight indexing
+        continue-on-error: true
+        run: sudo mdutil -a -i off
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:

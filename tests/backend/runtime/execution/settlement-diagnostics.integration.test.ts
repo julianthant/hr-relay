@@ -190,18 +190,22 @@ it.each(["task completion", "terminal task failure", "verified Save", "fallback 
       const { database, clock } = harness.authority;
       const claimed = runWorld.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
       const { runId } = claimed.run.envelope;
-      let failureAtDelivery: string | undefined;
+      let stateAtDelivery: string | undefined, failureAfterCommit: string | undefined;
       const result = await executeClaimedRun({ ...harness.deps, log: logger.log, emitter: { emit(event) {
         if (event.t === "span.ended" && event.kind === "task" && event.outcome === "failed") {
-          const lifecycle = database.authority.runs.get(runId)?.lifecycle;
-          if (lifecycle?.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
-            && database.authority.failures.get(lifecycle.failureId)?.summary.includes(original)) failureAtDelivery = lifecycle.failureId;
+          stateAtDelivery = database.authority.runs.get(runId)?.lifecycle.state;
+          database.afterAuthorityCommit(() => {
+            const lifecycle = database.authority.runs.get(runId)?.lifecycle;
+            if (lifecycle?.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
+              && database.authority.failures.get(lifecycle.failureId)?.summary.includes(original)) failureAfterCommit = lifecycle.failureId;
+          });
           throw new WorkerLogChannelError(new Error("injected failed span append"));
         }
         harness.deps.emitter.emit(event);
       } } }, { ...claimed, signal: runWorld.SIGNAL });
       assert.ok(result.state === "failed");
-      assert.equal(failureAtDelivery, result.failureId);
+      assert.equal(stateAtDelivery, "running");
+      assert.equal(failureAfterCommit, result.failureId);
       assert.ok(database.authority.failures.get(result.failureId)?.summary.includes(original));
       assert.ok(database.authority.runStateFacts.list(runId).some(({ fact }) =>
         fact.kind === "step-finished" && fact.outcome === "failed"));

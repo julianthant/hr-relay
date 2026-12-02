@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { Worker, type WorkerOptions } from "node:worker_threads";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import { workerExecArgv } from "../sqlite/backup-inspection-worker.js";
+import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { LogWriterReplySchema, logAppendError, type LogAppendReceipt, type LogAppendResult, type LogAppendSuccess, type DebugTimelineAppend, type LogMutation, type LogWriterRequest } from "./log-mutations.js";
 
 type Pending = {
@@ -70,7 +70,7 @@ export function startLogWriter(input: { statePath: string; root: string; onFault
   function launch() {
     const epoch = ++generation;
     const worker = (input.createWorker ?? ((entry, options) => new Worker(entry, options)))(
-      new URL("./log-writer-thread.js", import.meta.url), {
+      backendEntry(new URL("./log-writer-thread.js", import.meta.url)), {
         name: "relay-log-writer", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
         workerData: { statePath: input.statePath, root: input.root, maxWaitMs: input.maxWaitMs ?? 250, through },
       });

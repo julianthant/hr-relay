@@ -98,6 +98,8 @@ describe("frontend workflow catalog", () => {
   it("supplies matching registration membership and labels to navigation, Run and Explorer", () => {
     const rail = renderToStaticMarkup(createElement(WorkflowRail, { workflows: catalog, active: "", onSelect: noop }));
     const picker = renderToStaticMarkup(createElement(RunWorkflowPicker, { catalog, value: "", query: "", onQuery: noop, onChange: noop }));
+    expect(rail).not.toContain('aria-label="Check in UCPath"');
+    expect(picker).not.toContain('aria-label="Check in UCPath"');
     for (const entry of catalog) {
       expect(rail).toContain(`aria-label="${entry.label}"`);
       expect(picker).toContain(`aria-label="${entry.label}"`);

@@ -16,12 +16,12 @@ import { useApplicationLifecycle } from "../state/application-lifecycle-model.js
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure, resolveErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import { dsLayer } from "../ds/theme/tokens.js";
-import { readWorkflowSource, storedRunWorkflowSource, workflowSource, type WorkflowComposition } from "./workflow-sources.js";
+import { readWorkflowSource, servesWorkflowRuns, storedRunWorkflowSource, workflowSource, type WorkflowComposition } from "./workflow-sources.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
 import type { NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import { useViewState, type RouteSetter } from "./navigation/view-route-model.js";
-import { buildWorkflowCatalog, servedLaunchWorkflows } from "../surfaces/workflows/workflow-catalog-model.js";
+import { servedLaunchWorkflows, useWorkflowCatalogs } from "../surfaces/workflows/workflow-catalog-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../surfaces/shared/loading/loading.js";
 import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js";
@@ -224,9 +224,9 @@ export function LoadedApp({
   const workflows = useMemo(() => parseWorkflows(boot.workflows), [boot.workflows]);
   const launchableWorkflows = useMemo(() => launchWorkflows(workflows), [workflows]);
   const workflowComposition = useMemo(() => composeWorkflows(launchableWorkflows), [composeWorkflows, launchableWorkflows]);
-  const workflowCatalog = useMemo(() => buildWorkflowCatalog(launchableWorkflows, workflowComposition.sources, boot.featureAvailability), [launchableWorkflows, workflowComposition, boot.featureAvailability]);
+  const { workflowCatalog, servedWorkflowCatalog } = useWorkflowCatalogs(launchableWorkflows, workflowComposition.sources, boot.featureAvailability);
   const dataSources = workflowComposition.dataSources ?? workflowComposition.sources;
-  const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).includes("served");
+  const hasServedWorkflows = workflowComposition.servedDay ?? Object.values(dataSources).some(servesWorkflowRuns);
   const dayRequested = (hasServedWorkflows || workflowComposition.sessionsHarness === undefined) && dateSelection.state === "valid" ? day : undefined;
   // A run whose Logs the harness preview draws reads no panel; every other selected run rides the day's first connection, so a
   // cold link opens one stream. The preview covers every row with `logsChildRows`, else top-level rows only: there the row is
@@ -400,7 +400,7 @@ export function LoadedApp({
   }, [requestActiveWorkflowId, toast, dayWire]);
 
   const workflowLabels = useMemo(() => {
-    const labels = new Map(workflowCatalog.map(workflow => [workflow.id, workflow.label]));
+    const labels = new Map(servedWorkflowCatalog.map(workflow => [workflow.id, workflow.label]));
     for (const row of shownRunRows ?? []) {
       if (row.parent !== null) labels.set(row.parent.workflowId, row.parent.label);
       for (const link of row.linkedRuns) labels.set(link.workflowId, link.label);
@@ -410,7 +410,7 @@ export function LoadedApp({
       if (row.workflowUnavailable === true) labels.set(row.workflowId, UNAVAILABLE_WORKFLOW_LABEL);
     }
     return labels;
-  }, [workflowCatalog, shownRunRows]);
+  }, [servedWorkflowCatalog, shownRunRows]);
   const workflowLabelOf = useCallback((workflowId: string): string => workflowLabels.get(workflowId) ?? workflowId, [workflowLabels]);
   const scopedStatusCounts = useMemo(
     () => workflowStatusCounts(shownDay?.workflowCounts ?? [], activeWorkflowId, unavailableRunScopes),
@@ -822,7 +822,7 @@ export function LoadedApp({
   useEffect(() => { document.title = `${pageName} — Relay`; }, [pageName]);
   const servedWorkflowCounts = useMemo(() => {
     const childWorkflows = new Set(shownDay?.queueSurfaces.filter(row => row.parent !== null).map(row => row.workflowId));
-    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || readWorkflowSource(count.workflowId, dataSources) === "served");
+    return shownDay?.workflowCounts.filter(count => childWorkflows.has(count.workflowId) || servesWorkflowRuns(readWorkflowSource(count.workflowId, dataSources)));
   }, [shownDay, dataSources]);
   const setLaunchOpen = launch.setOpen;
   const onRailSelect = useCallback((id: string) => { selectWorkflow(id); }, [selectWorkflow]);
@@ -971,7 +971,7 @@ export function LoadedApp({
     <ServedClockContext.Provider value={clock}>
     <OperatorLabelContext.Provider value={boot.actor.label}>
     <DashboardCommandBindingProvider binding={commandBinding}>
-    <SessionsProvider harness={workflowComposition.sessionsHarness} catalog={workflowCatalog}
+    <SessionsProvider harness={workflowComposition.sessionsHarness} catalog={servedWorkflowCatalog}
       binding={dayRequested === undefined ? undefined : { client, executor, scope: commandScope, dayState, day, now: clock.now, workflowId: activeWorkflowId }}>
     <div
       data-mock-ready={ready ? "true" : "loading"}
@@ -1012,7 +1012,7 @@ export function LoadedApp({
         {quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
         {dayResource.state !== "failed" && (streamDown || lifecycle.resource.state === "failed")
           ? <Notice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /> : null}
-        {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, id => workflowCatalog.find(entry => entry.id === id)?.label ?? id)
+        {dayResource.state === "loaded" && stoppedWorkerToasts(dayResource.value, workflowLabelOf)
           .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
 
         <div className="flex min-h-0 flex-1">
@@ -1106,7 +1106,7 @@ export function LoadedApp({
       </div>
 
       <PanelBoundary resetKey={`${activeWorkflowId}:${assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
-      <HubShell subjectRef={selectedRow === undefined || storedRunWorkflowSource(selectedRow, workflowComposition.sources) !== "served" ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
+      <HubShell subjectRef={selectedRow === undefined || !servesWorkflowRuns(storedRunWorkflowSource(selectedRow, workflowComposition.sources)) ? undefined : `run_${selectedRow.runId}_${selectedRow.rowRevision}`} commands={commandBinding} authority={authorityEpoch} onOpenSettings={openSettings} onOpenTarget={openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} logoutOpen={logoutOpen} onLogoutOpenChange={setLogoutOpen} onLogout={() => leaveSettings(() => {
         if (onProfileLogout === undefined) setRoute({ start: false, onboarding: "login" });
         else void onProfileLogout();
       })} />

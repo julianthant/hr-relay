@@ -72,7 +72,7 @@ describe("THE run/queue projection", () => {
 
       let served = detail;
       const unused = () => { throw new Error("not read by read_run_logs"); };
-      const tool = runsPlugin({ runDetail: () => served, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
+      const tool = runsPlugin({ runDetail: () => served, ucpathCheckResult: unused, search: unused, runReferenceLabel: unused, findLookupRuns: unused,
         notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused }, id => id)
         .tools.find(candidate => candidate.name === "read_run_logs");
       assert.ok(tool?.kind === "read");
