@@ -13,7 +13,7 @@ import { NotificationWireSchema } from "../../../src/models/dashboard/projection
 import { NotificationTargetSchema, type NotificationTarget } from "../../../src/models/notifications/notification-target.js";
 import { MOCK_WORKFLOW_COMPOSITION, servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
-import { serveNotificationList, streamingRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { serveNotificationList, serveReadyNotificationStatus, streamingRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -133,7 +133,7 @@ it("a refused queue command's bell entry opens that run and leaves the list", as
   await click(open);
   assert.equal(new URLSearchParams(location.search).get("run"), row.runId);
   if (document.querySelector("li.notice-row") === null) await click(bell);
-  assert.equal(entry(), undefined, "an opened local result is cleared");
+  assert.ok(entry() === undefined, "an opened local result is cleared");
 });
 
 it("Logs Stop on a running member sends cancel from run detail after both confirmations", async () => {
@@ -175,7 +175,7 @@ async function openNotice(notice: unknown, target: NotificationTarget) {
   const client = { ...transport,
     notificationTarget: async () => target,
     subscribeDay(input: Parameters<typeof transport.subscribeDay>[0]) {
-      input.onDay(FIXTURE_DAY_WIRE); serveNotificationList(input.rows, rows); input.onState({ state: "live" }); return { select() {}, close() {} };
+      input.onDay(FIXTURE_DAY_WIRE); serveNotificationList(input.rows, rows); serveReadyNotificationStatus(input.rows); input.onState({ state: "live" }); return { select() {}, close() {} };
     },
   };
   window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}`);
@@ -199,7 +199,7 @@ it("a cancel bulk result opens its result dialog in place", async () => {
 it("a pause bulk result has no destination and says so", async () => {
   const target = bulk("pause");
   await openNotice(commandNotice({ kind: "bulk-result", bulkCommandId: target.kind === "bulk-result" ? target.bulkCommandId : "" }), target);
-  assert.equal(document.querySelector("[data-queue-bulk-result]"), null);
+  assert.ok(document.querySelector("[data-queue-bulk-result]") === null);
   assert.equal(new URLSearchParams(location.search).get("run"), null);
   assert.deepEqual(toasts(), ["Couldn't open this notification"]);
 });
