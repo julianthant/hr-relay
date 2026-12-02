@@ -96,6 +96,15 @@ function assertRetainedCanaryInputs(descriptor: AnyWorkflowDescriptor, source: R
   }
 }
 
+function assertTestSubjectWorkflow(ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor | undefined): void {
+  if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
+  if (ingress.dryRun && !supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
+  if (!ingress.dryRun && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" || node.kind === "child-run"
+    || (node.kind === "task" && node.dryRun === "stop-before-publish"))) {
+    throw new RerunRefusedError("invalid-value", "Release Person Lookup requires a transaction-free workflow.");
+  }
+}
+
 export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanService {
   const assertAdmission = (runs: Pick<AuthorityRepositories["runs"], "admission"> = deps.authorityRead.authority.runs) => {
     if (runs.admission().state !== "open") throw new RerunRefusedError("invalid-state", "Relay is pausing work to quit.");
@@ -325,16 +334,10 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       let admitted: Awaited<ReturnType<NonNullable<StartPlanServiceDeps["admitTestSubject"]>>> | undefined;
       if (ingress.testSubject !== undefined) {
         assertAdmission();
-        const lookup = isOrdinaryPersonLookupCanary(ingress);
-        if ((!ingress.dryRun && !lookup) || ingress.rerunSource !== undefined || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
+        if ((!ingress.dryRun && !isOrdinaryPersonLookupCanary(ingress)) || ingress.rerunSource !== undefined
+          || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
           throw new RerunRefusedError("invalid-value", "A test subject requires one new dry-run submission.");
-        const descriptor = deps.descriptors.resolve(ingress.workflowId);
-        if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
-        if (ingress.dryRun && !supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
-        if (lookup && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" || node.kind === "child-run"
-          || (node.kind === "task" && node.dryRun === "stop-before-publish"))) {
-          throw new RerunRefusedError("invalid-value", "Release Person Lookup requires a transaction-free workflow.");
-        }
+        assertTestSubjectWorkflow(ingress, deps.descriptors.resolve(ingress.workflowId));
         admitted = await deps.admitTestSubject(ingress, signal);
       }
       await prepare(input, signal);

@@ -25,6 +25,7 @@ import type { RuntimeAdmission } from "./backend/storage/admission/admission.js"
 import { RuntimeLifetimeLock } from "./backend/storage/admission/lifetime-lock.js";
 import { acquireEntrypointAdmission } from "./backend/storage/admission/bootstrap-admission.js";
 import type { RuntimeLifetime } from "./backend/app/bootstrap/secure-env-bootstrap.js";
+import { PERSON_LOOKUP_CANARY } from "./models/config/test-data.js";
 
 /** Compose and start one admitted CLI invocation; secure bootstrap awaits it, so a shutdown failure reaches the entrypoint. */
 /** The checkout that owns this cli module, never the caller's CWD. */
@@ -37,9 +38,10 @@ function composeCliTestData(admission: RuntimeAdmission, isolation: typeof rebui
   });
 }
 
-export async function checkTestDataUnderReleaseLock(lifetime: RuntimeLifetimeLock, args: readonly string[], checkout: string) {
+export async function checkPersonLookupCanaryUnderReleaseLock(lifetime: RuntimeLifetimeLock, checkout: string) {
   const admission = acquireEntrypointAdmission(applicationDataWorkspace(), "shared", lifetime);
-  try { return await composeCliTestData(admission, rebuildRuntimeIsolation, args, checkout); }
+  const { testSubject, workflowId } = PERSON_LOOKUP_CANARY;
+  try { return await composeCliTestData(admission, rebuildRuntimeIsolation, ["check", "--json", "--subject", testSubject, "--workflow", workflowId], checkout); }
   finally { admission.release(); }
 }
 

@@ -34,7 +34,6 @@ import { createDashboardCommandService } from "../../../runs/commands/command-se
 import { createOcrSourceService } from "../../../runs/commands/ocr-source-service.js";
 import { createRunWorkerCapacity, RunWorkerStartupError } from "../../../runs/commands/run-worker-capacity.js";
 import { createStartPlanService } from "../../../runs/commands/start-plan-service.js";
-import { explainReleaseLookupFrom } from "../explain-compose.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import { createApplicationLifecycle } from "../../../runs/lifecycle/application-lifecycle.js";
 import type { ServedSummaryQueries } from "../../../runs/projections/run-queue-projection.js";
@@ -513,9 +512,8 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     ...shell,
     projection,
     runDetail: runDetailDeps,
-    explainReleaseLookup: runId => explainReleaseLookupFrom(database, runId),
     data: dataQueries,
-    diagnosticBundles: trustReads.diagnosticBundles,
+    ...trustReads.routes,
     commands: { ...commands, async submit(command) {
       const result = await commands.submit(command);
       if (result.state === "applied") {

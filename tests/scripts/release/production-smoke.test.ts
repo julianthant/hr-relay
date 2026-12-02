@@ -255,7 +255,8 @@ describe("production Person Lookup", () => {
   });
 });
 
-function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>) {
+function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>,
+  checkLookupSubject?: Parameters<ReturnType<typeof productionRelease>["restartDashboard"]>[2]) {
   const home = temporary();
   const checkout = join(home, "Projects", "hr-relay");
   if (postSmokeLookup === undefined) releaseCheckout("failed: sign-in route\n", 1, checkout);
@@ -343,7 +344,7 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
   const github = githubRelease("42", run, report);
   const production = productionRelease(report);
   return {
-    attempted, before, operations, report,
+    attempted, before, operations, report, checkout, lock,
     async release() {
       try {
         await runRelease(false, {
@@ -353,7 +354,7 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
           publish: () => github.publish(),
           syncStaging: () => github.syncStaging(),
           deploy: () => production.deploy(github.target()),
-          restartDashboard: () => production.restartDashboard(github.target(), postSmokeLookup),
+          restartDashboard: () => production.restartDashboard(github.target(), postSmokeLookup, checkLookupSubject),
         });
       } finally {
         await production.close();
@@ -363,6 +364,20 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
 }
 
 describe("failed production release", () => {
+  it("checks the fixed subject under the release lock before spawning the dashboard", async () => {
+    const lookup = vi.fn(async () => {});
+    const check = vi.fn(async () => ({ exitCode: 1 as const, output: privateDiagnostic }));
+    const { before, checkout, lock, operations, release, report } = failedRelease(true, lookup, check);
+
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at Person Lookup test-data check.");
+    expect(check).toHaveBeenCalledExactlyOnceWith(lock, checkout);
+    expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
+    expect(operations).toContain(`git switch --detach refs/tags/${before.tag}`);
+    expect(operations).not.toContain("start dashboard");
+    expect(lookup).not.toHaveBeenCalled();
+    expect(report.mock.calls.flat().join("\n")).not.toContain(privateDiagnostic);
+  });
+
   it("stops the dashboard and rebuilds the previous published tag under stopped custody", async () => {
     const { attempted, before, operations, release, report } = failedRelease(true);
 
