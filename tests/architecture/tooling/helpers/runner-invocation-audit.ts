@@ -766,7 +766,7 @@ export function auditSoleRunnerInvocation(
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         const [specifier] = node.arguments;
         const module = importModule(node, path, staticSpecifier);
-        if (specifier === undefined || (staticSpecifier(specifier) === undefined)) {
+        if ((specifier === undefined || staticSpecifier(specifier) === undefined) && !(path === "scripts/dev/relay-start.ts" && /^pathToFileURL\(join\(generation, (?:"app", )?"relay\.js"\)\)\.href$/u.test(specifier?.getText(source) ?? ""))) { // a published generation's folder is named by its bytes
           unresolvedDynamicImports.push(node);
         } else if (module !== undefined) {
           for (const runner of RUNNERS) {
@@ -786,7 +786,7 @@ export function auditSoleRunnerInvocation(
 
     if (path === BOOTSTRAP_WRAPPER) {
       const compact = ts.createPrinter({ removeComments: true }).printFile(source).replace(/\s+/gu, "");
-      const expected = 'import{pathToFileURL}from"node:url";exportasyncfunctionrunSecureEnvironmentEntrypoint(args:readonlystring[]=process.argv.slice(2)):Promise<void>{const{captureBuildId}=awaitimport("../../src/backend/runtime/build-id.js");captureBuildId();const{runSecureEnvironmentBootstrap}=awaitimport("../../src/backend/app/bootstrap/secure-env-bootstrap.js");awaitrunSecureEnvironmentBootstrap(args);}constentryPath=process.argv[1];if(entryPath!==undefined&&pathToFileURL(entryPath).href===import.meta.url){awaitrunSecureEnvironmentEntrypoint();}';
+      const expected = 'import{isBackendEntrypoint}from"../../src/backend/app/host/backend-entry.js";exportasyncfunctionrunSecureEnvironmentEntrypoint(args:readonlystring[]=process.argv.slice(2)):Promise<void>{const{captureBuildId}=awaitimport("../../src/backend/runtime/build-id.js");captureBuildId();const{runSecureEnvironmentBootstrap}=awaitimport("../../src/backend/app/bootstrap/secure-env-bootstrap.js");awaitrunSecureEnvironmentBootstrap(args);}if(isBackendEntrypoint(import.meta.url)){awaitrunSecureEnvironmentEntrypoint();}';
       if (compact !== expected) violations.push(`${path}: bootstrap dispatcher must retain the guarded ordinary bootstrap invocation`);
     }
 

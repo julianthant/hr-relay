@@ -12,6 +12,7 @@ import {
   DashboardLaunchNonceSchema,
 } from "../../src/backend/transports/http/frontend-owner.js";
 
+import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { RuntimeProfileSchema, type RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profiles/profile.js";
 
@@ -137,8 +138,8 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     launchWeb();
     return done;
   }
-  const backend = launch("bff", ["--conditions=development", "--import", "tsx",
-    copySignin?.backendEntry ?? fileURLToPath(new URL("./secure-env-bootstrap.ts", import.meta.url)),
+  const backend = launch("bff", [...workerExecArgv(["--conditions=development"]),
+    copySignin?.backendEntry ?? fileURLToPath(backendEntry(new URL("./secure-env-bootstrap.js", import.meta.url))),
     ...(copySignin === undefined ? ["cli", "dashboard"] : ["--owned-backend", profile, ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace])])], true);
   progress = setInterval(() => {
     if (stopping || ready) return;

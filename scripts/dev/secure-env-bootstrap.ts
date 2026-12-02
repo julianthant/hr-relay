@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isBackendEntrypoint } from "../../src/backend/app/host/backend-entry.js";
 
 export async function runSecureEnvironmentEntrypoint(args: readonly string[] = process.argv.slice(2)): Promise<void> {
   // The build id is frozen before the application graph loads, so it names the code this process runs.
@@ -8,7 +8,6 @@ export async function runSecureEnvironmentEntrypoint(args: readonly string[] = p
   await runSecureEnvironmentBootstrap(args);
 }
 
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+if (isBackendEntrypoint(import.meta.url)) {
   await runSecureEnvironmentEntrypoint();
 }
