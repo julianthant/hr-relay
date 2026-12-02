@@ -401,10 +401,34 @@ const LAYERS = new Map([
 
 type LayeringImport = readonly [source: string, target: string];
 
+// Parent workflow delegates to this child.
+const WORKFLOW_DELEGATIONS: readonly LayeringImport[] = [
+  ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
+  ["workflows/emergency-contact/steps/read-document/step.ts", "workflows/ocr/steps/source-pages/step.ts"],
+  ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
+  ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
+];
+
 const LAYERING_RATCHET: readonly LayeringImport[] = [
   ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
   ["models/dashboard/explorer.ts", "workflow-kit/validation/module-role.ts"],
+  ...WORKFLOW_DELEGATIONS,
 ];
+
+// Workflow tasks/ drive browsers and sit outside the workflow-to-backend rule.
+function forbiddenDirection(source: string, target: string): boolean {
+  const [sourceRoot, , sourceArea] = source.split("/");
+  const targetRoot = target.split("/")[0];
+  if (targetRoot === "backend") return sourceRoot === "dashboard" || (sourceRoot === "workflows" && sourceArea !== "tasks");
+  return sourceRoot === "backend" && targetRoot === "dashboard";
+}
+
+function crossWorkflow(source: string, target: string): boolean {
+  const sourceParts = source.split("/");
+  const targetParts = target.split("/");
+  return sourceParts[0] === "workflows" && targetParts[0] === "workflows"
+    && sourceParts.length > 2 && targetParts.length > 2 && sourceParts[1] !== targetParts[1];
+}
 
 function layer(path: string): number | undefined {
   const parts = normalize(path).split("/");
@@ -421,7 +445,7 @@ function layer(path: string): number | undefined {
 
 function auditLayering(files: readonly string[], root: string, ratchet: readonly LayeringImport[]): string[] {
   const violations: string[] = [];
-  const allowed = new Set(ratchet.map(([source, target]) => `${source}: layer inversion imports ${target}`));
+  const allowed = new Set(ratchet.map(([source, target]) => `${source} -> ${target}`));
   const remaining = new Set(allowed);
   for (const file of files) {
     const sourceRelative = normalize(relative(root, file));
@@ -436,15 +460,20 @@ function auditLayering(files: readonly string[], root: string, ratchet: readonly
       if (!target) continue;
       const targetRelative = normalize(relative(root, target));
       const targetLayer = layer(targetRelative);
-      if (targetLayer !== undefined && sourceLayer < targetLayer) {
-        const finding = `${sourceRelative}: layer inversion imports ${targetRelative}`;
-        if (allowed.has(finding)) remaining.delete(finding);
-        else violations.push(finding);
+      if (forbiddenDirection(sourceRelative, targetRelative)) {
+        violations.push(`${sourceRelative}: forbidden direction imports ${targetRelative}`);
+        continue;
       }
+      const kind = crossWorkflow(sourceRelative, targetRelative) ? "cross-workflow import"
+        : targetLayer !== undefined && sourceLayer < targetLayer ? "layer inversion imports" : undefined;
+      if (kind === undefined) continue;
+      const pair = `${sourceRelative} -> ${targetRelative}`;
+      if (allowed.has(pair)) remaining.delete(pair);
+      else violations.push(`${sourceRelative}: ${kind} ${targetRelative}`);
     }
   }
   for (const [source, target] of ratchet) {
-    if (remaining.has(`${source}: layer inversion imports ${target}`)) {
+    if (remaining.has(`${source} -> ${target}`)) {
       violations.push(`stale layering ratchet: ${source} -> ${target}`);
     }
   }
