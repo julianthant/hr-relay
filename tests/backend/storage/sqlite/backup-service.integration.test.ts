@@ -252,8 +252,25 @@ describe("backup log copy and state snapshot order", () => {
     mkdirSync(logDir, { mode: 0o700 });
     await copyLiveLogDatabases(world.stateRoot, logDir);
     rmSync(join(logDir, "dashboard.db"));
-    assert.throws(() => sealBackupLogDatabases(world.authorityPath, logDir), /log-database-file-unsafe/u);
+    assert.throws(() => sealBackupLogDatabases(world.authorityPath, logDir, false), /log-database-file-unsafe/u);
     assert.equal(existsSync(join(logDir, "dashboard.db")), false);
+  });
+
+  it("refuses a log file carrying an unexpected trigger before the writer or seal acknowledges anything", async () => {
+    const world = await openCurrentWorld();
+    const suppress = "CREATE TRIGGER suppress_insert BEFORE INSERT ON timeline_events BEGIN SELECT RAISE(IGNORE); END";
+    const logDir = join(world.stateRoot, "tampered-logs");
+    mkdirSync(logDir, { mode: 0o700 });
+    await copyLiveLogDatabases(world.stateRoot, logDir);
+    for (const root of [logDir, world.stateRoot]) {
+      using raw = new DatabaseSync(join(root, "timeline.db"));
+      raw.exec(suppress);
+    }
+    assert.throws(() => sealBackupLogDatabases(world.authorityPath, logDir, false), /log-database-schema-mismatch/u);
+    assert.throws(() => openLogDatabases(world.authorityPath, world.stateRoot).close(), /log-database-schema-mismatch/u);
+    const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
+    try { await assert.rejects(writer.ready, /log-writer-failed/u); }
+    finally { await writer.close().catch(() => {}); }
   });
 
   it("retries an interleaved deletion and admission before publishing a backup with the queued log row", async () => {
@@ -309,7 +326,7 @@ describe("backup log copy and state snapshot order", () => {
       for (const { name } of state.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='runs'").all()) state.exec(`DROP TRIGGER "${String(name)}"`);
       state.prepare("DELETE FROM runs WHERE id=?").run(run.envelope.runId);
     } finally { state.close(); }
-    assert.throws(() => sealBackupLogDatabases(statePath, logDir), /backup-log-boundary-unproved/u);
+    assert.throws(() => sealBackupLogDatabases(statePath, logDir, false), /backup-log-boundary-unproved/u);
   });
 
   it("waits for an admission whose committed log row is still in transit", async () => {
@@ -334,6 +351,59 @@ describe("backup log copy and state snapshot order", () => {
       assert.equal(countRows(backupLogPaths(backupPath)[0],
         "SELECT count(*) AS count FROM timeline_events WHERE run_id=? AND kind='run.queued'", run.envelope.runId), 1);
     } finally { await writer.close(); }
+  });
+
+  it("refuses a backup while a committed gate resolution is still in transit and publishes it once delivered", async () => {
+    const world = await openCurrentWorld();
+    world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const run = runRecordOf({ seed: 706, enqueuedAt: NOW });
+    const writer = startLogWriter({ statePath: world.authorityPath, root: world.stateRoot, onFault: () => {} });
+    try {
+      await writer.ready;
+      const captured = captureLogs(world.database);
+      world.database.withAuthorityTransaction(repositories => {
+        assert.equal(repositories.runs.enqueue(run).state, "inserted");
+        const emitter = createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK });
+        emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Gate in transit" }));
+        const { workflow, runId, attempt, traceId } = run.envelope;
+        emitter.emit({ t: "gate.resolved", ts: NOW, workflow, runId, attempt, traceId, spanPath: traceId,
+          gate: "approval", resolutionKey: "approved", resultHash: "a".repeat(64) });
+      });
+      captured.unbind();
+      const isGate = (mutation: (typeof captured.mutations)[number]) => mutation.kind === "append"
+        && mutation.record.payload.kind === "span" && mutation.record.payload.event.t === "gate.resolved";
+      const gate = captured.mutations.find(isGate);
+      assert.ok(gate?.kind === "append");
+      for (const mutation of captured.mutations.filter(mutation => !isGate(mutation))) writer.publish(mutation);
+      await assert.rejects(takeBackup(world), /backup-log-boundary-unproved/u);
+      assert.deepEqual(readdirSync(world.backupDirectory), []);
+      writer.publish(gate);
+      const { manifestPath } = await takeBackup(world);
+      const { backupPath } = await verifyBackupManifestAtPath(world.admission, manifestPath);
+      assert.equal(countRows(backupLogPaths(backupPath)[0], "SELECT count(*) AS count FROM timeline_events WHERE id=?", gate.record.eventId), 1);
+    } finally { await writer.close(); }
+  });
+
+  it("replays undelivered evidence into a stopped backup's copy without touching the live log", async () => {
+    const world = await openCurrentWorld();
+    world.database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+    const run = runRecordOf({ seed: 707, enqueuedAt: NOW });
+    const captured = captureLogs(world.database);
+    world.database.withAuthorityTransaction(repositories => {
+      assert.equal(repositories.runs.enqueue(run).state, "inserted");
+      createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
+        .emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Stopped before delivery" }));
+    });
+    captured.unbind();
+    const [publication] = captured.mutations;
+    assert.ok(publication?.kind === "append");
+    const query = "SELECT count(*) AS count FROM timeline_events WHERE id=?";
+    world.closeDatabase();
+    const { manifests: [manifest] } = await takeStoppedProfileBackupFixture(world.admission, CLOCK);
+    assert.ok(manifest);
+    const { backupPath } = await verifyBackupManifestAtPath(world.admission, join(world.backupDirectory, `${manifest.backupFileName}.manifest.json`));
+    assert.equal(countRows(backupLogPaths(backupPath)[0], query, publication.record.eventId), 1);
+    assert.equal(countRows(join(world.stateRoot, "timeline.db"), query, publication.record.eventId), 0);
   });
 
   it("recovers a durable admission after the producer queue is lost and backs up that event only once", async () => {

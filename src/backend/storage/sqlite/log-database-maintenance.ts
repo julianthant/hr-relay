@@ -66,8 +66,6 @@ export function applyStoppedLogAppends(statePath: string, root: string, mutation
 
 /** Replays the persisted repair row under stopped custody and waits for the timeline file to commit it. */
 export function copyStoppedSpanRoot(statePath: string, root: string, { cursor: _cursor, ...record }: TimelineEventRecord): void {
-  validateFile(join(root, timeline.file), true);
-  validateFile(join(root, dashboard.file), true);
   applyStoppedLogAppends(statePath, root, [{ kind: "append", record }]);
 }
 
@@ -88,14 +86,14 @@ export async function copyLiveLogDatabases(liveRoot: string, destination: string
 /**
  * Step two, against the paired state snapshot: the writer appends only for runs state holds and run deletions
  * leave tombstones, so every copied run row has its run or a tombstone in the snapshot; any other row refuses the pair.
+ * A stopped copy replays state evidence as the next start would; a live copy refuses evidence still in transit.
  */
-export function sealBackupLogDatabases(statePath: string, destination: string): void {
-  for (const spec of [timeline, dashboard]) validateFile(join(destination, spec.file), true);
+export function sealBackupLogDatabases(statePath: string, destination: string, stopped: boolean): void {
   const snapshot = createReadonlyAuthoritySnapshot(statePath);
   try {
     const logs = openLogDatabases(snapshot.path, destination);
     try {
-      logs.reconcile();
+      logs.reconcile(stopped);
       logs.assertBackupBoundary();
     } finally { logs.close(); }
   } finally { snapshot.dispose(); }

@@ -585,7 +585,8 @@ export class AuthorityBackupService {
     }
   }
 
-  async #snapshotProfile(stateCopy: string, logRoot: string): Promise<void> {
+  /** Resolves whether the profile had no live log writer, so no committed evidence can be in transit to it. */
+  async #snapshotProfile(stateCopy: string, logRoot: string): Promise<boolean> {
     const root = this.#admission.stateRoot, path = join(root, "state.db");
     const writer = activeLogWriter(path);
     if (writer === undefined && this.#purpose === "in-session") throw new Error("backup-log-writer-unavailable");
@@ -612,6 +613,7 @@ export class AuthorityBackupService {
     };
     if (writer === undefined) await copy();
     else await writer.withPausedQueue(copy);
+    return writer === undefined;
   }
 
   async #createOne(): Promise<StoppedAuthorityBackupManifest> {
@@ -629,9 +631,10 @@ export class AuthorityBackupService {
     let primary: { error: unknown } | undefined;
     try {
       const withLogs = expected.kind === "profile" && this.#source.getMeta().schemaVersion >= LOG_DATABASE_CUTOVER_VERSION;
+      let stopped = false;
       if (withLogs) {
         mkdirSync(temporaryLogRoot, { mode: 0o700 });
-        await this.#snapshotProfile(temporaryBackupPath, temporaryLogRoot);
+        stopped = await this.#snapshotProfile(temporaryBackupPath, temporaryLogRoot);
       } else await this.#source.onlineBackupTo(temporaryBackupPath);
       this.#admission.assertAuthorityBackupWrite(this.#directory);
       const inspectedDigest = await sha256File(temporaryBackupPath);
@@ -658,7 +661,7 @@ export class AuthorityBackupService {
       let logFiles: z.input<typeof AuthorityBackupManifestSchema>["logFiles"];
       if (withLogs !== (expected.kind === "profile" && inspection.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION)) throw new Error("authority-backup-source-schema-mismatch");
       if (withLogs) {
-        try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, this.#signal); }
+        try { await sealBackupLogsOffThread(temporaryBackupPath, temporaryLogRoot, stopped, this.#signal); }
         finally { await backupThreadIdle(); }
         this.#signal?.throwIfAborted();
         this.#admission.assertAuthorityBackupWrite(this.#directory);

@@ -39,17 +39,22 @@ export function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{
   return { state: "inserted", record: stored };
 }
 
+/** State evidence the timeline must hold: every kind but operation confirmations, less deleted runs and rows retention expired. */
+export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): Generator<TimelineAppend> {
+  const expired = timelineLog.db.prepare("SELECT 1 FROM expired_run_evidence WHERE id=?");
+  for (const raw of state.prepare(`SELECT evidence.* FROM main.run_evidence evidence
+    WHERE evidence.kind <> 'operation-confirmed'
+    AND NOT EXISTS(SELECT 1 FROM main.deleted_runs WHERE run_id=evidence.run_id)
+    ORDER BY evidence.cursor`).iterate()) {
+    const { cursor: _cursor, ...record } = timelineEventFromRow(raw);
+    if (expired.get(record.eventId) === undefined) yield record;
+  }
+}
+
 /** State survives a lost producer queue. Replay the same IDs without reviving rows removed by retention. */
 export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar) => inTransaction(state, "BEGIN", () =>
   inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
-    const expired = timelineLog.db.prepare("SELECT 1 FROM expired_run_evidence WHERE id=?");
-    for (const raw of state.prepare(`SELECT evidence.* FROM main.run_evidence evidence
-      WHERE evidence.kind <> 'operation-confirmed'
-      AND NOT EXISTS(SELECT 1 FROM main.deleted_runs WHERE run_id=evidence.run_id)
-      ORDER BY evidence.cursor`).iterate()) {
-      const { cursor: _cursor, ...record } = timelineEventFromRow(raw);
-      if (expired.get(record.eventId) === undefined) appendNext(timelineLog, record);
-    }
+    for (const record of loggedRunEvidence(state, timelineLog)) appendNext(timelineLog, record);
   }));
 
 /** Archived history occupies the lowest timeline cursors; a changed archive replaces them and moves native rows above it. */

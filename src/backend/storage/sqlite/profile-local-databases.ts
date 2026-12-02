@@ -17,7 +17,7 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
+import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
@@ -424,8 +424,8 @@ function assertLogIdentity(db: DatabaseSync, spec: LogSpec, binding: z.infer<typ
     expected = readLogSchema(schema);
     logSchemas.set(key, expected);
   }
-  const actual = new Set(readLogSchema(db));
-  if (expected.some(sql => !actual.has(sql))) throw new Error("log-database-schema-mismatch");
+  const actual = readLogSchema(db);
+  if (actual.length !== expected.length || expected.some((sql, index) => actual[index] !== sql)) throw new Error("log-database-schema-mismatch");
   if (version >= 2) LogStateSchema.parse(db.prepare("SELECT cursor,history FROM log_position WHERE id=1").get());
   return version;
 }
@@ -668,10 +668,11 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: () => {
+      /** `replay` also suits a stopped backup's private copy: no writer holds evidence in transit. */
+      reconcile: (replay = liveWriter) => {
         reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
         purgeDeletedRuns(state, opened);
-        if (liveWriter) replayRunEvidence(state, timelineLog);
+        if (replay) replayRunEvidence(state, timelineLog);
       },
       assertBackupBoundary: () => {
         for (const sidecar of opened) {
@@ -679,12 +680,10 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
             if (runOwner.get(z.object({ run_id: z.string() }).parse(row).run_id) === undefined) throw new Error("backup-log-boundary-unproved");
           }
         }
-        // A worker's queued admission can be durable in state before its IPC append reaches the paused writer.
-        for (const row of state.prepare(`SELECT evidence.* FROM main.run_evidence evidence
-          JOIN main.runs run ON run.id=evidence.run_id WHERE evidence.kind='run.queued' AND run.state<>'terminal'`).iterate()) {
-          const evidence = timelineEventFromRow(row);
+        // Committed evidence can be durable in state before its IPC append reaches the paused writer.
+        for (const evidence of loggedRunEvidence(state, timelineLog)) {
           const logged = timelineLog.byId.get(evidence.eventId);
-          if (logged === undefined || timelineAppendContent(timelineLog.read(logged)) !== timelineAppendContent(evidence)) {
+          if (logged === undefined || timelineAppendContent(timelineLog.read(logged)) !== canonicalJsonStringify(evidence)) {
             throw new Error("backup-log-boundary-unproved");
           }
         }
