@@ -188,8 +188,7 @@ for (const pendingClose of [false, true]) it(pendingClose
     await setup.close();
     await Promise.all([profile.session.showOnboardingBrowser(draft.token, draft.operationId), profile.session.showOnboardingBrowser(draft.token, draft.operationId)]);
     assert.equal(launches, 1); assert.equal(context.pages().length, 2);
-    const reopenTargets = await worker.evaluate("globalThis.relayCreatedTabs.slice(2).map(tab => tab.requestedUrl)");
-    z.tuple([z.string().regex(/^about:blank#relay-target=[\da-f-]{36}$/u)]).parse(reopenTargets);
+    expect(await worker.evaluate("relayCreatedTabs.slice(2).map(tab => tab.requestedUrl)")).toEqual([expect.stringMatching(/^about:blank#relay-target=[\da-f-]{36}$/u)]);
     setup = context.pages().find(page => page !== portal)!; assert.ok(setup);
     await expect(setup.getByRole("heading", { name: "Relay sign-in method", exact: true })).toBeVisible();
     assert.equal(submissions, 0); assert.deepEqual(read().methods, methodsBeforeReopen);
