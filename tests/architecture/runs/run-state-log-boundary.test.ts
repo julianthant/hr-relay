@@ -54,7 +54,7 @@ const logDatabaseReaders = new Set([
   "backend/app/composition/dashboard/timeline-log-views.ts",
   "backend/app/composition/explain-compose.ts",
   "backend/app/composition/profile-credential-inventory.ts",
-  "backend/runs/queries/run-detail.ts",
+  "backend/runs/queries/run-detail/read-lane.ts",
   "backend/storage/events/log-writer-thread.ts",
   "backend/storage/maintenance/isolated-library-import.ts",
   "backend/storage/sqlite/authority-database.ts",
