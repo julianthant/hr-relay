@@ -275,6 +275,7 @@ export const separationsWorkflow = defineWorkflow({
 });
 
 export { SeparationsResultSchema } from "../../models/workflows/separations/result.js";
-export { COMPARISON_NODE, DEPARTMENT_NODE, GATE_NODE, JOB_SUMMARY_NODE, NAME_SEARCH_NODE } from "./steps/identity-check/step.js";
+export { DEPARTMENT_NODE, JOB_SUMMARY_NODE, NAME_SEARCH_NODE } from "./steps/identity-check/step.js";
+export { COMPARISON_NODE, GATE_NODE } from "./steps/identity-review/step.js";
 export { actionNode } from "./steps/kuali-extraction/step.js";
 export { FINALIZE_NODE } from "./steps/kuali-finalization/step.js";
