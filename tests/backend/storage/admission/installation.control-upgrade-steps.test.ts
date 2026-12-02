@@ -11,7 +11,12 @@ import { acquireStoppedProfileControlUpgrade, controlUpgradeStep, type ControlUp
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
+import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
+import type { BrowserProfileProbeFactory } from "../../../../src/backend/storage/browser-roots.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
+import { createHistoricalIncompleteProfileFixture } from "../../../support/fixtures/storage/historical-incomplete-profile-fixture.js";
+import { writeStoppedProfileControlPredecessor } from "../../../support/fixtures/storage/stopped-profile-control-predecessor.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 
 describe("control-upgrade step table", () => {
@@ -33,9 +38,29 @@ const write = (path: string, value: unknown) => writeFileSync(path, canonicalJso
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const FileSchema = z.looseObject({ digest: z.string() });
 const ReceiptSchema = z.looseObject({ operationId: z.uuid(), phase: z.string(), browsers: z.looseObject({}),
-  registryBackup: FileSchema, registryStage: FileSchema, browserStage: FileSchema.optional() });
+  registryBackup: FileSchema, registryStage: FileSchema, markerBackup: FileSchema, markerStage: FileSchema, browserStage: FileSchema.optional() });
+const VerifiedReceiptSchema = ReceiptSchema.extend({ backups: z.tuple([z.looseObject({ profileId: z.uuid(), directory: z.string(),
+  verifiedBackup: z.looseObject({ manifest: z.looseObject({ backupFileName: z.string() }), manifestSha256: z.string() }) })]) });
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+async function stopAfterReceipt(workspace: string, lifetime: RuntimeLifetimeLock, intent: string, phase: ControlUpgradePhase, createProbe: BrowserProfileProbeFactory) {
+  const rename = fs.renameSync;
+  let fired = false;
+  const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
+    rename(source, target);
+    if (!fired && String(target) === intent && read(intent).phase === phase) { fired = true; throw new Error("fixture stopped after the receipt"); }
+  });
+  syncBuiltinESMExports();
+  try {
+    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    try {
+      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, createProbe),
+        /fixture stopped after the receipt/u);
+    } finally { stopped.release(); }
+  } finally { fault.mockRestore(); syncBuiltinESMExports(); }
+  assert.equal(fired, true);
+}
 
 /** An empty installation whose schema-5 machine control upgrade stopped right after writing a receipt in `phase`. */
 async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true } = {}) {
@@ -54,21 +79,7 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   if (!existsSync(join(state, "machine", "profile-pepper"))) writeFileSync(join(state, "machine", "profile-pepper"), randomBytes(32), { mode: 0o600 });
   const retained = options.retained === true ? join(archives, `${randomUUID()}.receipt.json`) : undefined;
   if (retained !== undefined) { mkdirSync(archives, { mode: 0o700 }); writeFileSync(retained, "retained historical receipt", { mode: 0o600 }); }
-  const rename = fs.renameSync;
-  let fired = false;
-  const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
-    rename(source, target);
-    if (!fired && String(target) === intent && read(intent).phase === phase) { fired = true; throw new Error("fixture stopped after the receipt"); }
-  });
-  syncBuiltinESMExports();
-  try {
-    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, held.lifetime);
-    try {
-      await assert.rejects(upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe),
-        /fixture stopped after the receipt/u);
-    } finally { stopped.release(); }
-  } finally { fault.mockRestore(); syncBuiltinESMExports(); }
-  assert.equal(fired, true);
+  await stopAfterReceipt(workspace, held.lifetime, intent, phase, probe);
   await held.lifetime.close(); held.lifetime = await RuntimeLifetimeLock.acquire(0);
   const receipt = ReceiptSchema.parse(read(intent));
   assert.equal(receipt.phase, phase);
@@ -76,7 +87,19 @@ async function stoppedAt(phase: ControlUpgradePhase, options: { retained?: true 
   return { workspace, held, intent, archives, receipt, prefix, browsers, retained };
 }
 
-type Stopped = Awaited<ReturnType<typeof stoppedAt>>;
+/** One registered schema-1 predecessor profile whose upgrade stopped after the publishing receipt, so its authority backup is verified. */
+async function profileStoppedAtPublishing() {
+  const f = await createHistoricalIncompleteProfileFixture({ keyFormat: "inline" });
+  cleanups.push(() => f.close());
+  writeStoppedProfileControlPredecessor(f, 1); new FakeKeyringEntry("Relay", f.nativeKeyAccount).deletePassword();
+  const controlRoot = join(f.workspace, ".tracker", "control"), intent = join(controlRoot, "profile-control-upgrade.json"), archives = join(controlRoot, "profile-control-upgrades");
+  await stopAfterReceipt(f.workspace, f.lifetime, intent, "publishing", createNativeBrowserProbe);
+  const receipt = VerifiedReceiptSchema.parse(read(intent)), [backup] = receipt.backups;
+  assert.equal(backup.profileId, f.profileId);
+  return { workspace: f.workspace, held: { lifetime: f.lifetime }, intent, archives, receipt, backup, directory: join(archives, backup.directory) };
+}
+
+type Stopped = Readonly<{ workspace: string; held: { lifetime: RuntimeLifetimeLock } }>;
 
 function admits(stopped: Stopped): void {
   const restore = stopped.held.lifetime.beginOfflineMaintenance(stopped.workspace);
@@ -189,5 +212,47 @@ describe("stopped control-upgrade receipt refusals", () => {
     writeFileSync(path, bytes);
     write(stopped.intent, { ...stopped.receipt, registryStage: { ...stopped.receipt.registryStage, digest: sha256(Buffer.from(bytes)) } });
     refuses(stopped, "profile-control-upgrade-stage-diverged");
+  });
+  it("refuses a browser stage beside already published browser roots", async () => {
+    const stopped = await stoppedAt("backing-up");
+    fs.copyFileSync(`${stopped.prefix}.browser.stage`, stopped.browsers);
+    refuses(stopped, "profile-control-upgrade-publication-uncertain");
+  });
+
+  it.each([["backup", "marker.before.json", "markerBackup", 7], ["stage", "marker.stage", "markerStage", 9]] as const)(
+    "refuses a recorded %s marker at the wrong schema version", async (_role, suffix, field, schemaVersion) => {
+      const stopped = await stoppedAt("preparing"), bytes = JSON.stringify({ schemaVersion });
+      writeFileSync(`${stopped.prefix}.${suffix}`, bytes);
+      write(stopped.intent, { ...stopped.receipt, [field]: { ...stopped.receipt[field], digest: sha256(Buffer.from(bytes)) } });
+      refuses(stopped, error => error instanceof z.ZodError);
+    });
+
+  it("admits an untampered publishing receipt with a verified backup", async () => {
+    admits(await profileStoppedAtPublishing());
+  });
+
+  it("refuses a verified backup in a directory not named for its operation and person", async () => {
+    const stopped = await profileStoppedAtPublishing(), directory = `${randomUUID()}.${stopped.backup.profileId}.authority`;
+    fs.renameSync(stopped.directory, join(stopped.archives, directory));
+    write(stopped.intent, { ...stopped.receipt, backups: [{ ...stopped.backup, directory }] });
+    refuses(stopped, "profile-control-upgrade-backup-membership");
+  });
+
+  it("refuses a verified backup whose directory is gone", async () => {
+    const stopped = await profileStoppedAtPublishing();
+    rmSync(stopped.directory, { recursive: true });
+    refuses(stopped, "profile-control-upgrade-backup-changed");
+  });
+
+  it("refuses a verified backup whose database bytes changed", async () => {
+    const stopped = await profileStoppedAtPublishing();
+    fs.appendFileSync(join(stopped.directory, stopped.backup.verifiedBackup.manifest.backupFileName), "x");
+    refuses(stopped, "profile-control-upgrade-backup-changed");
+  });
+
+  it("refuses a verified backup whose manifest digest no longer matches the receipt", async () => {
+    const stopped = await profileStoppedAtPublishing();
+    write(stopped.intent, { ...stopped.receipt, backups: [{ ...stopped.backup, verifiedBackup: { ...stopped.backup.verifiedBackup, manifestSha256: "0".repeat(64) } }] });
+    refuses(stopped, "profile-control-upgrade-backup-changed");
   });
 });
