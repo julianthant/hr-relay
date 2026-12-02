@@ -601,27 +601,27 @@ describe("separate event and admitted proof workflows", () => {
   });
 
   it("retains native/bootstrap budgets, post-failure groups and exact file membership", () => {
-    for (const platform of ["macos"] as const) {
-      const body = job(checks, platform);
-      expect(body).toContain("timeout-minutes: 30");
-      expect(body).toContain("fail-fast: false");
-      expect(body).toContain("scripts/test/chromium-preflight.ts");
-      const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh"));
-      expect(steps).toHaveLength(4);
-      for (const step of steps) expect(step).toContain("!cancelled()");
-      for (const command of ["integration serial", "integration storage", "unit native", "integration native"]) {
-        expect(body).toContain(`scripts/test/ci-run.sh ${command} "$SLICE"`);
-      }
-      const native = planFor("release")[platform].include.filter(row => row.suite === "native");
-      const all = [...new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES])];
-      for (const project of ["unit", "integration"] as const) {
-        const pinned = all.filter(file => file.endsWith(".integration.test.ts") === (project === "integration"));
-        const listed = [`tests/portable${project === "integration" ? ".integration" : ""}.test.ts`, ...pinned];
-        expect(selectCiFiles(listed, project, "ubuntu", 1, 1, {})).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());
-        const selected = native.flatMap(({ shard, shards }) => (["native", "serial", "storage"] as const).flatMap(group =>
-          selectCiFiles(listed, project, group, shard, shards, {})));
-        expect(selected.sort()).toEqual(pinned.sort());
-      }
+    const body = job(checks, "macos");
+    expect(body).toContain("timeout-minutes: 30");
+    expect(body).toContain("fail-fast: false");
+    expect(body).toContain("scripts/test/chromium-preflight.ts");
+    const steps = body.split(/\n {6}- /u).filter(step => step.includes("scripts/test/ci-run.sh"));
+    expect(steps).toHaveLength(4);
+    for (const step of steps) expect(step).toContain("!cancelled()");
+    expect(steps.map(step => step.match(/scripts\/test\/ci-run\.sh (\S+ \S+) "\$SLICE"/u)?.[1]))
+      .toEqual(["integration serial", "integration storage", "unit native", "integration native"]);
+    expect(steps[1]).toContain('integration storage "$SLICE" --maxWorkers=1 --no-file-parallelism');
+    const native = planFor("release").macos.include.filter(row => row.suite === "native");
+    const all = [...new Set([...NATIVE_FILES, ...SERIAL_FILES, ...SERIAL_STORAGE_FILES])];
+    for (const project of ["unit", "integration"] as const) {
+      const pinned = all.filter(file => file.endsWith(".integration.test.ts") === (project === "integration"));
+      const listed = [`tests/portable${project === "integration" ? ".integration" : ""}.test.ts`, ...pinned];
+      expect(selectCiFiles(listed, project, "ubuntu", 1, 1, {})).toEqual([listed[0], ...pinned.filter(file => LINUX_NATIVE_FILES.includes(file))].sort());
+      const [storage, ...otherGroups] = (["storage", "native", "serial"] as const).map(group => native.flatMap(({ shard, shards }) =>
+        selectCiFiles(listed, project, group, shard, shards, {})));
+      expect([storage, ...otherGroups].flat().sort()).toEqual(pinned.sort());
+      if (project === "integration") expect(storage).toEqual(expect.arrayContaining(["copy-signin", "seed-copy"]
+        .map(name => `tests/scripts/profiles/${name}.integration.test.ts`)));
     }
   });
 
