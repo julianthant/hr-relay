@@ -1,0 +1,15 @@
+export function owner() {
+  function frozen() {
+// FUNCTION_BODY
+  }
+  return frozen;
+}
+
+export class Counter {
+  constructor() {}
+  get value() { return 0; }
+  set value(_value: number) {}
+  #reset() {}
+// CLASS_METHODS
+}
+// FILE_PADDING

@@ -45,13 +45,14 @@ function accept(history: AssistantM1HistoryRepository, input: Readonly<{ convers
 }
 afterEach(async () => { for (const owner of owners.splice(0)) await owner.close(); });
 
-async function world(assertCurrent: () => void = () => {}) {
+async function world(assertCurrent: () => void = () => {}, workflowLabel = (id: string): string | undefined =>
+  id === separationsDescriptor.id ? separationsDescriptor.label : personLookupDescriptor.label) {
   const fixture = await openBoundDatabaseFixture("assistant-activity-test"); owners.push(fixture);
   const clock = manualClock(new Date("2026-11-06T20:00:00.000Z"));
   fixture.database.bindAssistantEpoch(() => 1);
   const history = fixture.database.authority.assistantHistory;
   const query = createAssistantActivityQuery({ database: fixture.database, clock,
-    assertCurrent, workflowLabel: id => id === separationsDescriptor.id ? separationsDescriptor.label : personLookupDescriptor.label });
+    assertCurrent, workflowLabel });
   const refuse = (acceptedAt: string, settledAt: string) => {
     const conversationId = randomUUID(), messageId = randomUUID();
     history.apply({ operation: "create", conversationId, title: "Private chat title" }, acceptedAt);
@@ -85,8 +86,11 @@ it("serves uncached activity through HTTP, validates search, and refuses unavail
   assert.equal((await unavailable.request(url)).status, 503);
 });
 
-it.each([false, true])("projects start and rerun mode and opens the resulting or retained source run (dry run: %s)", async dryRun => {
-  const w = await world(), day = "2026-11-06", sourceDay = "2026-11-05";
+it.each([
+  { dryRun: false, registered: true }, { dryRun: true, registered: true }, { dryRun: false, registered: false },
+])("serves start and rerun activity with dry run $dryRun and registered workflow $registered", async ({ dryRun, registered }) => {
+  const w = await world(undefined, () => registered ? separationsDescriptor.label : undefined), day = "2026-11-06", sourceDay = "2026-11-05";
+  const other = w.refuse("2026-11-06T10:00:00.000Z", "2026-11-06T10:01:00.000Z");
   const at = `${day}T12:00:00.000Z`, workflow = separationsDescriptor.id;
   const proposalStore = w.database.authority.assistantProposals;
   seedSyntheticRuntimeConfig(w.database);
@@ -100,12 +104,13 @@ it.each([false, true])("projects start and rerun mode and opens the resulting or
   const start: AssistantProposalRow["operation"] = { kind: "workflow-start", workflowId: workflow, submission: { documentNumber: "4502" }, reviewed };
   const repeat: AssistantProposalRow["operation"] = { kind: "rerun", runId: source.envelope.runId, expectedVersion: source.version, selectedStepKeys: [], reviewed };
   const suffix = dryRun ? " (dry run)" : "";
+  const workflowLabel = registered ? separationsDescriptor.label : "Unavailable workflow";
 
   for (const [index, { operation, result, proposed, answered, target }] of [
-    { operation: start, result: started.envelope.runId, proposed: "Proposed: Start Separations", answered: "Approved: Start Separations", target: started },
-    { operation: repeat, result: rerun.envelope.runId, proposed: "Proposed: Rerun Separations", answered: "Approved: Rerun Separations", target: rerun },
-    { operation: repeat, result: randomUUID(), proposed: "Proposed: Rerun Separations", answered: "Approved: Rerun Separations", target: source },
-    { operation: repeat, result: undefined, proposed: "Proposed: Rerun Separations", answered: "Refused: Rerun Separations", target: source },
+    { operation: start, result: started.envelope.runId, proposed: `Proposed: Start ${workflowLabel}`, answered: `Approved: Start ${workflowLabel}`, target: started },
+    { operation: repeat, result: rerun.envelope.runId, proposed: `Proposed: Rerun ${workflowLabel}`, answered: `Approved: Rerun ${workflowLabel}`, target: rerun },
+    { operation: repeat, result: randomUUID(), proposed: `Proposed: Rerun ${workflowLabel}`, answered: `Approved: Rerun ${workflowLabel}`, target: source },
+    { operation: repeat, result: undefined, proposed: `Proposed: Rerun ${workflowLabel}`, answered: `Refused: Rerun ${workflowLabel}`, target: source },
   ].entries()) {
     const conversationId = randomUUID(), messageId = randomUUID(), renderedMessageId = randomUUID(), rowId = randomUUID();
     w.history.apply({ operation: "create", conversationId, title: "Synthetic proposal" }, at);
@@ -133,6 +138,7 @@ it.each([false, true])("projects start and rerun mode and opens the resulting or
     assert.ok(w.history.settle(attempt, { delivery: "answered", usage: USAGE }, answeredAt));
 
     const rows = w.query.read().rows;
+    assert.equal(rows.find(row => row.id === other)?.label, "Request refused");
     assert.equal(rows.find(row => row.id === renderedMessageId)?.label, proposed + suffix);
     assert.deepEqual(rows.find(row => row.id === rowId), { id: rowId, label: answered + suffix, at: answeredAt,
       target: { kind: "run", runId: target.envelope.runId, day: target === source ? sourceDay : day, section: "logs" } });

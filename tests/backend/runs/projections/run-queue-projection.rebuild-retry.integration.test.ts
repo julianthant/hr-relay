@@ -258,7 +258,8 @@ it.each(["empty", "previous claim"] as const)("refreshes a worker's %s lookup be
         summaries: { ...composeQueueSummaries(w.database), activity: unexpected },
       },
       stateRoot: w.stateRoot, clock: w.clock, appVersion: APP_VERSION, descriptorSetHash: DESCRIPTOR_SET_HASH,
-      ledger: createTransactionHistory(w.database.authority), descriptors: { resolve: () => undefined }, workerMembers: () => [worker],
+      ledger: createTransactionHistory(w.database.authority), workerMembers: () => [worker],
+      descriptors: { resolve: workflow => workflow === older.workflow ? personLookupDescriptor : undefined },
     });
     projection.rebuildFromAuthority();
     assert.equal(projection.health().state, "live");

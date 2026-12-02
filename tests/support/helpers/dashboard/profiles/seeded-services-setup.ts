@@ -101,7 +101,10 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
         writeContracts: writeContractViewsOf(descriptor), dataOrigins: dataOriginViewsOf({ descriptor, stores: taskStoreRegistry.stores }) };
     };
     const runDetailDeps = { runReader, timeline: database.authority.timelineEvents,
-      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader }),
+      itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors: {
+        resolve: (workflowId: string) => workflowId === personLookupDescriptor.id ? personLookupDescriptor
+          : scripting === undefined ? undefined : scriptedDescriptorOf(workflowId),
+      } }),
       stateRoot,
       projection,
       authority: {
@@ -186,7 +189,7 @@ createFixtureDashboardApp: (before: Omit<DashboardAppDeps, "settingsEditor" | "s
     const strictDescriptors = { resolve: (id: string) => { const descriptor = descriptors.resolve(id); if (descriptor === undefined) throw new Error(`seeded-descriptor-missing:${id}`); return descriptor; } };
     const trustNotifications = productWorkflows === true ? createTrustNotifications({ database, clock, ids: sequentialIdFactory("b"), reader: lifecycle }) : undefined;
     const productAppDeps = ({ observer }: NonNullable<typeof trustNotifications>) => {
-      const notificationTarget = createNotificationTargetQuery({ get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
+      const notificationTarget = createNotificationTargetQuery({ descriptors, get: database.authority.notifications.get, read: id => lifecycle.read(id), failure: database.authority.failures.get,
         host: run => database.withAuthorityReadSnapshot(() => ocrHostRun(database.authority, run)),
         command: commandId => database.authority.commands.readForNotice(commandId),
         bulk: bulkCommandId => { const acceptance = database.authority.commands.getBulk(bulkCommandId); return acceptance === undefined ? undefined : { acceptance, children: database.authority.commands.listBulkChildren(bulkCommandId) }; } });

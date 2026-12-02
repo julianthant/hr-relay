@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
-import { DashboardWorkflowSourceRefusedError } from "../../../../../src/backend/app/composition/dashboard/dashboard-wiring.js";
+import { DashboardWorkflowSourceRefusedError } from "../../../../../src/models/config/dashboard-workflow-sources.js";
 import { startAdmissionFixture } from "../../../../support/helpers/backend/start-admission-world.js";
 
 const configured = vi.hoisted(() => {

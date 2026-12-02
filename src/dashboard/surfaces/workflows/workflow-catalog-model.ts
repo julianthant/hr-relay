@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { FrontendBootstrapWire } from "../../../models/dashboard/bootstrap.js";
 import { WORKFLOW_SOURCES, workflowSource, type WorkflowSourcePolicy } from "../../app/workflow-sources.js";
 import type { RunStartWorkflow } from "../run-start/run-start.js";
@@ -36,6 +37,13 @@ export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], source
     return restriction ? { ...entry, launch: { state: 'unavailable' as const, label: 'Unavailable', reason: restriction } } : entry;
   });
   return workflowNavigationGroups(guarded).flatMap(group => group.entries.flatMap(node => [node.entry, ...node.members.map(member => member.entry)]));
+}
+
+export function useWorkflowCatalogs(workflows: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy, features: FrontendBootstrapWire["featureAvailability"]) {
+  return useMemo(() => ({
+    workflowCatalog: buildWorkflowCatalog(workflows, sources, features),
+    servedWorkflowCatalog: buildWorkflowCatalog(workflows, sources, features, "served"),
+  }), [workflows, sources, features]);
 }
 
 export function servedLaunchWorkflows(catalog: readonly WorkflowCatalogEntry[]): readonly RunStartWorkflow[] {

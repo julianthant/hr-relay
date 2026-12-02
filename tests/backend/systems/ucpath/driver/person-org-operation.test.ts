@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import type {
 PersonOrgAssignmentDetails,
-PersonOrgDetail,
 PersonOrgPagePort,
 PersonOrgSearchPageOutcome,
 PersonOrgViewTogglePort,
 } from "../../../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import type { PersonOrgDetail } from "../../../../../src/backend/systems/ucpath/driver/person-org-detail.js";
 import {
 assignmentDetailsToCells,
 buildLastFirstSearchNames,

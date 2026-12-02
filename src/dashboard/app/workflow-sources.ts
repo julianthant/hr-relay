@@ -18,13 +18,23 @@ import type { ActivityReportHook } from "../surfaces/activity/activity.js";
 import { WorkflowSourcePolicySchema, type WorkflowSource, type WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
 
 export type { WorkflowSource, WorkflowSourcePolicy } from "../../models/config/dashboard-workflow-sources.js";
+export { servesWorkflowRuns } from "../../models/config/dashboard-workflow-sources.js";
 
 export const WORKFLOW_SOURCES = Object.freeze(WorkflowSourcePolicySchema.parse(configuredSources));
 
+export function readWorkflowSource(id: string, policy: WorkflowSourcePolicy): WorkflowSource | "unavailable" {
+  return Object.hasOwn(policy, id) ? policy[id] ?? "unavailable" : "unavailable";
+}
+
 export function workflowSource(id: string, policy: WorkflowSourcePolicy = WORKFLOW_SOURCES): WorkflowSource {
-  const source = policy[id];
-  if (source === undefined) throw new Error(`WORKFLOW_SOURCE_UNDECLARED: ${id}`);
+  const source = readWorkflowSource(id, policy);
+  if (source === "unavailable") throw new Error(`WORKFLOW_SOURCE_UNDECLARED: ${id}`);
   return source;
+}
+
+export function storedRunWorkflowSource(row: QueueSurfaceWire, policy: WorkflowSourcePolicy): WorkflowSource | "unavailable" {
+  if (row.workflowUnavailable === true) return "unavailable";
+  return row.parent === null ? readWorkflowSource(row.workflowId, policy) : "served";
 }
 
 export type RunNavigationContext = Readonly<{ client: DashboardClient; day: string; rows: readonly QueueSurfaceWire[]; canSelectWorkflowId: (id: string) => boolean; canOpenRegisteredWorkflow: (id: string, row: QueueSurfaceWire) => boolean }>;

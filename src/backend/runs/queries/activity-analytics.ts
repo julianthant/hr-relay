@@ -21,6 +21,7 @@ import type { RunSummary } from "../../../models/run/summary.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { activityTypicalTime, collectSuccessfulActivityTiming } from "./activity-timing.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";
+import { storedWorkflowView } from "./stored-run-read.js";
 
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 
@@ -309,19 +310,20 @@ export function* buildActivityReportChunks(input: ActivityReportInput, chunked: 
     yield* check();
     const registeredId = WorkflowIdSchema.parse(workflowId);
     const typicalTime = activityTypicalTime(timing.read(workflowId));
-    const descriptor = input.descriptors.resolve(workflowId);
-    if (descriptor === undefined) {
+    const workflow = storedWorkflowView(id => input.descriptors.resolve(id), workflowId);
+    if (workflow.state === "unavailable") {
       unregisteredCategoryRuns += counts.runs;
       workflowTotals.push({
         ...counts, ...analytics.workflow(workflowId), needsAttention: counts.failed, typicalTime,
         workflowId: registeredId,
         registration: {
           state: "unregistered",
-          reason: `workflow ${workflowId} is no longer registered; its label and category are unavailable`,
+          reason: workflow.label,
         },
       });
       continue;
     }
+    const { descriptor } = workflow;
     categories.set(descriptor.category, (categories.get(descriptor.category) ?? 0) + counts.runs);
     workflowTotals.push({
       ...counts, ...analytics.workflow(workflowId), needsAttention: counts.failed, typicalTime,

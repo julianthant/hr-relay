@@ -2,6 +2,7 @@ import { ItemAttemptHistoryResponseSchema, type ItemAttemptHistoryResponse } fro
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchQuerySchema, RunLogSearchResponseSchema,
   type RunDetailSectionResponse, type RunDetailWire, type RunLogSearchResponse } from "../../../models/dashboard/run-detail.js";
 import { ArtifactIdSchema, DiagnosticBundleIdSchema } from "../../../rules/identity/ids.js";
+import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
 import { DashboardClientError } from "../errors.js";
 import { parseOrThrow } from "./query-parse.js";
 import type { DashboardTransport } from "../transport.js";
@@ -18,6 +19,7 @@ function runIdentityError(context: string, code: string, requestedRunId: string)
 
 export interface DetailQueries {
   runDetail(runId: string, signal?: AbortSignal): Promise<RunDetailWire>;
+  runPanels(runIds: readonly string[], signal?: AbortSignal): Promise<ReturnType<typeof RunPanelBatchSchema.parse>>;
 
   runSection(runId: string, section: string, cursor?: string, signal?: AbortSignal, hostedRunIds?: readonly string[]): Promise<RunDetailSectionResponse>;
   searchRunLogs?(runId: string, query: string, signal: AbortSignal): Promise<RunLogSearchResponse>;
@@ -52,6 +54,20 @@ export function createDetailQueries(transport: DashboardTransport): DetailQuerie
         throw runIdentityError(context, "RUN_DETAIL_IDENTITY_MISMATCH", runId);
       }
       return detail;
+    },
+
+    async runPanels(runIds: readonly string[], signal?: AbortSignal) {
+      const ids = RunPanelBatchIdsSchema.parse(runIds);
+      const context = "GET /api/v1/runs/panels";
+      const params = new URLSearchParams({ ids: ids.join(",") });
+      const panels = parseOrThrow(RunPanelBatchSchema, context,
+        await transport.requestJson(`/api/v1/runs/panels?${params.toString()}`, signal === undefined ? undefined : { signal }));
+      for (const [index, id] of ids.entries()) {
+        if (panels.length !== ids.length || panels[index]?.detail.runId !== id) {
+          throw runIdentityError(context, "RUN_DETAIL_IDENTITY_MISMATCH", id);
+        }
+      }
+      return panels;
     },
 
     async runSection(runId: string, section: string, cursor?: string, signal?: AbortSignal, hostedRunIds: readonly string[] = []): Promise<RunDetailSectionResponse> {

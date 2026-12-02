@@ -51,7 +51,12 @@ The [root codebase instructions](../../AGENTS.md#codebase) own source mirroring 
 `tests/architecture/test-layout.test.ts` checks canonical filenames and existing tracked source
 owners. It permits the exact `architecture/`, `mocks/`, `perf/`, `types/`, and `support/` subtrees
 to have their own organization. It rejects alternate test suffixes, unmatched source paths, and
-helpers that hide test registrations behind a helper-style name.
+helpers that hide test registrations behind a helper-style name. It also requires every `src/`
+source file over 400 lines to have a mirrored `<name>.test`, `<name>.integration.test`
+or `<name>.<topic>.(integration.)test` `.ts` file, or an entry in
+`tests/architecture/support/helpers/untwinned-sources.json` whose reason names the existing test
+file that covers it. An entry fails as stale once its file gains a mirrored test, drops to 400
+lines or under, or disappears.
 
 | Layer | Owner and selection | Evidence |
 | --- | --- | --- |
@@ -470,7 +475,48 @@ the boundary for deliberate loss of protection.
 
 The workflow-ID guard (`no-workflow-id-branches`) admits registered ids in generic code only at the
 files listed with a reason for named ids; a new branch elsewhere, a stale entry or a missing reason fails.
+
+`composition-wiring-only` (`tests/architecture/app/composition-wiring-only.test.ts`) keeps files under
+`src/backend/app/composition/` to wiring. A SQL string in any case, a one-argument `prepare` or
+`exec` statement call, or a `withAuthorityTransaction` callback that does more than one call with
+plain references as arguments fails. A forwarded port such as
+`work => database.withAuthorityTransaction(work)` passes. Today's sites are frozen by identity (file,
+enclosing declarations and kind) with a reason each; a new site or a stale entry fails. `dashboard-refresh-boundary`
+also fails a function named `use*` declared in a surface or app `.tsx` file, exported or not; hooks
+live in the sibling `*-model.ts`.
+
 The `src-imports-no-tests` guard fails when a module under `src/` imports from `tests/` or from a path named `mocks`.
+
+The `source-size-ceilings` guard checks physical lines in TypeScript files under `src/`, `scripts/`
+and `tests/`. The general limit is 800 lines, with 400 for backend composition files and dashboard
+`.tsx` files under `app/` and `surfaces/`, and 1,500 for the named failure and migration catalogs.
+Functions under `src/` and `scripts/` have 200 lines, including nested code. Classes have 35 methods,
+including private methods, accessors, constructors and fields initialized with functions. An
+oversized item must match its frozen baseline entry exactly. Lower the entry when an item shrinks
+and remove it when the item meets the budget or is deleted. Architecture shards for development
+fetch `origin/development` and reject increases to existing entries or to any baseline total.
+Staging and production check their own checkout and baseline. Reduce size by moving a job behind
+its own module interface or deleting lines.
+
+The `folder-guides` guard (`tests/architecture/tooling/folder-guides.test.ts`) counts physical
+TypeScript lines in each folder and its descendants under `src/`, `scripts/`, and
+`tests/architecture/`. Over 10,000 lines requires an `AGENTS.md` or at least one immediate child
+folder over 2,000 lines with a guide in every such child. The repository `AGENTS.md` covers the
+aggregate `src/` and `scripts/` roots. Each repository-visible `AGENTS.md` has a limit of 200 lines,
+and each scanned folder over 2,000 lines needs its own row in the
+[codebase map](codebase-structure.md).
+
+The `module-interface-lock` guard (`tests/architecture/tooling/module-interface-lock.test.ts`) reads
+`tests/architecture/tooling/helpers/module-interfaces.json`. Each entry names a module folder, its
+interface files and its private file globs. A file under `src/`, `scripts/` or `tests/` outside the
+folder fails when it imports a private file through an import, export,
+`import()` call or `import()` type; existing imports are frozen as exact `frozenImports` pairs. The guard
+also fails a file under `src/` or `scripts/` whose statements are only binding imports and re-exports (a side-effect import makes it more), unless
+it is a listed interface, `src/dashboard/ds/ui.tsx`, or one of the frozen `frozenReexportFiles`. A
+frozen entry that no longer matches fails. Architecture shards for development check each entry new
+to the manifest against development: a frozen re-export-only file must already only re-export there,
+and a frozen pair must already be an import there; a pair whose target development already listed as
+private is refused, so those lists only shrink.
 
 ### 5.1 Required source scanners
 
@@ -486,7 +532,7 @@ and its own violating scratch fixture. The scanners are not separate inventory g
 | `inline-selectors-workflows` | The preceding roots, paths containing `/tasks/` | Raw page/locator operations or types inside tasks. Driver recipe anchors own the separate driver selector boundary. |
 | `evaluate-named-fn` | Systems, processing, workflows | Named functions passed to `evaluate` or `evaluateAll`. |
 | `import-cycles` | `src` | Runtime import cycles. Erased type imports are excluded; value, mixed-value, side-effect imports and exports remain covered. |
-| `control-layering` | `src` | Lower-to-higher imports against its current layer classification, including type imports. |
+| `control-layering` | `src` | Lower-to-higher imports against its current layer classification, including type imports; backend imports from workflow files outside `tasks/` and from the dashboard; dashboard imports from the backend; cross-workflow imports except the listed parent-to-child delegations. |
 | `code-conventions` | `src` | Disallowed default exports, filenames, non-dashboard TSX, console calls, and raw control bytes. |
 | `frontend-tailwind-compliance` | `src/dashboard` | Palette literals, raw hex colors, arbitrary z-index, motion without reduced-motion handling, and images without alt text. `#245d9e` and `#ffffff` are allowed only in `src/dashboard/surfaces/shell/app-logo.ts`: they are the Baton app icon's fixed plate and white glyph. Any other hex there, or either color in another dashboard file, still fails. |
 

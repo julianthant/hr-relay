@@ -3,7 +3,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
-import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronDown, ChevronUp, FileText, Pause, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, ArrowUpRight, ChevronDown, ChevronUp, FileText, Pause, RotateCcw } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
 import {
@@ -22,8 +22,7 @@ import {
   dsText,
 } from "../../ds/ui.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
-import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
-import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
+import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import {
   FooterActions,
@@ -60,7 +59,7 @@ import {
   queueMemberRollup,
   partition,
   queueGateAge,
-  queueRowAccessibleName,
+  useQueueRowName,
   queueRowTitle,
   queueRowTitleTooltip,
   groupQueueAttempts,
@@ -317,7 +316,6 @@ function RowFooterLine({
   // Settled durations need a served end; never substitute now for an unmeasured terminal run.
   const timed = !(isTerminalQueueStatus(surface.status) && surface.endedAt.state === "absent")
     && runTiming(surface, nowIso, isTerminalQueueStatus) !== undefined;
-  const groupCount = surface.surfaceKind === "operation" ? Math.max(surface.memberRollup.total - surface.memberRollup.terminal, 1) : undefined;
   return (
     <div
       data-queue-row-footer
@@ -358,7 +356,6 @@ function RowFooterLine({
           actions={actions}
           target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
           onPreviewAction={onPreviewAction}
-          {...(groupCount === undefined ? {} : { groupCount })}
           {...(onAction === undefined ? {} : { onAction })}
         />
       </div>
@@ -425,6 +422,7 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
     </td>
     <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone)}>
       <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
+      {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
     </td>
   </tr>;
 }
@@ -680,7 +678,9 @@ function QueueAttemptSelector({ title, surface, item, selectedRunId, onSelect }:
     <DropdownMenuContent side="top" aria-label={`Attempts for ${title}`} className="w-56 max-w-[calc(100vw-16px)]" onClick={event => event.stopPropagation()}>
       <DropdownMenuRadioGroup value={selectedRunId ?? String(surface.runId)} onValueChange={id => { onSelect(id); setOpen(false); }}>
         {[...attempts].reverse().map(attempt => <DropdownMenuRadioItem key={attempt.runId} value={String(attempt.runId)}>
-          <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span><StatusBadge status={dsStatusOf(attempt.status)} presentation="queue" />
+          <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span>
+          {attempt.workflowUnavailable === true && <span className="truncate">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+          <StatusBadge status={dsStatusOf(attempt.status)} presentation="queue" />
         </DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>
@@ -740,9 +740,6 @@ export function QueueRow({
     ? onRenameTitle : undefined;
   const selectedBatchMember = batch === undefined ? undefined
     : batch.items.flatMap(item => item.attempts).find(attempt => attempt.runId === state.selectedRunId);
-  /** The batch footer's Pause all / Stop all: one command per member still running. */
-  const batchAll = (command: "pause" | "cancel") => (batch?.members ?? []).filter(member => !isTerminalQueueStatus(member.status)).flatMap(member =>
-    actionsOf(member).filter(action => action.kind === "command" && action.command === command).map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision })));
   /** A group card retries only its failed people, each through the retry the server served on that member. */
   const retryFailed = surface.surfaceKind === "operation" ? members.flatMap(member => actionsOf(member)
     .filter(action => action.kind === "command" && action.key === "retry-member")
@@ -801,9 +798,9 @@ export function QueueRow({
                   title={titleTooltip ?? title}
                 />
                 {/* Name workflow ownership only when the surface mixes workflows. */}
-                {surface.workflowId !== state.panelWorkflowId && (
+                {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
                   <span className={rowChip("neutral", cn(dsText.caps, "tracking-[var(--ds-tracking-caps)]"))}>
-                    {workflowLabel}
+                    {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
                   </span>
                 )}
               </div>
@@ -923,11 +920,6 @@ export function QueueRow({
               title={selectedBatchMember === undefined ? "Select a person for run actions"
                 : `${queueRowTitle(selectedBatchMember)} · attempt ${selectedBatchMember.attempt} · run ${selectedBatchMember.runId} · revision ${selectedBatchMember.rowRevision}`}
               className="flex shrink-0 items-center gap-[var(--ds-space-tight)]">
-              {([["pause", "Pause all", <Pause key="p" aria-hidden className={dsIcon.md} />], ["cancel", "Stop all", <X key="x" aria-hidden className={dsIcon.md} />]] as const).map(([command, word, icon]) => {
-                const each = batchAll(command);
-                return each.length === 0 ? null : <IconActionButton key={command} tone="muted" icon={icon} label={`${word} ${each.length}`}
-                  onClick={event => { event.stopPropagation(); each.forEach(run => run()); }} />;
-              })}
               <span className="sr-only">{selectedBatchMember === undefined ? "Select a person for run actions" : `Selected person: ${queueRowTitle(selectedBatchMember)}, attempt ${selectedBatchMember.attempt}`}</span>
               {selectedBatchMember !== undefined && <FooterActions actions={actionsOf(selectedBatchMember)}
                 target={{ runId: selectedBatchMember.runId, expectedVersion: selectedBatchMember.rowRevision }}
@@ -946,10 +938,6 @@ export function QueueRow({
         </QueueRowGroup>
     </div>
   );
-}
-
-function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {
-  return useServedView(nowIso, now => queueRowAccessibleName(surface, now));
 }
 
 /** The row names carry the gate age, so they tick here; the row inside them keeps its last render. */

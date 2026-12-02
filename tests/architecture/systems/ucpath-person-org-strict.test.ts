@@ -14,8 +14,9 @@ import { UCPATH_UI_REGISTRY } from "../../../src/backend/systems/ucpath/driver/u
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..");
 const OPERATION_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-operation.ts");
+const DETAIL_PATH = resolve(REPO_ROOT, "src/backend/systems/ucpath/driver/person-org-detail.ts");
 
-export function auditStrictPersonOrgSource(source: string): readonly string[] {
+export function auditStrictPersonOrgSource(source: string, detailSource = ""): readonly string[] {
   const issues: string[] = [];
   const forbidden = [
     ["body-name scan", /querySelectorAll\s*\(\s*["'`]span,\s*div/u],
@@ -26,7 +27,7 @@ export function auditStrictPersonOrgSource(source: string): readonly string[] {
     ["missing-grid not-found fallback", /resultsGrid[\s\S]{0,160}count\([\s\S]{0,160}not-found/u],
   ] as const;
   for (const [label, pattern] of forbidden) {
-    if (pattern.test(source)) issues.push(label);
+    if (pattern.test(source) || pattern.test(detailSource)) issues.push(label);
   }
   for (const [label, required] of [
     ["row-to-detail subject proof", "detail.observedEid !== row.emplId"],
@@ -44,7 +45,7 @@ export function auditStrictPersonOrgSource(source: string): readonly string[] {
     issues.push("missing search-result expansion before extraction or after Return to Search");
   }
   const employmentExpansion = source.indexOf("await ensureEmploymentInstancesExpanded(assertCurrent, page);");
-  const assignmentExtraction = source.indexOf("const rows = await resolveUcpathElement(");
+  const assignmentExtraction = source.indexOf("await readPersonOrgEmploymentInstances(assertCurrent, resolveUcpathElement(page, UCPATH_PERSON_ORG_ASSIGNMENTS_GRID)");
   if (employmentExpansion === -1 || assignmentExtraction === -1 || employmentExpansion > assignmentExtraction) {
     issues.push("Employment Instances expansion must precede assignment extraction");
   }
@@ -53,7 +54,7 @@ export function auditStrictPersonOrgSource(source: string): readonly string[] {
 
 describe("strict UCPath Person Org operation", () => {
   it("preserves fail-loud outcomes and both subject checks", () => {
-    assert.deepEqual(auditStrictPersonOrgSource(readFileSync(OPERATION_PATH, "utf8")), []);
+    assert.deepEqual(auditStrictPersonOrgSource(readFileSync(OPERATION_PATH, "utf8"), readFileSync(DETAIL_PATH, "utf8")), []);
   });
 
   it("keeps every raw operation locator behind an exact semantic registry element", () => {
@@ -126,6 +127,7 @@ describe("strict UCPath Person Org operation", () => {
       "drill-failure null fallback",
       "missing-grid not-found fallback",
     ]) assert.match(issues, new RegExp(label));
+    assert.match(auditStrictPersonOrgSource("", 'grid.evaluateAll(readRows).catch(() => [])').join("\n"), /extraction-error empty fallback/u);
   });
 
   it("catches pagination extraction that omits either required expansion boundary", () => {

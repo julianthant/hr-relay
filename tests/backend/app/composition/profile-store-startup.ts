@@ -55,7 +55,8 @@ async function seed(workspace: string): Promise<void> {
   const { unexpectedWorkbookSync } = await import("../../../support/helpers/backend/workbook-sync.js");
   const { createWorkbookLibraryService } = await import("../../../../src/backend/workbooks/workbook-library-service.js");
   const { admitCommandBrowser, commandProfileDirectory, createBrowserRoots } = await import("../../../../src/backend/storage/browser-roots.js");
-  const { backupRegisteredPeopleAtCleanShutdown, composeSelectedProfileStorage } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { backupRegisteredPeopleAtCleanShutdown } = await import("../../../../src/backend/app/composition/shutdown-backup.js");
+  const { composeSelectedProfileStorage } = await import("../../../../src/backend/app/composition/storage-compose.js");
   const profile = await createBoundProfileFixture({ workspace });
   const clock = manualClock(systemClock.now());
   const now = clock.nowMs();
@@ -159,7 +160,10 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
   const { composeDashboardApplication } = await import("../../../../src/backend/app/composition/dashboard/compose.js");
   const { StartupObservationSchema, startupObservations } = await import("../../../../src/backend/app/composition/dashboard/startup-observation.js");
   const { completePendingShutdownBackup } = await import("../../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
-  const storage = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const storage = await import("../../../../src/backend/app/composition/startup-person-stores.js");
+  const { backupRegisteredPeopleAtCleanShutdown } = await import("../../../../src/backend/app/composition/shutdown-backup.js");
+  const { readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } =
+    await import("../../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
   const { systemClock } = await import("../../../../src/rules/time/clock.js");
   const inspect = AuthorityDatabase.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase);
   const recoverOpen = AuthorityDatabase.openStoppedStartupRecovery.bind(AuthorityDatabase);
@@ -198,9 +202,9 @@ async function measure(workspace: string, bootOnly: boolean): Promise<void> {
     await timedAsync("person-store startup", () => storage.initializeRegisteredPersonStores(workspace, lifetime, host));
     if (fixtureKeys && recoveryOpens !== 1) throw new Error("profile-startup-fixture-recovery-unproved");
     await timedAsync("pending backup closure", () => completePendingShutdownBackup({
-      read: () => storage.readPendingShutdownBackup(workspace), remove: () => storage.removePendingShutdownBackup(workspace),
-      write: remaining => storage.writePendingShutdownBackup(workspace, remaining),
-      backup: people => storage.backupRegisteredPeopleAtCleanShutdown(workspace, lifetime, systemClock, people),
+      read: () => readPendingShutdownBackup(workspace), remove: () => removePendingShutdownBackup(workspace),
+      write: remaining => writePendingShutdownBackup(workspace, remaining),
+      backup: people => backupRegisteredPeopleAtCleanShutdown(workspace, lifetime, systemClock, people),
     }));
     const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
     let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;

@@ -5,7 +5,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import type { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 
 const originalArgv = [...process.argv];
 afterEach(() => { vi.useRealTimers(); process.argv.splice(0, process.argv.length, ...originalArgv); });

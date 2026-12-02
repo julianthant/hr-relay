@@ -18,6 +18,7 @@ import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/wor
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { UUID_4, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { RUN_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, recordingLogger, sessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const {executorHarness, enqueueAndClaim, SIGNAL, readPersistedNotes, cleanup } = createRunExecutorTestWorld();
@@ -181,7 +182,7 @@ it("retains a task screenshot association and native node without exposing raw a
     spanPath: taskSpanPath(claimed.run.envelope.traceId, NodeIdSchema.parse("searching"), 1, claimed.claim.claimGeneration) };
   notes.emitRunAction({ workflow: claimed.run.envelope.workflow, address, action: { kind: "screenshot", targetId: "ucpath.task-capture",
     value: `${UUID_4}:${UUID_5}`, physicalSessionId: sessionId, at: clock.now().toISOString() } }, claimed.run);
-  const deps = { timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => undefined } } as unknown as RunDetailQueryDeps;
+  const deps = { timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => personLookupDescriptor } } as unknown as RunDetailQueryDeps;
   const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, claimed.run);
   assert.ok(section.section === "logs");
   const row = section.payload.rows?.find(row => row.kind === "note");
@@ -204,7 +205,7 @@ it("leaves a lease-end browser capture out of Logs, so a saved screenshot never 
     notes.emitRunAction({ workflow: claimed.run.envelope.workflow, address, action: { kind: "screenshot", targetId,
       value: `${UUID_4}:${UUID_5}`, physicalSessionId: UUID_5, at: clock.now().toISOString() } }, claimed.run);
   }
-  const deps = { timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => undefined } } as unknown as RunDetailQueryDeps;
+  const deps = { timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => personLookupDescriptor } } as unknown as RunDetailQueryDeps;
   const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, claimed.run);
   assert.ok(section.section === "logs");
   const screenshots = section.payload.rows?.flatMap(row => row.kind === "note" && row.note.operatorAction?.kind === "screenshot" ? [row.note] : []);
@@ -224,7 +225,7 @@ it("serves registered operator labels for the normal legacy Person Lookup action
     { kind: "read" as const, targetId: "ucpath.person-org.name-display", value: "Quillan, Petra A." }]) {
     notes.emitRunAction({ workflow: claimed.run.envelope.workflow, address, action: { ...action, at: clock.now().toISOString() } }, claimed.run);
   }
-  const deps = { timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => undefined } } as unknown as RunDetailQueryDeps;
+  const deps = { timeline: database.authority.timelineEvents, projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => personLookupDescriptor } } as unknown as RunDetailQueryDeps;
   const section = buildRunLogsSection(deps, claimed.run.envelope.runId, undefined, claimed.run);
   assert.ok(section.section === "logs");
   const rows = section.payload.rows?.filter(row => row.kind === "note") ?? [];

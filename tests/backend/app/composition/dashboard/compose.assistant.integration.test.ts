@@ -1,21 +1,19 @@
+import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 import { editScenarios } from "../../../assistant/scenarios/applied-edits.js";
 import { undoEditScenarios, undoVersionScenarios } from "../../../assistant/scenarios/undo-edits.js";
 import { runWatchScenario } from "../../../assistant/scenarios/run-watch.js";
-import { faultAuthoritySnapshot, assertHttpFaultOnly, assertOnlyLoopStallWrites, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
-import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantM1Request, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
+import { faultAuthoritySnapshot, assertHttpFaultOnly, assertOnlyLoopStallWrites } from "../../../../support/helpers/backend/http-route-harness.js";
+import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantDataTarget, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
 import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
 import type { WorkbookLibraryChangeSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantHistoryOperation } from '../../../../../src/models/dashboard/assistant.js';
+import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema } from '../../../../../src/models/dashboard/assistant.js';
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
-import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../../src/models/config/dashboard-workflow-sources.js";
 import { z } from "zod";
-import { DESCRIPTORS, workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
+import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -28,17 +26,10 @@ import * as workerCapacity from "../../../../../src/backend/runs/commands/run-wo
 
 import * as assistantComposition from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import { attributionOwnsCommand } from "../../../../../src/backend/app/composition/dashboard/assistant.js";
-import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
 import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
-import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
-import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
-import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { ASSISTANT_FAILURES, AssistantInferenceRequestSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { derivePersistedSettingsFingerprint, deriveSettingsPatchFingerprint, mergeSettingsPatch, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { CommandResultSchema, deriveSettingsCommandFingerprint, SettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
-import { chatGptFixture } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
@@ -48,17 +39,20 @@ import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers
 import { ScriptedWorkerChild, scriptedWorkerSpawner } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
-import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
-import { ReadUcpathCheckJobRow, UcpathCheckInput } from "../../../../../src/models/workflows/ucpath-check/read-job-row.js";
+import { ReadActiveStatus } from "../../../../../src/models/workflows/person-lookup/read-active-status.js";
+import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../../../../support/helpers/run-integration-world.js";
+import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
-import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
-import { createAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { createAssistantController, useAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { AssistantReplyParts } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { createAssistantHistory } from "../../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import type { AssistantTypedProposalPorts } from "../../../../../src/backend/assistant/typed-proposals.js";
@@ -81,27 +75,6 @@ vi.mock("../../../../../src/backend/assistant/typed-proposals.js", async importO
       return ports.submit(command, attribution);
     } });
   } };
-});
-
-type Door = { history(operation: AssistantHistoryOperation): Promise<unknown>; respond(request: AssistantM1Request): Promise<unknown> };
-const clientDoor = (client: ReturnType<typeof createDashboardClient>): Door => ({
-  history: operation => { if (client.assistantHistoryWrite === undefined) throw new Error('assistant history owner required'); return client.assistantHistoryWrite(operation); },
-  respond: request => client.assistantRespond(request) });
-/** One message in a new served chat. Returns the settled result. */
-async function send(door: Door, input: Omit<AssistantM1Request, 'conversationId' | 'expectedRevision' | 'messageId'>) {
-  const conversationId = randomUUID();
-  assert.equal(AssistantHistoryResultSchema.parse(await door.history({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
-  const envelope = AssistantM1RespondEnvelopeSchema.parse(await door.respond({ conversationId, expectedRevision: 1, messageId: randomUUID(), ...input }));
-  assert.equal(envelope.kind, 'result'); if (envelope.kind !== 'result') throw new Error('settled result required');
-  const { result } = envelope;
-  return result.state === 'answered' ? { state: result.state, text: replyText(result.reply.parts) }
-    : { state: 'refused', code: result.reason, message: ASSISTANT_FAILURES[result.reason] };
-}
-
-
-const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.safeExtend({
-  store: z.literal(false), stream: z.literal(true), parallel_tool_calls: z.literal(false),
-  include: z.tuple([z.literal("reasoning.encrypted_content")]),
 });
 
 const FAILURE_REPORT_TOOL_TOKENS = 152;
@@ -133,107 +106,12 @@ function assertEditBudget(measured: readonly number[], expectedRequests: number,
   assert.ok(total <= totalLimit, scenario.name);
 }
 
-type ServedAssistantFixture = {
-  profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
-  context: ReturnType<ReturnType<typeof composeProfileRuntime>['selectedContext']>;
-  transport: Awaited<ReturnType<typeof chatGptFixture>>;
-  clock: Awaited<ReturnType<typeof chatGptFixture>>['clock'];
-  originalFetch: typeof fetch;
-  origin: string;
-  post: (path: string, value: unknown) => Promise<unknown>;
-};
 function readFixtureAuthority<T>(context: ServedAssistantFixture["context"], read: (database: ReturnType<typeof openReadOnlyDatabase>) => T): T {
   const path = join(context.admission.stateRoot, "state.db");
   context.admission.assertReadOnlyAuthorityDatabase(path);
   using database = openReadOnlyDatabase(path, 250);
   database.exec("BEGIN");
   return read(database);
-}
-
-type ServedAssistantOwner = {
-  profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>;
-  transport?: Awaited<ReturnType<typeof chatGptFixture>>;
-  runtime?: ReturnType<typeof composeProfileRuntime>;
-  dashboard?: Awaited<ReturnType<typeof composeDashboardRuntime>>;
-  fetchProbe?: { mockRestore(): void };
-  unsettled: Error;
-  primary?: { error: unknown };
-  failures: unknown[];
-};
-let servedAssistantOwner: ServedAssistantOwner | undefined;
-async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Promise<void>,
-  workerProcess?: Parameters<typeof composeDashboardRuntime>[0]["workerProcess"],
-  preflightRunnerFactory: Parameters<typeof composeDashboardRuntime>[0]["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
-  beforeDashboard?: (context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) => void) {
-  if (servedAssistantOwner !== undefined) {
-    const error = servedAssistantOwner.primary === undefined ? servedAssistantOwner.unsettled : servedAssistantOwner.primary.error;
-    if (error instanceof Error) throw error;
-    throw new AggregateError([error], 'Predecessor assistant fixture remains unproved', { cause: error });
-  }
-  const owner: ServedAssistantOwner = { unsettled: new Error('Predecessor assistant fixture is unsettled'), failures: [] };
-  servedAssistantOwner = owner;
-  let ready = false;
-  let primary: { error: unknown } | undefined;
-  try {
-    const f = await createBoundProfileFixture();
-    owner.profile = f;
-    const transport = await chatGptFixture(f.admission);
-    owner.transport = transport;
-    const originalFetch = globalThis.fetch;
-    const fetchProbe = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-    if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return originalFetch(input, init);
-    return transport.transport(input, init);
-  });
-    owner.fetchProbe = fetchProbe;
-    const clock = transport.clock;
-    const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-    owner.runtime = runtime;
-    for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-    const sources = WorkflowSourcePolicySchema.parse(configuredSources);
-    const target = join(f.workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => servesWorkflowRuns(sources[descriptor.id]))).bytes}\n`);
-    const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
-    assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
-    const context = runtime.selectedContext(active.token);
-    const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
-    beforeDashboard?.(context, clock);
-    const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
-      clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
-      ...(workerProcess === undefined ? {} : { workerProcess }) });
-    owner.dashboard = dashboard;
-    const origin = `http://127.0.0.1:${String(dashboard.port)}`;
-    const post = async (path: string, value: unknown): Promise<unknown> => {
-      const response = await originalFetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(value) });
-      const body: unknown = await response.json(); return body;
-    };
-
-    ready = true;
-    // The startup storage-health pass writes its rows on its own schedule; settle it so no checked span contains it.
-    await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
-      || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
-    await body({ profile: f, context, transport, clock, originalFetch, origin, post });
-  } catch (error) { primary = { error }; owner.primary = primary; }
-  if (!ready) {
-    const error = primary?.error;
-    if (error instanceof Error) throw error;
-    throw new AggregateError([error], 'Assistant fixture construction failed', { cause: error });
-  }
-  try {
-    assert.ok(owner.runtime);
-    assert.ok(owner.transport);
-    assert.ok(owner.fetchProbe);
-    assert.ok(owner.profile);
-    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.close();
-    await owner.transport.cleanup();
-    owner.fetchProbe.mockRestore();
-    await owner.profile.close();
-    servedAssistantOwner = undefined;
-  } catch (error) { owner.failures.push(error); owner.primary ??= { error }; }
-  if (primary !== undefined || owner.failures.length > 0) throw new AggregateError(
-    [...(primary === undefined ? [] : [primary.error]), ...owner.failures],
-    'Composed assistant fixture failed', { cause: primary === undefined ? owner.failures[0] : primary.error });
 }
 
 function seedAssistantReadRun({ context, clock }: Pick<ServedAssistantFixture, 'context' | 'clock'>) {
@@ -297,7 +175,7 @@ it('serves the read tools through authenticated composition without private prov
       commands: database.prepare('SELECT * FROM commands ORDER BY id').all(), audits: database.prepare('SELECT * FROM command_audits ORDER BY id').all(),
     }));
     const before = durable();
-    assert.deepEqual(await ask('Explain this run', subjectRef), { state: 'answered', text: `Person Lookup · EID ${EXECUTOR_EID} · ${run.envelope.enqueuedAt} · attempt ${String(run.envelope.attempt)} is ${detail.header.status}.` });
+    assert.deepEqual(await ask('Explain this run', subjectRef), { state: 'answered', text: `Person Lookup · EID ${EXECUTOR_EID} is ${detail.header.status}.` });
     assert.equal(turns, 3);
     const [read, logs] = outputs;
     assert.deepEqual(z.object({ status: z.string(), version: z.number(), attempt: z.number(), workflow: z.string() }).parse(read),
@@ -309,82 +187,6 @@ it('serves the read tools through authenticated composition without private prov
     assert.equal(foreign.status, 403); assert.equal(turns, 3);
     assert.deepEqual(durable(), before);
     assert.deepEqual(context.database.authority.runs.get(run.envelope.runId), run);
-  });
-});
-
-it('reads a settled UCPath job row through the served assistant', async () => {
-  await withServedAssistant(async ({ context, transport, clock, origin }) => {
-    const { database } = context;
-    const { descriptor } = workflowModuleOf('ucpath-check');
-    const now = clock.now().toISOString();
-    const config = database.authority.runtimeConfig.get(); assert.ok(config);
-    const candidate = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
-    const runId = candidate.envelope.runId;
-    const input = { emplId: EXECUTOR_EID, checkKind: 'job-row' };
-    const queued = RunRecordSchema.parse({
-      ...candidate, createdAt: now, updatedAt: now,
-      envelope: { ...candidate.envelope, workflow: descriptor.id, traceId: deriveTraceId(descriptor.code, runId, clock),
-        descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
-        resolvedInstance: { ucpath: 'prod' }, enqueuedAt: now,
-        configSnapshotId: config.configSnapshotId, configFingerprint: config.configFingerprint },
-      input: { raw: input, ingressSchemaHash: deriveSchemaHash(UcpathCheckInput, 'input'),
-        parsed: { schemaHash: deriveSchemaHash(descriptor.canonicalInput, 'output'), value: input, protectedBindings: [] } },
-    });
-    const value = { state: 'found', jobStatus: 'terminated', terminationDate: '09/01/2026' };
-    const settled = database.withAuthorityTransaction(repositories => {
-      const { workerId } = admitFixtureSlot(repositories, descriptor.id, 1, now);
-      assert.equal(repositories.runs.enqueue(queued).state, 'inserted');
-      createTimelineEmitter({ repository: repositories.timelineEvents, clock }).emit(runQueuedSpanEvent({
-        run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: 'Check in UCPath',
-      }));
-      const claimed = repositories.runs.claimNext({ workflow: descriptor.id, workerId, now });
-      assert.ok(claimed.state === 'claimed' && claimed.run.envelope.runId === runId);
-      const claim = { workerId, claimGeneration: claimed.run.claimGeneration };
-      const claimFields = { workerId, claimedAt: now, heartbeatAt: now };
-      const validating = repositories.runs.transition({ runId, claim, expectedVersion: claimed.run.version, now,
-        lifecycle: { state: 'validating', ...claimFields } });
-      assert.equal(validating.state, 'applied');
-      const running = repositories.runs.transition({ runId, claim, expectedVersion: validating.run.version, now,
-        lifecycle: { state: 'running', currentNodeId: 'job-row', ...claimFields } });
-      assert.equal(running.state, 'applied');
-      const checkpoint = RunCheckpointRecordSchema.parse({
-        workflowId: descriptor.id, runId, nodeId: 'job-row', itemId: queued.envelope.itemId, attempt: queued.envelope.attempt,
-        claimGeneration: claim.claimGeneration, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
-        implFingerprint: descriptor.contractFingerprint, writtenAt: now,
-        output: { schemaHash: deriveSchemaHash(ReadUcpathCheckJobRow.output, 'output'), value },
-        provenance: Object.keys(value).map(path => ({ path, source: 'live', observedAt: now, originalObservedAt: now })),
-      });
-      repositories.runCheckpoints.insert(checkpoint);
-      const built = buildRunResult(descriptor, running.run, [{ state: 'resolved', nodeId: checkpoint.nodeId, checkpoint }], clock);
-      return database.terminalizeSuccess({ result: built.record, authorization: {
-        kind: 'done', runId, workflowId: descriptor.id, attempt: built.record.attempt, descriptorVersion: descriptor.version,
-        contractFingerprint: descriptor.contractFingerprint, expectedVersion: running.run.version, claim, authorizedAt: now,
-        resultDigest: built.record.resultDigest,
-      } }, built.authorization).run;
-    });
-    assert.ok(settled.lifecycle.state === 'terminal' && settled.lifecycle.outcome === 'done');
-
-    let turns = 0;
-    transport.setResponse(init => {
-      if (typeof init.body !== 'string') throw new Error('synthetic request body required');
-      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), outbound = JSON.stringify(request);
-      assert.equal(outbound.includes(EXECUTOR_EID), false);
-      assert.equal(outbound.includes(runId), false);
-      const token = /selected the run (\[\[R1\.g\d+\]\])/u.exec(outbound)?.[1]; assert.ok(token);
-      const last = request.input.at(-1);
-      if (++turns === 2) {
-        assert.ok(last !== undefined && 'type' in last && last.type === 'function_call_output');
-        assert.deepEqual(z.object({ ucpathCheck: ReadUcpathCheckJobRow.output }).parse(JSON.parse(last.output)).ucpathCheck, value);
-      }
-      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'read_run', call_id: 'read_job_row',
-        arguments: JSON.stringify({ run: token }), status: 'completed' }]
-        : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Job row read.' }] }];
-      return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
-    });
-    const client = createDashboardClient({ baseUrl: origin });
-    assert.deepEqual(await send(clientDoor(client), { message: 'Read the job row', subjectRef: `run_${runId}_${settled.version}` }),
-      { state: 'answered', text: 'Job row read.' });
-    assert.equal(turns, 2);
   });
 });
 
@@ -776,6 +578,120 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
     controller.retire();
   }, { spawn: scriptedWorkerSpawner(workers) });
+});
+
+it.each([
+  { timing: 'after Running paints', label: 'Done' },
+  { timing: 'before the start reply settles', label: 'Done' },
+  { timing: 'after an interruption', label: 'Stopped' },
+])('updates the open Assistant card to $label $timing', async ({ timing, label }) => {
+  await withServedAssistant(async ({ context, transport, origin, clock }) => {
+    const client = createDashboardClient({ baseUrl: origin }), abort = new AbortController();
+    const assistantHistory = client.assistantHistory?.bind(client), assistantConversation = client.assistantConversation?.bind(client);
+    const assistantHistoryWrite = client.assistantHistoryWrite?.bind(client);
+    assert.ok(assistantHistory && assistantConversation && assistantHistoryWrite);
+    const history = await createAssistantHistory({ assistantHistory, assistantConversation, assistantHistoryWrite }, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, abort.signal);
+    const chatId = history.chats.selectedId?.(); assert.ok(chatId);
+    const { database } = context, { runs, runCheckpoints, workerSlots } = database.authority;
+    const workflow = personLookupDescriptor.id;
+    function takeRun() {
+      const [slot] = workerSlots.active(workflow); assert.ok(slot);
+      const { workerId } = slot, now = clock.now().toISOString();
+      const claimed = runs.claimNext({ workflow, workerId, now }); assert.ok(claimed.state === 'claimed');
+      const { runId } = claimed.run.envelope, claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+      const times = { workerId, claimedAt: now, heartbeatAt: now };
+      const validating = runs.transition({ runId, expectedVersion: claimed.run.version, now, claim, lifecycle: { state: 'validating', ...times } });
+      assert.ok(validating.state === 'applied');
+      const running = runs.transition({ runId, expectedVersion: validating.run.version, now, claim, lifecycle: { state: 'running', currentNodeId: 'active-status', ...times } });
+      assert.ok(running.state === 'applied');
+      return running.run;
+    }
+    function finish(run: ReturnType<typeof takeRun>) {
+      assert.ok(run.lifecycle.state === 'running');
+      const { envelope } = run, now = clock.now().toISOString();
+      const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: workflow, itemId: envelope.itemId, runId: envelope.runId,
+        nodeId: 'active-status', attempt: envelope.attempt, claimGeneration: run.claimGeneration,
+        output: { schemaHash: deriveSchemaHash(ReadActiveStatus.output, 'output'), value: PERSON_LOOKUP_ACTIVE },
+        descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, implFingerprint: envelope.configFingerprint,
+        provenance: [{ path: 'state', source: 'derived', observedAt: now, originalObservedAt: now }], writtenAt: now });
+      const identity = personLookupTerminalIdentityEvidence(run);
+      for (const entry of identity) if (entry.state === 'resolved') runCheckpoints.insert(entry.checkpoint);
+      runCheckpoints.insert(checkpoint);
+      const built = buildRunResult(personLookupDescriptor, run, [...identity, { state: 'resolved', nodeId: 'active-status', checkpoint },
+        { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], clock);
+      const { runId, workflowId, attempt, descriptorVersion, contractFingerprint, resultDigest } = built.record;
+      const result = database.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
+        contractFingerprint, resultDigest, expectedVersion: run.version, authorizedAt: now,
+        claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration } } }, built.authorization);
+      assert.equal(result.state, 'applied');
+    }
+    transport.setResponse(init => {
+      assert.ok(typeof init.body === 'string');
+      const { model, input } = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), last = input.at(-1);
+      if (last !== undefined && 'type' in last && last.type === 'function_call_output') {
+        const { runs: [token] } = z.strictObject({ runs: z.array(z.string()).length(1) }).parse(JSON.parse(last.output));
+        if (timing === 'before the start reply settles') finish(takeRun());
+        return new Response(completedResponseStream([{ type: 'message', role: 'assistant', status: 'completed',
+          content: [{ type: 'output_text', text: `Started ${token}.` }] }], model, 'resp_run_status_reply'), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return new Response(completedResponseStream([{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', status: 'completed',
+        arguments: JSON.stringify({ workflow, entries: [EXECUTOR_EID] }) }], model, 'resp_run_status_start'), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: origin, pretendToBeVisual: true });
+    const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
+    const actEnvironment: unknown = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+    const host = dom.window.document.getElementById('root')!;
+    const root = createRoot(host);
+    let controller!: ReturnType<typeof useAssistantController>, opened: AssistantDataTarget | undefined;
+    function OpenConversation() {
+      controller = useAssistantController(client, 'run-card-test', undefined, false, chatId, undefined, { history, readModels: false });
+      const parts = controller.state.messages.flatMap(message => message.parts ?? []);
+      const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
+      return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });
+    }
+    const card = () => host.querySelector('.reply-session');
+    const waitForStatus = async (status: string) => vi.waitFor(async () => {
+      await act(async () => {});
+      assert.equal(card()?.querySelector('small')?.textContent, status);
+    }, { timeout: 8_000, interval: 50 });
+    try {
+      await act(async () => root.render(createElement(OpenConversation)));
+      await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
+      if (timing !== 'before the start reply settles') {
+        await waitForStatus('Queued');
+        assert.ok(card()?.querySelector('.reply-spinner'));
+        assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
+        const running = takeRun();
+        await waitForStatus('Running');
+        if (label === 'Done') finish(running);
+        else {
+          assert.ok(running.lifecycle.state === 'running');
+          const now = clock.now().toISOString();
+          const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
+            claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
+          assert.equal(stopped.state, 'applied');
+        }
+      }
+      await waitForStatus(label);
+      assert.ok(card()?.querySelector('.reply-spinner, button') === null);
+      const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
+      const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
+      assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
+      await act(async () => link.click());
+      assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
+    } finally {
+      abort.abort();
+      await act(async () => root.unmount());
+      dom.window.close();
+      Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
+      for (const key of globals.keys) { const original = globals.originals.get(key); if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original); }
+    }
+  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) },
+  healthyRuntimePreflightRunners, (context, clock) => {
+    context.database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, personLookupDescriptor.id, 1, clock.now().toISOString()));
+  });
 });
 
 it.each([

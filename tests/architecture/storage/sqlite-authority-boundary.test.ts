@@ -191,7 +191,7 @@ function publicSqliteLeaks(file: string): readonly string[] {
 describe("SQLite authority boundary", () => {
   it("binds dashboard log reads to the profile log files", () => {
     const source = (path: string) => readFileSync(join(REPO_ROOT, "src/backend", path), "utf8");
-    const detail = source("runs/queries/run-detail.ts");
+    const detail = source("runs/queries/run-detail/read-lane.ts");
     assert.match(detail, /const timeline = context\.logs\.timeline\(\)/u);
     assert.match(detail, /const logsPosition = timeline\.highWaterMark\(\);\s*resources\.update\(facts, logsPosition\)/u);
     assert.match(detail, /return \{ detail, logs, logsPosition, sections \}/u);

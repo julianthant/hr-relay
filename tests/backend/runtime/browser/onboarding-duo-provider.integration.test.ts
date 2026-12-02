@@ -24,12 +24,12 @@ import { createProfileOnboardingDuoProvider, duoScreenSnapshot, ProfileOnboardin
 import type { DraftDuoBrowserOwner } from "../../../../src/backend/profiles/onboarding-duo.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SignUpOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { assertChildFrameCaptureMasks } from "../../../support/helpers/browser/full-page-capture.js";
-
 const SSO = "https://a5.ucsd.edu/tritON/profile/SAML2/Redirect/SSO";
 const FORM = `<!doctype html><form action="${SSO}" method="post"><label for="ssousername">Username</label><input id="ssousername" name="username"><label for="ssopassword">Password</label><input id="ssopassword" name="password" type="password"><button name="_eventId_proceed">Sign in</button></form>`;
 
@@ -91,7 +91,10 @@ for (const pendingClose of [false, true]) it(pendingClose
       const focusWorker = context.serviceWorkers().find(worker => worker.url().endsWith("/src/relay-background.js"))
         ?? await context.waitForEvent("serviceworker", { predicate: worker => worker.url().endsWith("/src/relay-background.js"), timeout: 5000 });
       await focusWorker.evaluate("globalThis.relayFocusCalls = []; const originalWindowUpdate = chrome.windows.update.bind(chrome.windows); chrome.windows.update = async (windowId, options) => { relayFocusCalls.push({ windowId, focused: options.focused }); return originalWindowUpdate(windowId, options); };");
-      await focusWorker.evaluate("globalThis.relayCreatedTabs = []; const createWindow = chrome.windows.create.bind(chrome.windows), createTab = chrome.tabs.create.bind(chrome.tabs); chrome.windows.create = async options => { const window = await createWindow(options); for (const tab of window.tabs) relayCreatedTabs.push({ id: tab.id, windowId: window.id }); return window; }; chrome.tabs.create = async options => { const tab = await createTab(options); relayCreatedTabs.push({ id: tab.id, windowId: tab.windowId }); return tab; };");
+      await focusWorker.evaluate(`globalThis.relayCreatedTabs = [];
+        const createWindow = chrome.windows.create.bind(chrome.windows), createTab = chrome.tabs.create.bind(chrome.tabs);
+        chrome.windows.create = async options => { const window = await createWindow(options); for (const tab of window.tabs) relayCreatedTabs.push({ id: tab.id, windowId: window.id }); return window; };
+        chrome.tabs.create = async options => { const tab = await createTab(options); relayCreatedTabs.push({ id: tab.id, windowId: tab.windowId, requestedUrl: options.url }); return tab; };`);
       return context;
     } },
   });
@@ -185,6 +188,7 @@ for (const pendingClose of [false, true]) it(pendingClose
     await setup.close();
     await Promise.all([profile.session.showOnboardingBrowser(draft.token, draft.operationId), profile.session.showOnboardingBrowser(draft.token, draft.operationId)]);
     assert.equal(launches, 1); assert.equal(context.pages().length, 2);
+    expect(await worker.evaluate("relayCreatedTabs.slice(2).map(tab => tab.requestedUrl)")).toEqual([expect.stringMatching(/^about:blank#relay-target=[\da-f-]{36}$/u)]);
     setup = context.pages().find(page => page !== portal)!; assert.ok(setup);
     await expect(setup.getByRole("heading", { name: "Relay sign-in method", exact: true })).toBeVisible();
     assert.equal(submissions, 0); assert.deepEqual(read().methods, methodsBeforeReopen);
@@ -246,14 +250,10 @@ for (const pendingClose of [false, true]) it(pendingClose
       assert.equal(submissions, 0);
       await expect(context.pages()[0].locator("#accountList")).toContainText("Not confirmed");
       assert.equal(read().methods.key.state, "unknown"); assert.equal(read().methods.key.attemptId, captured.attemptId); assert.equal(launches, 3);
-      assert.deepEqual(await profile.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
-      assert.ok(owner); const stale = owner; assert.throws(() => stale.assertCurrent());
-      assert.equal(machine.readProfileRegistry().profiles.length, 0);
-    } else {
-      assert.deepEqual(await profile.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
-      assert.ok(owner); const stale = owner; assert.throws(() => stale.assertCurrent());
-      assert.equal(machine.readProfileRegistry().profiles.length, 0);
     }
+    assert.deepEqual(await profile.session.cancelOnboarding(draft.token, draft.operationId), { state: "signed-out" });
+    assert.ok(owner); const stale = owner; assert.throws(() => stale.assertCurrent());
+    assert.equal(machine.readProfileRegistry().profiles.length, 0);
     assert.equal(launches, pendingClose ? 3 : 2); assert.equal(nativeProbes, launches);
     assert.equal(nativeClosures, nativeProbes); assert.equal(nativeContexts.size, 0);
   } catch (error) {

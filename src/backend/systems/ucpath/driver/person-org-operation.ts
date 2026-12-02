@@ -1,7 +1,8 @@
 import { selectPreferredUcpathCandidate } from "../../../../rules/matching/ucpath-person.js";
 import { matchesExactPersonName } from "../../../../rules/matching/name-match.js";
 
-import { UCPATH_PENDING_READ_RECIPES } from "./ui-registry.js";
+import { PersonOrgDetailSchema, readPersonOrgEmploymentInstances, type PersonOrgDetail } from "./person-org-detail.js";
+import { UCPATH_PENDING_READ_RECIPES, UCPATH_PERSON_ORG_DETAIL_RECIPE } from "./ui-registry.js";
 import type { Locator, Page } from "playwright";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import { z } from "zod";
@@ -75,20 +76,6 @@ const AssignmentDetailsSchema = z.strictObject({
   emplClass: z.string(),
 });
 export type PersonOrgAssignmentDetails = z.infer<typeof AssignmentDetailsSchema>;
-
-const EmploymentInstanceSchema = z.strictObject({
-  // Keep raw cells until assignment validation; identity checks need neither department nor job description.
-  cells: z.array(z.array(z.string())).min(1),
-  dates: z.strictObject({ startDate: z.string(), terminationDate: z.string(), terminationReason: z.string() }),
-});
-
-const PersonOrgDetailSchema = z.strictObject({
-  observedEid: EidSchema,
-  displayedName: z.string().min(1),
-  instances: z.tuple([EmploymentInstanceSchema], EmploymentInstanceSchema),
-  employmentInstances: z.enum(["already-complete", "expanded"]),
-});
-export type PersonOrgDetail = z.infer<typeof PersonOrgDetailSchema>;
 
 export type PersonOrgSearchPageOutcome =
   | Readonly<{ kind: "not-found"; marker: string }>
@@ -678,17 +665,6 @@ async function ensureEmploymentInstancesExpanded(
   return result;
 }
 
-async function readFirstInstanceField(assertCurrent: () => void, page: Page, idPrefix: string): Promise<string> {
-  const locator = page.frameLocator(UCPATH_PENDING_READ_RECIPES.frame).locator(`[id="${idPrefix}0"]`);
-  assertCurrent();
-  await locator.waitFor({ state: "attached", timeout: OUTCOME_TIMEOUT_MS });
-  assertCurrent();
-  const text = await locator.textContent();
-  if (text === null) throw new Error("Person Org required field rendered without text");
-  assertCurrent();
-  return text.trim() === "Active" ? "" : text.trim();
-}
-
 async function extractDetail(assertCurrent: () => void, page: Page, retainAssignments?: true): Promise<PersonOrgDetail> {
   assertCurrent();
   const eid = EidSchema.parse(await readRequiredText(assertCurrent,
@@ -703,35 +679,8 @@ async function extractDetail(assertCurrent: () => void, page: Page, retainAssign
   assertCurrent();
   const employmentInstances = await ensureEmploymentInstancesExpanded(assertCurrent, page);
   assertCurrent();
-  const { employmentInstance, employmentDateIds } = UCPATH_PENDING_READ_RECIPES;
-  const rows = await resolveUcpathElement(page, UCPATH_PERSON_ORG_ASSIGNMENTS_GRID)
-    .evaluateAll((grids, { employmentInstance, employmentDateIds, retainAssignments }) => grids.map(grid => {
-      const cells = Array.from(grid.querySelectorAll<HTMLTableRowElement>("tr"), row =>
-        Array.from(row.cells, cell => cell.textContent?.trim() ?? ""));
-      if (!retainAssignments) return { cells };
-      const instance = grid.closest(employmentInstance);
-      if (instance === null) throw new Error("Person Org assignment grid has no enclosing employment instance");
-      const readDate = (field: keyof typeof employmentDateIds) => {
-        const [value, ...duplicates] = Array.from(instance.querySelectorAll(`[id^="${employmentDateIds[field]}"]`));
-        const text = value?.textContent?.trim();
-        if (text === undefined || duplicates.length !== 0) {
-          throw new Error(`Person Org employment instance requires exactly one ${field} field`);
-        }
-        return text === "Active" ? "" : text;
-      };
-      return { cells, dates: {
-        startDate: readDate("startDate"), terminationDate: readDate("terminationDate"), terminationReason: readDate("terminationReason"),
-      } };
-    }), { employmentInstance, employmentDateIds, retainAssignments });
-  assertCurrent();
-  const instances = retainAssignments ? rows : [{
-    cells: rows.flatMap(row => row.cells),
-    dates: {
-      startDate: await readFirstInstanceField(assertCurrent, page, employmentDateIds.startDate),
-      terminationDate: await readFirstInstanceField(assertCurrent, page, employmentDateIds.terminationDate),
-      terminationReason: await readFirstInstanceField(assertCurrent, page, employmentDateIds.terminationReason),
-    },
-  }];
+  const instances = await readPersonOrgEmploymentInstances(assertCurrent, resolveUcpathElement(page, UCPATH_PERSON_ORG_ASSIGNMENTS_GRID),
+    page.frameLocator(UCPATH_PENDING_READ_RECIPES.frame), UCPATH_PERSON_ORG_DETAIL_RECIPE, OUTCOME_TIMEOUT_MS, retainAssignments);
   const result = PersonOrgDetailSchema.parse({
     observedEid: eid,
     displayedName,

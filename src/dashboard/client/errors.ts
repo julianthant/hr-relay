@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { bindErrorOrigin } from "../../models/failures/error-origins.js";
+import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
 
 export const WIRE_ERROR_BODY = z.strictObject({
   state: z.literal("error"),
@@ -34,6 +35,8 @@ export class DashboardClientError extends Error {
   readonly status?: number;
   readonly code?: string;
   readonly retryable: boolean;
+  /** The counted work behind a profile wait, when the reply carried it. */
+  readonly busyCounts?: ProfileBusyCounts;
 
   constructor(input: Readonly<{
     kind: DashboardClientErrorKind;
@@ -42,6 +45,7 @@ export class DashboardClientError extends Error {
     code?: string;
     retryable?: boolean;
     cause?: unknown;
+    busyCounts?: ProfileBusyCounts | undefined;
   }>) {
     super(input.message, input.cause === undefined ? undefined : { cause: input.cause });
     this.name = "DashboardClientError";
@@ -49,6 +53,7 @@ export class DashboardClientError extends Error {
     if (input.status !== undefined) this.status = input.status;
     if (input.code !== undefined) this.code = input.code;
     this.retryable = input.retryable ?? false;
+    if (input.busyCounts !== undefined) this.busyCounts = input.busyCounts;
   }
 }
 bindErrorOrigin(DashboardClientError, error => error.kind === "http" ? { key: "client-http", code: error.code }

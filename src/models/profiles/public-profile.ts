@@ -6,6 +6,44 @@ import { ProfileIdSchema, ProfileRegistryRowSchema, type ProfileRegistryRow } fr
 import { PreflightReportWireSchema } from "../preflight/preflight-contract.js";
 import { DuoKeyChangeSchema, DuoKeyIdSchema, DuoKeyNameSchema } from "../config/duo-credential-store.js";
 
+/** Refusals that mean the profile is busy and the caller waits: expected answers, never faults or failure reports. */
+export const PROFILE_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_DUO_REENROL_BUSY", "PROFILE_LOGOUT_BLOCKED", "PROFILE_TRANSITION_BLOCKED"]);
+
+export type ProfileRequestKind = "logout" | "read" | "sign-in" | "duo";
+/**
+ * Server side of the log out lifecycle, which an account switch and a Duo call meet too: the reply each request carrying the
+ * session's own credential gets in each pending state. A listed cell is a typed 409 with the profile's counts where known; it writes
+ * no fault, is not reported and changes no custody. An unlisted cell is served and its own outcome applies.
+ */
+export const PROFILE_PENDING_REPLIES = Object.freeze({
+  /** The drain is in flight and the session is not yet revoked. */
+  "logout-draining": Object.freeze({ logout: "PROFILE_LOGOUT_BLOCKED", read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+  /** The drain found counted work and kept its admission hold; the session is not revoked and the next log out proves idle again. */
+  "logout-held": Object.freeze({ read: "PROFILE_LOGOUT_BLOCKED", "sign-in": "PROFILE_TRANSITION_BLOCKED" }),
+  /** The session is revoked and its closure is being resumed; a repeated log out joins it and the read reports it as cancelling. */
+  "logout-resuming": Object.freeze({ "sign-in": "PROFILE_TRANSITION_BLOCKED", duo: "PROFILE_TRANSITION_BLOCKED" }),
+} as const satisfies Record<string, Partial<Record<ProfileRequestKind, string>>>);
+export type ProfilePendingState = keyof typeof PROFILE_PENDING_REPLIES;
+
+const LOGOUT_WAIT_CODES: ReadonlySet<string> = new Set(["PROFILE_LOGOUT_BLOCKED", "PROFILE_SESSION_STALE"]);
+/** Dashboard side of the lifecycle: the refusals each pending operation waits through. */
+export const PROFILE_PENDING_WAITS = Object.freeze({
+  logout: LOGOUT_WAIT_CODES,
+  "duo-switch": PROFILE_WAIT_CODES,
+  "duo-cancel": PROFILE_WAIT_CODES,
+});
+export type ProfilePendingOperation = keyof typeof PROFILE_PENDING_WAITS;
+/**
+ * One reply to a pending operation. `wait` keeps the operation and its last counts. `beside` is the answer to a sign-in sent during a
+ * pending log out: the log out stays and the answer shows on the form. Only `terminal` clears the operation.
+ */
+export function profilePendingStep(operation: ProfilePendingOperation, reply: PublicProfileState): "wait" | "beside" | "terminal" {
+  if (reply.state === "cancelling") return operation === "logout" ? "wait" : "terminal";
+  if (reply.state !== "refused" || reply.code === "BROWSER_CLOSURE_UNPROVED") return "terminal";
+  if (PROFILE_PENDING_WAITS[operation].has(reply.code)) return "wait";
+  return operation === "logout" ? "beside" : "terminal";
+}
+
 export const ProfileLoginRequestSchema = z.strictObject({ email: z.string().min(1).max(254), password: z.string().min(1).max(1024) });
 export const ProfileSignUpRequestSchema = ProfileLoginRequestSchema.extend({
   firstName: z.string().min(1).max(64), lastName: z.string().min(1).max(64),
@@ -139,15 +177,20 @@ export const ProfileFirstRunCheckSchema = z.discriminatedUnion("state", [
 });
 export type ProfileFirstRunCheck = z.infer<typeof ProfileFirstRunCheckSchema>;
 
+const busyCount = z.int().nonnegative();
+const ProfileBusyCountsSchema = z.strictObject({ runs: busyCount, writes: busyCount, duo: busyCount, artifacts: busyCount, children: busyCount, commands: busyCount })
+  .refine(counts => Object.values(counts).some(count => count > 0), "profile-busy-counts-empty");
+export type ProfileBusyCounts = z.infer<typeof ProfileBusyCountsSchema>;
+
 export const PublicProfileStateSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("signed-out"), signUpRequired: z.boolean().optional(),
     resumable: z.literal(true).optional(), logoutIncomplete: z.literal(true).optional() }),
-  z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional() }),
+  z.strictObject({ state: z.literal("error"), code: ErrorCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
   z.strictObject({ state: z.literal("active"), profileId: ProfileIdSchema, duoState: ProfileRegistryRowSchema.shape.duoState, epoch: z.number().int().positive().max(Number.MAX_SAFE_INTEGER), firstRunCheck: ProfileFirstRunCheckSchema.optional(),
     account: ProfileAccountSchema.optional() }),
-  z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid() }),
+  z.strictObject({ state: z.literal("cancelling"), operationId: z.uuid(), busyCounts: ProfileBusyCountsSchema.optional() }),
   ProfileOnboardingStateSchema,
-  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional() }),
+  z.strictObject({ state: z.literal("refused"), code: ErrorCatalogCodeSchema, firstRunCheck: ProfileFirstRunCheckSchema.optional(), busyCounts: ProfileBusyCountsSchema.optional() }),
 ]).superRefine((value, context) => {
   if (value.state !== "active" || value.firstRunCheck === undefined) return;
   if (value.firstRunCheck.state === "unavailable" || value.firstRunCheck.profileId !== value.profileId || value.firstRunCheck.epoch !== value.epoch) {

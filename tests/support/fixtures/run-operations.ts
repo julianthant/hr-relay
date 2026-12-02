@@ -56,7 +56,7 @@ export function installRunOperationsRoutes(app: DashboardApp, setup: Awaited<Ret
     return projection.buildDashboardDayWire(day);
   } } });
   app.get("/api/v1/dashboard", c => queueApp.fetch(c.req.raw));
-  const history = createItemAttemptHistoryQuery({ database, reader: lifecycle });
+  const history = createItemAttemptHistoryQuery({ database, reader: lifecycle, descriptors: { resolve: () => ({}) } });
   app.get("/api/v1/runs/:runId/attempt-history", c => {
     const limit = c.req.query("limit"); const cursor = c.req.query("cursor");
     return c.json(history.read(c.req.param("runId"), ItemAttemptHistoryRequestSchema.parse({

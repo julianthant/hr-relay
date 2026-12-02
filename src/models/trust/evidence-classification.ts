@@ -5,6 +5,7 @@ import { AdmittedAnswerSchema } from "../ocr/extraction.js";
 import { OCR_FORMS } from "../ocr/form-registry.js";
 import { CompareReferenceFields, referenceComparisonForGate } from "../processing/workbooks/reference-fields.js";
 import { GateIdSchema, TaskIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
+import { declareUcpathReadEvidence } from "./ucpath-read-evidence.js";
 import {
   DataClassificationSchema,
   EvidenceTransformSchema,
@@ -91,6 +92,7 @@ const gateResult = (workflowId: string, gateId: string): EvidenceValueScope => (
 });
 const writeProof = (id: string): EvidenceValueScope =>
   ({ kind: "write-proof", taskId: TaskIdSchema.parse(id) });
+const ucpathReadEvidence = declareUcpathReadEvidence({ open, person, population, workflowInput, workflowResult, taskOutput });
 
 const PERSON_LOOKUP_INPUT = workflowInput("person-lookup");
 const PERSON_LOOKUP_RESULT = workflowResult("person-lookup");
@@ -837,12 +839,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
     ...open(scope, "i9Status"),
   ]),
 
-  ...["ucpath-check", "ucpath-check-job-row"].flatMap(id => [
-    ...person(workflowInput(id), "emplId"),
-    ...open(workflowInput(id), "checkKind"),
-    ...open(workflowResult(id), "state", "jobStatus", "terminationDate"),
-  ]),
-  ...open(taskOutput("workflow:ucpath-check/read-job-row"), "state", "jobStatus", "terminationDate"),
+  ...ucpathReadEvidence.check,
 
   /* person-lookup ingress */
   ...[PERSON_LOOKUP_INPUT,
@@ -853,12 +850,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
     ...open(scope, "mode", "crmCheck", "keepNonHdh", "includeCrmDates"),
   ]),
 
-  ...[SEARCH, taskOutput("ucpath/search-person-org-assignments")].flatMap(scope => [
-    ...population(scope, "results", "selection.candidateEids"),
-    ...person(scope, "selection.selected.emplId", "selection.selected.name", "selection.searchName"),
-    ...open(scope, "selection.status", "selection.selected", "selection.selected.department",
-      "selection.selected.jobTitle", "selection.selected.employeeStatus", "selection.selected.hdh", "selection.selected.hrStatus", "selection.selected.startDate", "selection.selected.effectiveDate", "selection.selected.terminationDate", "selection.selected.terminationReason"),
-  ]),
+  ...ucpathReadEvidence.search,
 
   /* crm/read-onboarding-record */
   ...person(CRM_RECORD, "record.emplId", "record.fullName", "queriedEid"),

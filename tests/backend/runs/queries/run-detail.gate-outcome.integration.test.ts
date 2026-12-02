@@ -38,11 +38,11 @@ function depsOf(w: DashboardWorld): RunDetailQueryDeps {
 
 function putGateResult(
   w: DashboardWorld,
-  input: Readonly<{ gateId?: string; decision?: unknown; resolvedBy?: string }> = {},
+  input: Readonly<{ runId?: string; gateId?: string; decision?: unknown; resolvedBy?: string }> = {},
 ): void {
   const decision = input.decision ?? "approved";
   w.authority.putGateResult({
-    runId: RUN_ID,
+    runId: input.runId ?? RUN_ID,
     gateId: input.gateId ?? GATE,
     nodeId: input.gateId ?? GATE,
     commandId: uuidOf(77),
@@ -96,6 +96,26 @@ function gateOf(w: DashboardWorld): ReturnType<typeof buildRunDetail>["gate"] {
 }
 
 describe("a settled gate's panel names the verdict, the approver and the instant", () => {
+  it("returns neutral metadata before interpreting a retained gate result", async () => {
+    const w = await world();
+    settledGatedRun(w);
+    putGateResult(w);
+    const retiredId = uuidOf(2);
+    queuedEventOf(w, { seed: 2, workflow: "retired-workflow", lifecycle: TERMINAL_DONE, version: 5 });
+    putGateResult(w, { runId: retiredId, gateId: "retired-gate", decision: "synthetic-retained-decision" });
+    const deps = { ...depsOf(w), descriptors: { resolve: (id: string) => id === WORKFLOW ? {} : undefined } };
+    const registered = buildRunDetail(deps, RUN_ID).gate;
+    assert.ok(registered.state === "resolved" && registered.resolution === "approved");
+    const neutral = { state: "absent", reason: "Unavailable workflow" };
+    assert.deepEqual(buildRunDetail(deps, retiredId).gate, neutral);
+
+    const retained = buildRunDetail({ ...deps, descriptors: { resolve: () => undefined } }, RUN_ID);
+    assert.deepEqual(retained.gate, neutral);
+    assert.deepEqual(retained.timeline.events.map(event => event.label), ["Gate opened", "Gate resolved"]);
+    assert.equal(retained.header.workflowId, "unavailable-workflow");
+    assert.doesNotMatch(JSON.stringify(retained), new RegExp(GATE, "u"));
+  });
+
   it("serves approved/by-whom/when from the durable gate result, not from the span key", async () => {
     const w = await world();
     settledGatedRun(w);

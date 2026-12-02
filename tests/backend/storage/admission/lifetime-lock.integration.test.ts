@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { it,vi } from "vitest";
 import { z } from "zod";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { resumePendingAutomaticRestore } from "../../../../src/backend/app/composition/storage-compose.js";
+import { resumePendingAutomaticRestore } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";

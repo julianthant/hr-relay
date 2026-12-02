@@ -1,10 +1,12 @@
 import { Server } from "node:http";
 import { mock } from "node:test";
+import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
-import { initializeRegisteredPersonStores, RuntimeCustodyUncertainError } from "../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
+import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
@@ -16,6 +18,28 @@ import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js
 // The dashboard entry as secure bootstrap runs it, on a fixture workspace with OS-assigned ports and fixture pool workers; it owns the real SIGINT/SIGTERM.
 const [workspace, barrier, fault] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "read-lane-stuck") {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the worker receiver.
+  const postMessage = Worker.prototype.postMessage;
+  const navigation = new WeakSet<Worker>();
+  mock.method(Worker.prototype, "postMessage", function (this: Worker, message: unknown, transfer?: Parameters<Worker["postMessage"]>[1]) {
+    if (typeof message === "object" && message !== null && "kind" in message) {
+      if (message.kind === "read" && "name" in message && message.name === "notification-source-scan") {
+        if (!navigation.has(this)) {
+          navigation.add(this);
+          this.once("exit", code => process.stdout.write(`Navigation worker exit ${String(code)}\n`));
+          process.stdout.write("Notification source read held\n");
+        }
+        return;
+      }
+      if (navigation.has(this) && message.kind === "close") {
+        process.stdout.write("Navigation worker close held\n");
+        return;
+      }
+    }
+    postMessage.call(this, message, transfer);
+  });
+}
 if (fault === "stream-handoff") {
   // eslint-disable-next-line @typescript-eslint/unbound-method -- forwards the projection receiver.
   const requestDay = RunQueueProjection.prototype.requestDashboardDay;

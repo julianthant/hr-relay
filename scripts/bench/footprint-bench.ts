@@ -1,6 +1,6 @@
 import { execFile, execFileSync, fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { constants, cpSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { arch, availableParallelism, loadavg, release, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
@@ -190,16 +190,10 @@ async function measure(rows: Classified[], signal: AbortSignal): Promise<Measure
 
 async function cloneProfile(source: string, workspace: string) {
   const { acquireRuntimeLifetimeLock } = await import("../../src/backend/storage/admission/lifetime-lock.js");
-  const { rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
+  const { copyDisposableProfile, rebindControlWorkspace } = await import("../verify/prelogin-rehearsal.js");
   const lock = await acquireRuntimeLifetimeLock(ports.lockPort);
   try {
-    cpSync(join(source, ".tracker"), join(workspace, ".tracker"), {
-      recursive: true, mode: constants.COPYFILE_FICLONE,
-      filter(path) {
-        if (lstatSync(path).isSymbolicLink()) throw new Error("footprint-source-symlink");
-        return true;
-      },
-    });
+    copyDisposableProfile(source, workspace, "tracker");
     rebindControlWorkspace(workspace, workspace);
   } finally { await lock.close(); }
 }
@@ -214,7 +208,7 @@ async function admitCopy(workspace: string, retainClone: () => void) {
   const { hostConfigFacts } = await import("../../src/models/config/host-display.js");
   const { hostAwareResolutionEnvironment } = await import("../../src/models/config/secrets.js");
   const { probePrimaryDisplay } = await import("../../src/backend/app/host/primary-display.js");
-  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/storage-compose.js");
+  const { upgradeRegisteredPersonStores } = await import("../../src/backend/app/composition/startup-person-stores.js");
   const { readBootSettings } = await import("../../src/backend/runtime/settings/settings-runtime.js");
   const { createSettingsApplicationExecutor } = await import("../../src/backend/runs/commands/settings-service.js");
   const { executeSettingsCommand } = await import("../../src/backend/runs/commands/settings-command.js");
@@ -326,8 +320,8 @@ async function serveClone(workspace: string) {
         `if (host === undefined && profile === runtimeProfile) return ${JSON.stringify(workspace)};\nhost ??= currentApplicationDataHostFacts();`) };
     }
     // Run the clone's normal quit backup inside its lifetime lock before deleting the clone.
-    const source = replace(loaded.source, /composeStorageCommand,\s*detachedShutdownBackup/u,
-      "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown");
+    const source = replace(loaded.source, /\bimport\s*\{\s*detachedShutdownBackup(?=\s*\})/u,
+      "import { backupRegisteredPeopleAtCleanShutdown");
     return { ...loaded, source: replace(source,
       /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u,
       "shutdownBackup: backupRegisteredPeopleAtCleanShutdown") };

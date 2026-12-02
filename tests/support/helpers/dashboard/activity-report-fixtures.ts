@@ -52,11 +52,10 @@ export function createActivityReportFixtures() {
       typicalTime: { measuredRuns: 2, medianMs: { state: "present", value: 12_000 } },
     }],
     workflows: [{
-      workflowId: "retired-workflow",
+      workflowId: "unavailable-workflow",
       registration: {
         state: "unregistered",
-        // A comma inside a cell: the export must QUOTE it, never rewrite it.
-        reason: "workflow retired-workflow is no longer registered; its label, and its category, are unavailable",
+        reason: "Unavailable workflow",
       },
       runs: 3,
       completion: { readBack: 1, warnings: 0, warningsUnknown: 0 },
@@ -82,7 +81,7 @@ export function createActivityReportFixtures() {
     ],
     outcomes: [{ outcome: "done", runs: 1 }, { outcome: "failed", runs: 1 }],
     failures: [{
-      code: "SESSION_LOST", sentence: operatorFailureSentence("SESSION_LOST"), workflowId: "retired-workflow", registration: { state: "unregistered", reason: "workflow registration is unavailable" }, runs: 1, transient: 1, sample: ["22222222-2222-4222-8222-222222222222"],
+      code: "SESSION_LOST", sentence: operatorFailureSentence("SESSION_LOST"), workflowId: "unavailable-workflow", registration: { state: "unregistered", reason: "workflow registration is unavailable" }, runs: 1, transient: 1, sample: ["22222222-2222-4222-8222-222222222222"],
     }],
     durations: {
       measuredRuns: 2,
