@@ -8,7 +8,7 @@ import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 import { Server } from "node:net";
 import { z } from "zod";
 import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
-import { currentGeneration, GENERATION_NAME, pinnedGenerations, withOutputLock, writePin } from "./output-lock.js";
+import { currentGeneration, GENERATION_NAME, pinnedGenerations, pointedGeneration, withOutputLock, writePin } from "./output-lock.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const COMPILE_CACHE = join(ROOT, "node_modules", ".cache", "relay", "compile-cache");
@@ -66,16 +66,19 @@ function folderFiles(folder: string): Map<string, Buffer> {
 }
 
 const STAGING = /^[a-f0-9]{64}\.[a-f0-9-]{36}\.next$/u;
-const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
+const POINTER_STAGE = /^(?:current|previous)\.[a-f0-9-]{36}\.tmp$/u;
 
 /**
  * One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before.
  * A build is an immutable generation folder named by the hash of its bytes: it is written in a fresh staging folder, renamed to its name, and published
  * by replacing the one-line `current` pointer, which is the single atomic switch. A published generation is never written or renamed again.
  * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
+ * `pins` are processes the generation is pinned for under the lock; `onBlocked` runs once if another build holds the lock.
  */
-async function publishBundles(outdir: string, entries: Readonly<Record<string, string>> = BACKEND_ENTRIES,
-  patch: SourcePatch = (_url, source) => source, starts?: string, pins: readonly number[] = []): Promise<string> {
+async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, pins = [], onBlocked }: {
+  readonly entries?: Readonly<Record<string, string>>; readonly patch?: SourcePatch; readonly starts?: string;
+  readonly pins?: readonly number[]; readonly onBlocked?: () => void;
+} = {}): Promise<string> {
   mkdirSync(dirname(outdir), { recursive: true });
   const target = join(realpathSync.native(dirname(outdir)), basename(outdir));
   if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true) throw new Error("relay-build-output-aliased");
@@ -112,12 +115,16 @@ async function publishBundles(outdir: string, entries: Readonly<Record<string, s
       const published = lstatSync(generation).isDirectory() ? folderFiles(generation) : new Map<string, Buffer>();
       if (published.size !== outputs.size || ![...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) throw new Error("relay-build-generation-changed: a published generation no longer holds its bytes");
     }
-    const previous = currentGeneration(target);
-    if (previous !== generation) {
-      const pointer = join(target, `current.${randomUUID()}.tmp`);
-      writeFileSync(pointer, id, { flag: "wx" });
-      renameSync(pointer, join(target, "current"));
-    }
+    // `previous` names the last distinct generation the current one replaced, so an identical rebuild keeps it.
+    const replaced = currentGeneration(target);
+    const previous = replaced !== undefined && replaced !== generation ? replaced : pointedGeneration(target, "previous");
+    const point = (name: "current" | "previous", value: string) => {
+      const stage = join(target, `${name}.${randomUUID()}.tmp`);
+      writeFileSync(stage, value, { flag: "wx" });
+      renameSync(stage, join(target, name));
+    };
+    if (previous !== undefined && previous !== pointedGeneration(target, "previous")) point("previous", basename(previous));
+    if (replaced !== generation) point("current", id);
     if (pins.length > 0) writePin(target, id, pins);
     // Only what a build of this folder made: interrupted stages, and generations that are neither current, nor the one just replaced, nor pinned by a live process.
     const pinned = pinnedGenerations(target);
@@ -127,7 +134,7 @@ async function publishBundles(outdir: string, entries: Readonly<Record<string, s
         rmSync(path, { recursive: true, force: true, maxRetries: 5 });
       }
     }
-  });
+  }, onBlocked);
   return id;
 }
 
@@ -136,7 +143,7 @@ export async function buildBackend(outdir: string, entries?: Readonly<Record<str
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
   const [shared, own] = [physical(BACKEND_BUILD_DIR), physical(outdir)];
   if (inside(shared, own) || inside(own, shared)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
-  return await publishBundles(outdir, entries, patch, starts);
+  return await publishBundles(outdir, { entries, patch, starts });
 }
 
 export interface RelayBuildOptions {
@@ -157,7 +164,7 @@ export async function buildRelay({ bind, lockPort = profileLauncherPort(), outdi
   if (bind === undefined && own === undefined) throw new Error("relay-build-bind-held: Relay is running for this profile; stop it before building");
   try {
     prepareWindowsObserverPolicy(ROOT);
-    const generation = await publishBundles(outdir, undefined, undefined, undefined, pins);
+    const generation = await publishBundles(outdir, { pins, onBlocked: () => { write("Relay is waiting for another build of this folder."); } });
     write(`Relay built its backend into ${relative(ROOT, outdir)}.`);
     return generation;
   } finally { if (own !== undefined) await closeServer(own); }

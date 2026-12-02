@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, mkdirSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { app, BrowserWindow, dialog } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
-import { currentGeneration, withOutputLock, writePin } from "../scripts/build/output-lock.ts";
+import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
 
 // Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
 const STOP_TIMEOUT_MS = 5 * 60_000;
@@ -53,24 +53,25 @@ function sidecar(): { node: string; root: string } {
 
 async function startBackend(): Promise<void> {
   const { node, root } = sidecar();
-  // npm run build:backend publishes the generation. In a checkout the shell pins it under the build lock, so no build prunes it while the shell or
-  // sidecar lives; a packaged app's resources are never rebuilt.
+  // npm run build:backend publishes the generation. In a checkout the shell selects it, starts the sidecar and pins it for both under the build
+  // lock, so no build prunes it while either lives; a packaged app's resources are never rebuilt.
   const outdir = join(root, "dist", "backend");
-  if (currentGeneration(outdir) === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
-  const pinned = app.isPackaged ? { generation: currentGeneration(outdir), pin: undefined } : await withOutputLock(outdir, () => {
-    const current = currentGeneration(outdir);
-    return { generation: current, pin: current === undefined ? undefined : writePin(outdir, basename(current), [process.pid]) };
-  });
-  const { generation, pin } = pinned;
-  if (generation === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
-  const unpin = () => { if (pin !== undefined) rmSync(pin, { force: true }); };
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
+  // A failed spawn reports on the next tick, before the handlers below attach; it is replayed once they do.
+  let spawnError: Error | undefined;
+  const start = (generation: string) => {
+    const spawned = spawn(node, [join(generation, "relay-backend.js")], { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
+    spawned.once("error", error => { spawnError ??= error; });
+    return spawned;
+  };
+  const packaged = app.isPackaged ? currentGeneration(outdir) : undefined;
+  const started = currentGeneration(outdir) === undefined ? undefined
+    : packaged !== undefined ? { child: start(packaged), pin: undefined } : await startPinned(outdir, start);
+  if (started === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
+  const { child, pin } = started;
+  const unpin = () => { if (pin !== undefined) rmSync(pin, { force: true }); };
   const log = createWriteStream(bootLog, { mode: 0o600 });
-  const child = spawn(node, [join(generation, "relay-backend.js")],
-    { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
   backend = child;
-  // The sidecar may outlive a crashed shell, so it pins the generation too.
-  if (pin !== undefined && child.pid !== undefined) writePin(outdir, basename(generation), [process.pid, child.pid], pin);
   child.stderr?.pipe(log, { end: false });
   let address: string | undefined;
   let ready = false;
@@ -110,6 +111,7 @@ async function startBackend(): Promise<void> {
     stopping = false;
     showFailure(failure ?? (stopFailed ? "The backend did not stop cleanly." : ready ? "The backend stopped unexpectedly." : "The backend could not start."));
   });
+  if (spawnError !== undefined) child.emit("error", spawnError);
 }
 
 /** The number of active runs, or undefined when the backend cannot say. */

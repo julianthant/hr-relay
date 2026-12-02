@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -9,7 +9,9 @@ import { createServer } from "node:net";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
 import { buildBackend, buildRelay } from "../../../scripts/build/backend.js";
 import { publishedGeneration } from "../../../scripts/dev/relay-start.js";
-import { withOutputLock, writePin } from "../../../scripts/build/output-lock.js";
+import { pinnedGenerations, startPinned, writePin } from "../../../scripts/build/output-lock.js";
+import { testProcessImport } from "../../support/compiled-process.js";
+import { createInterface } from "node:readline";
 
 // Inside the checkout, so the bundles resolve packages from its node_modules as dist/backend does.
 const cache = fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url));
@@ -88,7 +90,7 @@ it("switches to a new immutable generation without disturbing a reader, an inter
       "the generation a reader holds is never rewritten");
     assert.equal(loads(reader), 0, "a reader pinned to the replaced generation still loads it");
     assert.equal(loads(join(target, second)), 0);
-    assert.deepEqual(readdirSync(target).sort(), [first, second, ".build.lock", "backend.manual.old", "current", "current.keep.tmp", "notes.next", `${"c".repeat(64)}.manual.next`].sort(),
+    assert.deepEqual(readdirSync(target).sort(), [first, second, ".build.lock", "backend.manual.old", "current", "previous", "current.keep.tmp", "notes.next", `${"c".repeat(64)}.manual.next`].sort(),
       "only interrupted stages and generations older than the replaced one are removed");
     assert.deepEqual(readdirSync(root).sort(), ["bundle", "bundle.manual.next", "bundle.manual.old"]);
 
@@ -150,54 +152,130 @@ function launches(generation: string): boolean {
     pathToFileURL(join(generation, "relay.js")).href, pathToFileURL(join(generation, "app", "relay.js")).href], { encoding: "utf8" }).stdout === "function";
 }
 
-it("publishes one generation from simultaneous cold builds on two profiles sharing one folder", { timeout: 120_000 }, async () => {
+/** A process whose stdout lines the test can wait on. */
+function watched(child: ChildProcess) {
+  const lines: string[] = [];
+  let code: number | null | undefined;
+  createInterface({ input: child.stdout! }).on("line", line => { lines.push(line); });
+  const exited = new Promise<number | null>(resolve => { child.once("exit", exit => { code = exit; resolve(exit); }); });
+  const line = async (match: RegExp): Promise<string> => {
+    for (const deadline = Date.now() + 90_000; ;) {
+      const found = lines.find(text => match.test(text));
+      if (found !== undefined) return found;
+      if (code !== undefined || Date.now() >= deadline) throw new Error(`no line ${String(match)}; exit ${String(code)}; saw ${JSON.stringify(lines)}`);
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+  };
+  return { child, lines, line, exited };
+}
+
+const holderProcess = fileURLToPath(new URL("../../support/processes/output-lock-holder.ts", import.meta.url));
+const buildProcess = fileURLToPath(new URL("../../support/processes/relay-build.ts", import.meta.url));
+
+/** A shared-bundle build of `target` on this profile port, in its own process. */
+function buildElsewhere(target: string, port: number) {
+  return watched(spawn(process.execPath, ["--import", testProcessImport(), buildProcess, target, String(port)], { stdio: ["pipe", "pipe", "inherit"] }));
+}
+
+/** Another process holding the folder's build lock until `release`. */
+async function lockHolder(target: string) {
+  const holder = watched(spawn(process.execPath, ["--import", testProcessImport(), holderProcess, target], { stdio: ["pipe", "pipe", "inherit"] }));
+  await holder.line(/^locked$/u);
+  return { release: async () => { holder.child.stdin!.write("release\n"); assert.equal(await holder.exited, 0); } };
+}
+
+const WAITING = /^Relay is waiting for another build of this folder\.$/u;
+
+it("serializes cold builds from two profiles in separate processes into one generation", { timeout: 120_000 }, async () => {
   const [first, second] = [await freePort(), await freePort()];
   const target = mkdtempSync(join(cache, "relay-two-profiles-"));
   try {
-    const ids = await Promise.all([first, second].map(lockPort => buildRelay({ lockPort, outdir: target, write: () => undefined })));
-    assert.equal(ids[0], ids[1], "the second build reuses the identical generation");
+    const holder = await lockHolder(target);
+    const builds = [first, second].map(port => buildElsewhere(target, port));
+    for (const build of builds) await build.line(WAITING);
+    assert.equal(publishedGeneration(target), undefined, "neither build publishes while another process holds the lock");
+    await holder.release();
+    assert.deepEqual(await Promise.all(builds.map(build => build.exited)), [0, 0]);
+    const ids = await Promise.all(builds.map(async build => (await build.line(/^published /u)).slice("published ".length)));
+    assert.equal(ids[0], ids[1], "the later build reuses the identical generation");
     assert.deepEqual(readdirSync(target).sort(), [ids[0], "current", ".build.lock"].sort());
-    assert.equal(publishedGeneration(target), join(target, ids[0]));
     assert.ok(launches(join(target, ids[0])), "a child loads from the final pointer");
   } finally {
     rmSync(target, { recursive: true, force: true });
   }
 });
 
-it("reads the current generation under the build lock and prunes only unpinned generations that are neither current nor replaced", { timeout: 120_000 }, async () => {
+it("reads the pointer under the lock and keeps the previous distinct generation and pinned ones", { timeout: 120_000 }, async () => {
   const [first, second] = [await freePort(), await freePort()];
   const target = mkdtempSync(join(cache, "relay-pinned-generation-"));
   const build = (lockPort: number) => buildRelay({ lockPort, outdir: target, write: () => undefined });
   try {
     const b = await build(first);
-    // Other generations, named apart from b so the builds below are new bytes to them: a is pinned by this live process, c and d are not.
-    const [a, c, d] = ["a", "c", "d"].map(letter => join(target, letter.repeat(64)));
+    // Generations named apart from b, so b is new bytes to each: a is pinned by this live process, d only by a dead one, c and e by none.
+    const [a, c, d, e] = ["a", "c", "d", "e"].map(letter => join(target, letter.repeat(64)));
     renameSync(join(target, b), a);
-    cpSync(a, c, { recursive: true });
-    cpSync(a, d, { recursive: true });
+    for (const copy of [c, d, e]) cpSync(a, copy, { recursive: true });
     writePin(target, basename(a), [process.pid]);
     writePin(target, basename(d), [2 ** 31 - 2]);
     writeFileSync(join(target, "current"), basename(a));
-    // Another profile's build waits on the lock while the pointer moves to c: it must retain c as the generation it replaces, not a stale read.
-    let release = () => undefined as void;
-    const held = withOutputLock(target, () => new Promise<void>(resolve => { release = resolve; }));
-    const waiting = build(second);
-    await new Promise(resolve => setTimeout(resolve, 2_000));
+    // The other profile's build, in its own process, reaches the lock while the pointer moves to c: it must replace c, not its stale view.
+    const holder = await lockHolder(target);
+    const waiting = buildElsewhere(target, second);
+    await waiting.line(WAITING);
     writeFileSync(join(target, "current"), basename(c));
-    release();
-    await held;
-    assert.equal(await waiting, b);
+    await holder.release();
+    assert.equal(await waiting.exited, 0);
     assert.equal(publishedGeneration(target), join(target, b));
+    assert.equal(readFileSync(join(target, "previous"), "utf8"), basename(c));
     assert.ok(existsSync(c), "the generation current when the build took the lock is kept as the one it replaced");
     assert.equal(existsSync(d), false, "a generation pinned only by a dead process is pruned");
-    // A repeat build on the first profile replaces b with b: c is no longer the replaced one, a is still pinned.
+    // An identical rebuild keeps the previous distinct generation.
     assert.equal(await build(first), b);
-    assert.equal(existsSync(c), false);
-    assert.ok(existsSync(a), "a pinned older generation survives later builds");
+    assert.ok(existsSync(c), "an identical rebuild keeps the previous distinct generation");
+    // A distinct generation replacing b makes b the previous one; c is then neither current, previous nor pinned.
+    writeFileSync(join(target, "current"), basename(e));
+    assert.equal(await build(second), b);
+    assert.equal(readFileSync(join(target, "previous"), "utf8"), basename(e));
+    assert.equal(existsSync(c), false, "the previous distinct generation goes once a distinct one replaces the current");
+    assert.ok(existsSync(a), "a pinned older generation survives every build");
     assert.ok(launches(a), "a child loads from the pinned older generation");
     assert.ok(launches(join(target, b)), "a child loads from the final pointer");
     assert.equal(readdirSync(target).filter(name => name.startsWith("pin.")).length, 1, "the dead pin is gone");
   } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+it("selects, starts and pins a sidecar's generation under the lock while another process builds", { timeout: 120_000 }, async () => {
+  const target = mkdtempSync(join(cache, "relay-sidecar-start-"));
+  let sidecar: ReturnType<typeof watched> | undefined;
+  try {
+    const b = await buildRelay({ lockPort: await freePort(), outdir: target, write: () => undefined });
+    const a = join(target, "a".repeat(64));
+    cpSync(join(target, b), a, { recursive: true });
+    writeFileSync(join(target, "current"), basename(a));
+    const holder = await lockHolder(target);
+    let blocked = false, spawned = 0;
+    const starting = startPinned(target, generation => {
+      spawned += 1;
+      sidecar = watched(spawn(process.execPath, ["--input-type=module", "-e",
+        "await import(process.argv[1]); await import(process.argv[2]); process.stdout.write('loaded\\n'); process.stdin.resume();",
+        pathToFileURL(join(generation, "relay.js")).href, pathToFileURL(join(generation, "app", "relay.js")).href], { stdio: ["pipe", "pipe", "inherit"] }));
+      return sidecar.child;
+    }, () => { blocked = true; });
+    for (const deadline = Date.now() + 30_000; !blocked;) { assert.ok(Date.now() < deadline, "the start reaches the held lock"); await new Promise(resolve => setTimeout(resolve, 25)); }
+    // The holder stands in for a build that publishes b while the shell waits.
+    writeFileSync(join(target, "current"), b);
+    assert.equal(spawned, 0, "nothing starts while another process holds the lock");
+    await holder.release();
+    const started = await starting;
+    assert.ok(started !== undefined && sidecar !== undefined);
+    assert.equal(started.generation, join(target, b), "the sidecar starts from the generation current under the lock");
+    assert.deepEqual(JSON.parse(readFileSync(started.pin, "utf8")), { generation: b, pids: [process.pid, started.child.pid] });
+    assert.ok(pinnedGenerations(target).has(b));
+    await sidecar.line(/^loaded$/u);
+  } finally {
+    sidecar?.child.kill();
     rmSync(target, { recursive: true, force: true });
   }
 });

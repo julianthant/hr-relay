@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export const GENERATION_NAME = /^[a-f0-9]{64}$/u;
@@ -49,9 +49,10 @@ function lockAttempt(): (path: string) => (() => void) | undefined {
 }
 
 /** Runs `work` while holding the output folder's one build lock: every publish, pointer switch, pin and prune of that folder happens under it. */
-export async function withOutputLock<T>(outdir: string, work: () => T | Promise<T>, timeoutMs = LOCK_TIMEOUT_MS): Promise<T> {
+export async function withOutputLock<T>(outdir: string, work: () => T | Promise<T>, onBlocked?: () => void, timeoutMs = LOCK_TIMEOUT_MS): Promise<T> {
   const attempt = lockAttempt(), path = join(outdir, LOCK_FILE);
   let release = attempt(path);
+  if (release === undefined) onBlocked?.();
   for (const deadline = Date.now() + timeoutMs; release === undefined; release = attempt(path)) {
     if (Date.now() >= deadline) throw new Error("relay-build-lock-timeout: another build of this folder did not finish");
     await sleep(50);
@@ -59,10 +60,26 @@ export async function withOutputLock<T>(outdir: string, work: () => T | Promise<
   try { return await work(); } finally { release(); }
 }
 
-/** The generation folder the output's `current` pointer names; undefined when none is published. */
-export function currentGeneration(outdir: string): string | undefined {
-  try { const id = readFileSync(join(outdir, "current"), "utf8"); return GENERATION_NAME.test(id) ? join(outdir, id) : undefined; }
+/** The generation folder a pointer file names: `current`, or `previous`, the distinct generation the current one replaced; undefined when it names none. */
+export function pointedGeneration(outdir: string, pointer: "current" | "previous"): string | undefined {
+  try { const id = readFileSync(join(outdir, pointer), "utf8"); return GENERATION_NAME.test(id) ? join(outdir, id) : undefined; }
   catch { return undefined; }
+}
+
+export function currentGeneration(outdir: string): string | undefined { return pointedGeneration(outdir, "current"); }
+
+/**
+ * Under the build lock: selects the current generation, starts a process from it and pins the generation for this process and the started one,
+ * all before any build can prune. Undefined when nothing is published.
+ */
+export async function startPinned<T extends { readonly pid?: number }>(outdir: string, start: (generation: string) => T,
+  onBlocked?: () => void): Promise<{ readonly generation: string; readonly pin: string; readonly child: T } | undefined> {
+  return await withOutputLock(outdir, () => {
+    const generation = currentGeneration(outdir);
+    if (generation === undefined) return undefined;
+    const child = start(generation);
+    return { generation, child, pin: writePin(outdir, basename(generation), child.pid === undefined ? [process.pid] : [process.pid, child.pid]) };
+  }, onBlocked);
 }
 
 /** Names a generation as in use by these processes; write it under the output lock so no prune runs between reading and pinning. Replaces `path` when given. */
