@@ -150,6 +150,7 @@ Paths in this table are relative to `src/backend/`.
 | `workbooks/workbook-library-error.ts` | Shared workbook failure class, used by library services, stored-data validation and transport adapters. Error codes and display text remain in `models/failures/error-catalog.ts`. |
 | `workbooks/workflow-workbook-service.ts` | Creates a table workbook or patches a captured reference through the admitted library provider, composed in `app/composition/worker/run-resources.ts`. Original records and operation receipts supply replay proof. |
 | `runs/workbooks.ts` | Authenticates captured workbook references, run-bound patches, native receipt events, Logs row choices and live-revalidated resolution commands. |
+| `runs/workbook-references.ts` | Reads retained reference snapshots and authenticates the worksheet evidence offered for run decisions. |
 
 ### Dashboard and shared packages
 
@@ -407,6 +408,8 @@ Workflow execution uses the signed-in dashboard Run and its canonical start-plan
 `src/models/config/assistant-model-preference.ts` owns model slug and preference validation shared by command and assistant schemas. `src/models/dashboard/assistant.ts` owns the profile preference record and served assistant action contract. `src/backend/storage/sqlite/assistant-model-preference.ts` owns its authenticated singleton and command/audit history checks. The existing command kernel and command service own the operator-only asynchronous preparation boundary and compare-and-swap mutation; account/composition preparation is required before that command becomes available.
 
 `src/rules/spreadsheets/workbook-io.ts` owns shared library XLSX/CSV IO, structural admission, retained cell metadata and deterministic intake export through `@shbernal/ts-xlsx`. Its sibling `spreadsheet-inflate-limit.ts` refuses an xlsx whose parts inflate past one shared byte limit, counted while the bytes inflate, before workbook XML is parsed. Its sibling `workbook-size.ts` shares populated-cell and grid limits with saved-workbook validation. Its sibling `cell-text.ts` holds `cellText` with no library import, so the dashboard's first screen reads cell text without the XLSX and CSV libraries. Its sibling `column-mapping.ts` finds worksheets with the same header row and copies one worksheet's column mapping to them, for the dashboard and the copy-mapping route. Imported formulas or metadata outside the editable model mark the workbook for named master-edit refusal. The dashboard editor owns editing/rendering behavior and consumes this browser-safe boundary.
+
+`src/rules/spreadsheets/reference-rows.ts` compares captured values for matching keys across selected worksheets and reports conflicts that need a row choice. Its sibling `ocr-roster.ts` captures the OCR roster across the selected worksheets and binds the chosen rows to that capture.
 
 `transports/http/routes/debug-responses.ts` observes terminal HTTP failure responses through the existing debug writer.
 

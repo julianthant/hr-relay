@@ -446,18 +446,12 @@ function ocrPrivateLeaves(scope: EvidenceValueScope, ...paths: readonly string[]
 }
 
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [
-    ...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`),
-    ...open(scope, `${prefix}bytes`, `${prefix}mediaType`),
-  ];
+  return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
 
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
-  return [
-    ...ocrArtifactLeaves(scope, `${prefix}document.`),
-    ...open(scope, `${prefix}pageCount`),
-    ...ocrPrivateLeaves(scope, `${prefix}fingerprint`),
-  ];
+  return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
+    ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
 }
 
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
@@ -560,7 +554,7 @@ function contactPlannedOutputLeaves(scope: EvidenceValueScope): unknown[] {
 }
 
 function i9ReferenceLeaves(scope: EvidenceValueScope): unknown[] {
-  return ocrPrivateLeaves(scope,
+  return ocrPrivateLeaves(scope, "referenceSources",
     ...["typeId", "libraryId", "versionId", "keys", "fields"].map(path => `reference.request.${path}`),
     ...["libraryId", "version", "versionId", "versionName", "worksheets", "rows", "type.id", "type.name", "type.keyFieldId", "type.fields", "type.defaultWorkbookId"]
       .map(path => `reference.snapshot.${path}`));
@@ -631,13 +625,17 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...["emergency-contact-member-contact-plan", "emergency-contact-member-reference-check"].flatMap(id => contactPlannedOutputLeaves(workflowResult(id))),
   ...["emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
     ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
-    ...open(workflowInput(id), "reading.kind", "onbaseFiling", "extractWithOcr"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
+    ...open(workflowInput(id), "reading.kind", "onbaseFiling", "extractWithOcr", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
   ]),
   ...[workflowResult("emergency-contact"), workflowResult("emergency-contact-members"), taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [
     ...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members"),
   ]),
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
+  ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),
+  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
+    ...open(gateResult(id, "worksheet-row-choice"), "decision"), ...ocrPrivateLeaves(gateResult(id, "worksheet-row-choice"), "referenceDigest", "rows"),
+  ]),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-requests"), "people", "children"),
   ...i9ReferenceLeaves(taskOutput("workflow:i9-check-start/read-requests")),
   ...[taskOutput("workflow:i9-check-start/read-rows"), taskOutput("workflow:i9-check-start/read-publication"),
@@ -658,17 +656,17 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...open(taskOutput("ocr/read-approved-records"), "state", "code"),
   ...ocrPrivateLeaves(taskOutput("ocr/read-approved-records"), "sources"),
   ...open(taskOutput("workbooks/read-reference"), "state", "reference.snapshot.version", "reference.request.fields", "reference.snapshot.type.fields"),
+  ...open(taskOutput("workbooks/read-worksheet-row-choice"), "choice.decision"),
+  ...ocrPrivateLeaves(taskOutput("workbooks/read-worksheet-row-choice"), "choice", "choice.referenceDigest", "choice.rows"),
   ...population(taskOutput("workbooks/read-reference"), "reference.snapshot.rows", "reference.snapshot.worksheets"),
-  ...["referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId", "reference.request.versionId", "reference.request.keys",
-    "reference.snapshot.libraryId", "reference.snapshot.versionId", "reference.snapshot.versionName", "reference.snapshot.type.id", "reference.snapshot.type.name",
-    "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"].map(path =>
-    ({ scope: taskOutput("workbooks/read-reference"), path, classification: "sensitive-hr", transform: "drop" })),
+  ...ocrPrivateLeaves(taskOutput("workbooks/read-reference"), "referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId",
+    "reference.request.versionId", "reference.request.keys", "reference.snapshot.libraryId", "reference.snapshot.versionId", "reference.snapshot.versionName",
+    "reference.snapshot.type.id", "reference.snapshot.type.name", "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"),
   { scope: taskOutput("crm/search-document-records"), path: "records", classification: "direct-identifier", transform: "digest" },
   { scope: taskOutput("crm/read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },
   ...[taskOutput("workflow:crm-doc-download/read-document-rows"), workflowResult("crm-doc-download-reference")].flatMap(scope => [
     ...population(scope, "people"), ...open(scope, "state"),
-    { scope, path: "referenceDigest", classification: "sensitive-hr", transform: "drop" },
-    { scope, path: "sourceDigests", classification: "sensitive-hr", transform: "drop" },
+    ...ocrPrivateLeaves(scope, "referenceDigest", "sourceDigests"),
   ]),
   ...[taskOutput("workflow:crm-doc-download/read-worksheet-archives"), workflowResult("crm-doc-download"), workflowResult("crm-doc-download-package-worksheets")].flatMap(scope => [
     ...population(scope, "worksheets", "collection.files"),
@@ -696,7 +694,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...["ocr", "ocr-source-pages"].flatMap(id => [
     ...ocrArtifactLeaves(workflowInput(id), "document."),
     ...ocrRosterLeaves(workflowInput(id), "roster."),
-    ...open(workflowInput(id), "approval", "formType", "reading.kind", "extractWithOcr", "assertedPageCount"),
+    ...open(workflowInput(id), "approval", "formType", "reading.kind", "extractWithOcr", "assertedPageCount", "rosterChoice"),
     ...ocrPrivateLeaves(workflowInput(id), "sourceRunId", "fileName", "readingId", "reading.actorId", "reading.assertions"),
   ]),
   ...["ocr-page", "ocr-page-reading"].flatMap(id => [
@@ -744,7 +742,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
       "rosterAccess.state", "rosterAccess.step", "rosterAccess.version", "rosterAccess.receiptState", "rosterAccess.code", "rosterAccess.message"),
     ...i9CreationProofLeaves(workflowResult(id), "i9.", true),
     ...hireProofLeaves(workflowResult(id), "hireWrite.receipt."),
-    ...onboardingPrivateLeaves(workflowResult(id), "rosterAccess.operationId", "rosterAccess.libraryId"),
+    ...onboardingPrivateLeaves(workflowResult(id), "rosterAccess.operationId", "rosterAccess.libraryId", "rosterAccess.rows"),
   ]),
   ...[false, true].flatMap(remote => {
     const suffix = remote ? "remote-record" : "profile";
@@ -826,6 +824,7 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
     ...open(scope, "person.hireDate", "person.sourcePages", "roster.seed.separationDate", "asOf", "person.useMatch"),
   ]),
   ...open(taskOutput("workbooks/read-result"), "state", "version", "receiptState", "code", "message"),
+  ...ocrPrivateLeaves(taskOutput("workbooks/read-result"), "rows"),
   ...["operationId", "libraryId"].map(path => ({ scope: taskOutput("workbooks/read-result"), path, classification: "direct-identifier", transform: "digest" })),
   ...["i9-lookup", "i9-lookup-lookup"].flatMap(id => [
     ...person(workflowInput(id), "verifiedEid"),
