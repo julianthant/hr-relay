@@ -1,6 +1,6 @@
 import { OcrReviewRefusedError } from "../../../../src/backend/processing/ocr/review-authority.js";
-import { OcrReviewRecordSchema } from "../../../../src/models/ocr/review-record.js";
-import { OcrApprovedSnapshotSchema } from "../../../../src/models/ocr/review.js";
+import { OcrOperatorPagesSchema, OcrReviewRecordSchema } from "../../../../src/models/ocr/review-record.js";
+import { OcrApprovedSnapshotSchema, operatorOcrFields, operatorOcrRecordId } from "../../../../src/models/ocr/review.js";
 import { createApprovedOcrRecordReader } from "../../../../src/backend/runs/lifecycle/approved-ocr-records.js";
 import type { SpanEmitter } from "../../../../src/backend/logs/span-emitter.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -30,6 +30,7 @@ import { readEmergencyContactResultTask } from "../../../../src/workflows/emerge
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
 import fixture from "../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
+import { submittedPage } from "../../fixtures/ocr/source-pages.js";
 import { registerBoundFixtureWorker, registerBoundProfile, unregisterBoundProfile } from "../synthetic-database-admission.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { createOcrReviewWorld, type OcrFixtureStartSteps } from "./ocr-review-world.js";
@@ -162,6 +163,44 @@ function templateKey(options: RetryOptions) {
   return JSON.stringify({ failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true });
 }
 
+type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
+
+function approveFixtureRecords(f: OcrFixture, manual: boolean) {
+  if (manual) {
+    // Manual entry supplies both identities during review and avoids unrelated OCR and lookup children.
+    const runId = f.run.envelope.runId;
+    const sample = submittedPage(f.reading.input);
+    assert.ok(sample.record);
+    for (const [index, fact] of facts.entries()) {
+      const review = f.database.authority.ocrReviews.latest(runId);
+      assert.ok(review);
+      const pages = OcrOperatorPagesSchema.parse([{ pageKind: "emergency-contact", sourcePage: index + 1 }]);
+      const commandId = randomUUID();
+      const envelope = { requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+        source: "dashboard", family: "ocr-review" };
+      assert.equal(f.canonical.kernel.execute({ ...envelope, commandId, type: "add-ocr-record",
+        target: { runId, expectedRevision: review.revision }, payload: { pages } }).state, "applied");
+      const recordId = operatorOcrRecordId(review.seed, commandId);
+      const assertedEid = String(10800000 + index);
+      const fields = operatorOcrFields(review.seed, pages, { ...sample.record.answers,
+        "employee.name": { state: "read", raw: fact.employeeName, confidence: 1 },
+        "employee.employeeId": { state: "read", raw: assertedEid, confidence: 1 },
+        "contact.name": { state: "read", raw: fact.correctedContactName, confidence: 1 },
+      }, envelope.requestedAt);
+      assert.equal(f.canonical.kernel.execute({ ...envelope, commandId: randomUUID(), type: "correct-ocr-record",
+        target: { runId, expectedRevision: review.revision + 1 }, payload: { recordId, fields, assertedEid } }).state, "applied");
+      assert.equal(f.canonical.kernel.execute({ ...envelope, commandId: randomUUID(), type: "restore-ocr-record",
+        target: { runId, expectedRevision: review.revision + 2 }, payload: { recordId } }).state, "applied");
+    }
+  } else {
+    for (let index = 0; index < facts.length; index++) {
+      const command = f.command("correct-ocr-record", index + 1, index);
+      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: String(10800000 + index) } }).state, "applied");
+    }
+  }
+  assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
+}
+
 export function createEmergencyContactRetryWorld() {
   const world = createOcrReviewWorld();
   const templates = new Map<string, MemberStageTemplate>();
@@ -251,7 +290,7 @@ export function createEmergencyContactRetryWorld() {
     live.filing.next.unavailable = options.filingFailures ?? 0;
     const ids = sequentialIdFactory("b");
     const f = await world.fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes, dryRun,
-      ...(startSteps === undefined ? {} : { startSteps }),
+      ...(startSteps === undefined ? {} : { startSteps, extractWithOcr: false }),
       onHarness: harness => { live.clock.current = harness.authority.clock; },
       approvedReader: live.approvedReader, onSpan: event => live.hooks.onSpan?.(event),
       onTransactionSettled: run => {
@@ -262,11 +301,7 @@ export function createEmergencyContactRetryWorld() {
         }
     }, record: true, release: true, pageCount: 2, reviewedPages: facts, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
     assert.equal(live.persistence.size, 0);
-    for (let index = 0; index < facts.length; index++) {
-      const command = f.command("correct-ocr-record", index + 1, index);
-      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: String(10800000 + index) } }).state, "applied");
-    }
-    assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
+    approveFixtureRecords(f, startSteps !== undefined);
     if (startSteps !== undefined) return { ...f, live, mintedIds: ids.minted().length };
     if (options.secondMemberAlreadyPresent) {
       const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId); assert.ok(review);

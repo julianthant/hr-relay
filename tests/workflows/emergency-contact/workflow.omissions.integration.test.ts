@@ -21,15 +21,6 @@ const allSteps = projectStartSteps(descriptor).map(({ key }) => key);
 
 type Fixture = Awaited<ReturnType<typeof world.startWithSteps>>;
 
-function profile(caseName: string) {
-  let started = performance.now();
-  return (phase: string) => {
-    const now = performance.now();
-    process.stdout.write(`Omission profile ${caseName} ${phase}: ${Math.round(now - started)} ms\n`);
-    started = now;
-  };
-}
-
 function operatorDetail(f: Fixture) {
   const { database, clock, resolve } = f;
   const stateRoot = f.harness.authority.stateRoot, reader = f.canonical.lifecycle, descriptors = { resolve };
@@ -55,14 +46,11 @@ it.each([
   { omitted: ["onbase-filing"], saves: 2, imports: 0 },
   { omitted: ["contact-preview", "onbase-filing"], saves: 0, imports: 0 },
 ])("records $omitted as Done outside Relay for each approved member", async ({ omitted, saves, imports }) => {
-  const mark = profile(omitted.join("+"));
   const f = await world.startWithSteps({ selectedStepKeys: allSteps,
     stepOmissions: omitted.map(step => ({ workflow: "emergency-contact-member", step, facts: {} })) });
-  mark("start and approve OCR");
   const signal = new AbortController().signal;
   const { database, parentRun } = f;
   const execution = await f.canonical.execute(parentRun, signal);
-  mark("execute");
   assert.partialDeepStrictEqual(execution.run?.lifecycle, { state: "terminal", outcome: "done" });
   const result = EmergencyContactResultSchema.parse(database.authority.runResults.get(parentRun.envelope.runId)?.result.value);
   assert.deepEqual(result.members.map(member => member.state === "done" ? member.output.disposition : member.state),
@@ -72,14 +60,12 @@ it.each([
   assert.deepEqual(queueMemberStatuses(f), [["record", "done", "Done outside Relay"], ["record", "done", "Done outside Relay"]]);
 
   const detail = operatorDetail(f);
-  mark("queue and projection");
   const children = f.children();
   assert.equal(children.length, 2);
   for (const { envelope: { runId } } of children) {
     assert.equal(database.authority.writeIntents.listByRun(runId).length, saves / 2);
     assert.equal(database.authority.runs.listChildren(runId).length, imports / 2);
     const panel = await readRunPanel(detail, runId, signal);
-    mark("read panel");
     const logs = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" });
     for (const step of omitted) {
       const stepId = logs.timeline.find(stage => stage.id === step)?.stepId;
@@ -91,18 +77,15 @@ it.each([
 });
 
 it.each(["contact-preview", "onbase-filing"])("accounts for both members after Retry and Resume with %s omitted", async step => {
-  const mark = profile(`retry+${step}`);
   const omission = { step, facts: {} };
   const f = await world.startWithSteps({ selectedStepKeys: allSteps,
     stepOmissions: [{ workflow: "emergency-contact-member", ...omission }] }, { failApprovedRecordOnce: true });
-  mark("start and approve OCR");
   const { canonical, database, parentRun } = f;
   const { runId } = parentRun.envelope;
   const signal = new AbortController().signal;
   const interrupted = await canonical.execute(parentRun, signal);
   assert.equal(interrupted.outcomes.at(-1)?.state, "failed");
   const settled = await canonical.execute(parentRun, signal);
-  mark("execute");
   assert.partialDeepStrictEqual(settled.run?.lifecycle, { state: "terminal", outcome: "done" });
   const result = () => EmergencyContactResultSchema.parse(database.authority.runResults.get(runId)?.result.value);
   const before = result();
@@ -128,19 +111,15 @@ it.each(["contact-preview", "onbase-filing"])("accounts for both members after R
     [member.state === "failed" ? replacement.run.envelope.runId : member.runId, "done"]));
   assert.equal([...f.persistence.values()].flatMap(({ submissions }) => submissions).length, step === "contact-preview" ? 0 : 2);
   assert.equal(f.filing.imports(), step === "onbase-filing" ? 0 : 2);
-  mark("retry and resume");
 });
 
 it.each([false, true])("stops before starting any members when reading existing contacts is off (dry run %s)", async dryRun => {
-  const mark = profile(`skip-members+${String(dryRun)}`);
   const f = await world.startWithSteps({ selectedStepKeys: allSteps.filter(key => key !== "members"),
     stepOmissions: [{ step: "members", facts: {} }] }, { dryRun });
-  mark("start and approve OCR");
   const { database, parentRun } = f;
   const { runId } = parentRun.envelope;
   const signal = new AbortController().signal;
   const execution = await f.canonical.execute(parentRun, signal);
-  mark("execute");
   assert.equal(execution.run?.envelope.dryRun, dryRun);
   assert.partialDeepStrictEqual(execution.run?.lifecycle, { state: "terminal", outcome: "done" });
   assert.equal(database.authority.ocrReviews.snapshots(f.run.envelope.runId)[0]?.records.length, 2);
@@ -159,5 +138,4 @@ it.each([false, true])("stops before starting any members when reading existing 
     assert.partialDeepStrictEqual(receipt.output.find(entry => entry.id === reason),
       { state: "satisfied", value: { value: "existing-contacts-not-read" } });
   }
-  mark("queue, projection, panel and receipt");
 });
