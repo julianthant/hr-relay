@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { isBackendEntrypoint } from "../../src/backend/app/host/backend-entry.js";
 import type { z } from "zod";
 import { DashboardFailedSchema, DashboardStoppedSchema } from "../../src/models/runtime/dashboard-control.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../src/models/failures/error-catalog.js";
@@ -8,7 +8,6 @@ import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closu
 const publicReasons = new Map([
   ["relay-microsoft-edge-not-found", "Microsoft Edge was not found in the Windows Program Files folders."],
   ["relay-program-files-root-invalid", "A Windows Program Files location is invalid."],
-  ["relay-build-preparation-failed", "Relay could not prepare its build. Run npm run build:observer-policy and retain the error."],
   ["relay-backend-ipc-disconnected", "The backend control channel disconnected."],
   ["relay-backend-stopped-before-readiness", "The backend reported a stop before it was ready."],
   ["relay-backend-duplicate-stop-report", "The backend sent conflicting shutdown receipts."],
@@ -64,8 +63,7 @@ export async function runRelayBackend(run: () => Promise<void> = async () => {
   }
 }
 
-const entryPath = process.argv[1];
-if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url) {
+if (isBackendEntrypoint(import.meta.url)) {
   const send = process.send?.bind(process);
   let result: z.infer<typeof DashboardStoppedSchema> | z.infer<typeof DashboardFailedSchema>;
   try {

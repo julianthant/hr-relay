@@ -152,7 +152,7 @@ describe("secrets single source", () => {
       'const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");\n  captureBuildId();\n  const { runSecureEnvironmentBootstrap } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");\n  await runSecureEnvironmentBootstrap(args);',
       'const { runSecureEnvironmentBootstrap } = await import("../../src/backend/app/bootstrap/secure-env-bootstrap.js");\n  await runSecureEnvironmentBootstrap(args);\n  const { captureBuildId } = await import("../../src/backend/runtime/build-id.js");\n  captureBuildId();',
     );
-    for (const candidate of [wrapper + '\nawait runSecureEnvironmentBootstrap();', wrapper.replace('entryPath !== undefined &&', ''), wrapper.replace('bootstrap/secure-env-bootstrap.js', 'bootstrap/forged.js'), missingCapture, lateCapture]) {
+    for (const candidate of [wrapper + '\nawait runSecureEnvironmentBootstrap();', wrapper.replace('isBackendEntrypoint(import.meta.url)', 'true'), wrapper.replace('bootstrap/secure-env-bootstrap.js', 'bootstrap/forged.js'), missingCapture, lateCapture]) {
       assert.notEqual(candidate, wrapper);
       assert.ok(auditSoleRunnerInvocation([{ path, content }, { path: wrapperPath, content: candidate }]).length > 0);
     }
