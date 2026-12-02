@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue.js';
-import { QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
+import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
 import { seedMockRuns } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
@@ -17,7 +17,9 @@ const paused = { state: 'paused', expectedVersion: 1 } as const;
 const PARKED_NOTE = 'Open the run to check the write.';
 
 const surfaceWith = (overrides: Record<string, unknown>): QueueSurfaceWire => QueueSurfaceWireSchema.parse({
-  ...base, dryRun: false, resolvedInstances: [], warnings: absent, liveMessage: live, pipeline: [], linkedRuns: [], ...overrides,
+  ...base, dryRun: false, resolvedInstances: [], warnings: absent, liveMessage: live, pipeline: [], linkedRuns: [],
+  // Only a settled run may carry an end instant.
+  ...(isTerminalQueueStatus(String(overrides.status)) ? {} : { endedAt: absent }), ...overrides,
 });
 
 function draw(surface: QueueSurfaceWire, actions: readonly ActionDescriptorWire[] = []): HTMLDivElement {
