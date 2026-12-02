@@ -76,10 +76,22 @@ it("detects tsx and unresolved entries in a process or thread start", () => {
   ]);
 });
 
+// The release smoke re-runs itself under tsx once per deploy, in the checkout it verifies; it is not a dashboard process.
+const RELEASE_SMOKE = "scripts/release/production-smoke.ts";
+
+function releaseSmokeProbeLines(text: string): string[] {
+  return text.split("\n").flatMap((line, index) =>
+    /^\s*execFile\(join\(checkout, "node_modules", "\.bin", "tsx"\), \[join\(checkout, "scripts", "release", "production-smoke\.ts"\), origin\],$/u.test(line)
+      ? [`${RELEASE_SMOKE}:${String(index + 1)}`] : []);
+}
+
 it("starts every production process and thread from the resolver, never through tsx or a .ts entry", () => {
+  const probes = releaseSmokeProbeLines(readFileSync(join(REPO_ROOT, RELEASE_SMOKE), "utf8"));
+  assert.equal(probes.length, 1, "the release smoke starts only its own checkout probe");
   const violations = PRODUCTION_ROOTS.flatMap(root => walkFiles(join(REPO_ROOT, root)))
     .filter(file => repoRelative(file) !== RELAY_START)
-    .flatMap(file => entryViolations(repoRelative(file), readFileSync(file, "utf8")));
+    .flatMap(file => entryViolations(repoRelative(file), readFileSync(file, "utf8")))
+    .filter(found => !probes.includes(found.replace(/ (?:starts|names).*$/u, "")));
   assert.deepEqual(violations, []);
 });
 

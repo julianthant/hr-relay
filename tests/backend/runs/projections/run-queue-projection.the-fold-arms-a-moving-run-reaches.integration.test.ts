@@ -2,6 +2,7 @@ import { createRunQueueProjectionTestWorld } from "../../../support/helpers/back
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { registeredDescriptors } from "../../../support/helpers/registered-workflows.js";
 import { declareProjectionWorker, atDayOffset, claimEventOf, DAY, dayOffsetOf, instantOffsetOf, runEndedEventOf, traceOf, uuidOf, workerMemberOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const {world, runRecordOf, queuedEventOf, CLAIM, cleanup } = createRunQueueProjectionTestWorld();
@@ -29,7 +30,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   }
 
   it("returns a requeued run to the queue, preserves its attempt, and frees the worker holding it", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorkerSpans(w);
     queuedEventOf(w, { seed: 1 });
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...CLAIM }, claimGeneration: 1 }));
@@ -112,7 +113,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("frees the worker when the run it held ends, then marks the standing card failed when the worker stops", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorkerSpans(w);
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
@@ -144,7 +145,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("orders worker cards by id and draws only the workers AUTHORITY names", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
 
     seedWorkerSpans(w, "person-lookup-worker-2");
     seedWorkerSpans(w, "person-lookup-worker-1");
@@ -165,23 +166,25 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("refuses a replayed run.queued rather than folding a second identity over the first", async () => {
-    const w = await world({ collectRebuilds: true });
+    const w = await world();
     const queued = queuedEventOf(w, { seed: 1 });
     // Identity attributes are write-once. A second `run.queued` for the same
     // run would silently reset the attempt, the members and the details.
     w.projection.apply(queued);
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /identity attributes are write-once/);
-
-    // The JSONL still holds exactly one line, so the guarded rebuild restores
-    // the one true row rather than the duplicate that degraded it.
-    w.scheduledRebuilds[0]();
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /identity attributes are write-once/);
     assert.equal(w.projection.health().state, "live");
+
+    // The timeline still holds exactly one line, so the next ingest's rebuild
+    // restores the one true row rather than the duplicate that degraded it.
+    w.projection.ingestFromTimeline();
+    assert.equal(w.projection.logHealth().state, "live");
+    assert.equal(w.projection.runFold(uuidOf(1))?.eventCount, 1);
     assert.equal(w.projection.buildDashboardDayWire(DAY).queueSurfaces.length, 1);
   });
 
   it("refuses a RUN span that ended as skipped — skipped is a task-span outcome", async () => {
-    const w = await world({ collectRebuilds: true });
+    const w = await world();
     queuedEventOf(w, { seed: 1 });
     // The wire union permits the shape (one outcome enum serves both span
     // kinds); the fold is what knows a run cannot be conditionally skipped.
@@ -189,12 +192,12 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
       t: "span.ended", kind: "run", ts: w.clock.now().toISOString(), workflow: "person-lookup",
       runId: uuidOf(1), attempt: 1, traceId: traceOf(1), spanPath: traceOf(1), outcome: "skipped",
     });
-    assert.equal(w.projection.health().state, "degraded");
-    assert.match(w.projection.health().lastError ?? "", /skipped is a task-span outcome/);
+    assert.equal(w.projection.logHealth().state, "degraded");
+    assert.match(w.projection.logHealth().lastError ?? "", /skipped is a task-span outcome/);
   });
 
   it("counts running and queued runs apart in the workflow's status counts", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     for (const [seed, workerId] of [[1, "person-lookup-worker-1"], [2, "person-lookup-worker-2"]] as const) {
       queuedEventOf(w, { seed });
       w.authority.put(runRecordOf({ seed, lifecycle: { state: "running", ...CLAIM, workerId }, claimGeneration: 1, version: 2 }));
@@ -208,7 +211,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("orders the month calendar and the workflow badges deterministically", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     atDayOffset(w, 0);
     queuedEventOf(w, { seed: 1 });
     queuedEventOf(w, { seed: 2, workflow: "separations-kuali-finalization" });

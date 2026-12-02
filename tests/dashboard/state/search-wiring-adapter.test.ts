@@ -200,7 +200,7 @@ it("never uses an unregistered workflow's raw id as its display label", async ()
     results: [{ ...result(1), workflowId: "historical-workflow",
       registration: { state: "unregistered", reason: "workflow declaration unavailable" } }] });
   const snapshot = await readSearchSnapshot({ searchRuns: async () => historical }, { q: "" }, new AbortController().signal);
-  assert.equal(searchResults(snapshot)[0].workflow, "Unregistered workflow");
+  assert.equal(searchResults(snapshot)[0].workflow, "Unavailable workflow");
 });
 
 it("sends one search after the operator pauses, not one per keystroke", async () => {

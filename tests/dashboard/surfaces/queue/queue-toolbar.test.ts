@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { bulkUnavailableSentence } from "../../../../src/dashboard/app/commands/bulk-dispatch.js";
-import { PAUSE_ALL_EFFECT } from "../../../../src/dashboard/surfaces/shared/status/status-model.js";
+import { QUIT_EFFECT } from "../../../../src/dashboard/surfaces/shared/status/status-model.js";
 
 describe("the review dialog's third bucket", () => {
   it("speaks in the PAST about rows that were already gone when the batch was sent", () => {
@@ -18,7 +18,7 @@ describe("the review dialog's third bucket", () => {
 
 describe("quit dialog", () => {
   it("says what pausing does and does not claim the step finishes", () => {
-    assert.match(PAUSE_ALL_EFFECT, /A save in progress finishes first\. Other steps restart on Resume\./u);
-    assert.doesNotMatch(PAUSE_ALL_EFFECT, /Resume them next time|after their current step|Finishing current steps/u);
+    assert.match(QUIT_EFFECT, /A save in progress finishes first\. Other steps restart on Resume\./u);
+    assert.doesNotMatch(QUIT_EFFECT, /Resume them next time|after their current step|Finishing current steps/u);
   });
 });

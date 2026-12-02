@@ -1,6 +1,7 @@
 import { AssistantModelCatalogSchema, type AssistantModelCatalog, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, type AssistantM1RespondEnvelope, AssistantHistoryWireSchema, type AssistantHistoryWire,
   AssistantM1ConversationWireSchema, type AssistantM1ConversationWire, AssistantHistoryOperationSchema, type AssistantHistoryOperation, AssistantHistoryResultSchema, type AssistantHistoryResult, type AssistantM1Request,
-  AssistantStageResultSchema, type AssistantStageResult, AssistantActivityWireSchema, type AssistantActivityWire } from "../../../models/dashboard/assistant.js";
+  AssistantStageResultSchema, type AssistantStageResult, AssistantActivityWireSchema, type AssistantActivityWire,
+  AssistantTurnOperationSchema, AssistantTurnOperationResultSchema, type AssistantTurnOperation, type AssistantTurnOperationResult } from "../../../models/dashboard/assistant.js";
 import type { DashboardTransport } from "../transport.js";
 import { parseOrThrow } from "./query-parse.js";
 
@@ -8,6 +9,7 @@ export interface AssistantQueries {
   assistantModels?(signal?: AbortSignal): Promise<AssistantModelCatalog>;
   assistantModelPreference?(signal?: AbortSignal): Promise<AssistantModelPreferenceView>;
   assistantRespond(input: AssistantM1Request, signal?: AbortSignal): Promise<AssistantM1RespondEnvelope>;
+  assistantChangeTurn?(input: AssistantTurnOperation, signal?: AbortSignal): Promise<AssistantTurnOperationResult>;
   assistantHistory?(signal?: AbortSignal): Promise<AssistantHistoryWire>;
   /** Today's recorded assistant activity. */
   assistantActivity?(signal?: AbortSignal): Promise<AssistantActivityWire>;
@@ -35,6 +37,12 @@ export function createAssistantQueries(transport: DashboardTransport): Assistant
     },
     async assistantHistory(signal?: AbortSignal) {
       return parseOrThrow(AssistantHistoryWireSchema, "assistant-history", await transport.requestJson("/api/v1/assistant/history", signal === undefined ? {} : { signal }));
+    },
+    async assistantChangeTurn(input: AssistantTurnOperation, signal?: AbortSignal) {
+      const path = "/api/v1/assistant/turns";
+      return parseOrThrow(AssistantTurnOperationResultSchema, `POST ${path}`, await transport.requestJson(path, {
+        method: "POST", body: JSON.stringify(AssistantTurnOperationSchema.parse(input)), ...(signal === undefined ? {} : { signal }),
+      }));
     },
     async assistantActivity(signal?: AbortSignal) {
       return parseOrThrow(AssistantActivityWireSchema, "assistant-activity", await transport.requestJson("/api/v1/assistant/activity", signal === undefined ? {} : { signal }));

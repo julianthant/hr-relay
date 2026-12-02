@@ -192,9 +192,9 @@ export const AuthorityDatabase = new Proxy(RealAuthorityDatabase, {
       return (input: unknown, ...rest: OpenOptions) => {
         const path = AuthorityDatabaseOptionsSchema.parse(input).path;
         const admission = boundProfileAdmission(path);
-        const [clock, writeHooks, terminalHooks, lifecycleHooks, credentials] = rest;
+        const [clock, writeHooks, terminalHooks, lifecycleHooks, credentials, slowOperation] = rest;
         const database = target.open(admission, input, clock, writeHooks, terminalHooks, lifecycleHooks,
-          credentials ?? boundProfileCredentials(admission));
+          credentials ?? boundProfileCredentials(admission), slowOperation);
         fixturePaths.set(database, path);
         return database;
       };

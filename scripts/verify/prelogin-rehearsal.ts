@@ -1,14 +1,13 @@
 /** Copy rehearsal of startup and dashboard preflight. Never writes the source workspace. */
-import { execFileSync } from "node:child_process";
 import { createServer } from "node:net";
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Entry } from "@napi-rs/keyring";
 import { z } from "zod";
-import { initializeRegisteredPersonStores, prepareApplicationDataWorkspace } from "../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores, prepareApplicationDataWorkspace } from "../../src/backend/app/composition/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { probePrimaryDisplay } from "../../src/backend/app/host/primary-display.js";
 import { createDashboardPreflight } from "../../src/backend/app/preflight/dashboard-runners.js";
@@ -17,6 +16,7 @@ import type { RuntimeAdmission } from "../../src/backend/storage/admission/admis
 import { acquireDashboardEntrypointAdmission } from "../../src/backend/storage/admission/bootstrap-admission.js";
 import { acquireRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../src/backend/storage/configuration/credential-store.js";
+import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../src/backend/storage/configuration/duo-signing.js";
 import { hostConfigFacts } from "../../src/models/config/host-display.js";
 import { ConfigSchema } from "../../src/models/config/schema.js";
 import { hostAwareResolutionEnvironment } from "../../src/models/config/secrets.js";
@@ -144,9 +144,31 @@ function readCurrentConfig(stateRoot: string): { readonly config: z.output<typeo
   } finally { db.close(); }
 }
 
-/** cp's own diagnostics name source paths, so they are captured and dropped. */
+export function copyDisposableProfile(source: string, target: string, scope: "tracker" | "workspace"): void {
+  const sourceRoot = realpathSync(source), targetRoot = realpathSync(target);
+  const fromSource = relative(sourceRoot, targetRoot);
+  if (!lstatSync(target).isDirectory() || readdirSync(targetRoot).length !== 0
+    || !isAbsolute(fromSource) && fromSource !== ".." && !fromSource.startsWith(`..${sep}`)) {
+    throw new Error("profile-clone-target-refused");
+  }
+  // Place the signing fence before copying any of the source's credential authority.
+  writeFileSync(join(targetRoot, DISPOSABLE_PROFILE_CLONE_MARKER), "", { flag: "wx", mode: 0o600, flush: true });
+  const trackerOnly = scope === "tracker";
+  const sourceMarker = join(sourceRoot, DISPOSABLE_PROFILE_CLONE_MARKER);
+  cpSync(trackerOnly ? join(sourceRoot, ".tracker") : sourceRoot, trackerOnly ? join(targetRoot, ".tracker") : targetRoot, {
+    recursive: true, mode: constants.COPYFILE_FICLONE, preserveTimestamps: !trackerOnly, verbatimSymlinks: true,
+    filter(path) {
+      if (trackerOnly && lstatSync(path).isSymbolicLink()) throw new Error("profile-clone-source-symlink");
+      return path !== sourceMarker;
+    },
+  });
+}
+
 export function copyWorkspace(source: string, target: string): void {
-  try { execFileSync("cp", ["-Rp", source, target], { stdio: ["ignore", "ignore", "pipe"] }); }
+  try {
+    mkdirSync(target, { mode: 0o700 });
+    copyDisposableProfile(source, target, "workspace");
+  }
   catch { throw new Error("prelogin-copy-failed"); }
 }
 

@@ -23,7 +23,7 @@ import { lifecycleCommandId } from "../lifecycle/run-record-service.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
-import { lifecycleRun, requireDescriptorMatchesEnvelope, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { createHash } from "node:crypto";
 
 export function deriveGateResultCheckpointFingerprint(result: unknown): string {
@@ -60,7 +60,9 @@ export function executeResolveGate(
       `run ${request.target.runId} is parked on gate ${current.lifecycle.gateId}, not ${request.target.gateId}`,
     );
   }
-  const descriptor = resolveDescriptorOrReject(dependencies, request, current.envelope.workflow);
+  const approvingOcr = current.envelope.workflow === "ocr" && String(request.target.gateId) === "approve-records";
+  const descriptor = approvingOcr ? requireOcrReviewDescriptor(dependencies, repositories, request, current)
+    : resolveDescriptorOrReject(dependencies, request, current.envelope.workflow);
   requireDescriptorMatchesEnvelope(request, descriptor, current);
   const node = descriptorRuntimeNodes(descriptor)
     .find((candidate) => candidate.kind === "gate" && String(candidate.id) === String(request.target.gateId));
@@ -110,7 +112,7 @@ export function executeResolveGate(
     );
   }
   verifyGateEvidenceCurrent(request, descriptor, node, evidenceScope, now, current);
-  if (current.envelope.workflow === "ocr" && String(node.id) === "approve-records") {
+  if (approvingOcr) {
     const approval = request.payload.ocrApproval;
     if (approval === undefined || request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
     const review = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);

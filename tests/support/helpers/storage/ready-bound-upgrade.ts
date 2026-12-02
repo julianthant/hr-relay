@@ -199,3 +199,14 @@ export const workbookFormats = [
   { format: "named-all", schema: RunWorkbookNamedAllRowsReferenceSchema, value: { request: { ...allWorkbookRequest, versionId: "selected" }, snapshot: namedWorkbookSnapshot } },
   { format: "selected-row", schema: RunWorkbookSelectedRowReferenceSchema, value: { request: { ...workbookReferenceValue.request, versionId: "selected", selectedRow: { sheetId: "people", rowId: "person" } }, snapshot: namedWorkbookSnapshot } },
 ];
+
+/** Expected `run_search` rows after upgrading to current: no OCR terms, and migration 54 turns queued-event actor sources into admission sources. */
+export function upgradedRunSearch(rows: readonly Record<string, unknown>[]) {
+  return rows.map(row => {
+    if (typeof row.actor_source_json !== "string") return { ...row, ocr_subject_terms: null };
+    const sources = JSON.parse(row.actor_source_json) as { kind: string; event?: { payload: { event: { actorId: string } } } }[];
+    const actor_source_json = JSON.stringify(sources.map(source => source.kind === "queued" && source.event
+      ? { kind: "admission", runId: row.run_id, actorId: source.event.payload.event.actorId } : source));
+    return { ...row, actor_source_json, ocr_subject_terms: null };
+  });
+}

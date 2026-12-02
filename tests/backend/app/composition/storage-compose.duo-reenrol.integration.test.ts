@@ -6,15 +6,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
-import { composeProfileRuntime, initializeRegisteredPersonStores, type ProfileCommandActivity } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime, type ProfileCommandActivity } from "../../../../src/backend/app/composition/storage-compose.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { requireLifecycleApplied, RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import type { WorkerMemberView } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { DuoReenrolOperationSchema } from "../../../../src/models/profiles/profile.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { finishProfileOnboarding, readAuthenticatedCredentialFixture, registerBoundProfile, rewriteAuthenticatedCredentialFixture, syntheticOnboardingDuo, unregisterBoundProfile, withFixtureUcpath } from "../../../support/helpers/admission-fixture.js";
@@ -74,8 +77,11 @@ function assertCommittable(f: Staged) {
 
 it("lets runs start while setup is open, refuses commit while one is unsettled, and commits the idle profile", async () => {
   const f = await stagedRuntime();
+  let stopped = false;
+  f.runtime.beginSupervisorConstruction(f.active.token);
+  f.runtime.bindSupervisor(f.active.token, { snapshot: () => stopped ? [] : [idleWorker], stopAll: async () => { stopped = true; return []; } });
   f.startRun();
-  await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" });
+  await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } });
   assertCommittable(f);
   for (const run of f.context.database.readProfileResourceCustody().runs) {
     requireLifecycleApplied(f.lifecycle.transition({ commandId: randomUUID(), runId: run.envelope.runId, expectedVersion: run.version,
@@ -86,17 +92,19 @@ it("lets runs start while setup is open, refuses commit while one is unsettled, 
   assert.equal(f.runtime.selectedContext(f.active.token), f.context);
 });
 
-const live: WorkerMemberView = { member: { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 },
+const idleWorker: WorkerMemberView = { member: { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 },
   lifetimeId: "aaaaaaaa-0001-4000-8000-000100000000", version: 0, state: "running", directive: "run", pid: 4242,
   startedAt: AT, activity: { state: "idle" }, browsers: [], exit: undefined, held: undefined };
 
-it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker child or a command is live", async () => {
+it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker holds a run or a command is live", async () => {
   for (const hold of ["child", "command"] as const) {
     const f = await stagedRuntime();
     let liveHold = true;
     if (hold === "child") {
+      let stopped = false;
       f.runtime.beginSupervisorConstruction(f.active.token);
-      f.runtime.bindSupervisor(f.active.token, { snapshot: () => liveHold ? [live] : [], stopAll: async () => [] });
+      const claimed: WorkerMemberView = { ...idleWorker, activity: { state: "waiting", runId: RunIdSchema.parse(QUEUED_RUN.envelope.runId), waiting: "closing" } };
+      f.runtime.bindSupervisor(f.active.token, { snapshot: () => stopped ? [] : [liveHold ? claimed : idleWorker], stopAll: async () => { stopped = true; return []; } });
     } else {
       const command: ProfileCommandActivity = { hasUnquiescedWork: () => liveHold, requestCancellation() {}, awaitCancellation: () => Promise.resolve() };
       f.runtime.registerCommandActivity(f.active.token, command);
@@ -118,6 +126,24 @@ it("refuses commit with PROFILE_DUO_REENROL_BUSY for an open write intent, a hel
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" }, Object.keys(facts)[0]);
     spy.mockRestore();
     assertCommittable(f);
+  }
+});
+
+it("refuses commit with the retryable PROFILE_DUO_REENROL_BUSY while another writer holds the lock at either idle check, then commits", async () => {
+  for (const check of [1, 2]) {
+    const f = await stagedRuntime();
+    const transaction = f.context.database.withAuthorityTransaction.bind(f.context.database);
+    let calls = 0;
+    const spy = vi.spyOn(f.context.database, "withAuthorityTransaction").mockImplementation((...args: Parameters<typeof transaction>) => {
+      if (++calls === check) throw new AuthorityWriterBusyError({ cause: new Error("database is locked") });
+      return transaction(...args);
+    });
+    await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: undefined }, `check ${String(check)}`);
+    assertCommittable(f);
+    assert.equal(f.runtime.session.duoReenrolCommitHeld(f.active.profileId), false);
+    assert.deepEqual(await f.commit(), { state: "active", token: f.active.token, epoch: f.active.epoch, profileId: f.active.profileId });
+    spy.mockRestore();
+    assert.notEqual(f.duo().identity, f.before.identity);
   }
 });
 

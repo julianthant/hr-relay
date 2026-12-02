@@ -8,7 +8,7 @@ import { AuthoritySourceClosureUnprovedError } from '../../../../src/backend/sto
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 for (const uncertain of [false, true]) it(`bootstrap ${uncertain ? "retains" : "releases"} actual parent custody after ${uncertain ? "unproved closure" : "ordinary refusal"}`, async () => {

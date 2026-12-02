@@ -16,7 +16,8 @@ import { FixedLayoutRefusedError } from "../../storage/maintenance/fixed-layout.
 import { assertDashboardBuildCurrent } from "../composition/dashboard/build-identity.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
 import { registerDashboardStopSignal } from "../composition/runtime-composition.js";
-import { AutomaticPersonRepairRefusedError,FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,RegisteredPersonUpgradeRefusedError,removePendingShutdownBackup,RuntimeCustodyUncertainError,writePendingShutdownBackup } from "../composition/storage-compose.js";
+import { FINISH_SHUTDOWN_BACKUP,hasPendingShutdownBackup,readPendingShutdownBackup,removePendingShutdownBackup,writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
+import { AutomaticPersonRepairRefusedError, RegisteredPersonUpgradeRefusedError, RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace,rebuildRuntimeIsolation,runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { WORKER_GRACEFUL_STOP_TIMEOUT_MS, WorkerPoolError } from "../../runtime/workers/worker-pool.js";
@@ -197,7 +198,7 @@ async function runAdmittedEnvironmentBootstrap(
   if (entrypoint === "cli" && entrypointArgs[0] === "storage" && entrypointArgs[1] === FINISH_SHUTDOWN_BACKUP) {
     const [target, ...people] = entrypointArgs.slice(2);
     if (target !== workspace) throw new Error("shutdown-backup-workspace-mismatch");
-    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/storage-compose.js");
+    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
     const only = new Set(z.array(z.uuid()).min(1).parse(people));
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), only, remove: () => { removePendingShutdownBackup(workspace); },
       write: remaining => { writePendingShutdownBackup(workspace, remaining); },
@@ -207,7 +208,7 @@ async function runAdmittedEnvironmentBootstrap(
   if (repoRoot !== workspace && dependencies.acquireAdmission === undefined && !(lifetime.lock instanceof WorkerRuntimeLifetimeLock)) {
     const { sweepLeakedReadonlyAuthorityCopies } = await import("../../storage/sqlite/readonly-authority-snapshot.js");
     sweepLeakedReadonlyAuthorityCopies();
-    const { prepareApplicationDataWorkspace } = await import("../composition/storage-compose.js");
+    const { prepareApplicationDataWorkspace } = await import("../composition/startup-person-stores.js");
     try { await prepareApplicationDataWorkspace(repoRoot, workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay))); }
     catch (error) {
       if (error instanceof RegisteredPersonUpgradeRefusedError || error instanceof AutomaticPersonRepairRefusedError) throw error;
@@ -215,9 +216,9 @@ async function runAdmittedEnvironmentBootstrap(
     }
   }
   if (entrypoint === "cli" && entrypointArgs[0] === "dashboard" && dependencies.acquireAdmission === undefined) {
-    const { initializeRegisteredPersonStores } = await import("../composition/storage-compose.js");
+    const { initializeRegisteredPersonStores } = await import("../composition/startup-person-stores.js");
     await initializeRegisteredPersonStores(workspace, rootLifetime(), hostConfigFacts(hostAwareResolutionEnvironment(probePrimaryDisplay)));
-    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/storage-compose.js");
+    const { backupRegisteredPeopleAtCleanShutdown } = await import("../composition/shutdown-backup.js");
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },
       write: remaining => { writePendingShutdownBackup(workspace, remaining); },
       backup: people => { process.stderr.write("[dashboard] finishing the last quit-time backup.\n"); return backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people); },

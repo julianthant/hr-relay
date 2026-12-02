@@ -760,7 +760,8 @@
         "tests/backend/storage/maintenance/account-deletion.integration.test.ts",
         "tests/backend/storage/maintenance/custody-availability.integration.test.ts",
         "tests/backend/systems/sharepoint/driver/interpreter.test.ts",
-        "tests/dashboard/surfaces/shell/onboarding.test.ts"
+        "tests/dashboard/surfaces/shell/onboarding.test.ts",
+        "tests/backend/app/composition/dashboard/profile-session-routes.session-proof.integration.test.ts"
       ]
     },
     {

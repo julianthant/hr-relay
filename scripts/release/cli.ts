@@ -26,7 +26,7 @@ try {
           "3. Merge the checked staging head into main through GitHub and publish a dated release with generated notes.",
           "4. Open or reuse the main-to-staging sync PR.",
           "5. Fetch and verify the release tag, switch the production checkout, install dependencies, and build the dashboard.",
-          "6. Start the production dashboard and confirm it is ready for sign-in.",
+          "6. Start the production dashboard, confirm it is signed out, and run the local smoke probe before reporting readiness.",
         ].join("\n"));
       },
       verifyPromotion: () => gh.verifyPromotion(),
@@ -34,7 +34,7 @@ try {
       publish: () => gh.publish(),
       syncStaging: () => gh.syncStaging(),
       deploy: () => production.deploy(gh.target()),
-      restartDashboard: () => production.restartDashboard(),
+      restartDashboard: () => production.restartDashboard(gh.target()),
     });
   } finally {
     await production.close();

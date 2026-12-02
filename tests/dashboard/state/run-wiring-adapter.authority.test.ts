@@ -716,6 +716,19 @@ function parkedClient(selected: LogSelection, sent: DashboardCommandRequest[], o
 }
 
 describe("served parked-write Logs decisions", () => {
+  it("withholds execution callbacks for an unavailable workflow even with cached parked choices", async () => {
+    const current = selectionAt(3), sent: DashboardCommandRequest[] = [];
+    const selected = { ...current, row: { ...current.row, workflowUnavailable: true as const } };
+    const write = parkedAt();
+    const { client } = parkedClient(selected, sent, { write });
+    const h = await harness(client, () => assert.fail("an unavailable workflow cannot ask for confirmation"));
+    await h.render(selected);
+    assert.equal(h.state?.state, "loaded");
+    assert.equal(h.state?.onDecision, undefined);
+    assert.equal(h.state?.onUcpathDecision, undefined);
+    assert.deepEqual(sent, []);
+  });
+
   function findingsWrite() {
     const write = parkedAt();
     const recheck = write.actions.find(action => action.kind === "command" && action.command === "recheck-write");

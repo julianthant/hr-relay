@@ -195,8 +195,9 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
   const registry = join(fixture.profile.machine.stateRoot, "machine", "profiles.json");
   const open = fs.openSync;
   let registryReads = 0;
+  const registryOpeners: string[] = [];
   const observeRegistry = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
-    if (path === registry) registryReads++;
+    if (path === registry) { registryReads++; registryOpeners.push(new Error("registry open").stack ?? ""); }
     return open(path, flags, mode);
   });
   syncBuiltinESMExports();
@@ -210,7 +211,7 @@ it.skipIf(process.platform === "win32")("reuses reply custody until the WAL chan
       const first = registryReads;
       await read();
       if (unchanged()) {
-        assert.equal(registryReads, first, "the next reply reuses unchanged custody");
+        assert.equal(registryReads, first, `the next reply reuses unchanged custody; extra opens:\n${registryOpeners.slice(first).join("\n---\n")}`);
         return;
       }
     }

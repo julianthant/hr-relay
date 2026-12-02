@@ -91,15 +91,26 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
       const attachments = value.files.map(file => ({ id: file.id, name: file.name }));
       for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
       if (identity === generation.current && authority === currentAuthority.current) {
+        const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
+        if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
+          await served.queue.enqueue(value.text, value.approvalMode, staged);
+          dispatched = true;
+          return { ...conversation, files: [...conversation.files, ...value.files] };
+        }
+        if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) {
+          throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
+        }
         served.onAction({ type: 'edit', value: value.text });
-        served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged: value.files.filter(file => file.stage?.state === 'staged').map(file => file.id) }); dispatched = true;
+        served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged });
+        dispatched = true;
       }
       return { ...conversation, files: [...conversation.files, ...value.files] };
     });
     return dispatched;
   }
+  const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
   function latest() { const element = transcript.current; if (element) element.scrollTop = element.scrollHeight; setShowLatest(false); }
-  return { conversation, error, busy, refuseAttachments, attachFile, transcript, showLatest, latest, send,
+  return { conversation, error, busy, refuseAttachments, attachFile, transcript, showLatest, latest, send, changeQueue,
     onScroll: () => { const el = transcript.current; if (el) setShowLatest(el.scrollHeight - el.clientHeight - el.scrollTop >= 48); },
     newChat: () => { generation.current += 1; setConversation({ id: crypto.randomUUID(), title: 'New chat', files: [] }); },
   };

@@ -1,5 +1,6 @@
-import { AssistantActivityWireSchema, AssistantHistoryOperationSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema } from "../../../../src/models/dashboard/assistant.js";
+import { AssistantActivityWireSchema, AssistantHistoryOperationSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantTurnOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_PLUGIN_MODULES, assistantToolEgress } from "./assistant-tool-egress.js";
+import { runPanelLeafOrigins } from "./run-panel-leaf-origins.js";
 import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityPopulationExportSchema } from "../../../../src/models/dashboard/activity-population.js";
 import { ChatGptAccountStatusSchema, ChatGptSignInStartResultSchema, ChatGptSignInCompletionSchema, ChatGptCancelResultSchema, ChatGptOcrTestResultSchema } from "../../../../src/models/dashboard/chatgpt-account.js";
 import { EditableWorkbookSchema, SavedWorkbookSchema, EditableWorkbookWireSchema, SavedWorkbookWireSchema,
@@ -30,6 +31,7 @@ import { DiagnosticBundleWireSchema } from "../../../../src/models/dashboard/dia
 import { WorkflowExplorerWireSchema } from "../../../../src/models/dashboard/explorer.js";
 import { DashboardDayWireSchema, QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { OcrCommandResultWireSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../../src/models/dashboard/run-panel-batch.js";
 import { WorkerCommandResultWireSchema } from "../../../../src/models/dashboard/worker-command-result.js";
 import { CrossDateSearchPageSchema } from "../../../../src/models/dashboard/search.js";
 import { EditableSettingsPathSchema, EditableSettingsWireSchema } from "../../../../src/models/dashboard/settings-editor.js";
@@ -778,6 +780,8 @@ export const REDACTION_SURFACES: readonly RedactionSurface[] = Object.freeze([
   { id: "wire/rerun-warning", egress: "operator-loopback", module: "src/models/dashboard/rerun-warning.ts", schema: RerunWarningWireSchema },
   { id: "wire/run-detail", egress: "operator-loopback", module: "src/models/dashboard/run-detail.ts", schema: RunDetailWireSchema },
   { id: "wire/run-detail-section", egress: "operator-loopback", module: "src/models/dashboard/run-detail.ts", schema: RunDetailSectionResponseSchema },
+  { id: "request/run-panel-batch", egress: "operator-loopback", module: "src/models/dashboard/run-panel-batch.ts", schema: RunPanelBatchIdsSchema },
+  { id: "wire/run-panel-batch", egress: "operator-loopback", module: "src/models/dashboard/run-panel-batch.ts", schema: RunPanelBatchSchema },
   { id: "wire/queue-surface", egress: "operator-loopback", module: "src/models/dashboard/projection.ts", schema: QueueSurfaceWireSchema },
   { id: "wire/dashboard-day", egress: "operator-loopback", module: "src/models/dashboard/projection.ts", schema: DashboardDayWireSchema },
   { id: "wire/stream-envelope", egress: "operator-loopback", module: "src/models/dashboard/subscription.ts", schema: DashboardStreamEnvelopeSchema },
@@ -800,6 +804,7 @@ export const REDACTION_SURFACES: readonly RedactionSurface[] = Object.freeze([
   { id: "wire/storage-doctor-latest", egress: "operator-loopback", module: "src/models/dashboard/storage.ts", schema: StorageDoctorLatestWireSchema },
   { id: "wire/editable-settings", egress: "operator-loopback", module: "src/models/dashboard/settings-editor.ts", schema: EditableSettingsWireSchema },
   { id: "request/assistant", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantM1RequestSchema },
+  { id: "request/assistant-turn", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantTurnOperationSchema },
   { id: "wire/assistant", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantM1RespondEnvelopeSchema },
   { id: "request/assistant-history", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantHistoryOperationSchema },
   { id: "wire/assistant-history", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantHistoryWireSchema },
@@ -1278,6 +1283,8 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].text", origin: "repository-authored" },
   { surface: "wire/workflow-explorer", path: "workflows[].timeline[].operatorFields[].display.cases[].value", origin: "repository-authored" },
   { surface: "request/assistant", path: "message", origin: "operator-authored" },
+  { surface: "request/assistant-turn", path: "request.message", origin: "operator-authored" },
+  { surface: "request/assistant-turn", path: "message", origin: "operator-authored" },
   ...["title", "draft", "composer"].flatMap(path => [{ surface: "request/assistant-history", path, origin: "operator-authored" as const },
     { surface: "wire/assistant-conversation", path, origin: "operator-authored" as const }]),
   { surface: "request/assistant-history", path: "text", origin: "repository-authored" },
@@ -1289,6 +1296,11 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   { surface: "wire/assistant-activity", path: "rows[].target.query.q", origin: "external-text" },
   { surface: "wire/assistant-activity", path: "rows[].target.query.facets.subject", origin: "captured-hr-value" },
   { surface: "wire/assistant-conversation", path: "messages[].attachments[].name", origin: "local-filesystem-name" },
+  { surface: "wire/assistant-conversation", path: "turnQueue.items[].attachments[].name", origin: "local-filesystem-name" },
+  { surface: "wire/assistant-conversation", path: "turnQueue.items[].message", origin: "operator-authored" },
+  { surface: "wire/assistant-conversation", path: "messages[].payload.recording.navigation.libraryId", origin: "repository-authored" },
+  { surface: "wire/assistant-conversation", path: "messages[].payload.recording.navigation.query.q", origin: "repository-authored" },
+  { surface: "wire/assistant-conversation", path: "messages[].payload.recording.navigation.query.facets.subject", origin: "captured-hr-value" },
   { surface: "egress/assistant-user-message", path: "content", origin: "operator-authored",
     exception: "Operator decision D1 (11-06): the operator's typed assistant message is sent to ChatGPT as typed, after maskOperatorText replaces Employee IDs with references and SSNs, emails, phone numbers and long digit runs with fixed markers." },
   { surface: "egress/assistant-replay", path: "answer", origin: "external-text",
@@ -1957,27 +1969,6 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   ]),
 );
 
-/** Streamed panel values, committed notes and settings keep the origins of their route fields. */
-const RUN_PANEL_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
-  const carried = new Set(decidableLeaves(DashboardStreamEnvelopeSchema).map(({ path }) => path));
-  const prefixes: readonly (readonly [string, string, string])[] = [
-    ["wire/run-detail", "", "rows[].value.detail."],
-    ["wire/run-detail-section", "", "rows[].value.sections[]."],
-    ["wire/run-detail-section", "payload.", "rows[].value.logs."],
-    ["wire/run-detail-section", "payload.notes[].", "notes[]."],
-    ["wire/editable-settings", "", "rows[].value.value."],
-  ];
-  const derived = new Map<string, SurfaceLeafOrigin>();
-  for (const entry of ROUTE_LEAF_ORIGINS) {
-    for (const [surface, strip, prefix] of prefixes) {
-      if (entry.surface !== surface || !entry.path.startsWith(strip)) continue;
-      const path = `${prefix}${entry.path.slice(strip.length)}`;
-      if (carried.has(path)) derived.set(path, { ...entry, surface: "wire/stream-envelope", path });
-    }
-  }
-  return [...derived.values()];
-})();
-
 /** A publication's `listed` row is the notification wire its `publication.notification` is, and its `target` is what
  * `GET /notifications/{id}/target` serves: a recovery or command result carries the command request and result it names. */
 const PUBLICATION_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
@@ -2017,7 +2008,11 @@ const PUBLICATION_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
     .filter(entry => carried.has(entry.path));
 })();
 
-export const SURFACE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze([...ROUTE_LEAF_ORIGINS, ...RUN_PANEL_LEAF_ORIGINS, ...PUBLICATION_LEAF_ORIGINS]);
+export const SURFACE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze([
+  ...ROUTE_LEAF_ORIGINS,
+  ...runPanelLeafOrigins(ROUTE_LEAF_ORIGINS, decidableLeaves(DashboardStreamEnvelopeSchema), decidableLeaves(RunPanelBatchSchema)),
+  ...PUBLICATION_LEAF_ORIGINS,
+]);
 
 /* ── 7. module dispositions ───────────────────────────────────────────────── */
 
@@ -2049,6 +2044,7 @@ export const SURFACE_MODULE_DISPOSITIONS: readonly SurfaceModuleDisposition[] = 
     { module: "src/models/dashboard/queue-parent.ts", state: "no-surface", reason: "Only opaque run identity and closed visibility; complete Queue text leaves are audited through projection.ts." },
     { module: "src/models/dashboard/projection.ts", state: "audited", reason: "the queue row and day projection are the operator's main surface" },
     { module: "src/models/dashboard/run-detail.ts", state: "audited", reason: "run detail and its sections carry everything one run touched" },
+    { module: "src/models/dashboard/run-panel-batch.ts", state: "audited", reason: "A bounded list of run IDs selects the existing audited Run Detail panel leaves on operator loopback." },
     { module: "src/models/dashboard/ucpath-findings.ts", state: "no-surface", reason: "Retained findings are audited through their containing run-detail section on operator loopback." },
     { module: "src/models/dashboard/calendar.ts", state: "audited", reason: "bounded dates, counts and generation only; no run or person data" },
     { module: "src/models/dashboard/activity-selection.ts", state: "audited", reason: "The served Activity report embeds a signed range/generation/digest token; strings are authored tokens only." },

@@ -3,6 +3,8 @@ import { createRunExecutorTestWorld } from "../../../../support/helpers/backend/
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { Server } from "node:http";
 import { afterEach, describe, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import * as writeSafety from "../../../../../src/backend/app/composition/dashboard/write-safety.js";
@@ -13,9 +15,11 @@ import * as streams from "../../../../../src/backend/transports/http/subscriptio
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { readTimelineRecords } from "../../../../../src/backend/storage/events/timeline-reader.js";
+import type { DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
+import { RunPanelBatchSchema } from "../../../../../src/models/dashboard/run-panel-batch.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { ActivityPopulationSelectionSchema } from "../../../../../src/models/dashboard/activity-population.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
@@ -30,7 +34,7 @@ import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/pre
 import { admitFixtureSlot, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
 import { createDashboardPortTestWorld } from "../../../../support/helpers/backend/dashboard-port-world.js";
-import { failureRecordOf, runRecordOf } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { failureRecordOf, runRecordOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { onboardingModule, personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { AuthorityDatabase as SyntheticAuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
@@ -46,18 +50,38 @@ afterEach(dashboard.cleanup);
 it("serves run routes and the stream panel through the composed navigation lane", async () => {
   const { readRunDetail, readRunSection, readRunSectionBody } = runDetails;
   const composed: runDetails.RunDetailQueryDeps[] = [];
+  const holdFirstBatch = Promise.withResolvers<() => void>();
+  let batchReads = 0;
   const compose = writeSafety.composeWriteSafety;
   vi.spyOn(writeSafety, "composeWriteSafety").mockImplementation(input => {
-    const deps = compose(input);
+    const { readLanes } = input;
+    assert.ok(readLanes);
+    const observed: DashboardReadLanes = { ...readLanes, read(definition, args, options) {
+      if (options?.slot?.slot === "run-panels") {
+        if (++batchReads === 1) return new Promise((resolve, reject) => {
+          holdFirstBatch.resolve(() => { void readLanes.read(definition, args, options).then(resolve, reject); });
+        });
+        if (batchReads === 2) return holdFirstBatch.promise.then(dispatch => {
+          dispatch();
+          return readLanes.read(definition, args, options);
+        });
+      }
+      return readLanes.read(definition, args, options);
+    } };
+    const deps = compose({ ...input, readLanes: observed });
     composed.push(deps.runDetailDeps);
     return deps;
   });
   const inPanel = new AsyncLocalStorage<boolean>();
+  let probePanel: (() => void) | undefined;
   const createHub = streams.createDashboardStreamHub;
   vi.spyOn(streams, "createDashboardStreamHub").mockImplementation(deps => {
     const panels = deps.runPanels;
     assert.ok(panels);
-    return createHub({ ...deps, runPanels: { read: (id, signal) => inPanel.run(true, () => panels.read(id, signal)) } });
+    return createHub({ ...deps, runPanels: { read: (id, signal) => inPanel.run(true, () => {
+      probePanel?.();
+      return panels.read(id, signal);
+    }) } });
   });
   const clock = manualClock(new Date(NOW));
   const profile = await dashboard.createProfileFixture(clock);
@@ -78,7 +102,10 @@ it("serves run routes and the stream panel through the composed navigation lane"
     envelope: { ...seed.envelope, configFingerprint: config.configFingerprint, configSnapshotId: config.configSnapshotId },
     input: { ...seed.input, workbookReferences: [] },
   });
-  database.authority.runs.enqueue(run);
+  database.withAuthorityTransaction(({ runs, runStateFacts }) => {
+    runs.enqueue(run);
+    runStateFacts.admit(run.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run", subtitle: null });
+  });
   const { runId, workflow, traceId, attempt } = run.envelope;
   const origin = `http://127.0.0.1:${String(runtime.port)}`;
   const path = `${origin}/api/v1/runs/${runId}`;
@@ -124,8 +151,9 @@ it("serves run routes and the stream panel through the composed navigation lane"
         protectedBindings: [{ kind: "test-data-local", name: "onboardingCanaryRosterRow", inputPath: "email", sourceId: randomUUID() }],
       } },
     });
-    database.withAuthorityTransaction(({ runs }) => {
+    database.withAuthorityTransaction(({ runs, runStateFacts }) => {
       assert.equal(runs.enqueue(canary).state, "inserted");
+      runStateFacts.admit(canary.envelope.runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject", subtitle: null });
       timeline.emit(runQueuedSpanEvent({ run: canary, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Protected test subject" }));
     });
     const canaryPath = `${origin}/api/v1/runs/${canary.envelope.runId}`;
@@ -159,6 +187,27 @@ it("serves run routes and the stream panel through the composed navigation lane"
     assert.deepEqual(canaryLogs.payload.nextCursor, { state: "absent", reason: "end-of-page" });
     assert.deepEqual(canaryLogs.payload.notes.map(({ message, fields }) => ({ message, fields })),
       [{ message: authored, fields: [{ key: "lastName", kind: "text", value: "Protected test subject" }] }, { message: "Run", fields: undefined }]);
+    if (index === 0) {
+      const url = `${origin}/api/v1/runs/panels?ids=`;
+      const init = { headers: { "x-relay-tab": randomUUID() } };
+      const first = fetch(`${url}${runId},${canary.envelope.runId}`, init);
+      const received = await Promise.race([holdFirstBatch.promise.then(() => true), first.then(() => false)]);
+      assert.ok(received, "one read reaches the batch slot");
+      const latest = await fetch(`${url}${canary.envelope.runId},${runId}`, init);
+      assert.equal(latest.status, 200);
+      const body = await latest.text();
+      const panels = RunPanelBatchSchema.parse(JSON.parse(body));
+      assert.deepEqual(panels.map(panel => panel.detail.runId), [canary.envelope.runId, runId]);
+      assert.deepEqual(panels[0]?.logs.notes, canaryLogs.payload.notes);
+      assert.doesNotMatch(body, /saffrin/iu);
+      const superseded = await first;
+      assert.equal(superseded.status, 409);
+      assert.match(await superseded.text(), /READ_SUPERSEDED/u);
+      assert.equal(batchReads, 2);
+      const duplicate = await fetch(`${url}${runId},${runId}`, init);
+      assert.equal(duplicate.status, 400);
+      await duplicate.body?.cancel();
+    }
     const logHits = RunLogSearchResponseSchema.parse(JSON.parse(await get("/log-search?q=search%20the%20logs", canaryPath)));
     assert.deepEqual(logHits.matchedNoteIds, [canaryLogs.payload.notes[0]?.noteId]);
     const committed = readTimelineRecords(database.authority.timelineEvents, 0, canary.envelope.runId).records.filter(record => record.payload.kind === "note");
@@ -263,14 +312,35 @@ it("serves run routes and the stream panel through the composed navigation lane"
   const readCaptures = captures.readRunCaptureAvailability;
   vi.spyOn(captures, "readRunCaptureAvailability").mockImplementation((...args) =>
     inCapture.run(true, () => readCaptures(...args)));
+  // Main's background composition fold reads authority on this thread by design; a fold reached from an HTTP request or a panel read is still guarded.
+  const inRequest = new AsyncLocalStorage<boolean>();
+  vi.spyOn(Server.prototype, "emit").mockImplementation(function (this: Server, event: string | symbol, ...args: unknown[]) {
+    const forward = () => EventEmitter.prototype.emit.call(this, event, ...args);
+    return event === "request" ? inRequest.run(true, forward) : forward();
+  });
+  const inBackgroundFold = new AsyncLocalStorage<boolean>();
+  const main = detailDeps.projection;
+  for (const fold of ["ingestAuthority", "rebuildFromAuthority", "reconcileWorkerAuthority"] as const) {
+    const original = main[fold].bind(main);
+    vi.spyOn(main, fold).mockImplementation(() => {
+      if (inRequest.getStore() === true || inPanel.getStore() === true) original();
+      else inBackgroundFold.run(true, original);
+    });
+  }
   let guardHttp = true;
-  const refuse = () => { throw new Error("request-thread run read touched authority"); };
+  let refused = 0;
+  const refuse = () => {
+    refused++;
+    throw new Error("request-thread run read touched authority");
+  };
   const readSnapshot = database.withAuthorityReadSnapshot.bind(database);
   vi.spyOn(database, "withAuthorityReadSnapshot").mockImplementation(read => {
-    if ((guardHttp || inPanel.getStore() === true) && inCapture.getStore() !== true) refuse();
+    // A panel read is guarded even when a background fold started it.
+    const guarded = inPanel.getStore() === true || (guardHttp && inBackgroundFold.getStore() !== true);
+    if (guarded && inCapture.getStore() !== true) refuse();
     return readSnapshot(read);
   });
-  vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
+  const transactionGuard = vi.spyOn(database, "withAuthorityTransaction").mockImplementation(refuse);
   vi.spyOn(database, "listItemAttemptHistorySources").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runFold").mockImplementation(refuse);
   vi.spyOn(detailDeps.projection, "runLogSnapshot").mockImplementation(refuse);
@@ -296,6 +366,45 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.equal(measured.panel.value.detail.runId, runId);
   assert.equal(measured.panel.value.logs.rows?.length, 201);
   assert.deepEqual(measured.panel.value.sections.map(section => section.section), ["workbook-writes"]);
+  const panelRefusedBefore = refused;
+  const stream = new AbortController();
+  const events = await fetch(`${origin}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day},run:${runId}`)}`, { signal: stream.signal });
+  assert.ok(events.ok && events.body !== null);
+  const reader = events.body.getReader();
+  const decoder = new TextDecoder();
+  let seen = "";
+  while (!seen.includes("\"run-panel\"")) {
+    const chunk = await reader.read();
+    assert.equal(chunk.done, false, "the stream closed before the first run panel");
+    seen += decoder.decode(chunk.value, { stream: true });
+  }
+  probePanel = () => { database.withAuthorityReadSnapshot(() => undefined); };
+  // A new run on the open day: main's background fold publishes a snapshot, which re-reads the open run panel.
+  const admittedId = randomUUID();
+  transactionGuard.mockImplementation(transact);
+  transact(({ runs, runStateFacts }) => {
+    runs.enqueue(RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: admittedId, itemId: admittedId, traceId: "pl-170000-2224" } }));
+    runStateFacts.admit(admittedId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Later run", subtitle: null });
+  });
+  transactionGuard.mockImplementation(refuse);
+  main.ingestAuthority();
+  await vi.waitFor(() => { assert.ok(refused > panelRefusedBefore, "a panel read started by a background fold must still be refused"); }, { timeout: 15_000 });
+  probePanel = undefined;
+  stream.abort();
+  await reader.cancel().catch(() => undefined);
+  // No request-triggered fold was refused above; the one below degrades main, so it runs last.
+  assert.notEqual(main.health().state, "degraded");
+  guardHttp = true;
+  // Counted around the synchronous fold, so a concurrent background refusal cannot land in it.
+  let foldRefusals: number | undefined;
+  vi.spyOn(runDetails, "readRunAttemptHistoryBody").mockImplementationOnce(() => {
+    const before = refused;
+    main.rebuildFromAuthority();
+    foldRefusals = refused - before;
+    throw new Error("request-triggered fold was not refused");
+  });
+  await (await fetch(`${path}/attempt-history?limit=1`)).text();
+  assert.equal(foldRefusals, 1, "a fold reached from an HTTP request must still be refused");
 });
 
 describe("recorded operation display data", () => {
@@ -348,5 +457,29 @@ describe("run detail HTTP parameters", () => {
       assert.equal(response.status, 400, invalid);
       assert.equal((await json(response)).code, "SCHEMA_INVALID");
     }
+  });
+
+  it("serves a retired workflow's attempt history and next cursor without the stored workflow ID", async () => {
+    const h = await harness();
+    const itemId = uuidOf(9880);
+    const firstBase = runRecordOf({ seed: 881, attempt: 1, workflow: "retired-workflow" });
+    const first = RunRecordSchema.parse({ ...firstBase, envelope: { ...firstBase.envelope, itemId } });
+    const secondBase = runRecordOf({ seed: 882, attempt: 2, workflow: "retired-workflow" });
+    const second = RunRecordSchema.parse({ ...secondBase, envelope: { ...secondBase.envelope, itemId, retryOf: first.envelope.runId } });
+    for (const run of [first, second]) h.database.authority.runs.enqueue(run);
+    const path = `/api/v1/runs/${first.envelope.runId}/attempt-history?limit=1`;
+    const body = await (await h.app.request(path)).text();
+    const history = ItemAttemptHistoryResponseSchema.parse(JSON.parse(body));
+    assert.ok(history.state === "available");
+    assert.deepEqual([history.item.workflowId, ...history.page.entries.map(entry => entry.workflowId)], ["unavailable-workflow", "unavailable-workflow"]);
+    assert.match(body, /"selected":\{[^}]*"workflowId":"unavailable-workflow"/u);
+    assert.ok(history.page.nextCursor);
+    const cursor: unknown = JSON.parse(Buffer.from(history.page.nextCursor, "base64url").toString("utf8"));
+    assert.ok(typeof cursor === "object" && cursor !== null && !("workflowId" in cursor));
+    const nextBody = await (await h.app.request(`${path}&cursor=${encodeURIComponent(history.page.nextCursor)}`)).text();
+    const next = ItemAttemptHistoryResponseSchema.parse(JSON.parse(nextBody));
+    assert.ok(next.state === "available");
+    assert.deepEqual(next.page.entries.map(entry => [entry.runId, entry.workflowId]), [[second.envelope.runId, "unavailable-workflow"]]);
+    assert.doesNotMatch(body + JSON.stringify(cursor) + nextBody, /retired-workflow/u);
   });
 });

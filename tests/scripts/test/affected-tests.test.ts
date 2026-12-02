@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 
@@ -118,6 +118,23 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(workflow, regenerated, 1)).toEqual({ core: false, shardCount: 1, shards: [[facts]] });
   });
 
+  it("ranks the predecessor-schema tests first when the actor-source or run-search schema changes", () => {
+    const predecessor = "tests/backend/storage/sqlite/worker-custody-predecessor.integration.test.ts";
+    const { root, write, commit } = fixture({ [predecessor]: 300, "tests/a.integration.test.ts": 300 });
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 1;");
+    write("src/other.ts", "export const value = 1;");
+    write("tests/a.integration.test.ts", 'import "../src/backend/storage/sqlite/run-state-facts.js"; import "../src/other.js";');
+    write(predecessor, "");
+    const base = commit();
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 2;");
+    const schema = commit();
+    write("src/other.ts", "export const value = 2;");
+    const other = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, schema, 1)).toEqual({ core: true, shardCount: 2, shards: [[predecessor]] });
+    expect(createAffectedTestsPlanner(root)(schema, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
+  });
+
   it("gives a test over the 300s target its own shard in task and full selection", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,
@@ -170,6 +187,26 @@ describe("affected integration tests", () => {
       shardCount: 1,
       shards: [["tests/surviving.integration.test.ts"]],
     });
+  });
+
+  it.each([
+    "tests/backend/runs/queries/queue-summaries.integration.test.ts",
+    "tests/backend/transports/http/subscriptions/dashboard-stream.run-panel.integration.test.ts",
+  ])("ranks the run-state projection test %s first when a run-state or timeline source changes", projection => {
+    const { root, write, commit } = fixture({ [projection]: 300, "tests/a.integration.test.ts": 300 });
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 1;");
+    write("src/other.ts", "export const value = 1;");
+    write("src/harness.ts", 'export { value } from "./backend/storage/sqlite/run-state-facts.js";');
+    write("tests/a.integration.test.ts", 'import "../src/backend/storage/sqlite/run-state-facts.js"; import "../src/other.js";');
+    write(projection, `import "${relative(dirname(projection), "src/harness.js")}";`);
+    const base = commit();
+    write("src/backend/storage/sqlite/run-state-facts.ts", "export const value = 2;");
+    const facts = commit();
+    write("src/other.ts", "export const value = 2;");
+    const other = commit();
+
+    expect(createAffectedTestsPlanner(root)(base, facts, 1)).toEqual({ core: true, shardCount: 2, shards: [[projection]] });
+    expect(createAffectedTestsPlanner(root)(facts, other, 1)).toEqual({ core: false, shardCount: 1, shards: [["tests/a.integration.test.ts"]] });
   });
 
   it("selects a changed integration test with no imports", () => {

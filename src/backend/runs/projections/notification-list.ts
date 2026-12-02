@@ -2,11 +2,13 @@ import { NotificationWireSchema, notificationSourceEventOf, notificationWireOf, 
 import { notificationStanding, type NotificationRecord, type NotificationStandingSources } from "../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema } from "../../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { readStoredNotificationSummary } from "../queries/stored-run-read.js";
 
 type NotificationProjectionDependencies = {
   display(record: NotificationRecord): NotificationDisplayContext;
   source(id: string): Parameters<typeof notificationSourceEventOf>[1];
   standing: NotificationStandingSources;
+  descriptors: { resolve(workflowId: string): unknown };
 };
 
 export type ServedNotificationRecord = NotificationRecord & Readonly<{ readOnlyHistory?: true }>;
@@ -18,7 +20,9 @@ export function notificationProjection(record: ServedNotificationRecord, nowMs: 
   const context = event?.kind === "storage-degraded" ? { state: "storage", concern: event.concern } as const
     : record.trigger === "storage" ? { state: "unavailable" } as const : deps.display(record);
   const standing = record.readOnlyHistory !== true && notificationStanding(record, deps.standing) ? true : undefined;
-  return notificationWireOf(record, nowMs, context, sourceEvent, record.readOnlyHistory, standing);
+  const workflowId = event !== undefined && "workflowId" in event ? event.workflowId : undefined;
+  const served = { ...record, summary: readStoredNotificationSummary(record.summary, id => deps.descriptors.resolve(id), workflowId, context) };
+  return notificationWireOf(served, nowMs, context, sourceEvent, record.readOnlyHistory, standing);
 }
 
 /** Group only retained source evidence; durable rows and their mutation revisions remain distinct. A cleared row is not listed. */

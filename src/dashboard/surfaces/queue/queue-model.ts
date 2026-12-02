@@ -14,6 +14,7 @@ import {
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";
 import { formatDuration } from "../../lib/date-format.js";
+import { useServedView } from "../../state/served-clock.js";
 
 /** ONE ROW'S ⓘ CONTENT, as a fold rather than as JSX.
  * WHAT THE ⓘ IS FOR, in the operator's own words */
@@ -89,13 +90,15 @@ export interface QueueItemGroup {
 }
 
 export function queueItemKey(surface: QueueSurfaceWire): string {
-  const sessionId = surface.session.state === "present" && surface.session.itemScope === "session" ? surface.session.sessionId : undefined;
-  return JSON.stringify([surface.workflowId, surface.itemId, sessionId]);
+  const sessionId = surface.session.state === "present" ? surface.session.sessionId : undefined;
+  // Every retired workflow shares the neutral ID, so a retained row groups only within its own session, or alone.
+  if (surface.workflowUnavailable === true) return JSON.stringify([surface.workflowId, surface.itemId, sessionId ?? surface.runId]);
+  return JSON.stringify([surface.workflowId, surface.itemId, surface.session.state === "present" && surface.session.itemScope === "session" ? sessionId : undefined]);
 }
 
 /** The served layout identifies presentation batches. */
 export function lookupBatchId(surface: QueueSurfaceWire): string | undefined {
-  return surface.session.state === "present" && surface.session.presentation?.layout === "batch"
+  return surface.workflowUnavailable !== true && surface.session.state === "present" && surface.session.presentation?.layout === "batch"
     ? surface.session.sessionId : undefined;
 }
 
@@ -274,6 +277,11 @@ export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string
     dsStatusOf(surface.status),
     queueGateAge(surface, nowIso),
   )).toLowerCase()}`;
+}
+
+/** The row's accessible name, re-read on each served clock tick for the gate age. */
+export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {
+  return useServedView(nowIso, now => queueRowAccessibleName(surface, now));
 }
 
 export function sortQueueBand<Row extends QueueSortRow>(

@@ -9,7 +9,9 @@ import { composeWorkerRuntime } from "../../../../src/backend/app/composition/wo
 import { runCredentialSourceRetentionCase } from "../../../support/helpers/credential-source-retention.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { WorkerControlRefusal } from "../../../../src/models/run/worker-control.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY } from "../../../../src/models/config/authority.js";
 import { readAppSettings } from "../../../../src/backend/storage/sqlite/settings-storage.js";
@@ -73,6 +75,38 @@ afterEach(_afterEachFixture0);
       expect(db.prepare("SELECT authority_generation,search_generation,search_state FROM database_states").get())
         .toEqual({authority_generation:1,search_generation:1,search_state:"ready"});}
     finally {db.close();}
+  });
+  it.each(["transaction","savepoint"] as const)("keeps a lost owner's refusal and the failed closure in custody when the %s rollback faults",async scope=>{
+    const f=await fixture();const authority=f.open();
+    const rollbackFault=new Error("injected-rollback-fault");
+    const exec:unknown=Reflect.get(DatabaseSync.prototype,"exec");if(typeof exec!=="function")throw new Error("missing native exec");
+    vi.spyOn(DatabaseSync.prototype,"exec").mockImplementation(function(this:DatabaseSync,sql:string){
+      Reflect.apply(exec,this,[sql]);
+      if(scope==="transaction"?sql==="ROLLBACK":sql.startsWith("ROLLBACK TO SAVEPOINT"))throw rollbackFault;
+    });
+    const unwind=(failure:Error):unknown=>{
+      const work=()=>{throw failure;};
+      try{authority.withAuthorityTransaction(()=>scope==="transaction"?work():authority.withAuthorityTransaction(work));}
+      catch(error){return error;}
+      throw new Error("transaction did not unwind");
+    };
+    const recovery=createBrowserSourceRecovery();
+    // Reads the closure the admission holds, then proves it so the fixture's lifetime can close.
+    const takeCustody=async(primary:Error):Promise<void>=>{
+      let held:unknown;
+      try{f.admission.assertBrowserRegistryCustody();}catch(error){held=error;}
+      if(!(held instanceof AuthoritySourceClosureUnprovedError))throw new Error("rollback fault was not held in custody");
+      expect(held.errors[0]).toBe(primary);expect(held.errors[1]).toBe(rollbackFault);
+      recovery.retain(held);await recovery.prove(async()=>{});
+    };
+    try{
+      const ownerLost=new WorkerControlRefusal("worker-execution-lost");
+      expect(unwind(ownerLost)).toBe(ownerLost);
+      await takeCustody(ownerLost);
+      const unrelated=new Error("unrelated failure");
+      expect(unwind(unrelated)).toBeInstanceOf(AuthoritySourceClosureUnprovedError);
+      await takeCustody(unrelated);
+    }finally{vi.restoreAllMocks();authority.close();}
   });
   it("refuses a current header whose index or immutable-evidence trigger is missing",async()=>{
     for(const object of ["DROP INDEX run_search_workflow_idx","DROP TRIGGER write_attempts_immutable"]) {
