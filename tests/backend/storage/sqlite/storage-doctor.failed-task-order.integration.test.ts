@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { it } from "vitest";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/storage-doctor.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { AFTER_NOW, CLOCK, admissionFor, backupDirectory, createImportedTimelineFixtureWriter,
+import { AFTER_NOW, CLOCK, admissionFor, backupDirectory,
   emitQueuedSpan, openDatabase, seedTerminalAuthority, testRoot } from "./storage-recovery-fixtures.js";
 
 it.each([
@@ -23,7 +24,7 @@ it.each([
 
   const { runId, attempt, traceId, workflow } = failed.envelope;
   const identity = { workflow, runId, attempt, traceId };
-  const writer = createImportedTimelineFixtureWriter({ stateRoot: root, clock: CLOCK, pid: 4242 });
+  const writer = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: CLOCK, pid: 4242 });
   const taskPath = `${traceId}/crm-dates#1.1`;
   writer.emit({ ...identity, t: "span.started", kind: "task", ts: NOW, spanPath: taskPath,
     parentSpanPath: traceId, name: "CRM dates" });
