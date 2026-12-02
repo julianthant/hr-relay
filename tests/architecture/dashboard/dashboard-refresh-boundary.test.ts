@@ -10,6 +10,7 @@ const COMPONENT_FACTORIES = new Set(["memo", "forwardRef", "lazy"]);
 const FIXTURE_ROOT = "tests/architecture/dashboard/fixtures";
 
 const isComponentName = (name: string): boolean => /^[A-Z]/.test(name);
+const isHookName = (name: string): boolean => /^use[A-Z0-9]/.test(name);
 
 function isComponentInitializer(node: ts.Expression | undefined): boolean {
   if (node === undefined) return false;
@@ -26,7 +27,14 @@ function isComponentInitializer(node: ts.Expression | undefined): boolean {
   return false;
 }
 
-/** Every exported binding of `text` that would stop Fast Refresh at this module. */
+function isFunctionInitializer(node: ts.Expression | undefined): boolean {
+  let current = node;
+  while (current !== undefined && (ts.isParenthesizedExpression(current) || ts.isAsExpression(current)
+    || ts.isSatisfiesExpression(current) || ts.isNonNullExpression(current))) current = current.expression;
+  return current !== undefined && (ts.isArrowFunction(current) || ts.isFunctionExpression(current));
+}
+
+/** Every exported binding of `text` that would stop Fast Refresh at this module, and every hook it declares. */
 export function refreshBoundaryViolations(fileName: string, text: string): string[] {
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const out: string[] = [];
@@ -79,6 +87,15 @@ export function refreshBoundaryViolations(fileName: string, text: string): strin
       }
     }
   }
+  const visit = (node: ts.Node): void => {
+    const name = ts.isFunctionDeclaration(node) ? node.name?.text
+      : ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
+        && isFunctionInitializer(node.initializer)
+        ? node.name.text : undefined;
+    if (name !== undefined && isHookName(name)) out.push(`hook: \`${name}\` is declared in a view file; move it to a sibling *-model.ts`);
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
   return out;
 }
 
@@ -87,7 +104,7 @@ function surfaceFiles(): string[] {
 }
 
 describe("dashboard refresh boundary (ref frontend-backend-integration)", () => {
-  it("every surface and app module exports components only", () => {
+  it("every surface and app module exports components only and declares no hook", () => {
     const files = surfaceFiles();
     expect(files.length).toBeGreaterThan(20);
     expect(files).toContain("src/dashboard/surfaces/settings/settings.tsx");
@@ -108,6 +125,10 @@ describe("dashboard refresh boundary (ref frontend-backend-integration)", () => 
       "const: `TONE` is an exported value that is not a component function",
       "const: `KINDS` is an exported value that is not a component function",
       "named export: `reexported` is an exported non-component value (lowercase name)",
+      "hook: `useThing` is declared in a view file; move it to a sibling *-model.ts",
+      "hook: `useLocalThing` is declared in a view file; move it to a sibling *-model.ts",
+      "hook: `useArrowThing` is declared in a view file; move it to a sibling *-model.ts",
+      "hook: `useCounter` is declared in a view file; move it to a sibling *-model.ts",
     ]);
     const clean = readFileSync(join(REPO_ROOT, FIXTURE_ROOT, "refresh-boundary-clean.tsx"), "utf8");
     expect(refreshBoundaryViolations("refresh-boundary-clean.tsx", clean)).toEqual([]);

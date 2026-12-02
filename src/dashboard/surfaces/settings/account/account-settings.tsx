@@ -8,6 +8,7 @@ import { formatDayTime, formatInstantDate } from "../../../lib/date-format.js";
 import { readBack } from "../../../app/commands/command-readback.js";
 import { DuoKeyNameSchema, type DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
+import { useSavedDialog, type Save } from "./account-settings-model.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../models/profiles/public-profile.js";
 
 export interface AccountValues {
@@ -188,23 +189,6 @@ export function RelayLoginRows({ login }: { login: RelayLogin }) {
     <PencilRow label="Password" shown="••••••••" pencilLabel="Change Relay password" title="Change password"
       dialog={close => <PasswordDialog close={close} onSave={(current, next) => apply("password", current, next)} />} />
   </>;
-}
-
-type Save = (currentPassword: string, next: string) => Promise<ErrorCatalogCode | undefined>;
-
-/** Runs a save that keeps the dialog open on a refusal; the refused code lands under the current-password field or the new value. */
-function useSavedDialog(close: () => void, onSave: Save) {
-  const [refused, setRefused] = useState<ErrorCatalogCode | undefined>();
-  const [saving, setSaving] = useState(false);
-  const run = async (current: string, next: string): Promise<void> => {
-    setSaving(true);
-    const code = await onSave(current, next);
-    if (code === undefined) { close(); return; }
-    setSaving(false);
-    setRefused(code);
-  };
-  const sentence = refused === undefined ? undefined : operatorFailureSentence(refused);
-  return { run, saving, clear: () => setRefused(undefined), onCurrent: refused === "PROFILE_CURRENT_PASSWORD_REFUSED" ? sentence : undefined, onNew: refused === undefined || refused === "PROFILE_CURRENT_PASSWORD_REFUSED" ? undefined : sentence };
 }
 
 function UsernameDialog({ close, onSave }: { close: () => void; onSave: Save }) {

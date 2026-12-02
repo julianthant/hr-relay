@@ -59,7 +59,7 @@ import {
   queueMemberRollup,
   partition,
   queueGateAge,
-  queueRowAccessibleName,
+  useQueueRowName,
   queueRowTitle,
   queueRowTitleTooltip,
   groupQueueAttempts,
@@ -938,10 +938,6 @@ export function QueueRow({
         </QueueRowGroup>
     </div>
   );
-}
-
-function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {
-  return useServedView(nowIso, now => queueRowAccessibleName(surface, now));
 }
 
 /** The row names carry the gate age, so they tick here; the row inside them keeps its last render. */

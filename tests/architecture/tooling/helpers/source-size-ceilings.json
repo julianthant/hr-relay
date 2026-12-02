@@ -32,14 +32,13 @@
     "src/backend/systems/new-kronos/driver/interpreter.ts": 908,
     "src/backend/systems/ucpath/driver/person-org-operation.ts": 923,
     "src/backend/systems/ucpath/driver/ui-registry.ts": 1534,
-    "src/backend/transports/http/subscriptions/dashboard-stream.ts": 917,
     "src/dashboard/app/loaded-app.tsx": 1178,
     "src/dashboard/ds/primitives/primitives-layout.tsx": 1017,
     "src/dashboard/ds/primitives/primitives-overlay.tsx": 889,
     "src/dashboard/kit/kit-page.tsx": 1473,
     "src/dashboard/state/run-wiring-adapter.ts": 1161,
     "src/dashboard/surfaces/intake/intake.tsx": 1434,
-    "src/dashboard/surfaces/queue/queue.tsx": 1183,
+    "src/dashboard/surfaces/queue/queue.tsx": 1179,
     "src/dashboard/surfaces/run-start/run-start-kit.tsx": 506,
     "src/dashboard/surfaces/run-start/run-start.tsx": 741,
     "src/models/dashboard/projection.ts": 877,
@@ -48,7 +47,7 @@
     "src/models/trust/evidence-classification.ts": 1289,
     "src/rules/commands/commands.ts": 1077,
     "src/workflow-kit/workflow-definition.ts": 1769,
-    "src/workflow-kit/workflow.ts": 1420,
+    "src/workflow-kit/workflow.ts": 1247,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
     "tests/architecture/logs/helpers/redaction-surface-audit.ts": 2135,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 1654,
@@ -196,7 +195,6 @@
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 46,
     "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 85,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
-    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 205,
-    "src/backend/transports/http/subscriptions/dashboard-stream.ts#DashboardStreamHub": 36
+    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 205
   }
 }
