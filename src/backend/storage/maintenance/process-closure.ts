@@ -19,11 +19,11 @@ function requireRoot(path: string, descendants = false): void {
 /** Process arguments and filenames stay private. An incomplete OS query never proves absence. */
 export function proveProfileRootsUnused(roots: readonly string[]): void {
   if (process.platform !== "darwin") refuse();
-  // lsof -p exits 1 with no stderr when a listed process has exited.
+  // lsof -p exits 1 with no stderr when a listed process has exited; only then may its output be empty.
   const query = (command: string, args: string[], exitedAllowed = false) => {
     const result = profileProcessQuery.spawnSync(command, args, { encoding: "utf8", timeout: 10_000, maxBuffer: 32 * 1024 * 1024 });
     if (result.error !== undefined || result.signal !== null || result.stderr.length !== 0
-      || (result.status !== 0 && !(exitedAllowed && result.status === 1))) refuse();
+      || (result.status !== 0 && !(exitedAllowed && result.status === 1)) || (result.status === 0 && result.stdout.length === 0)) refuse();
     return result.stdout;
   };
   const processes = query("/bin/ps", ["-axo", "pid=,command=", "-ww"]);
