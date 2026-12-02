@@ -214,11 +214,11 @@ export function productionRelease(report: (message: string) => void) {
       } catch (error) {
         try {
           await stop();
+          await holdStoppedDashboard();
           const main = `GitHub main remains at the new merge ${target.commit}.`;
           if (previous === undefined) {
             report(`${main} No previous release tag was found. The dashboard is stopped.`);
           } else {
-            await holdStoppedDashboard();
             deploy(previous);
             report(`${main} The production checkout is at ${previous.tag}. The dashboard is stopped.`);
           }

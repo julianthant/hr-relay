@@ -177,7 +177,10 @@ describe("production dashboard smoke", () => {
   });
 });
 
-function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>) {
+function failedRelease(previous: boolean, { postSmokeLookup, competingListener = false }: {
+  postSmokeLookup?: () => Promise<void>;
+  competingListener?: boolean;
+} = {}) {
   const home = temporary();
   const checkout = join(home, "Projects", "hr-relay");
   if (postSmokeLookup === undefined) releaseCheckout("failed: sign-in route\n", 1, checkout);
@@ -226,9 +229,11 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
     running = true;
     return child as unknown as ReturnType<typeof spawn>;
   });
-  vi.mocked(spawnSync).mockImplementation(() => running
-    ? { status: 0, stdout: String(child.pid), stderr: "" } as ReturnType<typeof spawnSync>
-    : { status: 1, stdout: "", stderr: "" } as ReturnType<typeof spawnSync>);
+  vi.mocked(spawnSync).mockImplementation(() => {
+    const competingPid = competingListener && operations.includes("stop dashboard") ? "4322" : "";
+    const stdout = running ? String(child.pid) : competingPid;
+    return { status: stdout === "" ? 1 : 0, stdout, stderr: "" } as ReturnType<typeof spawnSync>;
+  });
   vi.mocked(execFileSync).mockImplementation((program, args = []) => {
     const command = args.join(" ");
     if (program === "lsof") return `n${checkout}`;
@@ -249,7 +254,7 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
     throw new Error(`Unexpected command: ${program} ${command}`);
   });
   const api = `repos/${repository}`;
-  const run = vi.fn((program: string, args: string[]) => {
+  const run = (program: string, args: string[]) => {
     operations.push(`${program} ${args.join(" ")}`);
     if (program === "git" && args[0] === "ls-remote") return tags;
     if (program === "gh") {
@@ -266,7 +271,7 @@ function failedRelease(previous: boolean, postSmokeLookup?: () => Promise<void>)
       if (args[1] === `${api}/compare/staging...${attempted.commit}`) return JSON.stringify({ ahead_by: 0 });
     }
     throw new Error(`Unexpected command: ${program} ${args.join(" ")}`);
-  });
+  };
   const github = githubRelease("42", run, report);
   const production = productionRelease(report);
   return {
@@ -312,14 +317,24 @@ describe("failed production release", () => {
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
 
     expect(operations.filter(command => command.startsWith("git switch"))).toEqual([`git switch --detach refs/tags/${attempted.tag}`]);
-    expect(operations.at(-1)).toBe("stop dashboard");
+    expect(operations.slice(-3)).toEqual(["stop dashboard", "lock", "unlock"]);
     expect(operations.some(command => /^(git (push|revert)|gh workflow run)\b/u.test(command))).toBe(false);
     expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. No previous release tag was found. The dashboard is stopped.`);
   });
 
+  it("reports unconfirmed rollback if a competing listener remains on the first release", async () => {
+    const { attempted, operations, release, report } = failedRelease(false, { competingListener: true });
+
+    await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route. Local rollback could not be confirmed.");
+
+    expect(operations.filter(command => command.startsWith("git switch"))).toEqual([`git switch --detach refs/tags/${attempted.tag}`]);
+    expect(operations.slice(-3)).toEqual(["stop dashboard", "lock", "unlock"]);
+    expect(report).not.toHaveBeenCalledWith(expect.stringContaining("The dashboard is stopped."));
+  });
+
   it("uses the same rollback when the lookup fails after smoke passes", async () => {
     const lookup = vi.fn(async () => { throw new Error(privateDiagnostic); });
-    const { before, operations, release, report } = failedRelease(true, lookup);
+    const { before, operations, release, report } = failedRelease(true, { postSmokeLookup: lookup });
 
     await expect(release()).rejects.toThrow(/^Production release lookup failed\.$/u);
 
