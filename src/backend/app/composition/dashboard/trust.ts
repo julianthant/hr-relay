@@ -25,11 +25,9 @@ export function createTrustReadDependencies(input: { database: AuthorityDatabase
   return {
     trust: createReceiptService({ database, descriptors: [...READABLE_WORKFLOW_MODULES.map(module => module.descriptor), ...STEP_PROOF_DESCRIPTORS], runReader: reader }),
     captures: { runReader: reader, authority: database.authority.diagnosticBundles, artifactReader },
-    routes: {
-      diagnosticBundles: { runReader: registeredRunReader(reader, id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)),
-        authority: database.authority.diagnosticBundles, artifactReader },
-      explainReleaseLookup: (runId: string) => explainReleaseLookupFrom(database, runId),
-    },
+    diagnosticBundles: { runReader: registeredRunReader(reader, id => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)),
+      authority: database.authority.diagnosticBundles, artifactReader },
+    explainReleaseLookup: (runId: string) => explainReleaseLookupFrom(database, runId),
   };
 }
 

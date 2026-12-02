@@ -15,7 +15,7 @@ import { ProfileLoginRequestSchema, PublicProfileStateSchema } from "../../src/m
 import { ApplicationCommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { remote, type PublishedReleaseTarget } from "./github.js";
-import { probeProductionDashboard, probeProductionPersonLookup, type ProductionReleaseTarget } from "./production-smoke.js";
+import { probeProductionDashboard, probeProductionPersonLookup, ProductionSmokeError, type ProductionReleaseTarget } from "./production-smoke.js";
 import { waitForIdleDashboard } from "./release.js";
 
 const { backendPort, lockPort } = rebuildRuntimeIsolation;
@@ -185,8 +185,6 @@ export function productionRelease(report: (message: string) => void) {
       let shutdown: Promise<void> | undefined;
       const stop = () => shutdown ??= stopSpawnedDashboard(child?.pid);
       try {
-        const directory = mkdtempSync(join(tmpdir(), "relay-release-"));
-        const log = join(directory, "dashboard.log");
         await probeProductionDashboard({
           checkout, origin, target, git, stop,
           ...(checkLookupSubject === undefined ? {} : { checkLookupSubject: () => {
@@ -195,6 +193,7 @@ export function productionRelease(report: (message: string) => void) {
           } }),
           async waitForSignedOut() {
             await close();
+            const log = join(mkdtempSync(join(tmpdir(), "relay-release-")), "dashboard.log");
             report(`Starting the production dashboard. Startup log ${log}`);
             const fd = openSync(log, "wx", 0o600);
             let startupError: Error | undefined;
@@ -222,15 +221,18 @@ export function productionRelease(report: (message: string) => void) {
           },
         }, report);
         try { await postSmokeLookup?.(); }
-        catch (error) { throw new Error("Production release lookup failed.", { cause: error }); }
+        catch (error) {
+          if (error instanceof ProductionSmokeError) throw error;
+          throw new Error("Production release lookup failed.", { cause: error });
+        }
       } catch (error) {
         try {
           await stop();
+          await holdStoppedDashboard();
           const main = `GitHub main remains at the new merge ${target.commit}.`;
           if (previous === undefined) {
             report(`${main} No previous release tag was found. The dashboard is stopped.`);
           } else {
-            await holdStoppedDashboard();
             deploy(previous);
             report(`${main} The production checkout is at ${previous.tag}. The dashboard is stopped.`);
           }

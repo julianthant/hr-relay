@@ -37,7 +37,7 @@ const checkoutProbeTimeoutMs = 60_000;
 const lookupTimeoutMs = 5 * 60_000;
 const checkoutChecks = ["Fast Duo files", "full Chromium launch", "sign-in route", "full Chromium shutdown"] as const;
 
-class ProductionSmokeError extends Error {
+export class ProductionSmokeError extends Error {
   constructor(readonly check: string) {
     super(`Production dashboard smoke failed at ${check}.`);
     this.name = "ProductionSmokeError";

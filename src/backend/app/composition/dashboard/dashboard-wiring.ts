@@ -511,9 +511,9 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     preflight: createPreflightReportService({ dashboard: preflightAuthority, runtime: runtimePreflight, clock }),
     ...shell,
     projection,
-    runDetail: runDetailDeps,
-    data: dataQueries,
-    ...trustReads.routes,
+    runDetail: runDetailDeps, data: dataQueries,
+    diagnosticBundles: trustReads.diagnosticBundles,
+    explainReleaseLookup: trustReads.explainReleaseLookup,
     commands: { ...commands, async submit(command) {
       const result = await commands.submit(command);
       if (result.state === "applied") {
