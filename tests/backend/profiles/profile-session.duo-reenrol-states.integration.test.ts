@@ -162,13 +162,13 @@ describe("Duo re-enrolment session authority", () => {
 
   it("requires Duo readiness even when the active token and operation still match", async () => {
     const world = await createWorld();
-    let temporarilyUnready: string | undefined;
-    projectRegistry(world, registry => ({ ...registry, profiles: registry.profiles.map(row =>
-      row.profileId === temporarilyUnready ? { ...row, duoState: "pending" } : row) }));
+    let duoReady = true;
+    projectRegistry(world, registry => duoReady ? registry : { ...registry,
+      profiles: registry.profiles.map(row => ({ ...row, duoState: "pending" })) });
     const session = world.open();
     const active = await world.signUp(session, fields);
     const draft = session.beginDuoReenrol(active.token);
-    temporarilyUnready = active.profileId;
+    duoReady = false;
 
     assert.throws(() => session.beginDuoReenrol(active.token), refusal("PROFILE_AUTHORITY_UNAVAILABLE"));
     await assertDraftRefused(session, active.token, draft.operationId, "PROFILE_AUTHORITY_UNAVAILABLE");
