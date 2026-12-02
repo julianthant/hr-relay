@@ -30,7 +30,7 @@ describe("KitPage — specimen sections", () => {
       const section = doc.getElementById(id);
       assert.ok(section, `section #${id} missing`);
       assert.equal(section.querySelector("h2")?.textContent, heading);
-      assert.ok(section.children.length > 1 && section.children[1]!.innerHTML.trim() !== "", `section #${id} has no specimen`);
+      assert.ok(section.children[1]?.innerHTML.trim(), `section #${id} has no specimen`);
     });
   }
 });
