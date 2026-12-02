@@ -335,8 +335,9 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       if (ingress.testSubject !== undefined) {
         assertAdmission();
         if ((!ingress.dryRun && !isOrdinaryPersonLookupCanary(ingress)) || ingress.rerunSource !== undefined
-          || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
+          || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined) {
           throw new RerunRefusedError("invalid-value", "A test subject requires one new dry-run submission.");
+        }
         assertTestSubjectWorkflow(ingress, deps.descriptors.resolve(ingress.workflowId));
         admitted = await deps.admitTestSubject(ingress, signal);
       }

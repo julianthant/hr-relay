@@ -244,7 +244,7 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
     checkpoints: authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId),
     replayedCheckpoints,
     writes: authority.writeIntents.listByRun(run.envelope.runId),
-    writeSafetyCounts: authority.writeIntents.countDryRunEvidenceByRun(runId),
+    ...(releaseLookup ? { writeSafetyCounts: authority.writeIntents.countDryRunEvidenceByRun(runId) } : {}),
     ...(failure === undefined
       ? {}
       : { failure, sameFingerprintSeen: authority.failures.countByFingerprint(failure.fingerprint) }),

@@ -6,6 +6,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { githubRelease, remote, repository } from "../../../scripts/release/github.js";
 import { productionRelease } from "../../../scripts/release/production.js";
 import { probeCheckoutBrowser, probeProductionDashboard, probeProductionPersonLookup } from "../../../scripts/release/production-smoke.js";
@@ -217,7 +218,7 @@ describe("production Person Lookup", () => {
         return Response.json(plan);
       }
       if (path === "/api/v1/commands") {
-        const command: { commandId: string; target: unknown; payload: unknown } = JSON.parse(body ?? "");
+        const command = StartCommandRequestSchema.parse(JSON.parse(body ?? ""));
         expect(command.target).toEqual({ workflowId: "person-lookup", startPlanId: planId, expectedVersion: 1 });
         expect(command.payload).toEqual(plan.fingerprints);
         return Response.json({ commandId: command.commandId, state: "applied", affectedTargets: [{ family: "run", runId }] });

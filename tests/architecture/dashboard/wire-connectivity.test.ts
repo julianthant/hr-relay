@@ -156,7 +156,7 @@ it("admits every registered run read through its declared response producer", ()
     ["", ["readRunDetailBody"]],
     ["/attempt-history", ["readRunAttemptHistoryBody"]],
     ["/log-search", ["readRunLogSearchBody"]],
-    ["/:section", ["readRunSectionBody"]],
+    ["/:section", ["deps.explainReleaseLookup", "readRunSectionBody"]],
     ["/api/v1/search", ["deps.search.search", "deps.searchPage"]],
     ["/api/v1/dashboard", ["deps.queue.day"]],
     ["/ocr/commands/:commandId", ["deps.ocr.commandResult"]],
