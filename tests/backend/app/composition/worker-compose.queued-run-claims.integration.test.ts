@@ -12,6 +12,7 @@ import { readSettings } from "../../../../src/backend/runtime/settings/settings-
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -154,31 +155,48 @@ function assertStoppedWorkerLifetimes(repoRoot: string, clock: TestClock): void 
   }
 }
 
-function fixtureWorkerIpc(result: (request: WorkerLogMessage) => LogAppendResult = () => "inserted"): () => void {
+function fixtureWorkerIpc(result: (request: WorkerLogMessage) => LogAppendResult = () => "inserted") {
   const ipc = { send: Object.getOwnPropertyDescriptor(process, "send"), connected: Object.getOwnPropertyDescriptor(process, "connected"),
-    disconnect: Object.getOwnPropertyDescriptor(process, "disconnect") };
+    disconnect: Object.getOwnPropertyDescriptor(process, "disconnect"), on: Object.getOwnPropertyDescriptor(process, "on"),
+    off: Object.getOwnPropertyDescriptor(process, "off") };
+  const fixture = new EventEmitter();
+  const originalSend = process.send?.bind(process), on = process.on.bind(process), off = process.off.bind(process);
+  for (const [method, original] of [["on", on], ["off", off]] as const) {
+    Object.defineProperty(process, method, { configurable: true, value: (event: string, listener: (...args: unknown[]) => void) => {
+      if (event === "message") fixture[method](event, listener); else original(event, listener);
+      return process;
+    } });
+  }
+  const deliver = (message: unknown) => queueMicrotask(() => fixture.emit("message", message, undefined));
   Object.defineProperty(process, "send", { configurable: true, writable: true,
-    value: (message: unknown, _handle: unknown, _options: unknown, callback?: (error: Error | null) => void) => {
-      callback?.(null);
+    value: (message: unknown, ...rest: unknown[]) => {
+      if (!(typeof message === "object" && message !== null && "kind" in message && typeof message.kind === "string" && message.kind.startsWith("worker-"))) {
+        return originalSend !== undefined && Boolean(Reflect.apply(originalSend, process, [message, ...rest]));
+      }
+      const callback = rest.at(-1);
+      if (typeof callback === "function") Reflect.apply(callback, undefined, [null]);
       const log = WorkerLogMessageSchema.safeParse(message).data;
       if (log?.kind === "worker-log-append") {
         const outcome = result(log);
-        queueMicrotask(() => process.emit("message", { kind: "worker-log-ack", throughSeq: log.seq,
-          rows: [{ sequence: log.seq, eventId: log.record.eventId, result: outcome }] }, undefined));
+        deliver({ kind: "worker-log-ack", throughSeq: log.seq,
+          rows: [{ sequence: log.seq, eventId: log.record.eventId, result: outcome }] });
       } else if (log?.kind === "worker-log-flush") {
         result(log);
-        queueMicrotask(() => process.emit("message", { kind: "worker-log-flushed", requestId: log.requestId, throughSeq: log.throughSeq }, undefined));
-      } else if (typeof message === "object" && message !== null && "kind" in message && message.kind === "worker-ready") {
-        queueMicrotask(() => process.emit("message", { kind: "worker-log-enabled" }, undefined));
+        deliver({ kind: "worker-log-flushed", requestId: log.requestId, throughSeq: log.throughSeq });
+      } else if (message.kind === "worker-ready") {
+        deliver({ kind: "worker-log-enabled" });
       }
       return true;
     } });
   Object.defineProperty(process, "connected", { configurable: true, get: () => true });
   Object.defineProperty(process, "disconnect", { configurable: true, writable: true, value: () => undefined });
-  return () => {
-    for (const [key, descriptor] of Object.entries(ipc)) {
-      if (descriptor === undefined) Reflect.deleteProperty(process, key); else Object.defineProperty(process, key, descriptor);
-    }
+  return {
+    listeners: () => fixture.listenerCount("message"),
+    close() {
+      for (const [key, descriptor] of Object.entries(ipc)) {
+        if (descriptor === undefined) Reflect.deleteProperty(process, key); else Object.defineProperty(process, key, descriptor);
+      }
+    },
   };
 }
 
@@ -254,7 +272,7 @@ describe("composed worker runtime", () => {
     const stop = new AbortController();
     const refusal = Promise.withResolvers<void>();
     let flushesAfterRefusal = 0, budgetRefused = false;
-    const restoreIpc = fixtureWorkerIpc(log => {
+    const ipc = fixtureWorkerIpc(log => {
       if (log.kind === "worker-log-flush" && budgetRefused) flushesAfterRefusal++;
       if (log.kind === "worker-log-append" && log.record.payload.kind === "debug" && log.record.payload.event.code === "synthetic-budget-refusal") {
         budgetRefused = true;
@@ -264,12 +282,7 @@ describe("composed worker runtime", () => {
       return "inserted";
     });
     const secondId = randomUUID();
-    let firstIdle: (() => void) | undefined;
-    let secondIdle: (() => void) | undefined;
-    let failFirst: ((error: unknown) => void) | undefined;
-    let failSecond: ((error: unknown) => void) | undefined;
-    const idleAfterFirst = new Promise<void>((resolve, reject) => { firstIdle = resolve; failFirst = reject; });
-    const idleAfterSecond = new Promise<void>((resolve, reject) => { secondIdle = resolve; failSecond = reject; });
+    const idleAfterFirst = Promise.withResolvers<void>(), idleAfterSecond = Promise.withResolvers<void>();
     const input = composeInput({ repoRoot, clock, sessions: happySessionHarness(), poolIndex: POOL_INDEX_1, stopSignal: stop.signal });
     const slot = database.authority.workerSlots.active(WORKFLOW_ID)[0];
     const profile = input.admission.readProfileRegistry();
@@ -287,13 +300,12 @@ describe("composed worker runtime", () => {
       afterClaimAdmissionCheck: () => {
         const member = database.authority.workerSlots.active(WORKFLOW_ID)[0];
         if (member === undefined || database.authority.runs.listByWorker(member.workerId).some(run => runClaim(run) !== undefined)) return;
-        if (database.authority.runs.get(RUN_ID)?.lifecycle.state === "terminal") firstIdle?.();
-        if (database.authority.runs.get(secondId)?.lifecycle.state === "terminal") secondIdle?.();
+        if (database.authority.runs.get(RUN_ID)?.lifecycle.state === "terminal") idleAfterFirst.resolve();
+        if (database.authority.runs.get(secondId)?.lifecycle.state === "terminal") idleAfterSecond.resolve();
       },
     });
-    void running.catch((error: unknown) => { failFirst?.(error); failSecond?.(error); refusal.reject(error); });
     try {
-      await idleAfterFirst;
+      await Promise.race([idleAfterFirst.promise, running]);
       const member = database.authority.workerSlots.list(WORKFLOW_ID)[0]; assert.ok(member);
       const pool = database.authority.workerPools.get(WORKFLOW_ID); assert.ok(pool);
       const first = database.authority.runs.get(RUN_ID); assert.ok(first?.lifecycle.state === "terminal");
@@ -301,16 +313,16 @@ describe("composed worker runtime", () => {
       assert.equal(member.paused, false);
       assert.ok(reportSlowOperation);
       reportSlowOperation({ name: "synthetic-budget-refusal", durationMs: 100 });
-      await refusal.promise;
+      await Promise.race([refusal.promise, running]);
       seedQueuedRun(stateRoot, clock, personLookupQueuedRun({ runId: secondId, itemId: randomUUID() }));
-      await idleAfterSecond;
+      await Promise.race([idleAfterSecond.promise, running]);
       const second = database.authority.runs.get(secondId); assert.ok(second?.lifecycle.state === "terminal");
       assert.equal(second.lifecycle.outcome, "done");
       assert.deepEqual(database.authority.workerPools.get(WORKFLOW_ID), pool);
       assert.deepEqual(database.authority.workerSlots.get(member.workerId), member);
       assert.equal(second.lifecycle.state === "terminal" && second.claimGeneration, 1);
       assert.ok(flushesAfterRefusal > 0);
-    } finally { stop.abort(); try { await running; } finally { restoreIpc(); } }
+    } finally { stop.abort(); try { await running; } finally { ipc.close(); } }
   });
 
   it("boots a paused member that claims nothing, then claims on its idle repoll once the slot is resumed without any message", async () => {
@@ -416,17 +428,18 @@ describe("composed worker runtime", () => {
     assert.ok(slot && registry.activeProfileId);
     const listening = process.listeners("message");
     let routed = false, reported: unknown;
-    const restoreIpc = fixtureWorkerIpc();
+    const ipc = fixtureWorkerIpc();
     try {
       reported = await composeWorkerRuntime({
         ...input,
         args: [WORKFLOW_ID, "--pool-index", String(POOL_INDEX_1), "--drain", "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal),
           "--launch-command-id", randomUUID(), "--profile-id", registry.activeProfileId, "--session-generation", String(registry.sessionGeneration)],
         gateSourcePorts: [port],
-        afterClaimAdmissionCheck: () => { routed = process.listeners("message").some(listener => !listening.includes(listener)); throw primary; },
+        afterClaimAdmissionCheck: () => { routed = ipc.listeners() === 1; throw primary; },
       }).then(() => assert.fail("the worker must report its failures"), (error: unknown) => error);
-    } finally { restoreIpc(); }
+    } finally { ipc.close(); }
     assert.equal(routed, true, "the inherited launch must route worker IPC while the worker runs");
+    assert.equal(ipc.listeners(), 0, "the fixture worker IPC listener must be disposed");
     assert.deepEqual(process.listeners("message"), listening, "the IPC routing listener must be disposed");
     const seen = new Set<unknown>(), pending = [reported];
     while (pending.length > 0) {
