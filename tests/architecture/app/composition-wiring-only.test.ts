@@ -65,7 +65,7 @@ function forwardsOnly(callback: ts.ArrowFunction | ts.FunctionExpression): boole
   const body = callback.body;
   if (!ts.isBlock(body)) return ts.isCallExpression(body);
   if (body.statements.length !== 1) return false;
-  const only = body.statements[0]!;
+  const only = body.statements[0];
   const expression = ts.isReturnStatement(only) ? only.expression : ts.isExpressionStatement(only) ? only.expression : undefined;
   return expression !== undefined && ts.isCallExpression(expression);
 }
