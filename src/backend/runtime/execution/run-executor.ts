@@ -145,17 +145,18 @@ export async function executeClaimedRun(
     if (taskStepPending()) throw new Error("run-task-step-already-started");
     activeTaskStep = step;
   };
-  // The caller owns the enclosing checkpoint, outbox, failure or control transaction.
-  const finishTaskStep: RunExecutionContext["finishTaskStep"] = (outcome) => {
+  // A terminal failure writes the task span before the run span in the same transaction.
+  const finishTaskStep = (outcome: Parameters<RunExecutionContext["finishTaskStep"]>[0], delivery: "after-commit" | "before-run-end" = "after-commit"): void => {
     const active = activeTaskStep;
     if (active === undefined) return;
     const { fact: started, deliver } = active;
     const at = instant();
     recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null });
-    deps.authority.afterAuthorityCommit(() => {
-      activeTaskStep = undefined;
-      if (deliver !== undefined) deliverSettlementDiagnostic(() => deliver(outcome, at), deps.log);
-    });
+    deps.authority.afterAuthorityCommit(() => { activeTaskStep = undefined; });
+    if (deliver === undefined) return;
+    const emitStepEnd = () => deliverSettlementDiagnostic(() => deliver(outcome, at), deps.log);
+    if (delivery === "before-run-end") emitStepEnd();
+    else deps.authority.afterAuthorityCommit(emitStepEnd);
   };
 
   const transitionTo: RunExecutionContext["transitionTo"] = async (lifecycle, step) => {
@@ -229,7 +230,6 @@ export async function executeClaimedRun(
     if (pendingInterruptOf(current) === "stop-requested") throw new RunCancellationRequestedError("cancelled");
   };
 
-
   const terminalizeAsFailure: RunExecutionContext["terminalizeAsFailure"] = async (failure) => {
     const capture = deps.diagnostics;
     let prepared: DiagnosticBundle | undefined;
@@ -264,7 +264,7 @@ export async function executeClaimedRun(
         }));
         return "held";
       }
-      finishTaskStep("failed");
+      finishTaskStep("failed", "before-run-end");
       const authorization = buildTerminalAuthorization({
         run: current,
         authorizedAt: instant(),
