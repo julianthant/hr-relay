@@ -360,7 +360,9 @@ describe("backup log copy and state snapshot order", () => {
     }
     assert.equal(countRows(join(world.stateRoot, "timeline.db"), "SELECT count(*) AS count FROM timeline_events WHERE id=?", eventId), 1);
     world.closeDatabase();
-    const { manifestPath } = await takeStoppedProfileBackupFixture(world.admission, CLOCK);
+    const { manifests: [manifest] } = await takeStoppedProfileBackupFixture(world.admission, CLOCK);
+    assert.ok(manifest);
+    const manifestPath = join(world.backupDirectory, `${manifest.backupFileName}.manifest.json`);
     const { backupPath } = await verifyBackupManifestAtPath(world.admission, manifestPath);
     const [timelineCopy] = backupLogPaths(backupPath);
     assert.equal(countRows(timelineCopy, query, run.envelope.runId), 1);

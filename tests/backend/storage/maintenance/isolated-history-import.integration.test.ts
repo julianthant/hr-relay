@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
@@ -431,7 +431,9 @@ it("imports the verified timeline when the original is replaced during archive m
       renameSync(replacement, timeline);
       replaced = true;
     }
-    return Reflect.apply(prepare, this, [sql]);
+    const statement: unknown = Reflect.apply(prepare, this, [sql]);
+    assert.ok(statement instanceof StatementSync);
+    return statement;
   });
   try {
     await importIsolatedProfileData(copy.admission, copy.database, { source: { manifestPath, binding: source.admission.profileBinding },
