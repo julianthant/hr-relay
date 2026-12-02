@@ -107,6 +107,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/commands/` | `command-kernel.ts` coordinates operator command admission, dispatch, and settlement. `command-arms.ts` checks the command partition, `command-application.ts` and `command-refusal.ts` construct outcomes, and `command-replay.ts` authenticates replay and unsettled admission. `run-command-context.ts` handles run and workflow identity and lifecycle results. `start-command.ts`, `run-lifecycle-commands.ts`, `gate-command.ts`, `write-resolution-command.ts`, `intake-commands.ts`, `notification-commands.ts`, `worker-pool-commands.ts`, and `settings-command.ts` apply their respective commands. |
 | `runs/commands/write-command-target.ts` | Projects opaque write occurrence tokens and resolves them through private intent authority at HTTP ingress. |
 | `runs/queries/explorer.ts` and `explorer-review-spec.ts` | Definition-derived Explorer catalog and operator review: run options, scoped session requirements, ordered page/source cards and declared outcomes. |
+| `runs/queries/run-detail/read-lane.ts` | Run Detail lane dispatch, refusal mapping and single-snapshot panel batches. `src/models/dashboard/run-panel-batch.ts` bounds batch requests and responses. |
 | `runs/commands/command-refusal.ts` | Shared command rejection construction; runtime recovery imports it directly. |
 | `runs/lifecycle/` | Import `run-record-service.ts` for run creation, claims, recovery, and settlement. |
 | `runs/projections/` | Import `run-queue-projection.ts` for the day fold and served queue rows. |
@@ -337,6 +338,7 @@ tests/
 
 `tests/architecture/test-layout.test.ts` checks canonical filenames and mirrors against existing tracked source.
 Architecture, performance, type, and support trees are exempt from source mirroring.
+`tests/architecture/logs/helpers/run-panel-leaf-origins.ts` carries the audited route field origins into streamed and batched Run Detail panels.
 Architecture fixtures and helpers stay beside their owning guard families.
 Module behaviour tests mirror their source owners. For example, worker loop and session
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
