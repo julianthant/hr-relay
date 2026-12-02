@@ -271,6 +271,13 @@ jobs:
         run: |
           mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
           npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3
+      - name: Seed-copy Full coverage comparison
+        if: inputs.kind == 'fast' && github.ref == 'refs/heads/task/tests/seed-copy-speed' && matrix.suite == 'integration' && matrix.shard == 1
+        env:
+          RELAY_TEST_NATIVE: 1
+        run: |
+          npm run test:integration -- tests/scripts/profiles/seed-copy.integration.test.ts --reporter=verbose --maxWorkers=3 \
+            --coverage --no-coverage.thresholds --coverage.reporter=json --coverage.reportsDirectory="$RUNNER_TEMP/seed-copy-coverage"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

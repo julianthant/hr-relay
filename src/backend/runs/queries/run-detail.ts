@@ -658,7 +658,7 @@ interface RunDetailLaneResources {
 export function defineRunDetailLaneRead(module: string, compose: (context: LaneReadContext, facts: ProcessFacts) => RunDetailLaneResources) {
   const laneResources = new WeakMap<AuthorityDatabase, RunDetailLaneResources & { noteScanCache: RunNoteScanCache }>();
   return defineLaneRead(module, "run-detail", {
-    lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema, sourceProof: "per-read",
+    lane: "navigation", priority: "interactive", processFacts: true, args: RunReadRequestSchema,
     run(context, request) {
       const timeline = context.logs.timeline();
       return timeline.withReadSnapshot(() => laneReply(() => {
