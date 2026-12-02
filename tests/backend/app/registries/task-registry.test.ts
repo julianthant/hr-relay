@@ -75,6 +75,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/save-emergency-contact",
         "ucpath/search-person-match",
         "ucpath/search-person-org",
+        "ucpath/search-person-org-assignments",
         "ucpath/stage-emergency-contact",
         "ucpath/stage-hire",
         "ucpath/stage-paypath-work-study",
@@ -130,6 +131,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:separations/verify-identity-approval",
         "workflow:separations/verify-termination-receipt",
 
+        "workflow:ucpath-check/read-job-row",
         "workflow:work-study/read-transaction-plan",
       ],
     );

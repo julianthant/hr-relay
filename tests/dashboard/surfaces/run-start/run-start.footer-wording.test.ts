@@ -11,26 +11,28 @@ import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
 
-const PICKER: readonly RunStartWorkflow[] = parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows).map((entry): RunStartWorkflow => {
+const SERVED = parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows).map((entry): RunStartWorkflow => {
   const start = entry.start;
   return { workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId, role: entry.role, icon: entry.icon,
     enqueue: start.enqueue, version: start.version, steps: start.steps,
     inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
     spreadsheetIntake: start.spreadsheetIntake, requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference };
 });
-const STARTABLE = PICKER.filter(flow => flow.inputRun.state === "present");
+const STARTABLE = SERVED.filter(flow => flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly !== true);
 
 describe("Run dialog footer and priority wording", () => {
-  it("names the opened workflow in the footer, for every served workflow", async () => {
+  it("names every operator-startable workflow in the footer", async () => {
     assert.deepEqual(STARTABLE.map(flow => flow.label).sort(), ["CRM Document Download", "Onboarding", "Person Lookup", "Separations", "Work-Study"]);
     for (const workflow of STARTABLE) {
-      const dialog = await h.openDialog(h.stubClient({}), { workflows: PICKER, panelWorkflowId: workflow.workflowId });
+      const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: workflow.workflowId });
       assert.match(dialog.text(), new RegExp(`${workflow.label} · \\d+ of \\d+ steps`), workflow.workflowId);
       await h.cleanup();
     }
   });
   it("names the picked workflow after switching in the picker", async () => {
-    const dialog = await h.openDialog(h.stubClient({}), { workflows: PICKER, panelWorkflowId: STARTABLE[0].workflowId });
+    assert.ok(SERVED.some(flow => flow.workflowId === "ucpath-check"));
+    const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: STARTABLE[0].workflowId });
+    assert.doesNotMatch(dialog.text(), /Check in UCPath/u);
     for (const workflow of [...STARTABLE, ...STARTABLE].reverse()) {
       const button = [...document.body.querySelectorAll<HTMLButtonElement>('nav[aria-label="Workflow"] button')].find(node => node.textContent?.includes(workflow.label));
       assert.ok(button, workflow.label);

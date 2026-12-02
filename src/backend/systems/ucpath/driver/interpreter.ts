@@ -59,6 +59,7 @@ export interface UcpathPersonOrgOperations {
     assertCurrent: () => void,
     page: Page,
     input: z.output<typeof SearchPersonOrgInputSchema>,
+    retainAssignments?: true,
   ) => Promise<SearchPersonOrgOutput>;
   readonly readJobSummary: (
     assertCurrent: () => void,
@@ -129,9 +130,9 @@ export function createUcpathPersonOrgDriver(
       assertCurrent();
       return result;
     },
-    async searchPersonOrg(input) {
+    async searchPersonOrg(input, retainAssignments) {
       assertCurrent();
-      const result = await operations.searchPersonOrg(assertCurrent, page, input);
+      const result = await operations.searchPersonOrg(assertCurrent, page, input, retainAssignments);
       assertCurrent();
       return result;
     },

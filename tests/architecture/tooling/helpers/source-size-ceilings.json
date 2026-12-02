@@ -1,7 +1,7 @@
 {
   "files": {
     "src/backend/accounts/chatgpt-account-service.ts": 1367,
-    "src/backend/app/composition/dashboard/dashboard-wiring.ts": 608,
+    "src/backend/app/composition/dashboard/dashboard-wiring.ts": 587,
     "src/backend/app/composition/dashboard/profile-session-routes.ts": 672,
     "src/backend/app/composition/storage-compose.ts": 1160,
     "src/backend/app/composition/worker-compose.ts": 828,
@@ -29,7 +29,7 @@
     "src/backend/systems/kuali/driver/interpreter.ts": 1675,
     "src/backend/systems/kuali/driver/ui-registry.ts": 957,
     "src/backend/systems/new-kronos/driver/interpreter.ts": 908,
-    "src/backend/systems/ucpath/driver/person-org-operation.ts": 923,
+    "src/backend/systems/ucpath/driver/person-org-operation.ts": 904,
     "src/backend/systems/ucpath/driver/ui-registry.ts": 1534,
     "src/dashboard/app/loaded-app.tsx": 1178,
     "src/dashboard/ds/primitives/primitives-layout.tsx": 1017,
@@ -53,7 +53,7 @@
     "tests/architecture/logs/redaction-surface-scan.test.ts": 818,
     "tests/architecture/runs/control-command-single-path.test.ts": 1026,
     "tests/architecture/tooling/helpers/runner-invocation-audit.ts": 881,
-    "tests/backend/app/composition/dashboard/compose.assistant.integration.test.ts": 1427,
+    "tests/backend/app/composition/dashboard/compose.assistant.integration.test.ts": 1320,
     "tests/backend/app/preflight/runtime-admission.integration.test.ts": 1211,
     "tests/backend/profiles/profile-session.integration.test.ts": 1153,
     "tests/backend/runs/commands/intake-service.integration.test.ts": 805,
