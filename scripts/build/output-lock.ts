@@ -1,5 +1,7 @@
 // Node builtins and koffi only: the Electron shell imports this module directly.
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { closeSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
@@ -60,26 +62,47 @@ export async function withOutputLock<T>(outdir: string, work: () => T | Promise<
   try { return await work(); } finally { release(); }
 }
 
-/** The generation folder a pointer file names: `current`, or `previous`, the distinct generation the current one replaced; undefined when it names none. */
+/**
+ * The generation folder the `current` pointer file names: its first line is the current generation, its second the distinct one that current replaced,
+ * so one rename switches both. Undefined when it names none.
+ */
 export function pointedGeneration(outdir: string, pointer: "current" | "previous"): string | undefined {
-  try { const id = readFileSync(join(outdir, pointer), "utf8"); return GENERATION_NAME.test(id) ? join(outdir, id) : undefined; }
-  catch { return undefined; }
+  try {
+    const id = readFileSync(join(outdir, "current"), "utf8").split("\n")[pointer === "current" ? 0 : 1];
+    return id !== undefined && GENERATION_NAME.test(id) ? join(outdir, id) : undefined;
+  } catch { return undefined; }
 }
 
 export function currentGeneration(outdir: string): string | undefined { return pointedGeneration(outdir, "current"); }
 
 /**
  * Under the build lock: selects the current generation, starts a process from it and pins the generation for this process and the started one,
- * all before any build can prune. Undefined when nothing is published.
+ * all before any build can prune. Undefined when nothing is published. If the pin cannot be written, the started process and its group are
+ * killed and reaped before the error is thrown, so nothing runs unpinned.
  */
-export async function startPinned<T extends { readonly pid?: number }>(outdir: string, start: (generation: string) => T,
-  onBlocked?: () => void): Promise<{ readonly generation: string; readonly pin: string; readonly child: T } | undefined> {
-  return await withOutputLock(outdir, () => {
+export async function startPinned(outdir: string, start: (generation: string) => ChildProcess,
+  onBlocked?: () => void): Promise<{ readonly generation: string; readonly pin: string; readonly child: ChildProcess } | undefined> {
+  return await withOutputLock(outdir, async () => {
     const generation = currentGeneration(outdir);
     if (generation === undefined) return undefined;
     const child = start(generation);
-    return { generation, child, pin: writePin(outdir, basename(generation), child.pid === undefined ? [process.pid] : [process.pid, child.pid]) };
+    try {
+      return { generation, child, pin: writePin(outdir, basename(generation), child.pid === undefined ? [process.pid] : [process.pid, child.pid]) };
+    } catch (error) {
+      if (child.pid !== undefined) await reap(child, child.pid);
+      throw error;
+    }
   }, onBlocked);
+}
+
+async function reap(child: ChildProcess, pid: number): Promise<void> {
+  const exited = child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : once(child, "exit");
+  child.kill("SIGKILL");
+  // A detached child leads its own group; kill what it started too.
+  if (process.platform !== "win32") {
+    try { process.kill(-pid, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+  }
+  await exited;
 }
 
 /** Names a generation as in use by these processes; write it under the output lock so no prune runs between reading and pinning. Replaces `path` when given. */

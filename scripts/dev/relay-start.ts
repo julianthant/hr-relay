@@ -50,9 +50,9 @@ function bind(port: number, answer: (socket: Socket) => void): Promise<Server | 
 
 export const GENERATION = /^[a-f0-9]{64}$/u;
 
-/** The generation folder a bundle folder's `current` pointer names; undefined when none is published. */
+/** The generation folder a bundle folder's `current` pointer names on its first line; undefined when none is published. */
 export function publishedGeneration(outdir: string): string | undefined {
-  try { const id = readFileSync(join(outdir, "current"), "utf8"); return GENERATION.test(id) ? join(outdir, id) : undefined; }
+  try { const id = readFileSync(join(outdir, "current"), "utf8").split("\n")[0] ?? ""; return GENERATION.test(id) ? join(outdir, id) : undefined; }
   catch { return undefined; }
 }
 

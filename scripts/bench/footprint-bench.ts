@@ -300,7 +300,8 @@ let builtServe = "";
 async function buildServe() {
   const { buildBackend, buildRelay } = await import("../build/backend.js");
   const { BACKEND_BUILD_DIR } = await import("../../src/backend/app/host/backend-entry.js");
-  const workers = join(BACKEND_BUILD_DIR, await buildRelay());
+  // Pinned for this process, so publishes by other profiles during the trials cannot prune the generation the serve bundle starts workers from.
+  const workers = join(BACKEND_BUILD_DIR, await buildRelay({ pins: [process.pid] }));
   builtServe = join(serveBuild, await buildBackend(serveBuild, { "footprint-serve": "scripts/bench/footprint-serve.ts" },
     (url, source) => applyLaunchSeams("process.argv[2]", url, source), workers), "footprint-serve.js");
 }

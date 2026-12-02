@@ -66,12 +66,12 @@ function folderFiles(folder: string): Map<string, Buffer> {
 }
 
 const STAGING = /^[a-f0-9]{64}\.[a-f0-9-]{36}\.next$/u;
-const POINTER_STAGE = /^(?:current|previous)\.[a-f0-9-]{36}\.tmp$/u;
+const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 
 /**
  * One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before.
  * A build is an immutable generation folder named by the hash of its bytes: it is written in a fresh staging folder, renamed to its name, and published
- * by replacing the one-line `current` pointer, which is the single atomic switch. A published generation is never written or renamed again.
+ * by replacing the `current` pointer file, which names the current and previous generations and is the single atomic switch. A published generation is never written or renamed again.
  * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
  * `pins` are processes the generation is pinned for under the lock; `onBlocked` runs once if another build holds the lock.
  */
@@ -115,16 +115,15 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
       const published = lstatSync(generation).isDirectory() ? folderFiles(generation) : new Map<string, Buffer>();
       if (published.size !== outputs.size || ![...outputs].every(([name, contents]) => published.get(name)?.equals(contents) === true)) throw new Error("relay-build-generation-changed: a published generation no longer holds its bytes");
     }
-    // `previous` names the last distinct generation the current one replaced, so an identical rebuild keeps it.
+    // The previous generation is the last distinct one the current one replaced, so an identical rebuild keeps it.
     const replaced = currentGeneration(target);
     const previous = replaced !== undefined && replaced !== generation ? replaced : pointedGeneration(target, "previous");
-    const point = (name: "current" | "previous", value: string) => {
-      const stage = join(target, `${name}.${randomUUID()}.tmp`);
-      writeFileSync(stage, value, { flag: "wx" });
-      renameSync(stage, join(target, name));
-    };
-    if (previous !== undefined && previous !== pointedGeneration(target, "previous")) point("previous", basename(previous));
-    if (replaced !== generation) point("current", id);
+    if (replaced !== generation) {
+      // Both names in one file and one rename: an interrupted build leaves the earlier pair whole.
+      const stage = join(target, `current.${randomUUID()}.tmp`);
+      writeFileSync(stage, previous === undefined ? id : `${id}\n${basename(previous)}`, { flag: "wx" });
+      renameSync(stage, join(target, "current"));
+    }
     if (pins.length > 0) writePin(target, id, pins);
     // Only what a build of this folder made: interrupted stages, and generations that are neither current, nor the one just replaced, nor pinned by a live process.
     const pinned = pinnedGenerations(target);
