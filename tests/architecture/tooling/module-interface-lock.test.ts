@@ -206,7 +206,7 @@ describe("module interface lock", () => {
   });
 
   it.each([
-    "export type { Helper } from \"./kit/helper.js\";",
+    "export type { Helper } from \"./kit/helper.js\";\nexport const local = 1;",
     "export const load = () => import(\"./kit/helper.js\");",
     "export type Loaded = typeof import(\"./kit/helper.ts\");",
     "export * from \"./kit/helper.js\";\nexport const local = 1;",
