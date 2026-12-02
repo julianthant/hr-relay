@@ -301,8 +301,7 @@ export function buildRunDetail(
       return latestByNode.get(nodeId);
     },
   };
-  const declaredTimeline = descriptorView?.timeline;
-  let timeline = declaredTimeline === undefined ? undefined : projectRunTimeline(declaredTimeline);
+  let timeline = descriptorView?.timeline === undefined ? undefined : projectRunTimeline(descriptorView.timeline);
   if (timeline?.some(category => category.key === undefined)) {
     throw new LogIdentityRefusedError("timeline category identity is missing");
   }

@@ -1,5 +1,6 @@
 import { AssistantActivityWireSchema, AssistantHistoryOperationSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantTurnOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_PLUGIN_MODULES, assistantToolEgress } from "./assistant-tool-egress.js";
+import { runPanelLeafOrigins } from "./run-panel-leaf-origins.js";
 import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityPopulationExportSchema } from "../../../../src/models/dashboard/activity-population.js";
 import { ChatGptAccountStatusSchema, ChatGptSignInStartResultSchema, ChatGptSignInCompletionSchema, ChatGptCancelResultSchema, ChatGptOcrTestResultSchema } from "../../../../src/models/dashboard/chatgpt-account.js";
 import { EditableWorkbookSchema, SavedWorkbookSchema, EditableWorkbookWireSchema, SavedWorkbookWireSchema,
@@ -1968,27 +1969,6 @@ const ROUTE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze(
   ]),
 );
 
-/** Streamed panel values, committed notes and settings keep the origins of their route fields. */
-const RUN_PANEL_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
-  const carried = new Set(decidableLeaves(DashboardStreamEnvelopeSchema).map(({ path }) => path));
-  const prefixes: readonly (readonly [string, string, string])[] = [
-    ["wire/run-detail", "", "rows[].value.detail."],
-    ["wire/run-detail-section", "", "rows[].value.sections[]."],
-    ["wire/run-detail-section", "payload.", "rows[].value.logs."],
-    ["wire/run-detail-section", "payload.notes[].", "notes[]."],
-    ["wire/editable-settings", "", "rows[].value.value."],
-  ];
-  const derived = new Map<string, SurfaceLeafOrigin>();
-  for (const entry of ROUTE_LEAF_ORIGINS) {
-    for (const [surface, strip, prefix] of prefixes) {
-      if (entry.surface !== surface || !entry.path.startsWith(strip)) continue;
-      const path = `${prefix}${entry.path.slice(strip.length)}`;
-      if (carried.has(path)) derived.set(path, { ...entry, surface: "wire/stream-envelope", path });
-    }
-  }
-  return [...derived.values()];
-})();
-
 /** A publication's `listed` row is the notification wire its `publication.notification` is, and its `target` is what
  * `GET /notifications/{id}/target` serves: a recovery or command result carries the command request and result it names. */
 const PUBLICATION_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
@@ -2028,18 +2008,10 @@ const PUBLICATION_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
     .filter(entry => carried.has(entry.path));
 })();
 
-const RUN_PANEL_BATCH_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = (() => {
-  const carried = new Set(decidableLeaves(RunPanelBatchSchema).map(({ path }) => path));
-  const prefix = "rows[].value.";
-  return RUN_PANEL_LEAF_ORIGINS.flatMap(entry => {
-    if (!entry.path.startsWith(prefix)) return [];
-    const path = `[].${entry.path.slice(prefix.length)}`;
-    return carried.has(path) ? [{ ...entry, surface: "wire/run-panel-batch", path }] : [];
-  });
-})();
-
 export const SURFACE_LEAF_ORIGINS: readonly SurfaceLeafOrigin[] = Object.freeze([
-  ...ROUTE_LEAF_ORIGINS, ...RUN_PANEL_LEAF_ORIGINS, ...RUN_PANEL_BATCH_LEAF_ORIGINS, ...PUBLICATION_LEAF_ORIGINS,
+  ...ROUTE_LEAF_ORIGINS,
+  ...runPanelLeafOrigins(ROUTE_LEAF_ORIGINS, decidableLeaves(DashboardStreamEnvelopeSchema), decidableLeaves(RunPanelBatchSchema)),
+  ...PUBLICATION_LEAF_ORIGINS,
 ]);
 
 /* ── 7. module dispositions ───────────────────────────────────────────────── */

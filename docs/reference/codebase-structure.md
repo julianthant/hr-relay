@@ -287,6 +287,7 @@ tests/
 
 `tests/architecture/test-layout.test.ts` checks canonical filenames and mirrors against existing tracked source.
 Architecture, performance, type, and support trees are exempt from source mirroring.
+`tests/architecture/logs/helpers/run-panel-leaf-origins.ts` carries the audited route field origins into streamed and batched Run Detail panels.
 Architecture fixtures and helpers stay beside their owning guard families.
 Module behaviour tests mirror their source owners. For example, worker loop and session
 tests live under `tests/backend/runtime/workers/`, and backup, doctor, and restore
