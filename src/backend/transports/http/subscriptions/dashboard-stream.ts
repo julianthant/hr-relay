@@ -7,27 +7,16 @@
 import { z } from "zod";
 import {
   DashboardStreamEnvelopeSchema,
-  StreamRowSchema,
   type DashboardStreamEnvelope,
   type NotificationPublicationWire,
-  type RunPanel,
-  type StreamRow,
 } from "../../../../models/dashboard/subscription.js";
-import { ProjectionGenerationSchema, WireErrorSchema } from "../../../../models/dashboard/primitives.js";
-import type { NoteWireSchema } from "../../../../models/dashboard/run-detail.js";
-import type { TimelineEventRecord } from "../../../../models/events/timeline.js";
-import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { ProjectionGenerationSchema } from "../../../../models/dashboard/primitives.js";
 import type { RunQueueProjectionChange } from "../../../runs/projections/run-queue-projection.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
 import type { NotificationInbox, NotificationPublication } from "../../../runs/notifications/inbox.js";
-import type { NotificationObservationStatus } from "../../../runs/notifications/observation.js";
-import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import type { NotificationTarget } from "../../../../models/notifications/notification-target.js";
 import type { NotificationWire } from "../../../../models/dashboard/projection.js";
 import type { BackfillGapNotifier } from "../../../runs/notifications/backfill-gap.js";
-import { failureStatus } from "../routes/failure-status.js";
-import { errorText } from "../../../runs/lifecycle/support.js";
-import { TargetNotFoundError } from "../../../runs/commands/refusals.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import {
   cursorNumber,
@@ -38,20 +27,15 @@ import {
   type ProjectionCursor,
   type PublicationEnvelope,
   type RetainedEntry,
-  type RowRead,
-  type RowsOf,
-  type RunPanelRow,
-  type SyncRead,
-  type SyncRowModel,
   type UnstampedChange,
   type UnstampedPublication,
 } from "./stream-outbox.js";
 import { StreamSnapshots, type SnapshotProjection } from "./stream-snapshot.js";
+import { StreamRunPanels, type DashboardStreamRunPanels, type StreamRowContext } from "./stream-run-panel.js";
+import { StreamSyncRows, type StreamSyncRowSources } from "./stream-sync-rows.js";
 
 export { framedEnvelopeText } from "./stream-outbox.js";
-
-const ROW_READ_DEADLINE_MS = 5_000;
-const ROW_RETRY_MS = 5_000;
+export type { DashboardStreamRunPanels } from "./stream-run-panel.js";
 
 export interface DashboardStreamConnection {
   /** Envelopes to deliver immediately, in order, before any live envelope. */
@@ -72,16 +56,7 @@ interface DashboardStreamProjection extends SnapshotProjection {
   descriptorSetHash(): string;
 }
 
-/** Reads one run's panel by the queries its routes serve; a refusal throws as the route's would. */
-export interface DashboardStreamRunPanels {
-  read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
-  committedNotes?: {
-    subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;
-    project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
-  };
-}
-
-export interface DashboardStreamHubDeps {
+export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
   readonly notificationPublications?: {
     readonly subscribe: NotificationInbox["onPublication"];
@@ -89,22 +64,6 @@ export interface DashboardStreamHubDeps {
     readonly project: (publication: NotificationPublication) => { readonly publication: NotificationPublicationWire; readonly listed: NotificationWire };
     /** What `GET /notifications/{id}/target` answers for the publication's row; a throw is sent as a refusal. */
     readonly target: (publication: NotificationPublication) => NotificationTarget;
-  };
-  /** The observer status rides the handoff and a change when it moves. */
-  readonly notificationStatus?: {
-    readonly read: () => NotificationObservationStatus | Promise<NotificationObservationStatus>;
-    readonly onChange: (listener: () => void) => () => void;
-  };
-  readonly notificationList?: {
-    readonly read: () => NotificationWire[] | Promise<NotificationWire[]>;
-    readonly onChange: (listener: () => void) => () => void;
-    readonly notePublication?: (row: NotificationWire) => void;
-  };
-  /** The document `GET /settings/editable` serves; its row rides the handoff and a change after each ordinary settings commit.
-   * A source may answer later, from a lane: its row then waits in the outbox like a run panel, under the same deadline. */
-  readonly settings?: {
-    readonly read: () => EditableSettingsWire | Promise<EditableSettingsWire>;
-    readonly onChange: (listener: () => void) => () => void;
   };
   readonly backfillGaps: Pick<BackfillGapNotifier, "detected">;
   /** Serves `run:<id>` topics; a hub without it refuses them. */
@@ -114,67 +73,20 @@ export interface DashboardStreamHubDeps {
   /** Per-subscriber pending bound before a loud reset. */
   readonly maxPending?: number;
   /** Runs `task` after `delayMs` and answers its cancel; row read deadlines and retries use it. */
-  readonly schedule?: (delayMs: number, task: () => void) => () => void;
+  readonly schedule?: NonNullable<StreamRowContext["schedule"]>;
   /** Its monotonic time decides a read that settles past its deadline, even before the deadline timer runs. */
   readonly clock?: Pick<Clock, "monotonicMs">;
 }
 
-/** A row read by the query its route serves, now or later. Each connection whose last value of it was unavailable is owed the next good one. */
-interface SyncRowSource {
-  readonly model: SyncRowModel;
-  /** The available row, or a promise of it; a throw or rejection is sent as unavailable. */
-  readonly read: () => unknown;
-  readonly unavailable: () => StreamRow;
-  /** The connections last handed this row as unavailable. */
-  readonly owed: Set<Subscriber>;
-  /** Each connection's newest read of the row, by dispatch: a good value from an older read is not sent after it. */
-  readonly dispatched: Map<Subscriber, number>;
-  reads: number;
-  /** Cancels the pending re-read, armed while any connection is owed a good value. */
-  retry: (() => void) | undefined;
-  dispose: (() => void) | undefined;
-}
 type ResumeDecision =
   | { readonly state: "resumable"; readonly presentedCursor: ProjectionCursor; readonly replay: readonly RetainedEntry[] }
   | { readonly state: "gap"; readonly reason: "cursor-expired" | "snapshot-boundary" }
   | { readonly state: "fresh" };
 
-function defaultSchedule(delayMs: number, task: () => void): () => void {
-  const timer = setTimeout(task, delayMs);
-  timer.unref();
-  return () => clearTimeout(timer);
-}
-
-/** The refusal its route would have answered; a server failure is read again, a refusal is a value.
- * An error with no text, or one the route's mapper cannot describe, is a failed read. */
-function refusedRow(key: RunId, error: unknown): { row: RunPanelRow; retry: boolean } {
-  try {
-    if (errorText(error) === "") return { row: failedRow(key), retry: true };
-    const { status, body } = failureStatus(error);
-    const wire = WireErrorSchema.parse({ state: "error", code: body.code, message: body.message, retryable: body.retryable });
-    return { row: { model: "run-panel", key, value: { state: "refused", error: wire } }, retry: status >= 500 };
-  } catch {
-    return { row: failedRow(key), retry: true };
-  }
-}
-
-const readFailed = (): z.infer<typeof WireErrorSchema> => WireErrorSchema.parse({
-  state: "error", code: "DASHBOARD_READ_FAILED", message: ERROR_CATALOG.DASHBOARD_READ_FAILED.text, retryable: true,
-});
-
-function failedRow(key: RunId): RunPanelRow {
-  return { model: "run-panel", key, value: { state: "refused", error: readFailed() } };
-}
-
 function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
   const envelope = DashboardStreamEnvelopeSchema.parse({ ...publication, day });
   if (envelope.type !== "notification-publication") throw new Error("dashboard stream publication parsed as another envelope");
   return envelope;
-}
-
-/** A source's value as its row, now or once it answers. */
-function rowOf<Value>(value: Value | Promise<Value>, row: (value: Value) => StreamRow): StreamRow | Promise<StreamRow> {
-  return value instanceof Promise ? value.then(row) : row(value);
 }
 
 export class DashboardStreamHub {
@@ -183,14 +95,9 @@ export class DashboardStreamHub {
   readonly #snapshots: StreamSnapshots;
   readonly #maxPending: number;
   readonly #backfillGaps: Pick<BackfillGapNotifier, "detected">;
-  readonly #runPanels: DashboardStreamRunPanels | undefined;
-  readonly #schedule: (delayMs: number, task: () => void) => () => void;
-  readonly #clock: Pick<Clock, "monotonicMs">;
+  readonly #runPanels: StreamRunPanels;
+  readonly #syncRows: StreamSyncRows;
   readonly #subscribers = new Set<Subscriber>();
-  /** The newest read of each key; the next read of that key starts once it has settled. */
-  readonly #keyTails = new Map<RunId, Promise<void>>();
-  readonly #retries = new Map<RunId, () => void>();
-  readonly #syncRows: SyncRowSource[] = [];
   #disposeProjection: () => void;
   readonly #disposeNotes?: () => void;
   #disposePublications?: () => void;
@@ -201,19 +108,24 @@ export class DashboardStreamHub {
     this.#replay = new StreamReplay(z.number().int().positive().parse(deps.retention ?? 256));
     this.#maxPending = z.number().int().positive().parse(deps.maxPending ?? 64);
     this.#backfillGaps = deps.backfillGaps;
-    this.#runPanels = deps.runPanels;
-    this.#schedule = deps.schedule ?? defaultSchedule;
-    this.#clock = deps.clock ?? systemClock;
+    const runPanels = deps.runPanels;
+    const rows: StreamRowContext = {
+      subscribers: this.#subscribers,
+      schedule: deps.schedule,
+      clock: deps.clock ?? systemClock,
+      change: position => this.#unstamped({ cursor: this.#projection.takeCursor(), position: position ?? this.#projection.position() }),
+    };
+    this.#runPanels = new StreamRunPanels(runPanels, this.#projection, rows);
+    this.#syncRows = new StreamSyncRows(rows);
     this.#snapshots = new StreamSnapshots(this.#projection, {
       readRows: (owners, inboxOwners) => {
-        const reads = this.#readsFor(owners);
-        const syncRows = this.#syncRowsFor(owners, inboxOwners);
-        return { ...syncRows, panelReads: subscriber => this.#readOf(reads, subscriber) };
+        const panelReads = this.#runPanels.readsFor(owners);
+        return { ...this.#syncRows.readFor(owners, inboxOwners), panelReads };
       },
       unstamped: input => this.#unstamped(input),
     });
     this.#disposeProjection = deps.projection.onChange((change) => this.#onProjectionChange(change));
-    this.#disposeNotes = deps.runPanels?.committedNotes?.subscribe(notes => this.#publishNotes(notes));
+    this.#disposeNotes = this.#runPanels.subscribeNotes();
     const publications = deps.notificationPublications;
     this.#disposePublications = publications?.subscribe(publication => {
       if (publication.notification.actorId !== LOCAL_OPERATOR_ACTOR_ID) return;
@@ -229,24 +141,7 @@ export class DashboardStreamHub {
       this.#publish({ wire, listed, target });
       deps.notificationList?.notePublication?.(listed);
     });
-    const status = deps.notificationStatus;
-    if (status !== undefined) this.#addSyncRow("notification-status", status.onChange,
-      () => rowOf(status.read(), value => ({ model: "notification-status", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "available", value } })),
-      () => ({ model: "notification-status", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "unavailable", error: readFailed() } }));
-    const list = deps.notificationList;
-    if (list !== undefined) this.#addSyncRow("notification-list", list.onChange,
-      () => rowOf(list.read(), value => ({ model: "notification-list", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "available", value } })),
-      () => ({ model: "notification-list", key: LOCAL_OPERATOR_ACTOR_ID, value: { state: "unavailable", error: readFailed() } }));
-    const settings = deps.settings;
-    if (settings !== undefined) this.#addSyncRow("settings", settings.onChange,
-      () => rowOf(settings.read(), value => ({ model: "settings", key: "editable", value: { state: "available", value } })),
-      () => ({ model: "settings", key: "editable", value: { state: "unavailable", error: readFailed() } }));
-  }
-
-  #addSyncRow(model: SyncRowModel, onChange: (listener: () => void) => () => void, read: () => unknown, unavailable: () => StreamRow): void {
-    const source: SyncRowSource = { model, read, unavailable, owed: new Set(), dispatched: new Map(), reads: 0, retry: undefined, dispose: undefined };
-    this.#syncRows.push(source);
-    source.dispose = onChange(() => this.#publishSyncRow(source));
+    this.#syncRows.subscribe(deps);
   }
 
   /**
@@ -269,126 +164,14 @@ export class DashboardStreamHub {
     }
   }
 
-  /** Every sync row for these connections: the rows read now, and the reads still answering. */
-  #syncRowsFor(recipients: readonly Subscriber[], inboxRecipients = recipients): Pick<RowsOf, "rows" | "sync"> {
-    const rows: StreamRow[] = [], sync: SyncRead[] = [];
-    for (const source of this.#syncRows) {
-      const read = this.#syncRowOf(source, source.model === "notification-list" ? inboxRecipients : recipients);
-      if (read === undefined) continue;
-      if ("settled" in read) sync.push(read);
-      else rows.push(read);
-    }
-    return { rows, sync };
-  }
-
-  /** The row as its route would answer it now, for these connections, or the read that answers it later; a read that throws,
-   * rejects or outlives its deadline is sent unavailable. */
-  #syncRowOf(source: SyncRowSource, recipients: readonly Subscriber[]): StreamRow | SyncRead | undefined {
-    if (recipients.length === 0) return undefined;
-    const seq = ++source.reads;
-    for (const recipient of recipients) source.dispatched.set(recipient, seq);
-    let value: unknown;
-    try {
-      value = source.read();
-    } catch {
-      return this.#admitSyncRow(source, recipients, source.unavailable(), seq);
-    }
-    if (!(value instanceof Promise)) return this.#admitSyncRow(source, recipients, this.#syncRowValue(source, value), seq);
-    const read: SyncRead = { model: source.model, owners: new Set(recipients), settled: false };
-    const startedAt = this.#clock.monotonicMs();
-    const settle = (row: StreamRow): void => {
-      if (read.settled) return;
-      read.settled = true;
-      cancelDeadline();
-      const owners = [...read.owners].filter(owner => owner.isOpen && this.#subscribers.has(owner));
-      read.row = this.#admitSyncRow(source, owners, row, seq);
-      for (const owner of read.owners) owner.deliver();
-    };
-    const cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, () => { settle(source.unavailable()); });
-    value.then(
-      (answered: unknown) => { settle(this.#clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS ? source.unavailable() : this.#syncRowValue(source, answered)); },
-      () => { settle(source.unavailable()); },
-    );
-    return read;
-  }
-
-  #syncRowValue(source: SyncRowSource, value: unknown): StreamRow {
-    const parsed = StreamRowSchema.safeParse(value);
-    return parsed.success && parsed.data.model === source.model ? parsed.data : source.unavailable();
-  }
-
-  /**
-   * A good value is also sent, as a rows-only change, to every other open connection last handed the row as unavailable whose
-   * own newest read was dispatched no later than this one. Who is owed is recorded at handout, in the order rows are handed.
-   */
-  #admitSyncRow(source: SyncRowSource, recipients: readonly Subscriber[], row: StreamRow, seq: number): StreamRow {
-    if (row.value.state !== "unavailable") {
-      for (const subscriber of source.owed) if (!subscriber.isOpen || !this.#subscribers.has(subscriber)) source.owed.delete(subscriber);
-      const behind = [...source.owed].filter(subscriber => !recipients.includes(subscriber) && (source.dispatched.get(subscriber) ?? 0) <= seq);
-      for (const subscriber of behind) source.owed.delete(subscriber);
-      if (behind.length > 0) {
-        const change = this.#unstamped({ cursor: this.#projection.takeCursor(), position: this.#projection.position() });
-        for (const subscriber of behind) subscriber.push({ kind: "change", change, rows: [row], sync: [], reads: [] });
-      }
-    }
-    this.#armSyncRetry(source);
-    return row;
-  }
-
-  #noteSyncRow(subscriber: Subscriber, row: Exclude<StreamRow, RunPanelRow>): void {
-    const source = this.#syncRows.find(candidate => candidate.model === row.model);
-    if (source === undefined) return;
-    if (row.value.state === "unavailable") source.owed.add(subscriber);
-    else source.owed.delete(subscriber);
-    this.#armSyncRetry(source);
-  }
-
-  /** Keeps one re-read pending while any connection is owed a good value, and none otherwise. */
-  #armSyncRetry(source: SyncRowSource): void {
-    if (source.owed.size === 0) {
-      source.retry?.();
-      source.retry = undefined;
-      return;
-    }
-    if (source.retry !== undefined) return;
-    let live = true;
-    const cancel = this.#schedule(ROW_RETRY_MS, () => {
-      if (!live) return;
-      live = false;
-      source.retry = undefined;
-      this.#publishSyncRow(source);
-    });
-    source.retry = () => { live = false; cancel(); };
-  }
-
-  /** A rows-only change carrying the row, at its own cursor, to every open connection. Never retained. */
-  #publishSyncRow(source: SyncRowSource): void {
-    const owed = [...this.#subscribers].filter(subscriber => subscriber.isOpen);
-    for (const subscriber of source.owed) if (!owed.includes(subscriber)) source.owed.delete(subscriber);
-    if (owed.length === 0) {
-      this.#armSyncRetry(source);
-      return;
-    }
-    const read = this.#syncRowOf(source, owed);
-    const change = this.#unstamped({ cursor: this.#projection.takeCursor(), position: this.#projection.position() });
-    const answered = read !== undefined && !("settled" in read) ? [read] : [];
-    const pending = read !== undefined && "settled" in read ? [read] : [];
-    for (const subscriber of owed) subscriber.push({ kind: "change", change, rows: answered, sync: pending, reads: [] });
-  }
-
   close(): void {
     this.#disposeProjection();
     this.#disposeNotes?.();
     this.#disposePublications?.();
-    for (const source of this.#syncRows) {
-      source.dispose?.();
-      source.owed.clear();
-      this.#armSyncRetry(source);
-    }
+    this.#syncRows.close();
     this.#sourcesDisposed = true;
     for (const subscriber of this.#subscribers) this.#closeSubscriber(subscriber);
-    for (const cancel of this.#retries.values()) cancel();
-    this.#retries.clear();
+    this.#runPanels.clearRetries();
   }
 
   get subscriptionsClosed(): boolean {
@@ -403,10 +186,7 @@ export class DashboardStreamHub {
   #closeSubscriber(subscriber: Subscriber): void {
     subscriber.close();
     this.#subscribers.delete(subscriber);
-    for (const source of this.#syncRows) {
-      source.dispatched.delete(subscriber);
-      if (source.owed.delete(subscriber)) this.#armSyncRetry(source);
-    }
+    this.#syncRows.forget(subscriber);
   }
 
   #hello(): DashboardStreamEnvelope {
@@ -442,14 +222,13 @@ export class DashboardStreamHub {
       if (reset.type !== "reset-required") throw new Error("dashboard stream reset parsed as another envelope");
       this.#replay.reset();
       this.#snapshots.reset();
-      for (const cancel of this.#retries.values()) cancel();
-      this.#retries.clear();
+      this.#runPanels.clearRetries();
       // Nothing frozen under the old generation is handed out after the reset.
       for (const subscriber of this.#subscribers) subscriber.reset(reset);
       return;
     }
     if (change.kind === "runs") {
-      this.#publishRows(change.runIds, change.position);
+      this.#runPanels.publishRows(change.runIds, change.position);
       return;
     }
     const cursor = cursorNumber(change.cursor);
@@ -464,162 +243,14 @@ export class DashboardStreamHub {
     this.#replay.retain({ cursorNumber: cursor, kind: "change", day: change.day, change: unstamped });
     const target = change.patch.target.runId;
     const owed = [...this.#subscribers].filter(subscriber => subscriber.day === change.day || subscriber.run === target);
-    const reads = this.#readsFor(owed.filter(subscriber => subscriber.run === target));
+    const readsFor = this.#runPanels.readsFor(owed.filter(subscriber => subscriber.run === target));
     const rowsOnly = owed.some(subscriber => subscriber.day !== change.day)
       ? this.#unstamped({ cursor: change.cursor, position: change.position }) : undefined;
     for (const subscriber of owed) {
       const shared = subscriber.day === change.day ? unstamped : rowsOnly;
       if (shared === undefined) throw new Error("dashboard stream rows-only change was not built for another day's subscriber");
-      subscriber.push({ kind: "change", change: shared, rows: [], sync: [], reads: this.#readOf(reads, subscriber) });
+      subscriber.push({ kind: "change", change: shared, rows: [], sync: [], reads: readsFor(subscriber) });
     }
-  }
-
-  #publishNotes(notes: readonly TimelineEventRecord[]): void {
-    const source = this.#runPanels?.committedNotes;
-    if (source === undefined || this.#projection.health().state !== "live") return;
-    const byRun = new Map<RunId, TimelineEventRecord[]>();
-    for (const note of notes) {
-      if (note.scope.kind !== "run") throw new Error("dashboard stream received a committed note without a run");
-      const records = byRun.get(note.scope.runId);
-      if (records === undefined) byRun.set(note.scope.runId, [note]);
-      else records.push(note);
-    }
-    for (const [runId, records] of byRun) {
-      const subscribers = [...this.#subscribers].filter(subscriber => subscriber.run === runId && subscriber.isOpen);
-      if (subscribers.length === 0) continue;
-      let envelope: DashboardStreamEnvelope;
-      try {
-        envelope = DashboardStreamEnvelopeSchema.parse({
-          type: "run-notes", runId, projectionGeneration: this.#projection.generation(), notes: source.project(runId, records),
-        });
-      } catch (error) {
-        if (!(error instanceof TargetNotFoundError)) throw error;
-        // Deletion can win after the note commits. The normal panel read serves that refusal.
-        this.#publishRows([runId], this.#projection.position());
-        continue;
-      }
-      if (envelope.type !== "run-notes") throw new Error("dashboard stream notes parsed as another envelope");
-      for (const subscriber of subscribers) subscriber.push({ kind: "ready", envelope });
-    }
-  }
-
-  /** A rows-only change at its own cursor for every connection that has one of these runs open. Never retained. */
-  #publishRows(runIds: readonly RunId[], position: number): void {
-    const owed = [...this.#subscribers].filter(subscriber => subscriber.isOpen
-      && subscriber.run !== undefined && runIds.includes(subscriber.run));
-    if (owed.length === 0) return;
-    const change = this.#unstamped({ cursor: this.#projection.takeCursor(), position });
-    const reads = this.#readsFor(owed);
-    for (const subscriber of owed) subscriber.push({ kind: "change", change, rows: [], sync: [], reads: this.#readOf(reads, subscriber) });
-  }
-
-  /** One read per open run key among these connections, shared by every connection that has it open. */
-  #readsFor(subscribers: readonly Subscriber[]): ReadonlyMap<RunId, RowRead> {
-    const owners = new Map<RunId, Subscriber[]>();
-    for (const subscriber of subscribers) {
-      if (subscriber.run === undefined || !subscriber.isOpen) continue;
-      const list = owners.get(subscriber.run);
-      if (list === undefined) owners.set(subscriber.run, [subscriber]);
-      else list.push(subscriber);
-    }
-    return new Map([...owners].map(([key, list]) => [key, this.#startRead(key, list)]));
-  }
-
-  #readOf(reads: ReadonlyMap<RunId, RowRead>, subscriber: Subscriber): readonly RowRead[] {
-    const read = subscriber.run === undefined ? undefined : reads.get(subscriber.run);
-    return read === undefined ? [] : [read];
-  }
-
-  /** Queues a read of `key` behind every earlier read of it; it is cut off at its deadline and aborted when nobody is owed it. */
-  #startRead(key: RunId, owners: readonly Subscriber[]): RowRead {
-    const runPanels = this.#runPanels;
-    if (runPanels === undefined) throw new Error("dashboard stream has no run panel reader for a run topic");
-    const read: RowRead = { key, owners: new Set(owners), controller: new AbortController(), settled: false, retry: false };
-    let settleOwn: () => void = () => undefined;
-    const own = new Promise<void>(resolve => { settleOwn = resolve; });
-    const previous = this.#keyTails.get(key);
-    // A read that ends before it begins still holds the key's later reads behind its predecessor.
-    const tail = previous === undefined ? own : Promise.all([previous, own]).then(() => undefined);
-    this.#keyTails.set(key, tail);
-    void tail.then(() => { if (this.#keyTails.get(key) === tail) this.#keyTails.delete(key); });
-    let cancelDeadline: () => void = () => undefined;
-    const finish = (row: RunPanelRow | undefined, retry: boolean): void => {
-      if (read.settled) return;
-      read.settled = true;
-      cancelDeadline();
-      settleOwn();
-      if (row === undefined) return;
-      const parsed = StreamRowSchema.safeParse(row);
-      if (parsed.success) {
-        if (parsed.data.model !== "run-panel") throw new Error(`run panel ${key} parsed as another row`);
-        read.row = parsed.data;
-        read.retry = retry;
-      } else {
-        const refused = refusedRow(key, new Error(`run panel ${key} failed validation: ${parsed.error.message}`));
-        read.row = refused.row;
-        read.retry = refused.retry;
-      }
-      this.#afterRead(read);
-    };
-    read.controller.signal.addEventListener("abort", () => finish(undefined, false), { once: true });
-    const timedOut = (): void => {
-      // The late result is discarded; the key's next read starts now.
-      finish(failedRow(key), true);
-      read.controller.abort();
-    };
-    const begin = (): void => {
-      if (read.settled) return;
-      const startedAt = this.#clock.monotonicMs();
-      cancelDeadline = this.#schedule(ROW_READ_DEADLINE_MS, timedOut);
-      // A read that blocks the event loop can settle before its timer runs; the clock decides.
-      const late = (): boolean => this.#clock.monotonicMs() - startedAt >= ROW_READ_DEADLINE_MS;
-      new Promise<Extract<RunPanel, { state: "available" }>>(resolve => resolve(runPanels.read(key, read.controller.signal))).then(
-        value => {
-          if (late()) timedOut();
-          else finish({ model: "run-panel", key, value }, false);
-        },
-        (error: unknown) => {
-          if (read.settled) return;
-          if (late()) {
-            timedOut();
-            return;
-          }
-          const refused = refusedRow(key, error);
-          finish(refused.row, refused.retry);
-        },
-      );
-    };
-    if (previous === undefined) begin();
-    else void previous.then(begin);
-    return read;
-  }
-
-  /** A retry stays owed until a read of the key reaches every connection that has it open. */
-  #afterRead(read: RowRead): void {
-    const owedElsewhere = [...this.#subscribers].some(subscriber => subscriber.run === read.key
-      && subscriber.isOpen && !read.owners.has(subscriber));
-    if (read.retry) this.#scheduleRetry(read.key);
-    else if (!owedElsewhere) this.#cancelRetry(read.key);
-    for (const owner of read.owners) owner.deliver();
-  }
-
-  #cancelRetry(key: RunId): void {
-    this.#retries.get(key)?.();
-    this.#retries.delete(key);
-  }
-
-  #scheduleRetry(key: RunId): void {
-    this.#cancelRetry(key);
-    let live = true;
-    const fire = (): void => {
-      if (!live) return;
-      live = false;
-      this.#retries.delete(key);
-      // Its read queues behind the key's reads so far, ahead of any handoff that connects later.
-      this.#publishRows([key], this.#projection.position());
-    };
-    const cancelTimer = this.#schedule(ROW_RETRY_MS, fire);
-    this.#retries.set(key, () => { live = false; cancelTimer(); });
   }
 
   /** Resumable when the generation matches and every shared entry above the presented cursor is still retained. */
@@ -645,7 +276,7 @@ export class DashboardStreamHub {
   }>, signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
     const day = z.iso.date().parse(input.day);
-    if (input.run !== undefined && this.#runPanels === undefined) throw new Error("dashboard stream does not serve run topics");
+    if (input.run !== undefined && !this.#runPanels.available) throw new Error("dashboard stream does not serve run topics");
     const decision = this.#resumeDecision(input);
     // A cursor that is not resumable cannot become resumable while the gap is recorded.
     if (decision.state === "gap") {
@@ -672,7 +303,7 @@ export class DashboardStreamHub {
     const subscriber = new Subscriber(day, run, {
       maxPending: this.#maxPending,
       currentCursor: () => this.#projection.cursor(),
-      noteSyncRow: (owner, row) => this.#noteSyncRow(owner, row),
+      noteSyncRow: (owner, row) => this.#syncRows.noteHandout(owner, row),
     });
     const hello = this.#hello();
     if (this.#projection.health().state === "degraded") {
@@ -697,7 +328,6 @@ export class DashboardStreamHub {
         throw error;
       } finally { signal?.removeEventListener("abort", abort); }
     } else {
-      const reads = (): readonly RowRead[] => run === undefined ? [] : [this.#startRead(run, [subscriber])];
       // The client presented a cursor, so it holds a baseline: it is live before the replay, which may carry publications.
       const handoff: OutboxEntry[] = [this.#health("live")];
       for (const entry of resume.replay) {
@@ -705,7 +335,7 @@ export class DashboardStreamHub {
         if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
       }
       handoff.push({ kind: "change", change: this.#unstamped({ cursor: this.#projection.takeCursor(), position: this.#projection.position() }),
-        ...this.#syncRowsFor([subscriber]), reads: reads() });
+        ...this.#syncRows.readFor([subscriber]), reads: this.#runPanels.readOne(subscriber) });
       subscriber.replay(resume.presentedCursor, handoff);
     }
     // What is ready now goes out at once; the rest waits in the outbox for its rows.
