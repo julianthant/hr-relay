@@ -36,7 +36,8 @@ describe("shared run catalog", () => {
     expect(entries.filter(entry => entry.id === absent.workflowId)).toHaveLength(1);
     expect(entries.find(entry => entry.id === absent.workflowId)?.launch).toEqual({ state: "unavailable", label: "No direct start", reason: "This served workflow has no standalone launch input. Delegation only" });
     expect(runPickerGroups(entries, "").flatMap(group => group.entries).map(node => node.entry.id)).toContain(absent.workflowId);
-    expect(buildWorkflowCatalog(served, servedFixtureSources(served)).map(entry => entry.id).sort()).toEqual(served.map(entry => entry.workflowId).sort());
+    expect(buildWorkflowCatalog(served, servedFixtureSources(served)).map(entry => entry.id).sort())
+      .toEqual(served.map(entry => entry.workflowId).filter(id => id !== "ucpath-check").sort());
   });
   it("matches categories, multiple words and served short codes", () => {
     expect(runPickerGroups(catalog, "  ONBOARDING  ").map(group => group.label)).toEqual(["Onboarding"]);

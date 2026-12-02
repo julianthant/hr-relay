@@ -172,11 +172,15 @@ export function withFixtureUcpath<T extends { email: string; password: string }>
   return { ...fields, ucpathUsername: fields.email, ucpathPassword: fields.password };
 }
 
+export const BOUND_FIXTURE_SIGN_IN = Object.freeze({
+  email: "fixture@ucsd.edu", password: "disposable-fixture-password",
+});
+
 export function signInBoundProfileFixture(machine: RuntimeAdmission): void {
   const session = createProfileSession({ admission: machine, machineRoot: machine.stateRoot,
     activity: { hasUnquiescedWork: () => false } });
   try {
-    const result = session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:00:00.000Z" });
+    const result = session.signIn({ ...BOUND_FIXTURE_SIGN_IN, at: "2026-10-21T12:00:00.000Z" });
     if (result.state !== "active") throw new Error("fixture-sign-in-refused");
   } finally { session.close(); }
 }
@@ -194,8 +198,8 @@ export async function createBoundProfileFixture(options: { pending?: "storage" |
       let machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
       ownedAdmissions.push(machine);
       mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
-      const fields = { firstName: "Fixture", lastName: "Example", email: options.email ?? "fixture@ucsd.edu",
-        password: "disposable-fixture-password", createdAt: "2026-10-01T12:00:00.000Z" };
+      const fields = { firstName: "Fixture", lastName: "Example", ...BOUND_FIXTURE_SIGN_IN,
+        email: options.email ?? BOUND_FIXTURE_SIGN_IN.email, createdAt: "2026-10-01T12:00:00.000Z" };
       const session = createSyntheticProfileSession({ admission: machine, machineRoot: machine.stateRoot,
         activity: { hasUnquiescedWork: () => false } });
       const draft = options.pending === "storage" ? undefined : session.signUp(withFixtureUcpath(fields));

@@ -8,7 +8,7 @@ export function sessionsPlugin(): AssistantPlugin {
   const parameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX) });
   return { domain: "sessions", tools: [{
     kind: "session", tier: "session", name: "start_session",
-    description: "Start a read-only workflow (one with no saving step, see describe_workflow) for 1 to 20 entries now, without a card. Each entry is one line of that workflow's input format; use references exactly as given. Returns run references. A workflow that saves starts here only as a dry run when the operator chose Full access; otherwise it is refused and needs propose_workflow_start.",
+    description: "Start 1–20 lines for a read-only workflow without approval. See describe_workflow for input format. Copy references exactly and include run references in your reply. Workflows that save need propose_workflow_start, except dry runs in Full access.",
     parameters, output: AssistantSessionOutputSchema, privacy: [],
     request(value, context) {
       const { workflow, entries } = parameters.parse(value);

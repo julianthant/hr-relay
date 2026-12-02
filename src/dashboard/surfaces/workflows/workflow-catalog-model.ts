@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { FrontendBootstrapWire } from "../../../models/dashboard/bootstrap.js";
 import { WORKFLOW_SOURCES, workflowSource, type WorkflowSourcePolicy } from "../../app/workflow-sources.js";
 import type { RunStartWorkflow } from "../run-start/run-start.js";
@@ -8,21 +9,27 @@ export type WorkflowLaunchCapability = Readonly<{ state: "served" }>
   | Readonly<{ state: "unavailable"; label: string; reason: string }>;
 export interface WorkflowCatalogEntry extends WorkflowNavigationEntry {
   readonly code?: string;
-  readonly source: "served";
+  readonly source: "served" | "assistant-only";
   readonly launch: WorkflowLaunchCapability;
   readonly served?: RunStartWorkflow;
 }
 
-/** The catalog lists the served workflows the sources policy marks "served"; nothing else is shown. */
-export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy = WORKFLOW_SOURCES, features?: FrontendBootstrapWire["featureAvailability"]): readonly WorkflowCatalogEntry[] {
+export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy = WORKFLOW_SOURCES,
+  features?: FrontendBootstrapWire["featureAvailability"], scope: "operator" | "served" = "operator"): readonly WorkflowCatalogEntry[] {
   const seen = new Set<string>();
-  const entries: WorkflowCatalogEntry[] = served.filter(flow => workflowSource(flow.workflowId, sources) === "served").map(flow => {
+  const entries = served.flatMap((flow): WorkflowCatalogEntry[] => {
+    const source = workflowSource(flow.workflowId, sources);
+    if (source === "hidden") return [];
+    const assistantOnly = source === "assistant-only" || flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly === true;
+    if (assistantOnly && scope === "operator") return [];
     if (seen.has(flow.workflowId)) throw new Error(`WORKFLOW_CATALOG_DUPLICATE: ${flow.workflowId}`);
     seen.add(flow.workflowId);
-    return { id: flow.workflowId, label: flow.label, categoryId: workflowCategoryLabel(flow.categoryId), role: flow.role, icon: flow.icon,
-      code: flow.code, source: "served", served: flow,
-      launch: flow.inputRun.state === "present" || flow.uploadRun?.pdfInput !== undefined ? { state: "served" }
-        : { state: "unavailable", label: "No direct start", reason: `This served workflow has no standalone launch input. ${flow.inputRun.reason}` } };
+    const launch: WorkflowLaunchCapability = assistantOnly
+      ? { state: "unavailable", label: "Assistant only", reason: "Start this workflow from the Assistant." }
+      : flow.inputRun.state === "present" || flow.uploadRun?.pdfInput !== undefined ? { state: "served" }
+      : { state: "unavailable", label: "No direct start", reason: `This served workflow has no standalone launch input. ${flow.inputRun.reason}` };
+    return [{ id: flow.workflowId, label: flow.label, categoryId: workflowCategoryLabel(flow.categoryId), role: flow.role, icon: flow.icon,
+      code: flow.code, source, served: flow, launch }];
   });
   const restrictions = workflowStartRestrictions(features);
   const guarded = entries.map(entry => {
@@ -30,6 +37,13 @@ export function buildWorkflowCatalog(served: readonly RunStartWorkflow[], source
     return restriction ? { ...entry, launch: { state: 'unavailable' as const, label: 'Unavailable', reason: restriction } } : entry;
   });
   return workflowNavigationGroups(guarded).flatMap(group => group.entries.flatMap(node => [node.entry, ...node.members.map(member => member.entry)]));
+}
+
+export function useWorkflowCatalogs(workflows: readonly RunStartWorkflow[], sources: WorkflowSourcePolicy, features: FrontendBootstrapWire["featureAvailability"]) {
+  return useMemo(() => ({
+    workflowCatalog: buildWorkflowCatalog(workflows, sources, features),
+    servedWorkflowCatalog: buildWorkflowCatalog(workflows, sources, features, "served"),
+  }), [workflows, sources, features]);
 }
 
 export function servedLaunchWorkflows(catalog: readonly WorkflowCatalogEntry[]): readonly RunStartWorkflow[] {

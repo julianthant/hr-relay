@@ -954,6 +954,7 @@
         "tests/backend/systems/crm/tasks/search-onboarding-records.test.ts",
         "tests/models/trust/failure.test.ts",
         "tests/support/fixtures/assistant-populated-schema7.json",
+        "tests/support/fixtures/dashboard/run-dialog-onboarding.json",
         "tests/support/fixtures/dashboard/settings-story-document.json",
         "tests/support/helpers/backend/person-lookup-reference-world.ts",
         "tests/support/helpers/browser/crm-hire-page.ts",
@@ -1689,6 +1690,27 @@
       "sha256": "f7f62d60d57826e030a88ce09794dabbb48b05338eff358e8282211f3eba3c9e",
       "paths": [
         "src/workflows/separations/steps/identity-check/step.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "390b8b90d82de827e4613e3d8b65497d39e56ec15c97b46f55a44223b7f1f3c7",
+      "paths": [
+        "tests/rules/onboarding/roster.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "1bcd81efcadd2f7d7e538db734a881da396f66c742ed163be4d2498786ad237a",
+      "paths": [
+        "tests/rules/spreadsheets/reference-rows.test.ts"
+      ]
+    },
+    {
+      "rule": "subject-name",
+      "sha256": "08e50f3292e79795426a4d868cba748095ef3ded030826a2ccc3b45f45f6618c",
+      "paths": [
+        "tests/rules/spreadsheets/reference-rows.test.ts"
       ]
     }
   ]
