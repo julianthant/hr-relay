@@ -8,12 +8,15 @@ import { afterEach, describe, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { ProfileSessionRefusedError } from "../../../src/backend/profiles/profile-errors.js";
 import * as profileRegistry from "../../../src/backend/profiles/registry.js";
+import { NativeBrowserClosureUnprovedError } from "../../../src/backend/runtime/browser/native-browser.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { createDuoCredentialStore, DuoCredentialError } from "../../../src/backend/storage/configuration/duo-credential-store.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../src/backend/storage/source-closure.js";
 import { operatorFailureSentence, type ErrorCatalogCode } from "../../../src/models/failures/error-catalog.js";
 import type { ProfileRegistryDocument } from "../../../src/models/profiles/profile.js";
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
-import { createSyntheticProfileSession, finishProfileOnboarding, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
+import { createSyntheticProfileSession, finishProfileOnboarding, syntheticOnboardingDuo, withFixtureUcpath } from "../../support/helpers/admission-fixture.js";
 import { createProfileSessionWorld } from "../../support/helpers/backend/profile-session-world.js";
 
 type World = Awaited<ReturnType<typeof createProfileSessionWorld>>;
@@ -254,6 +257,69 @@ describe("Duo re-enrolment transition authority", () => {
     await assertDraftRefused(session, active.token, operationId, "PROFILE_SESSION_STALE");
   });
 
+  it("refuses abandon when a commit is recorded during the drain or already exists at entry", async () => {
+    const world = await createWorld();
+    const session = world.open({ idleFence });
+    const other = await world.signUp(session, { ...fields, email: `peer@${campusDomain}` });
+    session.beginDuoReenrol(other.token);
+    const registry = profileRegistry.createProfileRegistry(world.machine);
+    registry.advanceSession(null);
+    const active = await world.signUp(session, fields);
+    const operationId = await openProvedDraft(session, active.token);
+    await session.closeOnboarding();
+
+    const operation = world.machine.readProfileOperations().find(entry => entry.operationId === operationId);
+    assert.ok(operation?.kind === "duo-reenrol");
+    const owner = world.machine.admitProfile(active.profileId);
+    try {
+      const commit = createDuoCredentialStore(owner).prepareReenrolCommit(operation.draft.accountId);
+      const closing = assert.rejects(session.closeDuoReenrol(active.profileId), refusal("PROFILE_DUO_REENROL_UNCERTAIN"));
+      world.machine.publishProfileOperation({ ...operation, commit });
+      await closing;
+    } finally {
+      owner.release();
+    }
+
+    const restarted = world.open();
+    assert.equal(restarted.duoReenrolCommitHeld(active.profileId), false);
+    await assert.rejects(restarted.closeDuoReenrol(active.profileId), refusal("PROFILE_DUO_REENROL_UNCERTAIN"));
+
+    registry.advanceSession(other.profileId);
+    const otherClosing = restarted.closeDuoReenrol(other.profileId);
+    try {
+      await assert.rejects(restarted.closeDuoReenrol(active.profileId), refusal("PROFILE_DUO_REENROL_UNCERTAIN"));
+    } finally {
+      await otherClosing;
+    }
+  });
+
+  it("refuses recovery of a draft with an unproved browser even before the first attempt", async () => {
+    const world = await createWorld();
+    const provider = syntheticOnboardingDuo();
+    const browserFailure = new NativeBrowserClosureUnprovedError([new Error("fixture browser did not close")]);
+    const recovery = createBrowserSourceRecovery();
+    recovery.retain(browserFailure);
+    let browserUnproved = false;
+    const session = world.open({ onboardingDuo: { ...provider,
+      browserState: () => ({ state: "checking", generation: 0 }),
+      async showBrowser(browser) {
+        if (browserUnproved) throw browserFailure;
+        await provider.showBrowser(browser);
+      },
+      async recoverBrowser() { browserUnproved = false; },
+    } });
+    const active = await world.signUp(session, fields);
+    const draft = session.beginDuoReenrol(active.token);
+    browserUnproved = true;
+    await assert.rejects(session.showDuoReenrolBrowser(active.token, draft.operationId), refusal("BROWSER_CLOSURE_UNPROVED"));
+
+    await recovery.prove(async () => {
+      await assert.rejects(session.recoverOnboarding(), refusal("BROWSER_CLOSURE_UNPROVED"));
+    });
+    assert.deepEqual(session.readDuoReenrol(active.token, draft.operationId), draft);
+    await session.reopenDuoReenrolBrowser(active.token, draft.operationId, 0);
+  });
+
   it("blocks use of an already aborted draft and retries its discard", async () => {
     const world = await createWorld();
     const session = world.open({ idleFence });
@@ -300,13 +366,97 @@ describe("Duo re-enrolment transition authority", () => {
     assert.deepEqual([reopened.operationId, reopened.step], [operationId, "ready"]);
   });
 
-  it.each(["readable", "unreadable"] as const)("reconciles a failed intent start with %s operation authority", async authority => {
+  it("rejects a ready draft whose reported completion lacks operator proof", async () => {
+    const world = await createWorld();
+    const session = world.open({ idleFence });
+    const active = await world.signUp(session, fields);
+    const operationId = await openProvedDraft(session, active.token);
+    await session.closeOnboarding();
+    const savedKeys = session.readDuoKeys(active.token);
+
+    const operation = world.machine.readProfileOperations().find(entry => entry.operationId === operationId);
+    assert.ok(operation?.kind === "duo-reenrol");
+    const [attempt] = operation.draft.attempts;
+    assert.ok(attempt?.operatorConfirmedAt !== undefined && attempt.providerClosedAt !== undefined);
+    world.machine.publishProfileOperation({ ...operation, draft: { ...operation.draft, attempts: [{ ...attempt, operatorConfirmedAt: undefined }] } });
+
+    const draft = session.readDuoReenrol(active.token, operationId);
+    assert.equal(draft.step, "ready");
+    assert.equal(draft.methods.key.operatorConfirmed, false);
+    await assert.rejects(session.commitDuoReenrol(active.token, operationId), { message: "profile-onboarding-incomplete" });
+    assert.equal(session.duoReenrolCommitHeld(active.profileId), false);
+    assert.deepEqual(session.readDuoKeys(active.token), savedKeys);
+  });
+
+  it("refuses two staged keys when only the latest attempt has proof", async () => {
+    const world = await createWorld();
+    const session = world.open({ idleFence });
+    const active = await world.signUp(session, fields);
+    const savedKeys = session.readDuoKeys(active.token).keys;
+    const { operationId } = session.beginDuoReenrol(active.token);
+    const started = await session.startDuoReenrol(active.token, operationId, "key");
+    const firstAttempt = started.methods.key.attemptId;
+    assert.ok(firstAttempt);
+    const journal = publicationPath(world);
+    const rename = fs.renameSync;
+    const completionLost = new Error("fixture lost first attempt completion publication");
+    const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, destination) => {
+      if (destination === journal && fs.readFileSync(source, "utf8").includes('"state":"complete"')) throw completionLost;
+      rename(source, destination);
+    });
+    syncBuiltinESMExports();
+    assert.throws(() => session.confirmDuoReenrol(active.token, operationId, "key", firstAttempt), error => error === completionLost);
+    fault.mockRestore();
+    syncBuiltinESMExports();
+
+    assert.equal((await session.cancelDuoReenrolAttempt(active.token, operationId, "key", firstAttempt)).methods.key.state, "unknown");
+    assert.equal(await openProvedDraft(session, active.token), operationId);
+    await assert.rejects(session.commitDuoReenrol(active.token, operationId), (error: unknown) => {
+      assert.ok(error instanceof ProfileSessionRefusedError);
+      assert.equal(error.code, "PROFILE_DUO_REENROL_REFUSED");
+      assert.equal(error.message, operatorFailureSentence(error.code));
+      assert.equal(error.cause, undefined);
+      return true;
+    });
+    assert.equal(session.duoReenrolCommitHeld(active.profileId), false);
+    assert.deepEqual(session.readDuoKeys(active.token).keys, savedKeys);
+  });
+
+  it.each(["head", "record"] as const)("holds an uncertain commit when its credential %s cannot be proved", async part => {
+    const world = await createWorld();
+    const session = world.open({ idleFence });
+    const active = await world.signUp(session, fields);
+    const operationId = await openProvedDraft(session, active.token);
+    const operationPath = join(world.machineRoot, "machine", "operations", `${operationId}.json`);
+    const directory = part === "head" ? "credential-keys" : "duo-credentials";
+    const credentialPath = join(world.machineRoot, "machine", directory, `${active.profileId}.json`);
+    const open = fs.openSync;
+    const readFailure = new Error("fixture published intent cannot read its credential source");
+    vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      if (path === credentialPath && fs.readFileSync(operationPath, "utf8").includes('"commit":')) throw readFailure;
+      return open(path, flags, mode);
+    });
+    syncBuiltinESMExports();
+
+    await assert.rejects(session.commitDuoReenrol(active.token, operationId), (error: unknown) => {
+      assert.ok(error instanceof ProfileSessionRefusedError);
+      assert.equal(error.code, "PROFILE_DUO_REENROL_UNCERTAIN");
+      assert.ok(error.cause instanceof DuoCredentialError);
+      assert.equal(error.cause.code, "DUO_CREDENTIAL_UNCERTAIN");
+      return true;
+    });
+    assert.equal(session.duoReenrolCommitHeld(active.profileId), true);
+  });
+
+  it.each(["readable", "unreadable", "unproved closure"] as const)("reconciles a failed intent start with %s operation authority", async authority => {
     const world = await createWorld();
     const publicationFailure = new Error("fixture refuses publication before the intent is journalled");
-    const readFailure = new Error("fixture operation authority is temporarily unreadable");
+    const readFailure = authority === "unproved closure"
+      ? new AuthoritySourceClosureUnprovedError([new Error("fixture operation source closure failed")])
+      : new Error("fixture operation authority is temporarily unreadable");
     let publicationRefused = false;
     const restoreRegistry = projectRegistry(world, registry => {
-      if (publicationRefused && authority === "unreadable") throw readFailure;
+      if (publicationRefused && authority !== "readable") throw readFailure;
       return registry;
     });
     const session = world.open({ idleFence });
@@ -324,25 +474,37 @@ describe("Duo re-enrolment transition authority", () => {
     });
     syncBuiltinESMExports();
 
-    await assert.rejects(session.commitDuoReenrol(active.token, operationId), (error: unknown) => {
-      assert.ok(error instanceof ProfileSessionRefusedError);
-      assert.equal(error.code, "PROFILE_DUO_REENROL_UNCERTAIN");
-      assert.equal(error.message, operatorFailureSentence(error.code));
-      if (authority === "unreadable") {
-        assert.ok(error.cause instanceof AggregateError);
-        assert.deepEqual(error.cause.errors, [publicationFailure, readFailure]);
-      } else {
-        assert.equal(error.cause, publicationFailure);
+    try {
+      await assert.rejects(session.commitDuoReenrol(active.token, operationId), (error: unknown) => {
+        assert.ok(error instanceof ProfileSessionRefusedError);
+        assert.equal(error.code, "PROFILE_DUO_REENROL_UNCERTAIN");
+        assert.equal(error.message, operatorFailureSentence(error.code));
+        if (authority === "readable") {
+          assert.equal(error.cause, publicationFailure);
+        } else {
+          assert.ok(error.cause instanceof AggregateError);
+          assert.deepEqual(error.cause.errors, [publicationFailure, readFailure]);
+        }
+        return true;
+      });
+      if (readFailure instanceof AuthoritySourceClosureUnprovedError) {
+        assert.equal(session.duoReenrolCommitHeld(active.profileId), true);
+        assert.throws(() => session.beginDuoReenrol(active.token), error => error === readFailure);
       }
-      return true;
-    });
+    } finally {
+      if (readFailure instanceof AuthoritySourceClosureUnprovedError) {
+        const recovery = createBrowserSourceRecovery();
+        recovery.retain(readFailure);
+        await recovery.prove(async () => {});
+      }
+    }
     restoreRegistry();
 
     if (authority === "readable") {
       assert.equal(session.duoReenrolCommitHeld(active.profileId), false);
       assert.deepEqual(session.readDuoKeys(active.token), savedKeys);
       assert.equal(session.readDuoReenrol(active.token, operationId).step, "ready");
-    } else {
+    } else if (authority === "unreadable") {
       assert.equal(session.duoReenrolCommitHeld(active.profileId), true);
       assert.throws(() => session.beginDuoReenrol(active.token), refusal("PROFILE_SESSION_STALE"));
       await assertDraftRefused(session, active.token, operationId, "PROFILE_SESSION_STALE");
