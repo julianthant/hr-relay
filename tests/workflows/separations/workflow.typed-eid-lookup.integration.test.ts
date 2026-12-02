@@ -22,7 +22,8 @@ import { FingerprintSchema, NodeIdSchema } from "../../../src/rules/identity/ids
 import { failureCodeFromTaskCode } from "../../../src/models/failures/error-catalog.js";
 import { buildIdentityEvidencePacket, deriveIdentityEvidenceDigest } from "../../../src/rules/separations/identity-evidence.js";
 import { noSeparationWritePlan } from "../../../src/rules/separations/write-plan.js";
-import { APPROVAL_NODE, JOB_SUMMARY_NODE } from "../../../src/workflows/separations/steps/identity-check/step.js";
+import { JOB_SUMMARY_NODE } from "../../../src/workflows/separations/steps/identity-check/step.js";
+import { APPROVAL_NODE } from "../../../src/workflows/separations/steps/identity-review/step.js";
 import { taskImplFingerprint } from "../../../src/workflow-kit/fingerprints.js";
 import { taskFailer } from "../../../src/workflow-kit/task.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";

@@ -305,6 +305,7 @@ Person Lookup has five chunk harnesses at `src/workflows/person-lookup/steps/<st
 `searching`, `cross-verify`, `active-status`, `crm-dates`, and `reference-check`.
 Separations has five chunk harnesses at `src/workflows/separations/steps/<role>/step.ts`:
 `identity-check`, `kronos-timecard`, `kuali-extraction`, `kuali-finalization`, and `ucpath-transaction`.
+`steps/identity-review/step.ts` declares the identity review step that the `identity-check` harness proves.
 `src/workflow-kit/validation/source-layout.ts` derives definition and scenario paths from workflow roles.
 A derived scenario path does not imply that a scenario file exists.
 

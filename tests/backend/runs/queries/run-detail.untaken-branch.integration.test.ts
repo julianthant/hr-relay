@@ -7,8 +7,9 @@ import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
 import {
-  APPROVAL_NODE, COMPARISON_NODE, DEPARTMENT_NODE, EMPLOYMENT_NODE, GATE_NODE, JOB_SUMMARY_NODE, NAME_SEARCH_NODE, SUBJECT_NODE,
+  DEPARTMENT_NODE, EMPLOYMENT_NODE, JOB_SUMMARY_NODE, NAME_SEARCH_NODE, SUBJECT_NODE,
 } from "../../../../src/workflows/separations/steps/identity-check/step.js";
+import { APPROVAL_NODE, COMPARISON_NODE, GATE_NODE } from "../../../../src/workflows/separations/steps/identity-review/step.js";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { queuedEventOf, runEndedEventOf, taskEventsOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 

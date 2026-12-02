@@ -28,7 +28,8 @@ import { STANDARD_WORKFLOW_ACTIONS } from "../../../src/models/workflow/presenta
 import {
   KRONOS_TIMECARD_OMISSION,
 } from "../../../src/workflows/separations/workflow.js";
-import { IDENTITY_CHECK_OMISSION, IDENTITY_REVIEW_OMISSION } from "../../../src/workflows/separations/steps/identity-check/step.js";
+import { IDENTITY_CHECK_OMISSION } from "../../../src/workflows/separations/steps/identity-check/step.js";
+import { IDENTITY_REVIEW_OMISSION } from "../../../src/workflows/separations/steps/identity-review/step.js";
 import { KUALI_EXTRACTION_OMISSION } from "../../../src/workflows/separations/steps/kuali-extraction/step.js";
 import { KUALI_FINALIZATION_OMISSION } from "../../../src/workflows/separations/steps/kuali-finalization/step.js";
 import { PENDING_TERMINATION_OMISSION, UCPATH_TRANSACTION_OMISSION } from "../../../src/workflows/separations/steps/ucpath-transaction/step.js";
