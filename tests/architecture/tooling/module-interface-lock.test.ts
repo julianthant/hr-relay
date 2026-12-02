@@ -28,7 +28,7 @@ type Sources = ReadonlyMap<string, string>;
 
 function parse(path: string, text: string): ts.SourceFile {
   const kind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
+  return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false, kind);
 }
 
 function specifiers(source: ts.SourceFile): string[] {
@@ -75,7 +75,8 @@ function auditManifest(manifest: Manifest, sources: Sources): string[] {
       }
     }
     for (const glob of module.private) {
-      if (!glob.startsWith(`${module.folder}/`) || ![...sources.keys()].some(file => isPrivate(file, module) && posix.matchesGlob(file, glob))) {
+      if (!glob.startsWith(`${module.folder}/`) ||
+        ![...sources.keys()].some(file => !module.interfaces.includes(file) && posix.matchesGlob(file, glob))) {
         violations.push(`${module.folder}: private glob ${glob} matches no private file in the module folder.`);
       }
     }
@@ -83,48 +84,71 @@ function auditManifest(manifest: Manifest, sources: Sources): string[] {
   return violations;
 }
 
-function auditPrivateImports(manifest: Manifest, sources: Sources): string[] {
-  const violations = new Set<string>();
+function privateModulesByFile(manifest: Manifest, sources: Sources): Map<string, Module[]> {
+  const owners = new Map<string, Module[]>();
+  for (const module of manifest.modules) {
+    for (const file of sources.keys()) {
+      if (!isPrivate(file, module)) continue;
+      const modules = owners.get(file);
+      if (modules) modules.push(module);
+      else owners.set(file, [module]);
+    }
+  }
+  return owners;
+}
+
+function importKey(importer: string, target: string): string {
+  return `${importer}\0${target}`;
+}
+
+function auditSources(manifest: Manifest, sources: Sources): string[] {
+  const importViolations = new Set<string>();
+  const reexportViolations: string[] = [];
   const used = new Set<string>();
+  const allowed = new Set([DESIGN_SYSTEM_BARREL, ...manifest.modules.flatMap(module => module.interfaces)]);
+  const frozenReexports = new Set(manifest.frozenReexportFiles);
+  const privateOwners = privateModulesByFile(manifest, sources);
+  const privateNames = [...privateOwners.keys()].map(file => posix.basename(file).replace(/\.tsx?$/u, ""));
+  const privateIndex = privateNames.includes("index");
+  const frozenImports = new Map(manifest.modules.map(module => [
+    module, new Set(module.frozenImports.map(entry => importKey(entry.importer, entry.target))),
+  ]));
   for (const [importer, text] of sources) {
-    for (const specifier of specifiers(parse(importer, text))) {
+    // Resolution preserves the basename stem except for directory indexes and escaped specifiers.
+    const checkImports = privateIndex || text.includes("\\") ||
+      privateNames.some(name => text.includes(name) || importer.includes(name));
+    const checkReexports = REEXPORT_ROOTS.some(root => importer.startsWith(root)) && !allowed.has(importer);
+    if (!checkImports && !checkReexports) continue;
+    const source = parse(importer, text);
+    for (const specifier of checkImports ? specifiers(source) : []) {
       const target = resolveImport(importer, specifier, sources);
       if (target === undefined) continue;
-      for (const module of manifest.modules) {
-        if (importer.startsWith(`${module.folder}/`) || !isPrivate(target, module)) continue;
-        const frozen = module.frozenImports.find(entry => entry.importer === importer && entry.target === target);
-        if (frozen) used.add(JSON.stringify(frozen));
-        else violations.add(`${importer}: imports private ${target}; import ${module.interfaces.join(" or ")} instead.`);
+      for (const module of privateOwners.get(target) ?? []) {
+        if (importer.startsWith(`${module.folder}/`)) continue;
+        const key = importKey(importer, target);
+        if (frozenImports.get(module)?.has(key)) used.add(key);
+        else importViolations.add(`${importer}: imports private ${target}; import ${module.interfaces.join(" or ")} instead.`);
       }
+    }
+    if (!checkReexports) continue;
+    const reexportOnly = isReexportOnly(source);
+    if (reexportOnly && !frozenReexports.has(importer)) {
+      reexportViolations.push(`${importer}: only re-exports. Import the owning file directly, or list it as a module interface in ${MANIFEST_PATH}.`);
+    } else if (!reexportOnly && frozenReexports.has(importer)) {
+      reexportViolations.push(`${importer}: frozen re-export-only file no longer only re-exports. Remove the entry.`);
     }
   }
   for (const module of manifest.modules) {
     for (const entry of module.frozenImports) {
-      if (!used.has(JSON.stringify(entry))) {
-        violations.add(`${module.folder}: frozen import ${entry.importer} -> ${entry.target} no longer exists. Remove the entry.`);
+      if (!used.has(importKey(entry.importer, entry.target))) {
+        importViolations.add(`${module.folder}: frozen import ${entry.importer} -> ${entry.target} no longer exists. Remove the entry.`);
       }
     }
   }
-  return [...violations];
-}
-
-function auditReexports(manifest: Manifest, sources: Sources): string[] {
-  const allowed = new Set([DESIGN_SYSTEM_BARREL, ...manifest.modules.flatMap(module => module.interfaces)]);
-  const frozen = new Set(manifest.frozenReexportFiles);
-  const violations: string[] = [];
-  for (const [file, text] of sources) {
-    if (!REEXPORT_ROOTS.some(root => file.startsWith(root)) || allowed.has(file)) continue;
-    const reexportOnly = isReexportOnly(parse(file, text));
-    if (reexportOnly && !frozen.has(file)) {
-      violations.push(`${file}: only re-exports. Import the owning file directly, or list it as a module interface in ${MANIFEST_PATH}.`);
-    } else if (!reexportOnly && frozen.has(file)) {
-      violations.push(`${file}: frozen re-export-only file no longer only re-exports. Remove the entry.`);
-    }
+  for (const file of frozenReexports) {
+    if (!sources.has(file)) reexportViolations.push(`${file}: frozen re-export-only file no longer exists. Remove the entry.`);
   }
-  for (const file of frozen) {
-    if (!sources.has(file)) violations.push(`${file}: frozen re-export-only file no longer exists. Remove the entry.`);
-  }
-  return violations;
+  return [...importViolations, ...reexportViolations];
 }
 
 type Tree = Pick<Sources, "has" | "get">;
@@ -139,8 +163,9 @@ function importsOnDevelopment(importer: string, target: string, development: Tre
 function auditShrink(head: Manifest, base: Manifest, development: Tree): string[] {
   const violations: string[] = [];
   for (const file of head.frozenReexportFiles) {
+    if (base.frozenReexportFiles.includes(file)) continue;
     const text = development.get(file);
-    if (!base.frozenReexportFiles.includes(file) && (text === undefined || !isReexportOnly(parse(file, text)))) {
+    if (text === undefined || !isReexportOnly(parse(file, text))) {
       violations.push(`${file}: not a re-export-only file on development; freeze only an existing one.`);
     }
   }
@@ -189,7 +214,7 @@ function fixture(files: Record<string, string> = {}, module: Module = KIT, froze
     ...Object.entries(files),
   ]);
   const manifest: Manifest = { modules: [module], frozenReexportFiles };
-  return [...auditManifest(manifest, sources), ...auditPrivateImports(manifest, sources), ...auditReexports(manifest, sources)];
+  return [...auditManifest(manifest, sources), ...auditSources(manifest, sources)];
 }
 
 describe("module interface lock", () => {
@@ -201,8 +226,7 @@ describe("module interface lock", () => {
     const target = git(["config", "--local", "--default", "development", "--get", "relay.sizeCeilingsBase"]).trim();
     const violations = [
       ...auditManifest(manifest, sources),
-      ...auditPrivateImports(manifest, sources),
-      ...auditReexports(manifest, sources),
+      ...auditSources(manifest, sources),
       ...(target === "development" ? auditDevelopment(manifest) : []),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
@@ -220,9 +244,20 @@ describe("module interface lock", () => {
     "export const load = () => import(\"./kit/helper.js\");",
     "export type Loaded = typeof import(\"./kit/helper.ts\");",
     "export * from \"./kit/helper.js\";\nexport const local = 1;",
+    "export const load = () => import(/* lazy */ `./kit/\\u0068elper.js`);",
   ])("rejects the private import form %s", (text) => {
     assert.deepEqual(fixture({ "src/outside.ts": text }), [
       "src/outside.ts: imports private src/kit/helper.ts; import src/kit/kit.ts instead.",
+    ]);
+  });
+
+  it("rejects a directory import that resolves to a private index", () => {
+    const module = { ...KIT, private: [...KIT.private, "src/kit/index.ts"] };
+    assert.deepEqual(fixture({
+      "src/kit/index.ts": fixtureText("kit/helper"),
+      "tests/outside.ts": "import \"../src/kit\";",
+    }, module), [
+      "tests/outside.ts: imports private src/kit/index.ts; import src/kit/kit.ts instead.",
     ]);
   });
 
