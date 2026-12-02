@@ -2,6 +2,7 @@ import { createRunQueueProjectionTestWorld } from "../../../support/helpers/back
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { HASH_A } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { registeredDescriptors } from "../../../support/helpers/registered-workflows.js";
 import { declareProjectionWorker, atDayOffset, claimEventOf, DAY, dayOffsetOf, instantOffsetOf, runEndedEventOf, traceOf, uuidOf, workerMemberOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const {world, runRecordOf, queuedEventOf, CLAIM, cleanup } = createRunQueueProjectionTestWorld();
@@ -29,7 +30,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   }
 
   it("returns a requeued run to the queue, preserves its attempt, and frees the worker holding it", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorkerSpans(w);
     queuedEventOf(w, { seed: 1 });
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...CLAIM }, claimGeneration: 1 }));
@@ -112,7 +113,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("frees the worker when the run it held ends, then marks the standing card failed when the worker stops", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorkerSpans(w);
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
@@ -144,7 +145,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("orders worker cards by id and draws only the workers AUTHORITY names", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
 
     seedWorkerSpans(w, "person-lookup-worker-2");
     seedWorkerSpans(w, "person-lookup-worker-1");
@@ -196,7 +197,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("counts running and queued runs apart in the workflow's status counts", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     for (const [seed, workerId] of [[1, "person-lookup-worker-1"], [2, "person-lookup-worker-2"]] as const) {
       queuedEventOf(w, { seed });
       w.authority.put(runRecordOf({ seed, lifecycle: { state: "running", ...CLAIM, workerId }, claimGeneration: 1, version: 2 }));
@@ -210,7 +211,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("orders the month calendar and the workflow badges deterministically", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     atDayOffset(w, 0);
     queuedEventOf(w, { seed: 1 });
     queuedEventOf(w, { seed: 2, workflow: "separations-kuali-finalization" });
