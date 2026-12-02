@@ -105,7 +105,7 @@ describe("worker card data the Sessions panel reads", () => {
       const day = w.projection.buildDashboardDayWire(DAY);
       assert.deepEqual(day.workerCards[0]?.timeline, { state: "unavailable", reason }, reason);
     }
-    const fresh = await world();
+    const fresh = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(fresh.authority, workerId, 1);
     fresh.authority.putWorkerMember(workerMemberOf(fresh.authority, { workerId }));
     const card = fresh.projection.buildDashboardDayWire(DAY).workerCards[0];
@@ -114,7 +114,7 @@ describe("worker card data the Sessions panel reads", () => {
   });
 
   it("serves a card that fails to build as unavailable while its siblings render and worker authority stays present", async () => {
-    const w = await world();
+    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(w.authority, workerId, 1);
     declareProjectionWorker(w.authority, "person-lookup-worker-2", 2);
     const own = workerMemberOf(w.authority, { workerId });
@@ -128,7 +128,7 @@ describe("worker card data the Sessions panel reads", () => {
   });
 
   it("serves needs-duo only for a system whose live Duo lease the worker holds", async () => {
-    const w = await world();
+    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
     declareProjectionWorker(w.authority, workerId, 1);
     const browser = (system: string, sessionId: string) => WorkerBrowserObservationSchema.parse({ workerId, sessionId, system, configFingerprint: "a".repeat(64),
       signInFingerprint: "b".repeat(64), browserMode: "headless", acceptDownloads: false, exclusive: false, health: "starting",

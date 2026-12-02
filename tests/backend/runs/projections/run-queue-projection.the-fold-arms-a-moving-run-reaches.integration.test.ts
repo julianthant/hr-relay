@@ -30,7 +30,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   }
 
   it("returns a requeued run to the queue, preserves its attempt, and frees the worker holding it", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorkerSpans(w);
     queuedEventOf(w, { seed: 1 });
     w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "running", ...CLAIM }, claimGeneration: 1 }));
@@ -113,7 +113,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("frees the worker when the run it held ends, then marks the standing card failed when the worker stops", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     seedWorkerSpans(w);
     queuedEventOf(w, { seed: 1 });
     claimEventOf(w, 1);
@@ -145,7 +145,7 @@ describe("the fold arms a moving run reaches (ref dashboard-surfaces)", () => {
   });
 
   it("orders worker cards by id and draws only the workers AUTHORITY names", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
 
     seedWorkerSpans(w, "person-lookup-worker-2");
     seedWorkerSpans(w, "person-lookup-worker-1");
