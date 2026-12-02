@@ -18,6 +18,7 @@ type SpanEventWire,
 } from "../../../models/events/types.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { systemClock } from "../../../rules/time/clock.js";
+import { NodeIdSchema, PositiveIntSchema } from "../../../rules/identity/ids.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -197,6 +198,12 @@ function spanFileLabel(fileName: string): string {
   return `sha256:${createHash("sha256").update(fileName).digest("hex").replace(/(.{4})(?=.)/gu, "$1-")}`;
 }
 
+type PriorFailedRunEnd = Readonly<{
+  pid: number;
+  claimGeneration: number;
+  priorTimestampMs: number;
+}>;
+
 type MutableSpanAuthorityRoot = {
   readonly queued: RunQueuedWire;
   finalAttempt: number;
@@ -204,7 +211,8 @@ type MutableSpanAuthorityRoot = {
   readonly streamIssues: string[];
   lastTimestampMs: number;
   terminal: boolean;
-  readonly taskSpans: Set<string>;
+  priorFailedRunEnd: PriorFailedRunEnd | undefined;
+  readonly taskSpans: Map<string, number>;
 };
 
 function addStreamIssue(root: MutableSpanAuthorityRoot, issue: string): void {
@@ -227,85 +235,69 @@ function validateRunEventAgainstRoot(
   fileName: string,
   lineNumber: number,
   lastAttemptByItem: Map<string, number>,
-  allowSameAttemptRequeue = false,
+  native = false,
 ): void {
   if (!("runId" in event)) return;
   if (event.t === "transaction.fenced") root.possibleExternalWrite = true;
   const location = `${spanFileLabel(fileName)}:${String(lineNumber)}`;
-  if (allowSameAttemptRequeue && event.t === "run.requeued") root.terminal = false;
-  if (root.terminal) addStreamIssue(root, `${event.t} at ${location} appears after its terminal run span`);
-  const timestampMs = Date.parse(event.ts);
-  if (timestampMs < root.lastTimestampMs) {
-    addStreamIssue(root, `${event.t} at ${location} precedes the prior run event timestamp`);
-  }
-  root.lastTimestampMs = timestampMs;
-  if (event.t === "span.started" && event.kind === "task") {
-    const key = `${String(event.attempt)}\0${event.spanPath}`;
-    if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
-    root.taskSpans.add(key);
-  }
-  if (event.t === "span.ended" && event.kind === "task") {
-    const key = `${String(event.attempt)}\0${event.spanPath}`;
-    if (!root.taskSpans.delete(key)) addStreamIssue(root, `task span at ${location} ends before its matching start`);
-  }
-  if (event.t === "span.ended" && event.kind === "run") root.terminal = true;
-  if (event.workflow !== root.queued.workflow) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} workflow does not match root workflow`,
-    );
-  }
-  if (event.traceId !== root.queued.traceId) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} traceId ${event.traceId} does not match root ${root.queued.traceId}`,
-    );
-  }
-  if (event.attempt !== root.finalAttempt) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} attempt ${String(event.attempt)} does not match current root attempt ${String(root.finalAttempt)}`,
-    );
-  }
+  const issue = (detail: string) => addStreamIssue(root, `${event.t} at ${location} ${detail}`);
+  const task = (event.t === "span.started" || event.t === "span.ended") && event.kind === "task";
+  const key = task ? `${String(event.attempt)}\0${event.spanPath}` : undefined;
   const expectedRootPath = root.queued.spanPath;
-  const taskScoped = (event.t === "span.started" && event.kind === "task")
-    || (event.t === "span.ended" && event.kind === "task")
-    || event.t === "transaction.fenced"
-    || event.t === "data.observed";
-  if (taskScoped && event.parentSpanPath !== root.queued.traceId) {
-    addStreamIssue(root, `${event.t} at ${location} parentSpanPath must equal run root traceId`);
+  const rootPrefix = `${expectedRootPath}/`;
+  const timestampMs = Date.parse(event.ts);
+  const failedEnd = root.priorFailedRunEnd;
+  root.priorFailedRunEnd = undefined;
+  const taskPath = failedEnd !== undefined && key !== undefined && event.spanPath.startsWith(rootPrefix)
+    ? /^([^/#]+)#([1-9]\d*)\.([1-9]\d*)$/u.exec(event.spanPath.slice(rootPrefix.length)) : null;
+  // A matching late task end must fit immediately before the failed run end.
+  const lateFailedTaskEnd = native
+    && failedEnd !== undefined
+    && key !== undefined
+    && event.t === "span.ended" && event.outcome === "failed"
+    && failedEnd.pid === event.pid && root.taskSpans.get(key) === event.pid
+    && taskPath?.[2] === String(failedEnd.claimGeneration) && NodeIdSchema.safeParse(taskPath[1]).success
+    && PositiveIntSchema.safeParse(Number(taskPath[3])).success
+    && timestampMs >= failedEnd.priorTimestampMs && timestampMs <= root.lastTimestampMs;
+  if (native && event.t === "run.requeued") root.terminal = false;
+  if (root.terminal && !lateFailedTaskEnd) issue("appears after its terminal run span");
+  if (!lateFailedTaskEnd && timestampMs < root.lastTimestampMs) issue("precedes the prior run event timestamp");
+  if (key !== undefined && event.t === "span.started") {
+    if (root.taskSpans.has(key)) addStreamIssue(root, `task span at ${location} opens twice`);
+    root.taskSpans.set(key, event.pid);
   }
+  if (key !== undefined && event.t === "span.ended" && !root.taskSpans.delete(key)) {
+    addStreamIssue(root, `task span at ${location} ends before its matching start`);
+  }
+  if (event.t === "span.ended" && event.kind === "run") {
+    root.terminal = true;
+    if (native && event.outcome === "failed" && event.failureId !== undefined && event.claimGeneration !== undefined) {
+      root.priorFailedRunEnd = {
+        pid: event.pid,
+        claimGeneration: event.claimGeneration,
+        priorTimestampMs: root.lastTimestampMs,
+      };
+    }
+  }
+  if (!lateFailedTaskEnd) root.lastTimestampMs = timestampMs;
+  if (event.workflow !== root.queued.workflow) issue("workflow does not match root workflow");
+  if (event.traceId !== root.queued.traceId) issue(`traceId ${event.traceId} does not match root ${root.queued.traceId}`);
+  if (event.attempt !== root.finalAttempt) issue(`attempt ${String(event.attempt)} does not match current root attempt ${String(root.finalAttempt)}`);
+  const taskScoped = task || event.t === "transaction.fenced" || event.t === "data.observed";
+  if (taskScoped && event.parentSpanPath !== root.queued.traceId) issue("parentSpanPath must equal run root traceId");
   if (isRootLevelRunEvent(event)) {
-    if (event.parentSpanPath !== undefined) {
-      addStreamIssue(root, `${event.t} at ${location} unexpectedly names a root parentSpanPath`);
-    }
-    if (event.spanPath !== expectedRootPath) {
-      addStreamIssue(
-        root,
-        `${event.t} at ${location} spanPath does not match the run root spanPath`,
-      );
-    }
-  } else if (!event.spanPath.startsWith(`${expectedRootPath}/`)) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} spanPath is not beneath the run root spanPath`,
-    );
+    if (event.parentSpanPath !== undefined) issue("unexpectedly names a root parentSpanPath");
+    if (event.spanPath !== expectedRootPath) issue("spanPath does not match the run root spanPath");
+  } else if (!event.spanPath.startsWith(rootPrefix)) {
+    issue("spanPath is not beneath the run root spanPath");
   }
-  if (event.parentSpanPath !== undefined
-    && event.parentSpanPath !== expectedRootPath
-    && !event.parentSpanPath.startsWith(`${expectedRootPath}/`)) {
-    addStreamIssue(
-      root,
-      `${event.t} at ${location} parentSpanPath is outside the run root spanPath`,
-    );
+  if (event.parentSpanPath !== undefined && event.parentSpanPath !== expectedRootPath && !event.parentSpanPath.startsWith(rootPrefix)) {
+    issue("parentSpanPath is outside the run root spanPath");
   }
   if (event.t === "run.requeued") {
-    if (allowSameAttemptRequeue && event.nextAttempt === event.attempt) return;
+    if (native && event.nextAttempt === event.attempt) return;
     if (event.nextAttempt <= event.attempt) {
-      addStreamIssue(
-        root,
-        `run.requeued at ${location} next attempt ${String(event.nextAttempt)} did not strictly increase after ${String(event.attempt)}`,
-      );
+      issue(`next attempt ${String(event.nextAttempt)} did not strictly increase after ${String(event.attempt)}`);
       return;
     }
     const itemKey = `${root.queued.workflow}\u0000${root.queued.itemId}`;
@@ -380,8 +372,16 @@ function timelineAuthorityCorpus(admission: RuntimeAdmission, authorityPath: str
       else pending.set(event.runId, row.cursor);
       return;
     }
-    const root: MutableSpanAuthorityRoot = { queued: event, finalAttempt: event.attempt, possibleExternalWrite: false,
-      streamIssues: [], lastTimestampMs: Date.parse(event.ts), terminal: false, taskSpans: new Set() };
+    const root: MutableSpanAuthorityRoot = {
+      queued: event,
+      finalAttempt: event.attempt,
+      possibleExternalWrite: false,
+      streamIssues: [],
+      lastTimestampMs: Date.parse(event.ts),
+      terminal: false,
+      priorFailedRunEnd: undefined,
+      taskSpans: new Map(),
+    };
     roots.push(root);
     if (event.spanPath !== event.traceId) addStreamIssue(root, "run.queued root spanPath does not equal traceId");
     if (event.parentSpanPath !== undefined) addStreamIssue(root, "run.queued root unexpectedly names parentSpanPath");
