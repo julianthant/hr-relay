@@ -51,7 +51,12 @@ The [root codebase instructions](../../AGENTS.md#codebase) own source mirroring 
 `tests/architecture/test-layout.test.ts` checks canonical filenames and existing tracked source
 owners. It permits the exact `architecture/`, `mocks/`, `perf/`, `types/`, and `support/` subtrees
 to have their own organization. It rejects alternate test suffixes, unmatched source paths, and
-helpers that hide test registrations behind a helper-style name.
+helpers that hide test registrations behind a helper-style name. It also requires every `src/`
+`.ts` or `.tsx` file over 400 lines to have a mirrored `<name>.test`, `<name>.integration.test`
+or `<name>.<topic>.(integration.)test` file, or an entry in
+`tests/architecture/support/helpers/untwinned-sources.json` whose reason names the existing test
+file that covers it. An entry fails as stale once its file gains a mirrored test, drops to 400
+lines or under, or disappears.
 
 | Layer | Owner and selection | Evidence |
 | --- | --- | --- |

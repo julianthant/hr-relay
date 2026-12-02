@@ -93,6 +93,42 @@ function testLayoutViolations(
   return violations;
 }
 
+const TWIN_LINE_LIMIT = 400;
+const UNTWINNED_LIST = "tests/architecture/support/helpers/untwinned-sources.json";
+const TWIN_TAIL = /^(?:[\w-]+\.)*(?:integration\.)?test\.tsx?$/u;
+const NAMED_TEST = /\btests\/[\w./-]+\.test\.tsx?\b/u;
+
+function lineCount(text: string): number {
+  return text.split("\n").length - Number(text.endsWith("\n") || text === "");
+}
+
+function hasTwin(source: string, tests: readonly string[]): boolean {
+  const prefix = `tests/${sourceStem(source)}.`;
+  return tests.some((path) => path.startsWith(prefix) && TWIN_TAIL.test(path.slice(prefix.length)));
+}
+
+// Sources maps each tracked src/**/*.ts(x) path to its line count.
+function twinViolations(
+  sources: ReadonlyMap<string, number>, tests: readonly string[], untwinned: Readonly<Record<string, string>>,
+): string[] {
+  const violations: string[] = [];
+  for (const [path, lines] of sources) {
+    if (lines <= TWIN_LINE_LIMIT || hasTwin(path, tests) || Object.hasOwn(untwinned, path)) continue;
+    violations.push(`${path}: ${lines} lines with no test at tests/${sourceStem(path)}.test.ts and no entry in ${UNTWINNED_LIST}`);
+  }
+  for (const [path, reason] of Object.entries(untwinned)) {
+    const lines = sources.get(path);
+    if (lines === undefined) violations.push(`${path}: stale entry in ${UNTWINNED_LIST}; the source file is gone`);
+    else if (lines <= TWIN_LINE_LIMIT) violations.push(`${path}: stale entry in ${UNTWINNED_LIST}; ${lines} lines is within ${TWIN_LINE_LIMIT}`);
+    else if (hasTwin(path, tests)) violations.push(`${path}: stale entry in ${UNTWINNED_LIST}; it has a mirrored test`);
+    const named = NAMED_TEST.exec(reason)?.[0];
+    if (named === undefined || !tests.includes(named)) {
+      violations.push(`${path}: entry in ${UNTWINNED_LIST} needs a reason naming the existing test file that covers it`);
+    }
+  }
+  return violations;
+}
+
 const TRACKED_CANARY_SOURCES = [
   "src/backend/a/thing.ts", "src/backend/a/test-thing.ts", "src/backend/a/thing-test.ts",
   "src/backend/a/thing.test.detail.ts", "src/backend/a/thing.integration.test.detail.ts",
@@ -109,6 +145,45 @@ describe("test layout", () => {
     const tests = gitVisibleFiles(["tests"]);
     assert.ok(tests.some((path) => path === "tests/cli.integration.test.ts"), "test inventory must contain the CLI contract");
     assert.deepEqual(testLayoutViolations(tests, tracked), []);
+  });
+
+  it("gives every source file over 400 lines a mirrored test or a listed reason", () => {
+    const untwinned = JSON.parse(readFileSync(resolve(REPO_ROOT, UNTWINNED_LIST), "utf8")) as Record<string, string>;
+    const sources = new Map(gitVisibleFiles(["src"]).filter((path) => /\.tsx?$/u.test(path))
+      .map((path) => [path, lineCount(readFileSync(resolve(REPO_ROOT, path), "utf8"))] as const));
+    assert.ok((sources.get("src/cli.ts") ?? 0) > 0, "source inventory must contain the CLI entry point");
+    assert.deepEqual(twinViolations(sources, gitVisibleFiles(["tests"]), untwinned), []);
+  });
+
+  it("accepts mirrored twins and rejects unlisted, empty, unnamed and stale entries", () => {
+    const source = "src/backend/a/thing.ts";
+    const covering = "tests/backend/b/other.integration.test.ts";
+    const big = new Map([[source, 401]]);
+    assert.equal(lineCount("a\nb\n"), 2);
+    assert.deepEqual(twinViolations(new Map([[source, 400]]), [], {}), []);
+    for (const twin of [
+      "tests/backend/a/thing.test.ts", "tests/backend/a/thing.test.tsx", "tests/backend/a/thing.integration.test.ts",
+      "tests/backend/a/thing.integration.test.tsx", "tests/backend/a/thing.topic.test.ts",
+      "tests/backend/a/thing.topic.integration.test.tsx",
+    ]) assert.deepEqual(twinViolations(big, [twin], {}), []);
+    const missing = `${source}: 401 lines with no test at tests/backend/a/thing.test.ts and no entry in ${UNTWINNED_LIST}`;
+    for (const near of [
+      [], ["tests/backend/a/thing-other.test.ts"], ["tests/backend/a/thing/part.test.ts"],
+      ["tests/a/thing.test.ts"], ["tests/backend/a/thing.helper.ts"],
+    ]) assert.deepEqual(twinViolations(big, near, {}), [missing]);
+    assert.deepEqual(twinViolations(big, [covering], { [source]: `Covered by ${covering}.` }), []);
+    const unnamed = `${source}: entry in ${UNTWINNED_LIST} needs a reason naming the existing test file that covers it`;
+    for (const reason of ["", "   ", "Covered elsewhere.", "Covered by tests/backend/b/absent.test.ts."]) {
+      assert.deepEqual(twinViolations(big, [covering], { [source]: reason }), [unnamed]);
+    }
+    const entry = { [source]: `Covered by ${covering}.` };
+    assert.deepEqual(twinViolations(new Map(), [covering], entry), [`${source}: stale entry in ${UNTWINNED_LIST}; the source file is gone`]);
+    assert.deepEqual(twinViolations(new Map([[source, 400]]), [covering], entry), [
+      `${source}: stale entry in ${UNTWINNED_LIST}; 400 lines is within 400`,
+    ]);
+    assert.deepEqual(twinViolations(big, [covering, "tests/backend/a/thing.test.ts"], entry), [
+      `${source}: stale entry in ${UNTWINNED_LIST}; it has a mirrored test`,
+    ]);
   });
 
   it("accepts source paths, retained full paths, CSS and dotted module topics", () => {
