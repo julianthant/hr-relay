@@ -6,14 +6,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { _electron, chromium, type ElectronApplication, type Page } from "playwright";
-import { afterEach, beforeEach, describe, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it, vi } from "vitest";
 import { z } from "zod";
 import { scaledMs } from "../support/time-scale.js";
+import { electronCheckout, electronFixtureOptions } from "../support/helpers/electron-checkout.js";
 
-const repository = fileURLToPath(new URL("../..", import.meta.url));
-const fixture = new URL("../support/helpers/electron-backend-fixture.mjs", import.meta.url);
 const ORIGIN = /^http:\/\/127\.0\.0\.1:3941\//u;
 const QUESTION = "relay-test-quit-question:";
 const require = createRequire(import.meta.url);
@@ -21,6 +19,8 @@ const electronBinary = z.string().parse(require("electron"));
 const playwrightLoader = join(dirname(require.resolve("playwright-core/package.json")), "lib", "server", "electron", "loader.js");
 
 let root: string;
+// The shell copy and private backend bundle every launch runs: the real shell would start the shared dist/backend on the real workspace.
+let checkout: Awaited<ReturnType<typeof electronCheckout>>;
 // The launched processes, kept apart from the apps because Playwright drops an app's process once it closes.
 let opened: ChildProcess[];
 const questions = new WeakMap<ElectronApplication, string[]>();
@@ -33,11 +33,8 @@ function environment({ path, ...fixture }: Launch = {}): Record<string, string> 
 }
 
 function fixtureOptions({ browser = false, failStop = false }: Launch = {}): string {
-  const bound = new URL(fixture);
-  bound.searchParams.set("workspace", join(root, "Relay-staging"));
-  if (browser) bound.searchParams.set("browser", chromium.executablePath());
-  if (failStop) bound.searchParams.set("failStop", "");
-  return `--import ${bound.href}`;
+  return electronFixtureOptions(join(root, "Relay-staging"), checkout.generation,
+    { ...browser ? { browser: chromium.executablePath() } : {}, ...failStop ? { failStop: "" } : {} });
 }
 
 /** Playwright drops NODE_OPTIONS before it starts Electron, so a wrapper restores the sidecar's binding preload. */
@@ -50,8 +47,8 @@ function electronWithFixture(options: Launch): string {
 
 async function launch(options: Launch = {}): Promise<ElectronApplication> {
   const app = await _electron.launch({ executablePath: electronWithFixture(options),
-    args: [join(repository, "electron", "main.ts"), `--user-data-dir=${join(root, "electron")}`],
-    cwd: repository, env: environment(options), timeout: scaledMs(120_000) });
+    args: [checkout.main, `--user-data-dir=${join(root, "electron")}`],
+    cwd: checkout.root, env: environment(options), timeout: scaledMs(120_000) });
   opened.push(app.process());
   const asked: string[] = [];
   questions.set(app, asked);
@@ -78,7 +75,7 @@ async function backendPid(app: ElectronApplication): Promise<number> {
   const main = app.process().pid;
   assert.ok(main !== undefined);
   return await vi.waitFor(() => {
-    const pid = descendants(main).find(child => command(child).includes("relay-backend.ts"));
+    const pid = descendants(main).find(child => command(child).includes(join(checkout.generation, "relay-backend.js")));
     assert.ok(pid !== undefined, "backend sidecar not started");
     return pid;
   }, { timeout: scaledMs(30_000) });
@@ -126,7 +123,7 @@ async function quitWithoutOrphans(app: ElectronApplication, backend: boolean): P
   const main = app.process().pid;
   assert.ok(main !== undefined);
   const tree = descendants(main);
-  if (backend) assert.ok(tree.some(pid => command(pid).includes("relay-backend.ts")));
+  if (backend) assert.ok(tree.some(pid => command(pid).includes(join(checkout.generation, "relay-backend.js"))));
   const exited = new Promise<number | null>(resolve => { app.process().once("exit", code => { resolve(code); }); });
   await answerQuitDialog(app, "Quit");
   await app.evaluate(({ app: electron }) => { electron.quit(); });
@@ -137,6 +134,8 @@ async function quitWithoutOrphans(app: ElectronApplication, backend: boolean): P
 
 // Drives the real Electron shell on the staging profile ports over a disposable signed-out workspace.
 describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scaledMs(300_000) }, () => {
+  beforeAll(async () => { checkout = await electronCheckout(); }, scaledMs(120_000));
+  afterAll(() => { rmSync(checkout.root, { recursive: true, force: true }); });
   beforeEach(() => {
     root = mkdtempSync(join(realpathSync(tmpdir()), "relay-electron-"));
     mkdirSync(join(root, "Relay-staging"), { mode: 0o700 });
@@ -179,8 +178,8 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     await dashboard(app);
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].minimize(); });
     const executable = await app.evaluate(() => process.execPath);
-    const second = spawn(executable, [join(repository, "electron", "main.ts"), `--user-data-dir=${join(root, "electron")}`],
-      { cwd: repository, env: environment(), stdio: "ignore" });
+    const second = spawn(executable, [checkout.main, `--user-data-dir=${join(root, "electron")}`],
+      { cwd: checkout.root, env: environment(), stdio: "ignore" });
     assert.equal(await new Promise(resolve => { second.once("exit", resolve); }), 0);
     await vi.waitFor(async () => {
       assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()

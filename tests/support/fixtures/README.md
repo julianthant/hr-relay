@@ -182,7 +182,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/database-foundation/fixtures.ts` | fixtures |
 | `helpers/duo-ceremony-cleanup.ts` | shared Duo fixture cleanup queue and reverse-order drain |
 | `helpers/duo-ceremony-fixtures.ts` | duo ceremony fixtures |
-| `helpers/electron-backend-fixture.mjs` | binds the Electron sidecar backend to a disposable signed-out workspace |
+| `helpers/electron-backend-fixture.mjs` | lets only the Electron test checkout's bundled sidecar bind a disposable signed-out workspace |
+| `helpers/electron-checkout.ts` | builds the Electron test's throwaway shell copy and private backend bundle |
 | `helpers/failure-resolution/fixtures.ts` | fixtures |
 | `helpers/geocode/nominatim-client.ts` | nominatim client |
 | `processes/onboarding-native-orphan-owner.ts` | canonical Chromium orphan after owner SIGKILL; child PID from owned IPC is a bounded test-only exit observation; unproved exit retains the contained run |

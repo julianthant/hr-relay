@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { spawn as spawnChildProcess } from "node:child_process";
 import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ConfigSchema } from "../../../../models/config/schema.js";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
 import { WorkerControlRefusal, type WorkerSetupRefusalCode } from "../../../../models/run/worker-control.js";
@@ -13,6 +14,7 @@ import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js"
 import type { IdFactory } from "../../../../rules/identity/identifiers.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import type { WorkerMemberState, WorkerPoolRuntimeSeam } from "../../../runs/commands/worker-pool-commands.js";
+import { backendEntry, workerExecArgv } from "../../host/backend-entry.js";
 import { currentBuildId, PARENT_BUILD_ID_ENV } from "../../../runtime/build-id.js";
 import { createNativeBrowserProbe } from "../../../runtime/browser/native-browser.js";
 import type { MonotonicDeadlineScheduler } from "../../../runtime/scheduling/deadline-scheduler.js";
@@ -50,7 +52,8 @@ export function productionWorkerLaunch(repoRoot: string, environment?: NodeJS.Pr
     command: process.execPath,
     environment: Object.freeze({ ...workerBootstrapEnvironment(environment), [PARENT_BUILD_ID_ENV]: currentBuildId(),
       ...(development ? { [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" } : {}) }),
-    prefixArgs: Object.freeze([...(development ? ["--conditions=development"] : []), "--import", "tsx", join(repoRoot, "scripts", "dev", "secure-env-bootstrap.ts"), "cli"]),
+    prefixArgs: Object.freeze([...workerExecArgv(development ? ["--conditions=development"] : []),
+      fileURLToPath(backendEntry(new URL("../../../../../scripts/dev/secure-env-bootstrap.js", import.meta.url))), "cli"]),
     cwd: repoRoot,
   });
 }
