@@ -231,7 +231,7 @@ describe("Duo re-enrolment transition authority", () => {
     const world = await createWorld();
     const session = world.open({ idleFence });
     const active = await world.signUp(session, fields);
-    const savedKeys = session.readDuoKeys(active.token);
+    const savedKeys = session.readDuoKeys(active.token).keys;
     const operationId = await openProvedDraft(session, active.token);
     const publish = RuntimeAdmission.prototype.publishProfileOperation;
     const interruption = new Error("fixture abort acknowledgement lost");
@@ -251,7 +251,7 @@ describe("Duo re-enrolment transition authority", () => {
     await assert.rejects(session.commitDuoReenrol(active.token, operationId), refusal("PROFILE_TRANSITION_BLOCKED"));
     assert.deepEqual(await session.cancelDuoReenrol(active.token, operationId), active);
     assert.throws(() => session.readDuoReenrol(active.token, operationId), refusal("PROFILE_SESSION_STALE"));
-    assert.deepEqual(session.readDuoKeys(active.token), savedKeys);
+    assert.deepEqual(session.readDuoKeys(active.token).keys, savedKeys);
   });
 
   it("rechecks the idle fence after draining and keeps the draft ready when work arrives", async () => {
@@ -262,8 +262,8 @@ describe("Duo re-enrolment transition authority", () => {
       return body();
     } } });
     const active = await world.signUp(session, fields);
-    const savedKeys = session.readDuoKeys(active.token);
     const operationId = await openProvedDraft(session, active.token);
+    const savedKeys = session.readDuoKeys(active.token);
 
     await assert.rejects(session.commitDuoReenrol(active.token, operationId), refusal("PROFILE_DUO_REENROL_BUSY"));
     assert.equal(session.duoReenrolCommitHeld(active.profileId), false);
@@ -276,8 +276,8 @@ describe("Duo re-enrolment transition authority", () => {
     const world = await createWorld();
     const session = world.open({ idleFence });
     const active = await world.signUp(session, fields);
-    const savedKeys = session.readDuoKeys(active.token);
     const operationId = await openProvedDraft(session, active.token);
+    const savedKeys = session.readDuoKeys(active.token);
     const publish = RuntimeAdmission.prototype.publishProfileOperation;
     const readOperations = RuntimeAdmission.prototype.readProfileOperations;
     const publicationFailure = new Error("fixture refuses publication before the intent is journalled");
