@@ -183,15 +183,18 @@ describe("offline missing run.queued recovery", () => {
   });
 
   it("replays a committed marked root after its timeline insertion fails", async () => {
+    const blockerId = "0b7f3d2e-5c1a-4e8b-9f60-2a4d8c1e7b35";
     const f = await fixture();
     const logs = openLogDatabases(f.authorityPath, f.stateRoot);
     try { logs.reconcile(); } finally { logs.close(); }
     {
       assert.ok(existsSync(join(f.stateRoot, "timeline.db")));
       assert.ok(existsSync(join(f.stateRoot, "dashboard.db")));
+      // A row already at the next cursor refuses the insert while the file keeps its exact schema.
       using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"));
-      timeline.exec(`CREATE TRIGGER refuse_repaired_root BEFORE INSERT ON timeline_events
-        WHEN NEW.kind='run.queued' BEGIN SELECT RAISE(ABORT,'repair-timeline-insert-refused'); END`);
+      timeline.exec(`INSERT INTO timeline_events(cursor,id,occurred_at,recorded_at,retention_date,payload_json,kind,retention_class)
+        SELECT cursor+1,'${blockerId}','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','2026-01-01','{}','note','ordinary'
+        FROM log_position WHERE id=1`);
     }
     const readRoots = (path: string, table: "run_evidence" | "timeline_events") => {
       using db = new DatabaseSync(path, { readOnly: true });
@@ -199,7 +202,7 @@ describe("offline missing run.queued recovery", () => {
         .all(f.run.envelope.runId).map(timelineEventFromRow).map(({ cursor: _cursor, ...record }) => record);
     };
     const timelinePath = join(f.stateRoot, "timeline.db");
-    await assert.rejects(() => f.service.repair({ runId: f.run.envelope.runId }, f.operation), /repair-timeline-insert-refused/u);
+    await assert.rejects(() => f.service.repair({ runId: f.run.envelope.runId }, f.operation), /UNIQUE constraint failed: timeline_events\.cursor/u);
     const marked = readRoots(f.authorityPath, "run_evidence");
     assert.equal(marked.length, 1);
     const root = marked[0];
@@ -210,7 +213,7 @@ describe("offline missing run.queued recovery", () => {
     assert.deepEqual(readRoots(timelinePath, "timeline_events"), []);
     {
       using timeline = new DatabaseSync(timelinePath);
-      timeline.exec("DROP TRIGGER refuse_repaired_root");
+      timeline.prepare("DELETE FROM timeline_events WHERE id=?").run(blockerId);
     }
     const replay = await f.service.repair({ runId: f.run.envelope.runId }, f.issueOperation());
     assert.equal(replay.state, "already-repaired");
