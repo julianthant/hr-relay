@@ -8,10 +8,13 @@ import { AFTER_NOW, CLOCK, admissionFor, backupDirectory,
   emitQueuedSpan, openDatabase, seedTerminalAuthority, testRoot } from "./storage-recovery-fixtures.js";
 
 it.each([
-  { name: "the matching failed task end", outcome: "failed", matching: true, expected: "reconciled" },
-  { name: "a successful task end", outcome: "done", matching: true, expected: "degraded" },
-  { name: "a task end without its start", outcome: "failed", matching: false, expected: "degraded" },
-] as const)("checks a historical failed run end followed by $name", async ({ outcome, matching, expected }) => {
+  { name: "the matching failed task end", variant: "historical", expected: "reconciled" },
+  { name: "a successful task end", variant: "success", expected: "degraded" },
+  { name: "a task end without its start", variant: "missing-start", expected: "degraded" },
+  { name: "a failed task from another claim", variant: "wrong-claim", expected: "degraded" },
+  { name: "a failed task from another process", variant: "wrong-pid", expected: "degraded" },
+  { name: "a failed task that predates its start", variant: "early-timestamp", expected: "degraded" },
+] as const)("checks a historical failed run end followed by $name", async ({ variant, expected }) => {
   const root = await testRoot();
   const authorityPath = join(root, "state.db");
   const database = openDatabase(authorityPath);
@@ -24,14 +27,16 @@ it.each([
 
   const { runId, attempt, traceId, workflow } = failed.envelope;
   const identity = { workflow, runId, attempt, traceId };
-  const writer = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: CLOCK, pid: 4242 });
-  const taskPath = `${traceId}/crm-dates#1.1`;
-  writer.emit({ ...identity, t: "span.started", kind: "task", ts: NOW, spanPath: taskPath,
+  const writer = (pid: number) => createTimelineEmitter({ repository: database.authority.timelineEvents, clock: CLOCK, pid });
+  const taskPath = `${traceId}/crm-dates#${variant === "wrong-claim" ? "2" : "1"}.1`;
+  const taskStartedAt = variant === "early-timestamp" ? AFTER_NOW : NOW;
+  writer(4242).emit({ ...identity, t: "span.started", kind: "task", ts: taskStartedAt, spanPath: taskPath,
     parentSpanPath: traceId, name: "CRM dates" });
-  writer.emit({ ...identity, t: "span.ended", kind: "run", ts: AFTER_NOW, spanPath: traceId,
+  writer(4242).emit({ ...identity, t: "span.ended", kind: "run", ts: AFTER_NOW, spanPath: traceId,
     ...failureAuthorization.claim, outcome: "failed", failureId: failure.failureId });
-  writer.emit({ ...identity, t: "span.ended", kind: "task", ts: NOW, outcome,
-    spanPath: matching ? taskPath : `${traceId}/other-task#1.1`, parentSpanPath: traceId,
+  const outcome = variant === "success" ? "done" : "failed";
+  writer(variant === "wrong-pid" ? 4343 : 4242).emit({ ...identity, t: "span.ended", kind: "task", ts: NOW, outcome,
+    spanPath: variant === "missing-start" ? `${traceId}/other-task#1.1` : taskPath, parentSpanPath: traceId,
     ...(outcome === "failed" ? { diagnosticSafetyVersion: 1,
       errorSummary: "task crm/read-onboarding-dates failed; inspect its structured failure record" } : {}),
   });
