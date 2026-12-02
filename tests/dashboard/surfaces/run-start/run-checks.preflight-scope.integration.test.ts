@@ -16,6 +16,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { runChecksBlocked, useRunChecks } from "../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import { RunChecksStage } from "../../../../src/dashboard/surfaces/run-start/run-checks.js";
 import { PreflightReadinessWireSchema, PreflightSelectionSchema } from "../../../../src/models/preflight/preflight-contract.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../../src/models/config/dashboard-workflow-sources.js";
 import { requiredPreflightChecks } from "../../../../src/models/preflight/preflight.js";
 import { PREFLIGHT_CHECKS } from "../../../../src/models/runtime/runtime-dependencies.js";
 import { ActorIdSchema, IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -161,8 +162,8 @@ it("answers the 257th workflow preflight rerun", async () => {
   }
 });
 
-it.each(Object.entries(workflowSources).filter(([, source]) => source === "served").map(([id]) => id))(
-  "prepares the exact scope for served workflow %s and enables Start when its checks pass", async workflowId => {
+it.each(Object.entries(WorkflowSourcePolicySchema.parse(workflowSources)).filter(([, source]) => servesWorkflowRuns(source)).map(([id]) => id))(
+  "reports the exact preflight scope and readiness for %s", async workflowId => {
     const h = checksHarness(workflowId, false);
     await mount(h.client, workflowId);
     const wire = await h.client.readPreflight(PreflightSelectionSchema.parse({ workflowId }));

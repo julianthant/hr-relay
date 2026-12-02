@@ -51,7 +51,7 @@ function fact(descriptor: AnyWorkflowDescriptor): AssistantWorkflowFact {
     && control.required && control.requires.length === 0 && control.modes.includes(typed.modes[0].value)) : [];
   const needsDate = requiredDates.some(control => !fields.includes(control.field));
   // Chat reruns send retained ISO dates, which the typed-date ingress cannot accept.
-  const rerunUnavailable = mode === "unavailable" || descriptor.workbookReference !== undefined || requiredDates.length > 0;
+  const rerunUnavailable = mode === "unavailable" || descriptor.workbookReference !== undefined || requiredDates.length > 0 || inputRun?.assistantOnly === true;
   return AssistantWorkflowFactSchema.parse({
     id: descriptor.id, label: descriptor.label, summary: descriptor.summary ?? null, category: descriptor.category,
     input: inputRun === undefined ? null : {

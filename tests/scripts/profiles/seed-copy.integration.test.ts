@@ -34,11 +34,13 @@ import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workfl
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
 import { RUN_PANEL_BATCH_LIMIT } from "../../../src/models/dashboard/run-panel-batch.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { canonicalInputSamples } from "../../../src/models/workflow/canonical-input.js";
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../src/models/workflows/person-lookup/input.js";
 import { WorkStudyCanonicalInput } from "../../../src/models/workflows/work-study/input.js";
 import { manualClock, type Clock } from "../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../support/fixtures/phase1c-contract-fixtures.js";
@@ -51,7 +53,8 @@ import { createBackupFixtures } from "../../support/helpers/storage/backup-fixtu
 
 const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
 const cleanups: (() => void | Promise<void>)[] = [];
-const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => (workflowSources as Record<string, string>)[descriptor.id] === "served");
+const sources = WorkflowSourcePolicySchema.parse(workflowSources);
+const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => servesWorkflowRuns(sources[descriptor.id]));
 const hasBrowsers = (workflowId: string) => WORKFLOW_MODULES.some(({ descriptor }) => descriptor.id === workflowId && workflowProjections(descriptor).systems.length > 0);
 const fixtureInstant = "2026-11-24T20:00:00.000Z";
 afterEach(async () => { try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); } finally { vi.unstubAllGlobals(); } });
@@ -260,13 +263,15 @@ it.each([
   expect(seeded.analytics.map(report => report.days.length)).toEqual([7, 30, 90]);
   expect(seeded.generated.every(row => row.displayName?.startsWith("Synthetic ") === true && row.envelope.dryRun === (row.lifecycle.state !== "parked-write"))).toBe(true);
   const workStudyEid = WorkStudyCanonicalInput.parse(canonicalInputSamples(WorkStudyCanonicalInput)[0]).emplId;
+  const sampleEids = new Map([["work-study", workStudyEid], ["ucpath-check", PERSON_LOOKUP_EXAMPLE_EID]]);
   for (const { descriptor } of WORKFLOW_MODULES) {
     const runs = seeded.generated.filter(row => row.envelope.workflow === descriptor.id);
     for (const { input } of runs) {
       expect(descriptor.canonicalInput.parse(descriptor.input.parse(input.raw))).toEqual(input.parsed.value);
       const values = JSON.stringify([input.raw, input.parsed.value]);
       expect(values).not.toMatch(/\b(?:\d{9}|\d{3}-\d{2}-\d{4})\b/u);
-      expect(values.match(/\b10\d{6}\b/gu) ?? []).toEqual(descriptor.id === "work-study" ? [workStudyEid, workStudyEid] : []);
+      const eid = sampleEids.get(descriptor.id);
+      expect(values.match(/\b10\d{6}\b/gu) ?? []).toEqual(eid === undefined ? [] : [eid, eid]);
     }
     const outcomes = runs.flatMap(({ lifecycle }) => lifecycle.state === "terminal" ? [lifecycle.outcome] : []);
     for (const outcome of ["done", "failed", "cancelled", "interrupted"]) expect(outcomes, descriptor.id).toContain(outcome);
@@ -382,10 +387,12 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   assert.ok(day.workerAuthority.state === "present");
   expect(day.workerAuthority.members.filter(member => cards.some(card => card.workerId === member.workerId))).toEqual([]);
   const boot = await client.bootstrap();
-  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability);
+  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability, "served");
+  expect(catalog.find(entry => entry.id === "ucpath-check")?.launch.state).toBe("unavailable");
   const sessions = sessionsFromDay(day, catalog, clock.now().toISOString());
   assert.ok(sessions.state === "ready", JSON.stringify(sessions));
   expect(sessions.workers.map(worker => worker.id)).toEqual(expect.arrayContaining(cards.map(card => card.workerId)));
+  expect(sessions.workers.find(worker => worker.workflowId === "ucpath-check")?.workflow).toBe("Check in UCPath");
   expect(new Set(cards.map(card => card.state))).toEqual(new Set(["running", "idle", "waiting", "starting", "failed"]));
   // A stopping worker reads as a real one does: still running its cancelled step, with the stop pending.
   const stopping = cards.filter(card => card.directive === "stop");

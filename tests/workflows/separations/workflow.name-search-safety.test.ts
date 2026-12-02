@@ -37,8 +37,10 @@ describe("Separations shared Person Org search safety", () => {
           drill: async rowIndex => {
             drills.push(rowIndex);
             return { observedEid: eid, displayedName: name, employmentInstances: "already-complete",
-              startDate: "", terminationDate: "", terminationReason: "",
-              cells: [["0", "08/01/2026", "Active", "SDCMP", "40000000", "000412", "Fictional department", "004921", "Fictional analyst", "", "0.50", "Student"]] };
+              instances: [{
+                cells: [["0", "08/01/2026", "Active", "SDCMP", "40000000", "000412", "Fictional department", "004921", "Fictional analyst", "", "0.50", "Student"]],
+                dates: { startDate: "", terminationDate: "", terminationReason: "" },
+              }] };
           },
           returnToResults: async () => rows,
         }, input);
