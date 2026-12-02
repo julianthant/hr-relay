@@ -88,7 +88,7 @@ function releaseSmokeProbeLines(text: string): string[] {
 it("starts every production process and thread from the resolver, never through tsx or a .ts entry", () => {
   const probes = releaseSmokeProbeLines(readFileSync(join(REPO_ROOT, RELEASE_SMOKE), "utf8"));
   assert.equal(probes.length, 1, "the release smoke starts only its own checkout probe");
-  const violations = PRODUCTION_ROOTS.flatMap(root => walkFiles(join(REPO_ROOT, root)))
+  const violations = [...PRODUCTION_ROOTS.flatMap(root => walkFiles(join(REPO_ROOT, root))), join(REPO_ROOT, "src/cli.ts")]
     .filter(file => repoRelative(file) !== RELAY_START)
     .flatMap(file => entryViolations(repoRelative(file), readFileSync(file, "utf8")))
     .filter(found => !probes.includes(found.replace(/ (?:starts|names).*$/u, "")));

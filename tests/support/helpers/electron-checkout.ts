@@ -10,14 +10,15 @@ const repository = fileURLToPath(new URL("../../..", import.meta.url));
  * A throwaway checkout for the Electron shell test: a copy of electron/main.ts beside a private backend bundle whose relay-backend
  * entry binds the fixture workspace before the real backend loads. It sits inside the repository so packages and sources resolve as they do for dist/backend.
  */
-export async function electronCheckout(entries: Readonly<Record<string, string>> = {}): Promise<{ root: string; main: string; generation: string }> {
+export async function electronCheckout(): Promise<{ root: string; main: string; generation: string }> {
   mkdirSync(join(repository, "dist"), { recursive: true });
   const root = mkdtempSync(join(repository, "dist", "electron-test-"));
   mkdirSync(join(root, "electron"));
   copyFileSync(join(repository, "electron", "main.ts"), join(root, "electron", "main.ts"));
   for (const name of ["src", "scripts"]) symlinkSync(join(repository, name), join(root, name), "junction");
   const outdir = join(root, "dist", "backend");
-  const id = await buildBackend(outdir, { ...BACKEND_ENTRIES, "relay-backend": "tests/electron/bundle/relay-backend.ts", ...entries });
+  const id = await buildBackend(outdir, { ...BACKEND_ENTRIES, "relay-backend": "tests/electron/bundle/relay-backend.ts",
+    "electron-binding-probe": "tests/electron/bundle/electron-binding-probe.ts" });
   return { root, main: join(root, "electron", "main.ts"), generation: join(outdir, id) };
 }
 

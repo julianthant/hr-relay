@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { app, BrowserWindow, dialog } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
-import { publishedGeneration } from "../scripts/dev/relay-start.ts";
+import { holdPublishedGeneration } from "../scripts/dev/relay-start.ts";
 
 // Electron's Node is too old for the backend, so it runs on a Node 26 sidecar (#1148).
 const STOP_TIMEOUT_MS = 5 * 60_000;
@@ -51,13 +51,15 @@ function sidecar(): { node: string; root: string } {
   return { node: "node", root: join(import.meta.dirname, "..") };
 }
 
-function startBackend(): void {
+async function startBackend(): Promise<void> {
   const { node, root } = sidecar();
+  // The shell holds the profile bind until the sidecar exits, so no build prunes the generation it runs from; npm run build:backend publishes it.
+  const held = await holdPublishedGeneration(join(root, "dist", "backend"));
+  if (held === undefined) { showFailure("Relay is already running or building for this profile. Quit it, then start Relay again."); return; }
+  const { lock, generation } = held;
+  if (generation === undefined) { lock.close(); showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   const log = createWriteStream(bootLog, { mode: 0o600 });
-  // The sidecar runs the published backend generation under plain Node; npm run build:backend publishes it.
-  const generation = publishedGeneration(join(root, "dist", "backend"));
-  if (generation === undefined) { showFailure("The backend is not built. Run npm run build:backend, then start Relay again."); return; }
   const child = spawn(node, [join(generation, "relay-backend.js")],
     { cwd: root, stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true });
   backend = child;
@@ -83,7 +85,7 @@ function startBackend(): void {
   });
   child.once("error", error => {
     // A failed spawn emits no exit, so it must release the backend here or Quit waits on it forever.
-    if (child.pid === undefined) { backend = undefined; log.end(`${error.message}\n`); }
+    if (child.pid === undefined) { backend = undefined; lock.close(); log.end(`${error.message}\n`); }
     else log.write(`${error.message}\n`);
     showFailure(`The backend could not start: ${error.message}`);
   });
@@ -92,6 +94,7 @@ function startBackend(): void {
     try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
     log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     backend = undefined;
+    lock.close();
     const clean = code === 0 && signal === null && receipt !== undefined;
     // A clean exit nobody asked for is the dashboard's own Quit.
     if (clean) { app.exit(0); return; }
@@ -162,7 +165,6 @@ else {
       if (credential !== undefined) sessionCredential = credential;
     });
     void window.loadURL(page("Relay is starting", "This takes a few seconds."));
-    try { startBackend(); }
-    catch (error) { showFailure(error instanceof Error ? error.message : String(error)); }
+    startBackend().catch((error: unknown) => { showFailure(error instanceof Error ? error.message : String(error)); });
   });
 }

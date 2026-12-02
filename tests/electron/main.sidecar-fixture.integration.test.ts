@@ -15,7 +15,7 @@ let root: string;
 let workspace: string;
 
 beforeAll(async () => {
-  checkout = await electronCheckout({ "electron-binding-probe": "tests/electron/bundle/electron-binding-probe.ts" });
+  checkout = await electronCheckout();
   root = mkdtempSync(join(realpathSync(tmpdir()), "relay-electron-"));
   workspace = join(root, "Relay-staging");
   mkdirSync(workspace, { mode: 0o700 });

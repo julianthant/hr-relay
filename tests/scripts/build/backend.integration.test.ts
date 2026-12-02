@@ -8,7 +8,7 @@ import { afterAll, it } from "vitest";
 import { createServer } from "node:net";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
 import { buildBackend, buildRelay } from "../../../scripts/build/backend.js";
-import { publishedGeneration } from "../../../scripts/dev/relay-start.js";
+import { holdPublishedGeneration, publishedGeneration } from "../../../scripts/dev/relay-start.js";
 
 // Inside the checkout, so the bundles resolve packages from its node_modules as dist/backend does.
 const cache = fileURLToPath(new URL("../../../node_modules/.cache/relay/", import.meta.url));
@@ -134,6 +134,35 @@ it("builds the shared bundles only while holding the profile bind", { timeout: 1
   } finally {
     if (holder.listening) holder.close();
     other.close();
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+it("keeps a held generation launchable across later build attempts until the holder lets go", { timeout: 120_000 }, async () => {
+  const port = await new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
+  });
+  const target = mkdtempSync(join(cache, "relay-held-generation-"));
+  try {
+    const id = await buildRelay({ lockPort: port, outdir: target, write: () => undefined });
+    // The Electron shell's hold: bind first, then the generation it starts its sidecar from.
+    const held = await holdPublishedGeneration(target, port);
+    assert.ok(held !== undefined);
+    assert.equal(held.generation, join(target, id));
+    assert.equal(await holdPublishedGeneration(target, port), undefined, "a second holder is refused while the first holds the bind");
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await assert.rejects(buildRelay({ lockPort: port, outdir: target, write: () => undefined }), /relay-build-bind-held/u);
+    }
+    const child = spawnSync(process.execPath, ["--input-type=module", "-e",
+      "await import(process.argv[1]); const launcher = await import(process.argv[2]); process.stdout.write(typeof launcher.runRelayCommand);",
+      pathToFileURL(join(held.generation, "relay.js")).href, pathToFileURL(join(held.generation, "app", "relay.js")).href], { encoding: "utf8" });
+    assert.equal(child.stderr, "");
+    assert.equal(child.stdout, "function", "a child still launches from the held generation");
+    await new Promise<void>(resolve => { held.lock.close(() => { resolve(); }); });
+    assert.equal(await buildRelay({ lockPort: port, outdir: target, write: () => undefined }), id, "a build runs once the holder lets go");
+  } finally {
     rmSync(target, { recursive: true, force: true });
   }
 });
