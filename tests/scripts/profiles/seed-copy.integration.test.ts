@@ -39,7 +39,7 @@ import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profil
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { canonicalInputSamples } from "../../../src/models/workflow/canonical-input.js";
 import { WorkStudyCanonicalInput } from "../../../src/models/workflows/work-study/input.js";
-import { manualClock, type Clock } from "../../../src/rules/time/clock.js";
+import { manualClock, systemClock, type Clock } from "../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 import { runRecordOf } from "../../support/helpers/backend/dashboard-harness.js";
@@ -220,6 +220,7 @@ it.each([
     } finally { machine.release(); await lock.close(); }
   };
 
+  const seedStarted = systemClock.monotonicMs();
   const first = run("development", binding);
   expect(first.error).toBeUndefined();
   expect(first.status, first.stderr).toBe(0);
@@ -230,6 +231,7 @@ it.each([
   expect(second.status, second.stderr).toBe(0);
   assert.deepEqual(await readHistory(), seeded);
   expect(readFileSync(copy.path)).toEqual(localBefore);
+  const seedFinished = systemClock.monotonicMs();
 
   const { client, outbound, spawn, preflight } = await openSeededDashboard(workspace, clock);
   const days = new Set([imported, ...seeded.generated].map(row => searchPartitionDay(new Date(row.envelope.enqueuedAt))));
@@ -238,8 +240,16 @@ it.each([
   for (const day of days) for (const row of (await client.dashboardDay(day)).queueSurfaces) rows.set(row.runId, row);
   const notificationIds = (await client.notificationSnapshot()).map(row => row.notificationId);
   expect(notificationIds).toEqual(expect.arrayContaining([importedNotice, ...seeded.notices].map(row => row.notificationId)));
+  const timelinesStarted = systemClock.monotonicMs();
   await expectTimelines(client, seeded.generated, rows);
+  const timelinesFinished = systemClock.monotonicMs();
   await expectLiveSamples(client, seeded.generated, preflight, clock);
+  console.info("Seed-copy phase timings (ms)", {
+    seedAndHistory: Math.round(seedFinished - seedStarted),
+    dashboardStartupAndDays: Math.round(timelinesStarted - seedFinished),
+    timelines: Math.round(timelinesFinished - timelinesStarted),
+    liveSamples: Math.round(systemClock.monotonicMs() - timelinesFinished),
+  });
   expect(outbound).toEqual([]);
   expect(spawn).not.toHaveBeenCalled();
 
