@@ -104,7 +104,7 @@ import { createRunSummaries } from "./run-summaries.js";
 import { createSettingsActivationRepositories } from "./settings-activation.js";
 import { readAppSettings } from "./settings-storage.js";
 import { TimelineRecordError, appendPredecessorTimelineEvent, createTimelineRepository, timelineEventFromRow } from "./timeline-repository.js";
-import { applyStoppedLogAppends } from "./log-database-maintenance.js";
+import { applyStoppedLogAppends, initializeLogDatabases } from "./log-database-maintenance.js";
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
@@ -817,7 +817,7 @@ export class AuthorityDatabase implements Disposable {
     if (existsSync(path)) throw new Error("profile-database-initialization-already-exists");
     const database = new AuthorityDatabase(admission, { path, busyTimeoutMs: 250, migrationOwner: "profile-initialization" }, clock, undefined, undefined, undefined, undefined, "profile-initialization");
     database.close();
-    applyStoppedLogAppends(path, admission.stateRoot, []);
+    initializeLogDatabases(path, admission.stateRoot);
   }
   static withProfileOnboardingTimeline(admission: RuntimeAdmission, clock: Clock, write: (repository: TimelineRepository) => void): void {
     admission.assertProfileInitialization();

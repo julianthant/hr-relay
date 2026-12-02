@@ -63,7 +63,7 @@ const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
   openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts", "src/backend/storage/sqlite/log-database-maintenance.ts"],
   openSidecar: ["src/backend/storage/sqlite/log-database-maintenance.ts"],
-  restoreLogDatabases: ["src/backend/storage/sqlite/offline-restore.ts", "src/backend/storage/sqlite/backup-inspection-worker.ts"],
+  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database.ts"],
   applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database.ts"],
   copyStoppedSpanRoot: ["src/backend/runs/recovery/span-root-repair.ts"],
 };
@@ -110,7 +110,7 @@ it("limits writable log sidecars to the log writer thread and offline restore ow
   const source = readFileSync(join(REPO_ROOT, file), "utf8");
   const adapter = "../../../storage/sqlite/profile-local-databases.js";
   assert.throws(() => assertSidecarWriterOwnership(file, `import { openLogDatabases } from "${adapter}";\n${source}\nopenLogDatabases(statePath, root).reconcile();`), /cannot import writable sidecar API openLogDatabases/u);
-  assert.throws(() => assertSidecarWriterOwnership(file, `import { restoreLogDatabases as restore } from "${adapter}";`), /cannot import writable sidecar API restoreLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, `import { initializeLogDatabases as initialize } from "${adapter}";`), /cannot import writable sidecar API initializeLogDatabases/u);
   assert.throws(() => assertSidecarWriterOwnership(file, 'import { applyStoppedLogAppends } from "../../../storage/sqlite/log-database-maintenance.js";'), /cannot import writable sidecar API applyStoppedLogAppends/u);
   assert.throws(() => assertSidecarWriterOwnership(file, `import * as stores from "${adapter}";`), /must use named profile-local database imports/u);
 });

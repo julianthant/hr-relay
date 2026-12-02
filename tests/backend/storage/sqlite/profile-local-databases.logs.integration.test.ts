@@ -10,6 +10,7 @@ import { LogMutationSchema, type LogMutation } from "../../../../src/backend/sto
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { historyArchivePath, writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
+import { adoptPredecessorLogs } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
@@ -74,10 +75,8 @@ async function stoppedMirroredLogs() {
       createDebugEventWriter({ repository, clock: fixture.clock, build: "test" }).emit({
         category: "worker", phase: "settled", correlationId: "log-cutover",
       });
+      adoptPredecessorLogs(state, fixture.root);
     }
-    const logs = openLogDatabases(fixture.path, fixture.root);
-    try { logs.reconcile(); }
-    finally { logs.close(); }
     return fixture;
   } catch (error) {
     await fixture.dispose();
@@ -132,10 +131,16 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
         .run(...Object.values(row));
     };
     insertArchiveNote(archivedNote);
-    const mirror = openLogDatabases(fixture.path, fixture.root);
-    try { mirror.reconcile(); } finally { mirror.close(); }
     {
       using timeline = new DatabaseSync(join(fixture.root, "timeline.db"));
+      timeline.exec("DELETE FROM timeline_events");
+      const shiftedNative = TimelineEventRecordSchema.parse({ ...native, cursor: native.cursor + archivedNote.cursor });
+      for (const record of [archivedNote, shiftedNative]) {
+        const row = timelineEventColumns(record);
+        timeline.prepare(`INSERT INTO timeline_events(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(() => "?").join(",")})`)
+          .run(...Object.values(row));
+      }
+      timeline.prepare("UPDATE log_position SET history='prior-archive',cursor=?,history_through=?").run(shiftedNative.cursor, archivedNote.cursor);
       assert.deepEqual(timeline.prepare("SELECT id FROM timeline_events ORDER BY id").all().map(row => row.id), [eventId, archivedNote.eventId].sort());
       timeline.exec("DROP TABLE expired_run_evidence; ALTER TABLE log_position DROP COLUMN history_through; PRAGMA user_version=4");
       assert.equal(timeline.prepare("PRAGMA user_version").get()?.user_version, 4);
@@ -432,6 +437,20 @@ it("refuses a foreign version-one timeline without migrating it or switching jou
     const before = readFileSync(timelinePath);
     assert.throws(() => openLogDatabases(path, stateRoot).close(), /log-database-owner-mismatch/u);
     assert.deepEqual(readFileSync(timelinePath), before);
+  } finally { await dispose(); }
+});
+
+it("refuses a current dashboard with a missing schema object without repairing it", async () => {
+  const { path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    const dashboardPath = join(stateRoot, "dashboard.db");
+    {
+      using raw = new DatabaseSync(dashboardPath);
+      raw.exec("DROP INDEX debug_events_run_idx");
+    }
+    const before = readFileSync(dashboardPath);
+    assert.throws(() => openLogDatabases(path, stateRoot).close(), /log-database-schema-mismatch/u);
+    assert.deepEqual(readFileSync(dashboardPath), before);
   } finally { await dispose(); }
 });
 

@@ -6,7 +6,7 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 
 function run(port: NonNullable<typeof parentPort>) {
   const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
-  const databases = openLogDatabases(statePath, root, true);
+  const databases = openLogDatabases(statePath, root, "live");
   let last = through;
   try { databases.reconcile(); }
   catch (error) { databases.close(); throw error; }

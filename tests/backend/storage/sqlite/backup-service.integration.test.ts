@@ -220,13 +220,18 @@ const countRows = (path: string, sql: string, ...params: string[]) => {
 };
 
 describe("backup log copy and state snapshot order", () => {
-  it("refuses a stopped backup when a required log database is missing without publishing a manifest", async () => {
+  it.each(["missing", "truncated"] as const)("refuses a stopped backup with a %s dashboard database before publishing a manifest", async damage => {
     const world = await openCurrentWorld();
     world.closeDatabase();
     assert.ok(existsSync(join(world.stateRoot, "timeline.db")));
-    assert.ok(existsSync(join(world.stateRoot, "dashboard.db")));
-    rmSync(join(world.stateRoot, "dashboard.db"));
-    await assert.rejects(takeStoppedProfileBackupFixture(world.admission, CLOCK), /log-database-file-unsafe/u);
+    const dashboard = join(world.stateRoot, "dashboard.db");
+    assert.ok(existsSync(dashboard));
+    if (damage === "missing") rmSync(dashboard);
+    else writeFileSync(dashboard, "");
+    await assert.rejects(takeStoppedProfileBackupFixture(world.admission, CLOCK),
+      damage === "missing" ? /log-database-file-unsafe/u : /log-database-version-mismatch/u);
+    if (damage === "missing") assert.equal(existsSync(dashboard), false);
+    else assert.equal(readFileSync(dashboard).length, 0);
     assert.deepEqual(existsSync(world.backupDirectory)
       ? readdirSync(world.backupDirectory).filter(name => name.endsWith(".manifest.json")) : [], []);
   });

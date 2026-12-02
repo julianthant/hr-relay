@@ -11,9 +11,6 @@ const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().
 const LiveRunSchema = z.strictObject({ id: z.string() });
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
-/** The archived history a log reconcile mirrors: whether one is attached, its file identity and the cursors it occupies. */
-export type ArchiveLineage = Readonly<{ archive: boolean; archiveIdentity: string; offset: number }>;
-
 export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
   db.exec(begin);
   try {
@@ -55,47 +52,12 @@ export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar) => 
     }
   }));
 
-/** A predecessor store still holds its log rows: the files mirror them, archived history first. */
-export const reconcilePredecessor = (state: DatabaseSync, opened: readonly Sidecar[], lineage: ArchiveLineage, restoring: boolean) => inTransaction(state, "BEGIN", () => {
-  const { archive, archiveIdentity, offset } = lineage;
-  for (const entry of opened) {
-    const isTimeline = entry.table === "timeline_events";
-    const source = isTimeline && archive ? "temp.timeline_events" : `main.${entry.table}`;
-    const predicate = isTimeline ? "kind<>'operation-confirmed'" : "1";
-    const sourceRow = state.prepare(`SELECT * FROM ${source} WHERE cursor=? AND ${predicate}`);
-    const history = isTimeline ? archiveIdentity : "";
-    inTransaction(entry.db, "BEGIN IMMEDIATE", () => {
-      const previous = LogStateSchema.parse(entry.position.get());
-      if (previous.history !== history || restoring) {
-        entry.clear.run();
-        entry.reset.run(history);
-      }
-      const stale: number[] = [];
-      for (const raw of entry.keys.iterate()) {
-        const { cursor, id, payload_json: payload } = rowKeySchema.parse(raw);
-        const row = sourceRow.get(cursor);
-        if (row === undefined) stale.push(cursor);
-        else if (row.id !== id || row.payload_json !== payload) throw new Error("log-database-source-mismatch");
-      }
-      for (const cursor of stale) entry.remove.run(cursor);
-      for (const row of state.prepare(`SELECT * FROM ${source} WHERE ${predicate} ORDER BY cursor`).iterate()) {
-        entry.append(entry.read(row), row.payload_json);
-      }
-      const sequence = LogPositionSchema.parse(state.prepare("SELECT coalesce((SELECT seq FROM main.sqlite_sequence WHERE name=?),0) AS cursor")
-        .get(entry.table)).cursor;
-      entry.advance.run(sequence + (isTimeline ? offset : 0));
-      if (isTimeline) entry.db.prepare("UPDATE log_position SET history_through=? WHERE id=1").run(offset);
-    });
-  }
-});
-
 /** Archived history occupies the lowest timeline cursors; a changed archive replaces them and moves native rows above it. */
-export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, lineage: ArchiveLineage, restoring: boolean) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
-  const { archive, archiveIdentity } = lineage;
+export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, archive: boolean, archiveIdentity: string) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
   const previous = LogStateSchema.parse(timelineLog.position.get());
-  if (previous.history === archiveIdentity && !restoring) return;
+  if (previous.history === archiveIdentity) return;
   const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
-  const native = restoring ? [] : timelineLog.db.prepare("SELECT * FROM timeline_events WHERE cursor>? ORDER BY cursor").all(through).map(timelineEventFromRow);
+  const native = timelineLog.db.prepare("SELECT * FROM timeline_events WHERE cursor>? ORDER BY cursor").all(through).map(timelineEventFromRow);
   timelineLog.clear.run();
   let archived = 0;
   if (archive) {

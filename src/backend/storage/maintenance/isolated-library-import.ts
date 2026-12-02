@@ -18,6 +18,7 @@ import { isolatedBackupScratchRoot, withUpgradedBackupCopy } from "../sqlite/bac
 import { readVerifiedBackupManifestAtPath } from "../sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
+import { assertExistingLogPair } from "../sqlite/profile-local-databases.js";
 import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
 import { createWorkbookLibraryRepository, INITIAL_WORKBOOK_TYPE } from "../sqlite/workbook-library-repository.js";
 
@@ -157,6 +158,7 @@ async function importLibrary(admissionInput: RuntimeAdmission, database: Authori
   if (request.destination.installationId === request.source.binding.installationId) throw new IsolatedLibraryImportRefusedError("destination-not-isolated");
   const manifestPath = resolve(request.source.manifestPath);
   if (inside(admission.stateRoot, manifestPath)) throw new IsolatedLibraryImportRefusedError("source-inside-destination");
+  if (stage !== undefined) assertExistingLogPair(admission.stateRoot, request.destination);
 
   const { manifest, library } = readVerifiedSourceLibrary(admission, manifestPath, request.source.binding, clock, stage);
   const target = database.authority.workbooks;

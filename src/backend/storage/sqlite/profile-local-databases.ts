@@ -17,11 +17,11 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, purgeLogRuns, reconcileHistory, reconcilePredecessor, replayRunEvidence, rowKeySchema, type ArchiveLineage } from "./log-database-reconcile.js";
+import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
-import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS, isSupportedStoppedAuthoritySchemaVersion, type BoundAuthoritySchemaVersion, type UnboundPredecessorAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
+import { AUTHORITY_APPLICATION_ID, BOUND_AUTHORITY_SCHEMA_VERSIONS, CURRENT_AUTHORITY_SCHEMA_VERSION, UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS, isSupportedStoppedAuthoritySchemaVersion, type BoundAuthoritySchemaVersion, type UnboundPredecessorAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 export function countUcsdLoginRows(path: string): number | "unreadable" | "absent" {
   const info = fileStatus(path, true);
   if (info === undefined) return "absent";
@@ -402,6 +402,34 @@ function assertLogOwner(db: DatabaseSync, binding: z.infer<typeof bindingSchema>
   }
 }
 
+type LogSpec = typeof timeline | typeof dashboard;
+const createLogOwner = "CREATE TABLE log_owner (installation_id TEXT NOT NULL, profile_id TEXT NOT NULL) STRICT";
+const logSchemas = new Map<string, readonly string[]>();
+const readLogSchema = (db: DatabaseSync) => db.prepare("SELECT sql FROM main.sqlite_schema WHERE sql IS NOT NULL ORDER BY name").all()
+  .map(row => z.string().parse(row.sql).replace(/\s+/gu, " ").trim());
+
+function assertLogIdentity(db: DatabaseSync, spec: LogSpec, binding: z.infer<typeof bindingSchema>, migrating: boolean): number {
+  const version = pragmaInteger(db, "user_version");
+  if (pragmaInteger(db, "application_id") !== spec.applicationId || version < 1 || version > spec.migrations.length) {
+    throw new Error("log-database-version-mismatch");
+  }
+  assertLogOwner(db, binding);
+  if (!migrating && version !== spec.migrations.length) throw new Error("log-database-version-mismatch");
+  const key = `${spec.file}:${String(version)}`;
+  let expected = logSchemas.get(key);
+  if (expected === undefined) {
+    using schema = new DatabaseSync(":memory:");
+    schema.exec(createLogOwner);
+    for (const migration of spec.migrations.slice(0, version)) schema.exec(migration);
+    expected = readLogSchema(schema);
+    logSchemas.set(key, expected);
+  }
+  const actual = new Set(readLogSchema(db));
+  if (expected.some(sql => !actual.has(sql))) throw new Error("log-database-schema-mismatch");
+  if (version >= 2) LogStateSchema.parse(db.prepare("SELECT cursor,history FROM log_position WHERE id=1").get());
+  return version;
+}
+
 function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: typeof timeline | typeof dashboard, timeout: number) {
   const path = join(root, spec.file);
   const assertPrivateFiles = () => {
@@ -416,11 +444,8 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: type
   };
   const db = openReadOnlyDatabase(path, timeout);
   try {
-    if (pragmaInteger(db, "application_id") !== spec.applicationId || pragmaInteger(db, "user_version") !== spec.migrations.length) {
-      throw new Error("log-database-version-mismatch");
-    }
+    assertLogIdentity(db, spec, { installation_id: binding.installationId, profile_id: binding.profileId }, false);
     if (journalMode(db) !== "wal") throw new Error("log-database-wal-unavailable");
-    assertLogOwner(db, { installation_id: binding.installationId, profile_id: binding.profileId });
     assertSource();
     const position = db.prepare("SELECT cursor FROM log_position WHERE id=1");
     const withReadSnapshot = <T>(read: () => T): T => {
@@ -496,32 +521,36 @@ export function openDashboardLogReader(root: string, binding: ProfileDatabaseBin
   return reader;
 }
 
-export function openSidecar(root: string, spec: typeof timeline | typeof dashboard, binding: z.infer<typeof bindingSchema>) {
+export function assertExistingLogPair(root: string, binding: ProfileDatabaseBinding): void {
+  for (const spec of [timeline, dashboard]) {
+    const reader = openLogReader(root, binding, spec, 5000);
+    reader.close();
+  }
+}
+
+export function openSidecar(root: string, spec: LogSpec, binding: z.infer<typeof bindingSchema>, mode: "existing" | "initialize" | "migrate") {
   const path = join(root, spec.file);
-  const present = validateFile(path, false);
-  for (const suffix of ["-wal", "-shm", "-journal"]) validateFile(path + suffix, false);
+  const present = validateFile(path, mode === "existing");
+  if (present && mode === "initialize") throw new Error("log-database-initialization-already-exists");
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if (validateFile(path + suffix, false) && !present) throw new Error("log-database-companion-without-file");
+  }
   let version = 0;
-  let empty = true;
   if (present) {
     using existing = openReadOnlyDatabase(path, 5000);
-    const applicationId = pragmaInteger(existing, "application_id");
-    version = pragmaInteger(existing, "user_version");
-    empty = version === 0 && applicationId === 0
-      && existing.prepare("SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' LIMIT 1").get() === undefined;
-    if ((!empty && (applicationId !== spec.applicationId || version < 1)) || version > spec.migrations.length) {
-      throw new Error("log-database-version-mismatch");
-    }
-    if (!empty) assertLogOwner(existing, binding);
+    version = assertLogIdentity(existing, spec, binding, mode === "migrate");
   } else closeSync(openSync(path, "wx", 0o600));
   const db = new DatabaseSync(existingDatabaseLocation(path), { timeout: 5000, enableDoubleQuotedStringLiterals: false, allowExtension: false });
   try {
+    if (present && assertLogIdentity(db, spec, binding, mode === "migrate") !== version) {
+      throw new Error("log-database-source-changed");
+    }
     if (journalMode(db, true) !== "wal") throw new Error("log-database-wal-unavailable");
     db.exec("PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON");
     if (version < spec.migrations.length) {
       inTransaction(db, "BEGIN IMMEDIATE", () => {
-        if (empty) {
-          db.exec(`PRAGMA application_id=${spec.applicationId};
-            CREATE TABLE log_owner (installation_id TEXT NOT NULL, profile_id TEXT NOT NULL) STRICT`);
+        if (!present) {
+          db.exec(`PRAGMA application_id=${spec.applicationId}; ${createLogOwner}`);
           db.prepare("INSERT INTO log_owner VALUES (?,?)").run(binding.installation_id, binding.profile_id);
         }
         for (const [index, sql] of spec.migrations.entries()) {
@@ -532,7 +561,6 @@ export function openSidecar(root: string, spec: typeof timeline | typeof dashboa
       });
     }
     const selectKey = db.prepare(`SELECT cursor,id,payload_json FROM ${spec.table} WHERE cursor=?`);
-    const remove = db.prepare(`DELETE FROM ${spec.table} WHERE cursor=?`);
     const removeRun = db.prepare(`DELETE FROM ${spec.table} WHERE run_id=?`);
     const table = spec.table;
     let insert: ReturnType<DatabaseSync["prepare"]> | undefined;
@@ -550,12 +578,10 @@ export function openSidecar(root: string, spec: typeof timeline | typeof dashboa
       insert ??= db.prepare(`INSERT INTO ${table}(${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`);
       insert.run(...Object.values(values));
     };
-    return { db, table, append, remove, removeRun, read: spec.read,
+    return { db, table, append, removeRun, read: spec.read,
       byId: db.prepare(`SELECT * FROM ${table} WHERE id=?`),
-      keys: db.prepare(`SELECT cursor,id,payload_json FROM ${table} ORDER BY cursor`),
       clear: db.prepare(`DELETE FROM ${table}`),
       position: db.prepare("SELECT cursor,history FROM log_position WHERE id=1"),
-      reset: db.prepare("UPDATE log_position SET cursor=0,history=? WHERE id=1"),
       advance: db.prepare("UPDATE log_position SET cursor=max(cursor,?) WHERE id=1"),
     };
   } catch (error) {
@@ -587,7 +613,8 @@ function unpinnedDebugBytes(db: DatabaseSync): number {
   return bytes;
 }
 
-export function openLogDatabases(statePath: string, root: string, liveWriter = false) {
+export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" = "existing") {
+  const liveWriter = mode === "live";
   if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
   if (!directory.isDirectory() || privatePathRejects(root, directory, "owner")) throw new Error("log-database-root-unsafe");
@@ -602,23 +629,18 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
     if (errors.length) throw new AggregateError(errors, "log-database-close-failed");
   };
   try {
-    const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
-    const version = pragmaInteger(state, "user_version");
-    if (liveWriter && (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID || version !== CURRENT_AUTHORITY_SCHEMA_VERSION)) {
-      throw new Error("debug-log-writer-state-schema-mismatch");
+    if (pragmaInteger(state, "application_id") !== AUTHORITY_APPLICATION_ID
+      || pragmaInteger(state, "user_version") !== CURRENT_AUTHORITY_SCHEMA_VERSION
+      || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== CURRENT_AUTHORITY_SCHEMA_VERSION) {
+      throw new Error("log-database-state-schema-mismatch");
     }
-    const predecessor = version < LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION;
+    const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
     const archivePath = historyArchivePath(root);
     const archive = fileStatus(archivePath, true);
     const archiveIdentity = archive === undefined ? "" : `${archive.dev}:${archive.ino}:${fileModified(archive)}:${archive.size}`;
     if (archive !== undefined) attachHistoryArchive(state, archivePath, { installationId: binding.installation_id, profileId: binding.profile_id }, "validate");
-    // Archived history occupies the log's lowest cursors.
-    const offset = archive === undefined ? 0
-      : LogPositionSchema.parse(state.prepare("SELECT coalesce(max(cursor),0) AS cursor FROM history.timeline_events").get()).cursor;
-    const lineage: ArchiveLineage = { archive: archive !== undefined, archiveIdentity, offset };
-    if (liveWriter) for (const spec of [timeline, dashboard]) validateFile(join(root, spec.file), true);
-    opened.push(openSidecar(root, timeline, binding));
-    opened.push(openSidecar(root, dashboard, binding));
+    const sidecarMode = mode === "initialize" ? "initialize" : "existing";
+    for (const spec of [timeline, dashboard]) opened.push(openSidecar(root, spec, binding, sidecarMode));
     const [timelineLog, dashboardLog] = opened;
     if (timelineLog === undefined || dashboardLog === undefined) throw new Error("log-database-open-failed");
     const runOwner = state.prepare("SELECT * FROM main.runs WHERE id=?");
@@ -646,9 +668,8 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: (restoring = false) => {
-        if (predecessor) return reconcilePredecessor(state, opened, lineage, restoring);
-        reconcileHistory(state, timelineLog, lineage, restoring);
+      reconcile: () => {
+        reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
         purgeDeletedRuns(state, opened);
         if (liveWriter) replayRunEvidence(state, timelineLog);
       },
@@ -669,7 +690,6 @@ export function openLogDatabases(statePath: string, root: string, liveWriter = f
         }
       },
       apply: (mutations: readonly LogMutation[]) => {
-        if (predecessor) throw new Error("log-database-predecessor-state");
         const notes: TimelineEventRecord[] = [];
         const results: (LogAppendResult | undefined)[] = [];
         const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");

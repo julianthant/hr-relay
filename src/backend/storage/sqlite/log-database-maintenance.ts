@@ -13,8 +13,8 @@ export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
   const binding = bindingSchema.parse(state.prepare("SELECT installation_id,profile_id FROM database_states WHERE id=1").get());
   const sidecars: Sidecar[] = [];
   try {
-    sidecars.push(openSidecar(root, timeline, binding));
-    sidecars.push(openSidecar(root, dashboard, binding));
+    sidecars.push(openSidecar(root, timeline, binding, "migrate"));
+    sidecars.push(openSidecar(root, dashboard, binding, "migrate"));
     for (const sidecar of sidecars) {
       const isTimeline = sidecar.table === "timeline_events";
       const source = isTimeline ? "SELECT * FROM main.timeline_events WHERE kind<>'operation-confirmed' ORDER BY cursor"
@@ -42,6 +42,10 @@ export function adoptPredecessorLogs(state: DatabaseSync, root: string): void {
   } finally {
     for (const sidecar of sidecars) sidecar.db.close();
   }
+}
+
+export function initializeLogDatabases(statePath: string, root: string): void {
+  openLogDatabases(statePath, root, "initialize").close();
 }
 
 /** Under stopped custody, check each log append once its sidecar commits. */
@@ -94,14 +98,5 @@ export function sealBackupLogDatabases(statePath: string, destination: string): 
       logs.reconcile();
       logs.assertBackupBoundary();
     } finally { logs.close(); }
-  } finally { snapshot.dispose(); }
-}
-
-export function restoreLogDatabases(statePath: string, root: string): void {
-  const snapshot = createReadonlyAuthoritySnapshot(statePath);
-  try {
-    const logs = openLogDatabases(snapshot.path, root);
-    try { logs.reconcile(true); }
-    finally { logs.close(); }
   } finally { snapshot.dispose(); }
 }
