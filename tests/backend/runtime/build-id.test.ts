@@ -96,6 +96,25 @@ describe("app build id", () => {
     assert.throws(() => computeBuildId(root), (error: unknown) => error instanceof BuildIdError && error.code === "relay-build-id-unavailable");
   });
 
+  it("covers the built bundle and the packages it imports, without the source loader, in a bundled run", () => {
+    const root = fixtureTree();
+    mkdirSync(join(root, "dist/backend"), { recursive: true });
+    writeFileSync(join(root, "dist/backend/secure-env-bootstrap.js"), 'import { z } from "zod";\nexport const built = 1;\n');
+    const id = computeBuildId(root, "v26.0.0", true);
+    assert.notEqual(id, computeBuildId(root, "v26.0.0", false), "a bundled run names different bytes than a source run");
+    writeFileSync(join(root, "src/backend/systems/x/other.ts"), "export const changed = 1;\n");
+    assert.equal(computeBuildId(root, "v26.0.0", true), id, "a source edit leaves the running bundle's id until it is rebuilt");
+    assert.equal(computeBuildId(withLock(root, { ...LOCK, "node_modules/tsx": { version: "4.1.0", integrity: "sha512-tsx-2" } }), "v26.0.0", true), id,
+      "a bundled run loads no tsx");
+    writeFileSync(join(root, "dist/backend/secure-env-bootstrap.js"), 'import { z } from "zod";\nexport const built = 2;\n');
+    assert.notEqual(computeBuildId(root, "v26.0.0", true), id, "a changed bundle moves the build id");
+    writeFileSync(join(root, "dist/backend/secure-env-bootstrap.js"), 'import { Hono } from "hono";\nexport const built = 1;\n');
+    assert.notEqual(computeBuildId(withLock(root, { ...LOCK, "node_modules/hono": { version: "4.1.0", integrity: "sha512-hono-2" } }), "v26.0.0", true),
+      computeBuildId(withLock(root, LOCK), "v26.0.0", true), "a package the bundle imports moves the build id");
+    rmSync(join(root, "dist"), { recursive: true });
+    assert.throws(() => computeBuildId(root, "v26.0.0", true), (error: unknown) => error instanceof BuildIdError && error.code === "relay-build-id-unavailable");
+  });
+
   it("hands workers the parent's build id outside the environment allowlist", () => {
     const launch = productionWorkerLaunch("/repo", { PATH: "/usr/bin", RELAY_UNLISTED: "dropped", [PARENT_BUILD_ID_ENV]: "0".repeat(64) });
     assert.equal(launch.environment[PARENT_BUILD_ID_ENV], currentBuildId());

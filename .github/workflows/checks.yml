@@ -189,7 +189,7 @@ jobs:
         working-directory: fast-duo
       - run: npm test
         working-directory: fast-duo
-      - run: npm run build:observer-policy
+      - run: npm run build:backend
 
   privacy:
     name: privacy

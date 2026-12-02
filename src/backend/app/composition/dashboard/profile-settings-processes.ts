@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { HostConfigFactsSchema, type HostConfigFacts } from "../../../../models/config/host-display.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsReadbackSchema, ProtectedStoreEntriesSchema } from "../../../../models/config/protected-settings.js";
@@ -17,7 +17,7 @@ import { receiveRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../../s
 import { createCredentialStore } from "../../../storage/configuration/credential-store.js";
 import { hasUnprovedSourceClosure } from "../../../storage/source-closure.js";
 import { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { workerExecArgv } from "../../../storage/sqlite/backup-inspection-worker.js";
+import { backendEntry, isBackendEntrypoint, workerExecArgv } from "../../host/backend-entry.js";
 import { resolveConfigWithProvenance } from "../../config/resolve.js";
 import { copySigninFixtureWorkspace, useCopySigninFixtureWorkspace } from "../../config/runtime-isolation.js";
 import { assertProfileBrowserRoot } from "../profile-credential-inventory.js";
@@ -79,7 +79,7 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
   let closureFailure: Error | undefined;
 
   function spawn() {
-    const child = fork(fileURLToPath(import.meta.url), [String(lifetime.port), profileId, String(profileEpoch), role, ...(fixture ? ["fixture"] : [])], {
+    const child = fork(fileURLToPath(backendEntry(import.meta.url)), [String(lifetime.port), profileId, String(profileEpoch), role, ...(fixture ? ["fixture"] : [])], {
       execArgv: workerExecArgv(), env: workerBootstrapEnvironment(), stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
     const ready = Promise.withResolvers<void>();
@@ -230,6 +230,6 @@ async function serve() {
   process.send?.({ kind: "ready" });
 }
 
-if (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isBackendEntrypoint(import.meta.url)) {
   await serve().catch(() => process.exit(1));
 }

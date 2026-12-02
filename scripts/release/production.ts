@@ -47,6 +47,13 @@ async function stopSpawnedDashboard(pid: number | undefined): Promise<void> {
   }
 }
 
+// relay-start.ts spawns the bundled backend as `node <checkout>/dist/backend/<generation>/relay-backend.js`.
+function runsBundledBackend(pid: string, checkout: string): boolean {
+  const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const [generation, entry, ...rest] = (command.split(` ${join(checkout, "dist", "backend")}/`)[1] ?? "").split("/");
+  return /^[a-f0-9]{64}$/u.test(generation ?? "") && entry === "relay-backend.js" && rest.length === 0;
+}
+
 export function productionRelease(report: (message: string) => void) {
   let checkout: string;
   let lock: RuntimeLifetimeLock | undefined;
@@ -70,8 +77,7 @@ export function productionRelease(report: (message: string) => void) {
       throw new Error("Could not prove exclusive dashboard listener ownership.");
     }
     const cwd = execFileSync("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim().split("\n").at(-1);
-    const command = execFileSync("ps", ["-ww", "-p", pid, "-o", "command="], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-    if (cwd !== `n${checkout}` || !command.endsWith("scripts/dev/secure-env-bootstrap.ts cli dashboard --prod")) {
+    if (cwd !== `n${checkout}` || !runsBundledBackend(pid, checkout)) {
       throw new Error("The dashboard listener is not the production dashboard in the production checkout.");
     }
     return pid;
@@ -144,6 +150,7 @@ export function productionRelease(report: (message: string) => void) {
     git("switch", "--detach", `refs/tags/${tag}`);
     npm("ci");
     npm("run", "web:build");
+    npm("run", "build:backend");
   };
 
   return {
@@ -198,7 +205,7 @@ export function productionRelease(report: (message: string) => void) {
             const fd = openSync(log, "wx", 0o600);
             let startupError: Error | undefined;
             try {
-              child = spawn("npm", ["run", "dashboard:prod"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] });
+              child = spawn(process.execPath, [join(checkout, "scripts", "dev", "relay-start.ts"), "serve"], { cwd: checkout, detached: true, stdio: ["ignore", fd, fd] });
               child.once("error", error => { startupError = error; });
               child.unref();
             } finally { closeSync(fd); }

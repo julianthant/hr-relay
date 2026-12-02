@@ -211,10 +211,6 @@ describe("secure environment bootstrap", () => {
   it("routes every environment-backed package command through the fixed bootstrap", () => {
     assert.equal(scripts.cli, "tsx scripts/dev/secure-env-bootstrap.ts cli");
     assert.equal(
-      scripts["dashboard:prod"],
-      "tsx scripts/dev/secure-env-bootstrap.ts cli dashboard --prod",
-    );
-    assert.equal(
       scripts["smoke:test-target-document-number"],
       "tsx scripts/dev/secure-env-bootstrap.ts test-target-document-number",
     );
@@ -222,10 +218,6 @@ describe("secure environment bootstrap", () => {
       Object.values(scripts).some((command) => command.includes("--env-file")),
       false,
     );
-  });
-
-  it("builds the dashboard bundle before starting the production runtime", () => {
-    assert.equal(scripts["predashboard:prod"], "npm run web:build");
   });
 
   it("refuses every entrypoint selector outside the closed CLI and canary-smoke set", () => {
