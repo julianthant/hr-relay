@@ -27,6 +27,8 @@ const SURFACES = {
   ],
 } as const satisfies Record<string, readonly string[]>;
 
+const REVISED_PLAN = { ...START_PLAN, version: 2 };
+
 const CONSUME = {
   startPlanId: START_PLAN.startPlanId,
   commandId: UUID_8,
@@ -59,29 +61,33 @@ describe("authority repositories reached through withAuthorityTransaction", () =
       return read;
     });
     const cancel = { runId: RUN_ID, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: LATER }, now: LATER };
-    database.withAuthorityTransaction(repositories => {
-      const stale = repositories.runs.transition({ ...cancel, expectedVersion: queued.version + 1 });
-      assert.equal(stale.state, "conflict");
-      assert.deepEqual(repositories.runs.get(RUN_ID), queued);
+    const settled = database.withAuthorityTransaction(repositories => {
       const applied = repositories.runs.transition({ ...cancel, expectedVersion: queued.version });
       assert.equal(applied.state, "applied");
+      const read = repositories.runs.get(RUN_ID);
+      assert.ok(read);
+      return read;
     });
-    const settled = database.authority.runs.get(RUN_ID);
-    assert.equal(settled?.version, queued.version + 1);
-    assert.deepEqual(settled?.lifecycle, cancel.lifecycle);
+    assert.equal(settled.version, queued.version + 1);
+    assert.deepEqual(settled.lifecycle, cancel.lifecycle);
+    database.withAuthorityTransaction(repositories => {
+      const stale = repositories.runs.transition({ ...cancel, expectedVersion: queued.version });
+      assert.equal(stale.state, "conflict");
+    });
+    assert.deepEqual(database.authority.runs.get(RUN_ID), settled);
   });
 
   it("startPlans: create reads back and a stale-version consume is refused", async () => {
     const database = await openDatabase();
     database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
     const created = database.withAuthorityTransaction(repositories => {
-      const inserted = repositories.startPlans.create(START_PLAN);
+      const inserted = repositories.startPlans.create(REVISED_PLAN);
       assert.equal(inserted.state, "inserted");
       assert.deepEqual(repositories.startPlans.get(START_PLAN.startPlanId), inserted.record);
       return inserted.record;
     });
     database.withAuthorityTransaction(repositories => {
-      const stale = repositories.startPlans.consume({ ...CONSUME, expectedVersion: START_PLAN.version + 1 });
+      const stale = repositories.startPlans.consume({ ...CONSUME, expectedVersion: REVISED_PLAN.version - 1 });
       assert.equal(stale.state, "refused");
       assert.equal(stale.state === "refused" ? stale.code : undefined, "version-mismatch");
     });
