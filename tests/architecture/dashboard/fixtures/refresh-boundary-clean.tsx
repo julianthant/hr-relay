@@ -6,13 +6,9 @@ export interface SurfaceHandle { focus(): void }
 
 const TONE: Record<string, string> = { a: "b" };
 
-function useThing(): number {
-  const [n] = useState(0);
-  return n;
-}
-
 export function Surface({ label }: SurfaceProps): ReactElement {
-  return <div className={TONE.a}>{label}{useThing()}</div>;
+  const [n] = useState(0);
+  return <div className={TONE.a}>{label}{n}</div>;
 }
 
 export const MemoSurface = memo(Surface);
