@@ -4,5 +4,6 @@ import type { ArtifactBytesQueryDeps } from "../../../runs/queries/artifact-byte
 
 export interface TrustRouteDeps {
   readonly runDetail: RunDetailQueryDeps;
+  readonly explainReleaseLookup?: (runId: string) => import("../../../runs/explain/explain-run.js").ExplainRunView;
   readonly diagnosticBundles?: DiagnosticBundleQueryDeps & ArtifactBytesQueryDeps;
 }

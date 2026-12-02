@@ -14,7 +14,8 @@ import type { ProtectedInputBinding } from "../../../models/write-safety/protect
 import type { ProtectedSecretSource } from "../../../models/config/secrets.js";
 
 import { StartPlanIngressSchema, StartPlanWireSchema, type StartPlanIngress, type StartPlanWire } from "../../../models/dashboard/start-plan.js";
-import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { isOrdinaryPersonLookupCanary } from "../../../models/config/test-data.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -324,11 +325,16 @@ export function createStartPlanService(deps: StartPlanServiceDeps): StartPlanSer
       let admitted: Awaited<ReturnType<NonNullable<StartPlanServiceDeps["admitTestSubject"]>>> | undefined;
       if (ingress.testSubject !== undefined) {
         assertAdmission();
-        if (!ingress.dryRun || ingress.rerunSource !== undefined || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
+        const lookup = isOrdinaryPersonLookupCanary(ingress);
+        if ((!ingress.dryRun && !lookup) || ingress.rerunSource !== undefined || ingress.submissions.length !== 1 || deps.admitTestSubject === undefined)
           throw new RerunRefusedError("invalid-value", "A test subject requires one new dry-run submission.");
         const descriptor = deps.descriptors.resolve(ingress.workflowId);
         if (descriptor === undefined) throw new TargetNotFoundError("Start workflow is not registered.");
-        if (!supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
+        if (ingress.dryRun && !supportsDryRun(descriptor)) throw new RerunRefusedError("invalid-value", dryRunRefusalMessage(descriptor));
+        if (lookup && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" || node.kind === "child-run"
+          || (node.kind === "task" && node.dryRun === "stop-before-publish"))) {
+          throw new RerunRefusedError("invalid-value", "Release Person Lookup requires a transaction-free workflow.");
+        }
         admitted = await deps.admitTestSubject(ingress, signal);
       }
       await prepare(input, signal);

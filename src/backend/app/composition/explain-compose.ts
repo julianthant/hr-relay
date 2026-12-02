@@ -20,6 +20,9 @@ import { requireRuntimeAdmission } from "../../storage/admission/admission-ident
 import { createTrustRunReader } from "../../runs/trust/canonical-reader.js";
 import { requireTrustRun, listLiveTrustRuns, assertTrustEvidenceIdentity } from "../../runs/trust/run-reader.js";
 import { createReceiptService } from "../../runs/trust/receipt-service.js";
+import { isOrdinaryPersonLookupCanary } from "../../../models/config/test-data.js";
+import { TargetNotFoundError } from "../../runs/commands/refusals.js";
+import { validateRerunSourcePlan } from "../../runs/start/rerun-source.js";
 import {
   buildExplainRunView,
   debugRecordForOperator,
@@ -174,7 +177,11 @@ export function explainRunFrom(database: AuthorityDatabase, identity: string, de
   return database.withAuthorityTransaction(() => explainRunSnapshot(database, identity, debug));
 }
 
-function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug: ReadExplainDebug | undefined): ReturnType<typeof buildExplainRunView> {
+export function explainReleaseLookupFrom(database: AuthorityDatabase, runId: string): ReturnType<typeof buildExplainRunView> {
+  return database.withAuthorityReadSnapshot(() => explainRunSnapshot(database, runId, undefined, true));
+}
+
+function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug: ReadExplainDebug | undefined, releaseLookup = false): ReturnType<typeof buildExplainRunView> {
   const { authority } = database;
   const asRun = RunIdSchema.safeParse(identity);
   const asTrace = TraceIdSchema.safeParse(identity);
@@ -190,6 +197,12 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
   const runId = asRun.success ? asRun.data : matches[0]?.envelope.runId;
   if (runId === undefined) throw new Error(`no run matches "${identity}" in this authority database`);
   const run = requireTrustRun(runReader, runId);
+  if (releaseLookup) {
+    const plan = validateRerunSourcePlan(authority, run);
+    if (plan === undefined || !isOrdinaryPersonLookupCanary(plan) || run.envelope.dryRun) {
+      throw new TargetNotFoundError("No release Person Lookup evidence exists for this run.");
+    }
+  }
 
   const descriptor = EXPLAIN_DESCRIPTORS.find((entry) => entry.id === run.envelope.workflow);
   if (descriptor === undefined) {
@@ -206,7 +219,8 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
   if (result !== undefined && result.runId !== run.envelope.runId) throw new Error("TRUST_EVIDENCE_IDENTITY_MISMATCH: Explain result");
   const settled = run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "interrupted";
   const receipt = settled
-    ? createReceiptService({ database, descriptors: EXPLAIN_DESCRIPTORS, runReader }).ensureReceipt(run.envelope.runId)
+    ? releaseLookup ? authority.evidenceReceipts.findByRun(runId)
+      : createReceiptService({ database, descriptors: EXPLAIN_DESCRIPTORS, runReader }).ensureReceipt(runId)
     : undefined;
 
   const replayedCheckpoints = authority.timelineEvents.withReadSnapshot(() => {
@@ -230,6 +244,7 @@ function explainRunSnapshot(database: AuthorityDatabase, identity: string, debug
     checkpoints: authority.runCheckpoints.listByItem(run.envelope.workflow, run.envelope.itemId),
     replayedCheckpoints,
     writes: authority.writeIntents.listByRun(run.envelope.runId),
+    writeSafetyCounts: authority.writeIntents.countDryRunEvidenceByRun(runId),
     ...(failure === undefined
       ? {}
       : { failure, sameFingerprintSeen: authority.failures.countByFingerprint(failure.fingerprint) }),

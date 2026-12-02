@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { probeCheckoutBrowser, probeProductionDashboard } from "../../../scripts/release/production-smoke.js";
+import { probeCheckoutBrowser, probeProductionDashboard, probeProductionPersonLookup } from "../../../scripts/release/production-smoke.js";
 
 const chromium = vi.hoisted(() => ({ launch: vi.fn() }));
 vi.mock("playwright", () => ({ chromium }));
@@ -72,6 +72,18 @@ function browser() {
 }
 
 describe("production dashboard smoke", () => {
+  it("refuses blocked lookup test data before startup or the checkout browser probe", async () => {
+    const { input, report } = production();
+    const checkLookupSubject = vi.fn(async () => ({ exitCode: 1 as const, output: privateDiagnostic }));
+
+    await expect(probeProductionDashboard({ ...input, checkLookupSubject }, report))
+      .rejects.toThrow(/^Production dashboard smoke failed at Person Lookup test-data check\.$/u);
+    expect(checkLookupSubject).toHaveBeenCalledOnce();
+    expect(input.waitForSignedOut).not.toHaveBeenCalled();
+    expect(() => readFileSync(join(input.checkout, "invocation"))).toThrow();
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it("passes when the release checkout's own install probes the owned signed-out dashboard", async () => {
     const { input, report } = production();
 
@@ -156,6 +168,72 @@ describe("production dashboard smoke", () => {
 
     await expect(probeProductionDashboard(input, report)).rejects.toThrow(/^Production dashboard smoke failed at signed-out startup\. Dashboard shutdown could not be confirmed\.$/u);
     expect(report).not.toHaveBeenCalled();
+  });
+});
+
+describe("production Person Lookup", () => {
+  const runId = "11111111-1111-4111-8111-111111111111";
+  const planId = "22222222-2222-4222-8222-222222222222";
+  const zeroCounts = { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 };
+  const absent = { state: "absent", reason: "seeded fixture" };
+  const finished = {
+    runId, workflowId: "person-lookup", state: "terminal", outcome: { state: "present", value: "done" },
+    dryRun: false, writeSafetyCounts: zeroCounts,
+    traceId: "pl-123456-1111", attempt: 1, resolvedInstance: {}, omittedSteps: [], timeline: [],
+    reuse: [], subjectBindings: [], failure: absent, lastSuccessfulAction: absent, openGate: absent,
+    openDependency: absent, commandHistory: absent, notifications: absent, writes: [], receipt: absent, nextSafeAction: "None.",
+  };
+
+  function dashboard(explain: unknown) {
+    const fingerprint = "a".repeat(64);
+    const plan = {
+      workflowId: "person-lookup", wireVersion: 1, startPlanId: planId, expectedVersion: 1,
+      expiresAt: "2026-12-02T16:40:00.000Z", dryRun: false, priority: "interactive", plannedBy: "local-operator",
+      configSnapshotId: planId, refused: [], planned: [{ logicalKey: "item", title: "Protected test subject", matchKey: "protected-input" }],
+      fingerprints: { descriptorFingerprint: fingerprint, configFingerprint: fingerprint, ingressSchemaHash: fingerprint,
+        canonicalInputSchemaHash: fingerprint, inputFingerprint: fingerprint },
+    };
+    return vi.fn(async (path: string, body?: string) => {
+      if (path === "/api/v1/start-plans") {
+        expect(JSON.parse(body ?? "")).toEqual({ workflowId: "person-lookup", testSubject: "person-lookup-canary", submissions: [{}], dryRun: false });
+        return Response.json(plan);
+      }
+      if (path === "/api/v1/commands") {
+        const command: { commandId: string; target: unknown; payload: unknown } = JSON.parse(body ?? "");
+        expect(command.target).toEqual({ workflowId: "person-lookup", startPlanId: planId, expectedVersion: 1 });
+        expect(command.payload).toEqual(plan.fingerprints);
+        return Response.json({ commandId: command.commandId, state: "applied", affectedTargets: [{ family: "run", runId }] });
+      }
+      expect(path).toBe(`/api/v1/runs/${runId}/explain`);
+      return Response.json(explain);
+    });
+  }
+
+  it("starts one ordinary lookup and passes its terminal run with zero writes", async () => {
+    const query = dashboard(finished);
+
+    await expect(probeProductionPersonLookup(query)).resolves.toBeUndefined();
+    expect(query.mock.calls.map(([path]) => path))
+      .toEqual(["/api/v1/start-plans", "/api/v1/commands", `/api/v1/runs/${runId}/explain`]);
+  });
+
+  it.each(Object.keys(zeroCounts))("fails a finished lookup with a nonzero %s count", async (key) => {
+    const query = dashboard({ ...finished, writeSafetyCounts: { ...zeroCounts, [key]: 1 } });
+    await expect(probeProductionPersonLookup(query)).rejects.toThrow("failed at Person Lookup write safety.");
+  });
+
+  it.each([
+    ["wrong workflow", { workflowId: "work-study" }],
+    ["wrong run", { runId: planId }],
+    ["dry-run mode", { dryRun: true }],
+  ])("refuses an explain view for the %s", async (_case, change) => {
+    await expect(probeProductionPersonLookup(dashboard({ ...finished, ...change })))
+      .rejects.toThrow("failed at Person Lookup run evidence.");
+  });
+
+  it("rejects a terminal failure even when it contains no writes", async () => {
+    const query = dashboard({ ...finished, outcome: { state: "present", value: "failed" } });
+    await expect(probeProductionPersonLookup(query)).rejects.toThrow("failed at Person Lookup terminal outcome.");
   });
 });
 
