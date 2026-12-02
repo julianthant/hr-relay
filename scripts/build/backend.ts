@@ -8,6 +8,7 @@ import { prepareWindowsObserverPolicy } from "./windows-observer-policy.js";
 import { Server } from "node:net";
 import { z } from "zod";
 import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "../dev/launcher-bind.js";
+import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { GENERATION, publishedGeneration } from "../dev/relay-start.js";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -75,7 +76,7 @@ const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
  * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
  */
 async function publishBundles(outdir: string, entries: Readonly<Record<string, string>> = BACKEND_ENTRIES,
-  patch: SourcePatch = (_url, source) => source, starts?: string): Promise<string> {
+  patch: SourcePatch = (_url, source) => source, starts?: string, guardPrune: (prune: () => void) => Promise<void> = async prune => { prune(); }): Promise<string> {
   mkdirSync(dirname(outdir), { recursive: true });
   const target = join(realpathSync.native(dirname(outdir)), basename(outdir));
   if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true) throw new Error("relay-build-output-aliased");
@@ -116,10 +117,12 @@ async function publishBundles(outdir: string, entries: Readonly<Record<string, s
     renameSync(pointer, join(target, "current"));
   }
   // Only what a build of this folder made: interrupted stages, and generations older than the one just replaced, which a reader may still be loading.
-  for (const name of readdirSync(target)) {
-    const path = join(target, name);
-    if (STAGING.test(name) || POINTER_STAGE.test(name) || GENERATION.test(name) && path !== generation && path !== previous) rmSync(path, { recursive: true, force: true, maxRetries: 5 });
-  }
+  await guardPrune(() => {
+    for (const name of readdirSync(target)) {
+      const path = join(target, name);
+      if (STAGING.test(name) || POINTER_STAGE.test(name) || GENERATION.test(name) && path !== generation && path !== previous) rmSync(path, { recursive: true, force: true, maxRetries: 5 });
+    }
+  });
   return id;
 }
 
@@ -136,18 +139,26 @@ export interface RelayBuildOptions {
   readonly bind?: Server;
   readonly lockPort?: number;
   readonly outdir?: string;
+  /** The other profiles' launcher ports; every profile builds into the same folder, so old generations go only while none of them runs. */
+  readonly peerPorts?: readonly number[];
   readonly write?: (message: string) => void;
 }
 
 /** The only build of the shared bundles and the Windows observer policy: it runs only while this process holds the profile lifetime bind, so no start can rebuild under a running Relay. Returns the published generation's name. */
 export async function buildRelay({ bind, lockPort = profileLauncherPort(), outdir = BACKEND_BUILD_DIR,
+  peerPorts = Object.values(runtimeProfiles).map(profile => profile.launcherLockPort).filter(port => port !== lockPort),
   write = message => { process.stdout.write(`${message}\n`); } }: RelayBuildOptions = {}): Promise<string> {
   if (bind !== undefined && !holdsLauncherBind(bind, lockPort)) throw new Error("relay-build-bind-unproved");
   const own = bind === undefined ? await bindLauncherLock(lockPort) : undefined;
   if (bind === undefined && own === undefined) throw new Error("relay-build-bind-held: Relay is running for this profile; stop it before building");
   try {
     prepareWindowsObserverPolicy(ROOT);
-    const generation = await publishBundles(outdir);
+    // Held only around the cleanup, so another profile's start is refused for that moment, never for a whole build.
+    const generation = await publishBundles(outdir, undefined, undefined, undefined, async prune => {
+      const peers = await Promise.all(peerPorts.map(bindLauncherLock));
+      try { if (peers.every(peer => peer !== undefined)) prune(); }
+      finally { await Promise.all(peers.flatMap(peer => peer === undefined ? [] : [closeServer(peer)])); }
+    });
     write(`Relay built its backend into ${relative(ROOT, outdir)}.`);
     return generation;
   } finally { if (own !== undefined) await closeServer(own); }

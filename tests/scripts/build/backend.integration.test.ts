@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, it } from "vitest";
 import { createServer } from "node:net";
@@ -15,6 +15,14 @@ const cache = fileURLToPath(new URL("../../../node_modules/.cache/relay/", impor
 mkdirSync(cache, { recursive: true });
 const outdir = mkdtempSync(join(cache, "backend-build-test-"));
 afterAll(() => { rmSync(outdir, { recursive: true, force: true }); });
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
+  });
+}
 
 it("emits one runnable bundle per entry that loads without tsx and keeps source locations", { timeout: 120_000 }, async () => {
   const id = await buildBackend(outdir);
@@ -107,11 +115,7 @@ it("switches to a new immutable generation without disturbing a reader, an inter
 });
 
 it("builds the shared bundles only while holding the profile bind", { timeout: 120_000 }, async () => {
-  const port = await new Promise<number>((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
-  });
+  const port = await freePort();
   // A private build may neither be, hold nor sit inside the shared tree, so it cannot write or prune dist/backend/app.
   for (const shared of [BACKEND_BUILD_DIR, join(BACKEND_BUILD_DIR, "app"), dirname(BACKEND_BUILD_DIR), `${BACKEND_BUILD_DIR}${sep}..${sep}backend${sep}app`]) {
     await assert.rejects(buildBackend(shared), /relay-shared-bundle-build-unbound/u, shared);
@@ -138,30 +142,34 @@ it("builds the shared bundles only while holding the profile bind", { timeout: 1
   }
 });
 
-it("keeps a held generation launchable across later build attempts until the holder lets go", { timeout: 120_000 }, async () => {
-  const port = await new Promise<number>((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => { const address = probe.address(); probe.close(); if (address === null || typeof address === "string") reject(new Error("probe")); else resolve(address.port); });
-  });
+it("keeps a generation another profile holds launchable across later builds into the same folder", { timeout: 180_000 }, async () => {
+  const [held, building] = [await freePort(), await freePort()];
   const target = mkdtempSync(join(cache, "relay-held-generation-"));
+  const build = (lockPort: number, peer: number) => buildRelay({ lockPort, peerPorts: [peer], outdir: target, write: () => undefined });
+  const launches = (generation: string) => spawnSync(process.execPath, ["--input-type=module", "-e",
+    "await import(process.argv[1]); const launcher = await import(process.argv[2]); process.stdout.write(typeof launcher.runRelayCommand);",
+    pathToFileURL(join(generation, "relay.js")).href, pathToFileURL(join(generation, "app", "relay.js")).href], { encoding: "utf8" }).stdout === "function";
   try {
-    const id = await buildRelay({ lockPort: port, outdir: target, write: () => undefined });
+    // Generation A, live under the first profile: published under another name, so the second profile's build B is new bytes.
+    const b = await build(held, building);
+    const a = join(target, "a".repeat(64));
+    renameSync(join(target, b), a);
+    writeFileSync(join(target, "current"), basename(a));
     // The Electron shell's hold: bind first, then the generation it starts its sidecar from.
-    const held = await holdPublishedGeneration(target, port);
-    assert.ok(held !== undefined);
-    assert.equal(held.generation, join(target, id));
-    assert.equal(await holdPublishedGeneration(target, port), undefined, "a second holder is refused while the first holds the bind");
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await assert.rejects(buildRelay({ lockPort: port, outdir: target, write: () => undefined }), /relay-build-bind-held/u);
-    }
-    const child = spawnSync(process.execPath, ["--input-type=module", "-e",
-      "await import(process.argv[1]); const launcher = await import(process.argv[2]); process.stdout.write(typeof launcher.runRelayCommand);",
-      pathToFileURL(join(held.generation, "relay.js")).href, pathToFileURL(join(held.generation, "app", "relay.js")).href], { encoding: "utf8" });
-    assert.equal(child.stderr, "");
-    assert.equal(child.stdout, "function", "a child still launches from the held generation");
-    await new Promise<void>(resolve => { held.lock.close(() => { resolve(); }); });
-    assert.equal(await buildRelay({ lockPort: port, outdir: target, write: () => undefined }), id, "a build runs once the holder lets go");
+    const shell = await holdPublishedGeneration(target, held);
+    assert.ok(shell !== undefined);
+    assert.equal(shell.generation, a);
+    assert.equal(await holdPublishedGeneration(target, held), undefined, "a second holder of that profile is refused");
+    await assert.rejects(build(held, building), /relay-build-bind-held/u);
+    // The second profile publishes B, then builds B again, which would remove A as older than the generation it replaced.
+    assert.equal(await build(building, held), b);
+    assert.equal(await build(building, held), b);
+    assert.ok(existsSync(a), "a build under another profile leaves the live generation");
+    assert.ok(launches(a), "a child still launches from the live generation");
+    await new Promise<void>(resolve => { shell.lock.close(() => { resolve(); }); });
+    assert.equal(await build(building, held), b);
+    assert.equal(existsSync(a), false, "the generation goes once no profile runs");
+    assert.ok(launches(join(target, b)));
   } finally {
     rmSync(target, { recursive: true, force: true });
   }
