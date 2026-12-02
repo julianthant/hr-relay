@@ -6,7 +6,8 @@ import { stepProofDescriptorOf, stepProofModuleOf } from "../../registries/step-
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { LaneReadContext } from "../../../storage/sqlite/dashboard-read-host.js";
 
-import { defineRunDetailLaneRead, MissingLaneReceipt, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { buildRunDetail, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { defineRunDetailLaneRead, MissingLaneReceipt } from "../../../runs/queries/run-detail/read-lane.js";
 import { gateNodeViewsOf, writeContractViewsOf, dataOriginViewsOf } from "./run-detail-descriptors.js";
 import { createItemAttemptHistoryQuery, createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
@@ -70,7 +71,7 @@ function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<La
   return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot, revision: log.revision };
 }
 
-export const runDetailLane = defineRunDetailLaneRead(import.meta.url, ({ native, history, start, logs }, initialFacts) => {
+export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDetail, ({ native, history, start, logs }, initialFacts) => {
   let facts = initialFacts;
   const { stateRoot } = start;
   const reader = createRunReadLaneReader(history);

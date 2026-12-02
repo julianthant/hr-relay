@@ -22,7 +22,7 @@ import { createTransactionHistory } from "../../../src/backend/storage/sqlite/tr
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore } from "../../../src/dashboard/client/index.js";
 import { RunStateChips } from "../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
-import { projectRunLogs, readRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { projectRunLogs, runPanelSnapshot } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NEEDS_DUO_LABEL, isNeedsDuo, isStarting, queueBatches } from "../../../src/dashboard/surfaces/queue/queue-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { createSessionPreviewPort } from "../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
@@ -34,12 +34,13 @@ import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workfl
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
+import { RUN_PANEL_BATCH_LIMIT } from "../../../src/models/dashboard/run-panel-batch.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { canonicalInputSamples } from "../../../src/models/workflow/canonical-input.js";
 import { WorkStudyCanonicalInput } from "../../../src/models/workflows/work-study/input.js";
-import { manualClock, systemClock, type Clock } from "../../../src/rules/time/clock.js";
+import { manualClock, type Clock } from "../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 import { runRecordOf } from "../../support/helpers/backend/dashboard-harness.js";
@@ -220,7 +221,6 @@ it.each([
     } finally { machine.release(); await lock.close(); }
   };
 
-  const seedStarted = systemClock.monotonicMs();
   const first = run("development", binding);
   expect(first.error).toBeUndefined();
   expect(first.status, first.stderr).toBe(0);
@@ -231,7 +231,6 @@ it.each([
   expect(second.status, second.stderr).toBe(0);
   assert.deepEqual(await readHistory(), seeded);
   expect(readFileSync(copy.path)).toEqual(localBefore);
-  const seedFinished = systemClock.monotonicMs();
 
   const { client, outbound, spawn, preflight } = await openSeededDashboard(workspace, clock);
   const days = new Set([imported, ...seeded.generated].map(row => searchPartitionDay(new Date(row.envelope.enqueuedAt))));
@@ -240,16 +239,8 @@ it.each([
   for (const day of days) for (const row of (await client.dashboardDay(day)).queueSurfaces) rows.set(row.runId, row);
   const notificationIds = (await client.notificationSnapshot()).map(row => row.notificationId);
   expect(notificationIds).toEqual(expect.arrayContaining([importedNotice, ...seeded.notices].map(row => row.notificationId)));
-  const timelinesStarted = systemClock.monotonicMs();
   await expectTimelines(client, seeded.generated, rows);
-  const timelinesFinished = systemClock.monotonicMs();
   await expectLiveSamples(client, seeded.generated, preflight, clock);
-  console.info("Seed-copy phase timings (ms)", {
-    seedAndHistory: Math.round(seedFinished - seedStarted),
-    dashboardStartupAndDays: Math.round(timelinesStarted - seedFinished),
-    timelines: Math.round(timelinesFinished - timelinesStarted),
-    liveSamples: Math.round(systemClock.monotonicMs() - timelinesFinished),
-  });
   expect(outbound).toEqual([]);
   expect(spawn).not.toHaveBeenCalled();
 
@@ -295,19 +286,27 @@ const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Runn
 /** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
 async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
   rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>) {
+  const panels = new Map<string, Awaited<ReturnType<typeof client.runPanels>>[number]>();
+  for (let start = 0; start < generated.length; start += RUN_PANEL_BATCH_LIMIT) {
+    const ids = generated.slice(start, start + RUN_PANEL_BATCH_LIMIT).map(run => run.envelope.runId);
+    for (const panel of await client.runPanels(ids)) panels.set(panel.detail.runId, panel);
+  }
   for (const run of generated) {
     const row = rows.get(run.envelope.runId), name = run.displayName ?? "";
     assert.ok(row !== undefined, name);
+    const panel = panels.get(run.envelope.runId);
+    assert.ok(panel !== undefined, name);
     const state = name.split(" ").at(-1) ?? "";
     expect(renderToStaticMarkup(createElement(RunStateChips, { row })).replace(/<[^>]*>/gu, " "), name).toContain(HEADER_STATUS[state]);
     expect(isStarting(row), name).toBe(false);
     expect(isNeedsDuo(row), name).toBe(state === "needs-duo");
     if (run.claimGeneration === 0) {
       expect(state, name).toBe("queued");
-      expect((await client.runDetail(run.envelope.runId)).runId).toBe(run.envelope.runId);
+      expect(panel.detail.runId).toBe(run.envelope.runId);
       continue;
     }
-    const logs = await readRunLogs(client, { row, workflowLabel: row.workflowId }, new AbortController().signal);
+    assert.equal(panel.detail.rowRevision, row.rowRevision, name);
+    const logs = runPanelSnapshot(row, panel);
     expect(logs.detail.runId).toBe(run.envelope.runId);
     const { steps } = projectRunLogs(logs, client);
     expect(steps.map(step => step.time), name).not.toContain("—");
