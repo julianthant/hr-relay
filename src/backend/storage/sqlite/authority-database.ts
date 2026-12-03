@@ -5284,9 +5284,9 @@ export class AuthorityDatabase implements Disposable {
   #nextWorkflowRunNumber(workflow: string): number {
     const row = MaxRunNumberRowSchema.parse(this.#database.prepare(`
       SELECT max(run_number) AS run_number FROM (
-        SELECT run_number FROM runs WHERE workflow = ?
+        SELECT max(run_number) AS run_number FROM runs WHERE workflow = ?
         UNION ALL
-        SELECT run_number FROM deleted_runs WHERE workflow = ?
+        SELECT max(run_number) FROM deleted_runs WHERE workflow = ?
       )
     `).get(WorkflowIdSchema.parse(workflow), workflow));
     const highest = row.run_number;
