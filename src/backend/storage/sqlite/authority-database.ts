@@ -5829,7 +5829,6 @@ export class AuthorityDatabase implements Disposable {
             );
           }
 
-
           if (record.sessionId !== undefined) {
             const session = this.#readRecord("run_batches", record.sessionId, RunSessionRecordSchema);
             if (session === undefined) {
