@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { DateOnlySchema } from "../../../src/rules/identity/ids.js";
 import {
-  planSeparation,
+  planSeparationDates,
   reconcileSeparationDates,
 } from "../../../src/rules/separations/separation-dates.js";
 
@@ -12,10 +12,10 @@ const form = {
   lastDayWorked: { state: "present", raw: "06/12/2026", value: DateOnlySchema.parse("2026-06-12") },
   separationDate: { state: "present", raw: "06/12/2026", value: DateOnlySchema.parse("2026-06-12") },
   observedAt: "2026-06-15T05:00:00.000Z",
-} satisfies Parameters<typeof planSeparation>[0];
+} satisfies Parameters<typeof planSeparationDates>[0];
 
 function reconcile(overrides: Partial<Parameters<typeof reconcileSeparationDates>[0]>) {
-  const planned = planSeparation(form);
+  const planned = planSeparationDates(form);
   if (planned.state !== "planned") assert.fail(planned.reason);
 
   return reconcileSeparationDates({
@@ -32,7 +32,7 @@ function reconcile(overrides: Partial<Parameters<typeof reconcileSeparationDates
 
 describe("separation plan refusals", () => {
   it("refuses a form date that is still tomorrow in Pacific time", () => {
-    const result = planSeparation({
+    const result = planSeparationDates({
       ...form,
       separationDate: { state: "present", raw: "06/15/2026", value: DateOnlySchema.parse("2026-06-15") },
     });
