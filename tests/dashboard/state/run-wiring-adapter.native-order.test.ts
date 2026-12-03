@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { projectRunLogs, type RunLogSnapshot } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import type { RunLogSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NativeRunEventWireSchema, NotePageSchema, RunDetailWireSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
 import { FIXTURE_IDENTITY_GATE, FIXTURE_PARKED_WRITE } from "../../support/fixtures/dashboard/run-detail/gates-park.js";
 

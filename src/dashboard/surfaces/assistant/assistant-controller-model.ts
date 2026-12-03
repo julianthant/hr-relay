@@ -1,6 +1,7 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
-import { AssistantModelPreferenceCommandRequestSchema, CommandRequestSchema } from '../../../rules/commands/commands.js';
+import { AssistantModelPreferenceCommandRequestSchema } from '../../../rules/commands/commands.js';
+import { parseCommand } from '../../../rules/commands/parse-command.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
@@ -336,7 +337,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         return;
       }
       const before = state.sessions?.find(session => session.runId === stop.runId);
-      const outcome = await commands.executor.execute(CommandRequestSchema.parse(composed.request), { scope: commands.scope, publish: commands.feedback,
+      const outcome = await commands.executor.execute(parseCommand(composed.request), { scope: commands.scope, publish: commands.feedback,
         // The chip re-read proves the Cancel: the served row moved on or no longer offers Stop.
         readback: async (_request, reply) => {
           await refreshSessions();

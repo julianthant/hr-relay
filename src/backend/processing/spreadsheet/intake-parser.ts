@@ -4,8 +4,7 @@ import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artif
 import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
 import { ArtifactRefSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { CANONICAL_FIELDS } from "../../../models/fields/registry.js";
-import { canonicalAliasIndex, rankHeaderRows } from "../../../rules/intake/header-discovery.js";
+import { rankHeaderRows } from "../../../rules/intake/header-discovery.js";
 import { detectColumns, headerFingerprint } from "../../../models/intake/mapping.js";
 import {
   IntakeParseSchema,
@@ -23,8 +22,6 @@ export const COLUMN_SAMPLE_LIMIT = 5;
 
 
 export const RETAINED_GRID_LIMIT = 8;
-
-const ALIASES = canonicalAliasIndex(Object.values(CANONICAL_FIELDS));
 
 export interface IntakeParseKey {
   readonly artifact: ArtifactRef;
@@ -73,7 +70,7 @@ export function deriveIntakeParse(
   if (grid.state === "refused") {
     return IntakeParseSchema.parse({ state: "refused", code: grid.code, message: grid.message });
   }
-  const discovery = rankHeaderRows(grid.grid, ALIASES);
+  const discovery = rankHeaderRows(grid.grid);
   const settled = headerRowIndex ?? discovery.headerRowIndex;
   if (settled !== null && settled >= grid.grid.length) {
     return IntakeParseSchema.parse({
