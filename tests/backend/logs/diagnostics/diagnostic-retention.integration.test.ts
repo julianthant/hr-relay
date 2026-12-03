@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import type { StartupCleanup } from "../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
