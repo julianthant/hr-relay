@@ -135,6 +135,12 @@
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/run-detail.ts"],
       "private": ["src/models/dashboard/run-detail/*.ts"],
+      "privateImporters": [
+        "src/models/dashboard/run-detail.ts",
+        "src/models/dashboard/run-detail/identity-gate.ts",
+        "src/models/dashboard/run-detail/logs.ts",
+        "src/models/dashboard/run-detail/parked-write.ts"
+      ],
       "frozenImports": []
     },
     {
