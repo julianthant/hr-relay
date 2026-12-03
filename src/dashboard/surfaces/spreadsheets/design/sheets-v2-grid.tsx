@@ -74,6 +74,10 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
   const view = dataset.rows.map((row, i) => ({ row, i })).filter(({ row }) => !q || row.some(cell => cell.text.toLowerCase().includes(q)));
   const { toast } = useToasts();
   const [selection, setSelection] = useState<Range>();
+  const updateQuery = (value: string) => {
+    setSelection(undefined);
+    setQuery(value);
+  };
   const [dragging, setDragging] = useState(false);
   const [field, setField] = useState<string>();
   const marked = field ? dataset.headers.indexOf(mapping[field] ?? '') : -1;
@@ -96,9 +100,13 @@ export function MappingGrid({ fields, dataset, mapping, onMap, worksheets, copy 
     try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); toast({ tone: 'success', title: `Copied ${cellCount === 1 ? '1 cell' : `${cellCount} cells`}` }); }
     catch { toast({ tone: 'danger', title: "Couldn't copy the cells" }); }
   };
-  return <section aria-label="Preview" onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'c' && box) { event.preventDefault(); void copyCells(); } }}>
+  return <section aria-label="Preview" onKeyDown={event => {
+    if (event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;
+    event.preventDefault();
+    void copyCells();
+  }}>
     <div className="ds-toolbar-row mb-2 flex items-center gap-2">
-      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" value={query} onChange={event => { setSelection(undefined); setQuery(event.target.value); }} onClear={() => setQuery('')} className="min-w-0 flex-1" />
+      <SearchInput aria-label="Search this sheet" placeholder="Search this sheet" value={query} onChange={event => updateQuery(event.target.value)} onClear={() => updateQuery('')} className="min-w-0 flex-1" />
       {box && <V2Button onClick={() => void copyCells()}>Copy</V2Button>}
     </div>
     <div className="grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3">
