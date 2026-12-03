@@ -9,7 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { queryActivitySummaries } from "../../../src/backend/runs/queries/activity-summaries.js";

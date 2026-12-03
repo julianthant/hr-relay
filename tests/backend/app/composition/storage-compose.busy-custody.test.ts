@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { composeProfileActivity, type ProfileCommandActivity } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileActivity, type ProfileCommandActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 
 type Input = Parameters<typeof composeProfileActivity>[0];
