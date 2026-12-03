@@ -40,10 +40,15 @@ function changeStoredAudit(database: AuthorityDatabase, path: string, commandId:
   // The normal writer forbids inconsistent evidence. Corrupt only the disposable fixture.
   const raw = new DatabaseSync(path);
   try {
+    const restoreTrigger = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'command_audits_immutable'").get()?.sql;
+    assert.ok(typeof restoreTrigger === "string");
+    raw.exec("BEGIN");
     raw.exec("DROP TRIGGER command_audits_immutable");
     const update = raw.prepare("UPDATE command_audits SET payload_json = ? WHERE id = ?")
       .run(canonicalJsonStringify(changed), audit.auditId);
     assert.equal(update.changes, 1);
+    raw.exec(restoreTrigger);
+    raw.exec("COMMIT");
   } finally {
     raw.close();
   }
