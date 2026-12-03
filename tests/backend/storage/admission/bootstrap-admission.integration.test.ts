@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { it,vi } from "vitest";
 import { z } from "zod";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { resumePendingAutomaticRestore, restoreNewestPersonBackup } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";

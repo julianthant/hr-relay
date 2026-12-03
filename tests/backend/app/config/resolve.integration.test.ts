@@ -14,7 +14,7 @@ import { resolveInstances, resolveSystemEntryUrl } from "../../../../src/models/
 import { ConfigSchema, SettingsOverrideSchema } from "../../../../src/models/config/schema.js";
 import { SettingsPatchSchema, derivePersistedSettingsFingerprint, mergeSettingsPatch, SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";

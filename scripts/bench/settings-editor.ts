@@ -21,7 +21,7 @@ async function benchmark(profile: "staging" | "development", repetitions: number
   const [{ applicationDataWorkspace }, { composeProfileRuntime }, { acquireEntrypointAdmission }, { acquireRuntimeLifetimeLock },
     { createComposedDashboardReadHost }, { composeSettings }, { activeSettingsRuntimeIdentity }, { buildSettingsEditor }] = await Promise.all([
     import("../../src/backend/app/config/runtime-isolation.js"),
-    import("../../src/backend/app/composition/storage-compose.js"),
+    import("../../src/backend/app/composition/profile-runtime.js"),
     import("../../src/backend/storage/admission/bootstrap-admission.js"),
     import("../../src/backend/storage/admission/lifetime-lock.js"),
     import("../../src/backend/app/composition/dashboard/runtime-resources.js"),
