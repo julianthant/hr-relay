@@ -43,7 +43,7 @@ import { atomicWriteCheckpoint } from "../../../support/helpers/timeline-write-f
 
 
 import { DatabaseSync } from "node:sqlite";
-import { activityDatePartAtInstant } from "../../../../src/models/dashboard/activity-volume.js";
+import { activityDatePartAtInstant } from "../../../../src/rules/activity/activity-volume.js";
 
 import { visitActivitySummaryRange } from "../../../../src/backend/runs/queries/activity-summaries.js";
 import { PACIFIC_TIME_ZONE } from "../../../../src/models/dashboard/search-calendar.js";

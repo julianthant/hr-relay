@@ -1,4 +1,4 @@
-import { NotificationWireSchema, type NotificationWire } from "../../../models/dashboard/projection.js";
+import { NotificationWireSchema, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import { z } from "zod";
 import { NotificationIdSchema } from "../../../rules/identity/ids.js";
 import { NotificationCollectionOperationSchema, NotificationCollectionTargetSchema, type NotificationCollectionOperation, type NotificationCollectionTarget } from "../../../models/notifications/notifications.js";

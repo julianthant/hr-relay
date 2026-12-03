@@ -9,7 +9,7 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
 import { CommandRequestSchema, CommandResultSchema, RunCommandRequestSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { NotificationWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { NotificationTargetSchema, type NotificationTarget } from "../../../src/models/notifications/notification-target.js";
 import { MOCK_WORKFLOW_COMPOSITION, servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
