@@ -372,6 +372,7 @@ export function buildRunDetail(
   } as const;
   const referenceReviews = new Set([...(row?.openGates ?? []), ...(row?.resolvedGates ?? [])].map(gate => gate.gate));
   const untaken = untakenBranchNodes(row);
+  const nativeById = new Map(nativeRecords.map(record => [record.eventId, record]));
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
     if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
@@ -384,7 +385,7 @@ export function buildRunDetail(
       : spanReason === undefined
         ? { state: "absent", reason: "this step did not run; its span recorded no reason" } as const
         : { state: "present", reason: spanReason } as const;
-    const record = nativeRecords.find(record => record.eventId === span.nativeEventId);
+    const record = span.nativeEventId === undefined ? undefined : nativeById.get(span.nativeEventId);
     if (record?.payload.kind !== "span" || !("runId" in record.payload.event)
       || record.payload.event.spanPath !== span.spanPath || record.payload.event.attempt !== span.attempt) {
       throw new LogIdentityRefusedError("task span has no exact native event identity");
@@ -536,7 +537,6 @@ export function buildRunDetail(
       attempts: authority.envelope.attempt,
     },
     ...(captures === undefined ? {} : { captures }),
-
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
     availableSections: availableSections(workflowAvailable, authority, deps.trust, captures, reviewAvailable),
   }, authority, id => deps.authority.getRun(id));
