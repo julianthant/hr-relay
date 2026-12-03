@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { PlaywrightWorkerSessionFactory, type BrowserSessionFactoryOptions } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
+import { BrowserProfileAdmissionSchema, PlaywrightWorkerSessionFactory, type BrowserSessionFactoryOptions } from "../../../../src/backend/runtime/browser/browser-session-factory.js";
 import { BrowserRootUnavailableError, ProfileCustodyUnavailableError, profileReservations, workerProfileDirectory, type BrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
 import { retainAuthoritySourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -16,6 +16,7 @@ import { protectedSecretSource } from "../../../support/helpers/protected-secret
 const clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
 const scheduler = { schedule: () => ({ cancel() {} }) };
 const browser = createBrowserSessionFactoryFixtures(clock, randomUUID(), scheduler);
+const runs: Pick<AuthorityDatabase["authority"]["runs"], "listActiveOwners"> = { listActiveOwners: () => [] };
 const input = {
   workerId: WorkerIdSchema.parse("onbase-worker-1"), workflowId: WorkflowIdSchema.parse("onbase"), system: "onbase", instance: "prod",
   configFingerprint: FingerprintSchema.parse("a".repeat(64)), acceptDownloads: false, exclusive: true, signal: new AbortController().signal,
@@ -32,11 +33,11 @@ function withFactory(body: (fixture: {
     const profileDirectory = workerProfileDirectory({ profileRoot: config.paths.browserProfileRoot, slotOrdinal: 1, system: "onbase" });
     const options: BrowserSessionFactoryOptions = {
       browserRoots: { ...browserRoots, beginLaunch: beginLaunch(browserRoots) },
-      browserOwner: { ...browserOwner, database: { authority: { exclusiveSessionLeases: leases, runs: { listActiveOwners: () => [] } } } as AuthorityDatabase },
+      browserOwner: { ...browserOwner, database: { authority: { exclusiveSessionLeases: leases, runs } } as AuthorityDatabase },
       config, clock, scheduler, isolation: rebuildRuntimeIsolation,
       protectedSecrets: protectedSecretSource({ ucpathUserId: "fixture-user", ucpathPassword: "fixture-value" }),
       newSessionId: randomUUID, assertCurrent() {}, slotOrdinal: () => 1,
-      admitProfile: async identity => ({ ...identity, profileRevision: 1, resetRequired: false }),
+      admitProfile: async identity => BrowserProfileAdmissionSchema.parse({ ...identity, profileRevision: 1, resetRequired: false }),
       bindings: { onbase: { system: "onbase", exclusive: true, createDriver: () => ({ system: "onbase" }), login: async () => "logged-in", verifyAuthenticated: browser.verifierFor().verify } },
       launcher: launcher.launcher,
     };
