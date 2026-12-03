@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it,vi } from "vitest";
 import { z } from "zod";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { prepareApplicationDataWorkspace, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";

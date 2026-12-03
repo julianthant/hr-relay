@@ -13,7 +13,7 @@ import { CONFIG_SNAPSHOT, GATE_RESULT, HASH_A, LATER, NOW, UUID_5, UUID_6 } from
 import { WORKFLOW_ID } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
-import { composeProfileActivity } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 
 const {fixture, created, runningRun, parkedWriteIntent, failureTerminalRequest, cleanup } = createRunRecordServiceTestWorld();
 

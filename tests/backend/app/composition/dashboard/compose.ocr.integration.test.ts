@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
 import * as logs from "../../../../../src/backend/storage/events/log-writer.js";

@@ -55,7 +55,7 @@ import { probePrimaryDisplay } from "../../host/primary-display.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../../transports/http/frontend-owner.js";
 import { probeOwnedViteServer } from "../../host/local-vite-probe.js";
 import { applicationDataWorkspace, runtimeProfile } from "../../config/runtime-isolation.js";
-import { composeProfileRuntime } from "../storage-compose.js";
+import { composeProfileRuntime } from "../profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import { DashboardFrontendModeSchema,PackageVersionSchema,type DashboardComposeInput,type DashboardRuntime } from "./runtime-contracts.js";
 import { composeDashboardRuntime } from "./runtime-startup.js";

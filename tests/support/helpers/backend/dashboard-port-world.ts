@@ -4,7 +4,7 @@ import { AuthorityDatabase as CanonicalAuthorityDatabase } from "../../../../src
 import { AuthorityDatabaseOptionsSchema } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { installationAdmission, createBoundProfileFixture } from "../admission-fixture.js";
 import assert from "node:assert/strict";
 import { copyFileSync } from "node:fs";

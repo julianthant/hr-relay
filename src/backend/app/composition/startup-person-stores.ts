@@ -16,7 +16,8 @@ import { buildVersion,createStartupPersonStores } from "../../storage/maintenanc
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { createTransactionHistory } from "../../storage/sqlite/transaction-history.js";
 import { DESCRIPTORS,READABLE_WORKFLOW_MODULES,descriptorSetHash,SERVER_REGISTRY,workflowQueueCapabilities } from "../registries/workflow-registry.js";
-import { attachStorageSlowOperations,composeProfileRuntime,createSlowOperationEvents,withStoppedMachineStorage } from "./storage-compose.js";
+import { attachStorageSlowOperations, createSlowOperationEvents, withStoppedMachineStorage } from "./storage-compose.js";
+import { composeProfileRuntime } from "./profile-runtime.js";
 
 function rebuildStagedProjections(
   stateRoot: string,

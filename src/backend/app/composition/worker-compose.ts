@@ -34,7 +34,8 @@ import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
 import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
-import { captureSelectedProfileStorage, createSlowOperationEvents } from "./storage-compose.js";
+import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
+import { createSlowOperationEvents } from "./storage-compose.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { assertProfileBrowserRoot } from "./profile-credential-inventory.js";
@@ -69,7 +70,6 @@ import { withCurrentSettings, readAdmittedProfileIdentity, createCredentialSecre
 import { createTimelineEmitter } from "../../storage/events/timeline-emitter.js";
 import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic } from "../../logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
-
 
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
