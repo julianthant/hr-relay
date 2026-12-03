@@ -10,6 +10,7 @@ import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/r
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
 import * as logs from "../../../../../src/backend/storage/events/log-writer.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -76,7 +77,10 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
       };
       visit(""); return files;
     };
-    const context = runtime.selectedContext(active.token), metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
+    const context = runtime.selectedContext(active.token);
+    await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
+      || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
+    const metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
     const faultOwner = { database: context.database, stateRoot: profile.stateRoot };
     using state = new DatabaseSync(join(profile.stateRoot, "state.db"), { readOnly: true });
     using mirror = new DatabaseSync(join(profile.stateRoot, "dashboard.db"), { readOnly: true });

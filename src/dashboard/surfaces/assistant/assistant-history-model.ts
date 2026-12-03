@@ -65,14 +65,21 @@ function chatOf(summary: AssistantHistoryView['chats'][number], now: number): Hu
 /** Restored transcript from served rows: replies keep their parts, older cards and decisions read as captions, and the delivery of every turn is stated. */
 export function restoredState(view: AssistantM1ConversationWire): AssistantState | undefined {
   const messages: AssistantMessage[] = [];
+  const quotaRefusals = new Set(view.messages.filter(row => row.delivery === 'refused' && row.code === 'ASSISTANT_USAGE_LIMIT').map(row => row.id));
+  const explained = new Set(view.messages.flatMap(({ payload }) =>
+    payload.recording.kind === 'reply' && quotaRefusals.has(payload.recording.acceptedMessageId) ? [payload.recording.acceptedMessageId] : []));
   const notice = () => { if (view.importNotice !== null) messages.push({ id: `${view.id}-import-notice`, role: 'assistant', text: IMPORT_NOTICES[view.importNotice] }); };
   if (view.importTotal === 0) notice();
   for (const row of view.messages) {
     const text = replyText(row.payload.parts);
+    const record = row.payload.recording;
     if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) messages.push({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL });
-    else messages.push({ id: row.id, role: row.role, text, ...(row.payload.recording.kind === 'reply' ? { parts: row.payload.parts } : {}),
+    else if (record.kind === 'reply' && explained.has(record.acceptedMessageId)) messages.push({
+      id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT',
+    });
+    else messages.push({ id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts: row.payload.parts } : {}),
       ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }) });
-    if (row.kind === 'turn' && row.delivery === 'refused' && row.code !== null) messages.push({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code });
+    if (row.kind === 'turn' && row.delivery === 'refused' && row.code !== null && !explained.has(row.id)) messages.push({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code });
     if (row.kind === 'turn' && row.delivery === 'delivery-unknown') messages.push({ id: `${row.id}-unknown`, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY });
     if (row.kind === 'turn' && row.delivery === 'sending' && view.turnQueue === undefined) messages.push({ id: `${row.id}-sending`, role: 'assistant', text: PENDING_REPLY });
     if (row.ordinal === view.importTotal) notice();

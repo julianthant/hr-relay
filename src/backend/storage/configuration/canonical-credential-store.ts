@@ -583,11 +583,6 @@ function captureCredentialPublication(machine: RuntimeAdmission, profile: Runtim
   }
 }
 
-export function readCanonicalCredentialForPublication(machine: RuntimeAdmission, profile: RuntimeAdmission,
-  operation: SignUpOperation, kind: CanonicalCredentialKind, publication: ProfilePublicationRead): CanonicalCredentialRecord | undefined {
-  return captureCanonicalCredentialPublication(machine, profile, operation, publication).records[kind];
-}
-
 export const CanonicalCredentialRestoreSnapshotSchema = z.strictObject({ binding: Binding,
   generation: z.number().int().safe().positive(), keyId: z.uuid(), digest: Digest,
   counters: z.array(Counter).max(1000), retired: z.array(z.string().min(1)).max(100_000) });
@@ -943,22 +938,6 @@ export function initializeCanonicalCredentials(machine: RuntimeAdmission, profil
       machine.retainSourceClosure(error); profile.retainSourceClosure(error);
       retainUnprovedSourceOwners(error, { admission: { machine, profile } });
     }
-    throw error;
-  }
-}
-
-export function verifyCanonicalCredentialBytes(admission: RuntimeAdmission, kind: CanonicalCredentialKind, bytes: Buffer): void {
-  const owner = createCanonicalCredentials(admission), paths = canonicalPaths(admission);
-  try {
-    owner.assertCurrent();
-    const file = readPrivateFile(paths.headPath, { label: "lock", maxBytes });
-    if (file === undefined || bytes.byteLength > maxBytes) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
-    const head = activeHeadOf(parse(file.bytes), "absent");
-    if (head.installationId !== paths.binding.installationId || head.profileId !== paths.binding.profileId) throw new CanonicalCredentialError("CREDENTIAL_UNAVAILABLE");
-    owner.assertCurrent(); const key = authenticateHead(head);
-    open(head, key, kind, bytes); owner.assertCurrent();
-  } catch (error) {
-    if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
     throw error;
   }
 }
