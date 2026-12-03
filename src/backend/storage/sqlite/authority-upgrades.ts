@@ -22,7 +22,7 @@ import { deletePreBuildRuns } from "./pre-build-run-deletion.js";
 import { assertWorkerCustodyConverted, convertWorkerCustody, execMigrationStatement } from "./worker-custody-migration.js";
 import { SearchStateColumnSchema, backfillRunSearchOcrSubjects } from "./run-search-index.js";
 import { readAppSettings, migrateSettingsRecords } from "./settings-storage.js";
-import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_CONVERSION_ID } from "./workbook-library-repository.js";
+import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_CONVERSION_ID } from "./workbook-migrations.js";
 import { FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";

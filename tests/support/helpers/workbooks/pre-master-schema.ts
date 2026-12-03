@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { DatabaseSync } from 'node:sqlite';
-import { WORKBOOK_LIBRARY_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_LIBRARY_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 
 export function restoreEmptyPreMasterWorkbookFixture(database: DatabaseSync): void {
   assert.equal(database.prepare('SELECT COUNT(*) AS count FROM workbook_library').get()?.count, 0);

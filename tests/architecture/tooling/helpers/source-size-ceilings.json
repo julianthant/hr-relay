@@ -24,7 +24,7 @@
     "src/backend/storage/sqlite/dashboard-read-host.ts": 964,
     "src/backend/storage/sqlite/delegation-authority.ts": 1092,
     "src/backend/storage/sqlite/storage-doctor.ts": 942,
-    "src/backend/storage/sqlite/workbook-library-repository.ts": 1403,
+    "src/backend/storage/sqlite/workbook-library-repository.ts": 1192,
     "src/backend/systems/kuali/driver/interpreter.ts": 1675,
     "src/backend/systems/new-kronos/driver/interpreter.ts": 904,
     "src/backend/systems/ucpath/driver/person-org-operation.ts": 904,
