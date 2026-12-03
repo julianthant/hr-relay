@@ -13,7 +13,10 @@ migration, historical backups and key deletion semantics.
 
 `src/workflow-kit/task-registry.ts` owns store factories and registry validation.
 `src/backend/app/registries/task-registry.ts` composes `BROWSER_STORES`, `TASK_STORES`,
-`browserStoreRegistry`, and `taskStoreRegistry`.
+`browserStoreRegistry`, and `taskStoreRegistry` from the shared namespace loaders in
+`src/backend/app/registries/task-store-loaders.ts`. When the worker prepares a candidate for
+claim, it loads the stores named by that candidate’s compiled workflow, including when the
+candidate is a delegated child.
 
 | Factory | Namespace | Binding requirements |
 | --- | --- | --- |

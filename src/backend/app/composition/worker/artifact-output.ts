@@ -5,12 +5,12 @@ import type { ContentAddressedArtifactWriter } from "../../../../workflow-kit/ar
 import { requireRuntimeAdmission } from "../../../storage/admission/admission-identity.js";
 import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { createArtifactSinkProjector } from "../../../storage/artifacts/artifact-sink-projector.js";
+import type { ArtifactSink } from "../../../storage/artifacts/artifact-sink.js";
 import { createNamedFileOutputSink } from "../../../storage/artifacts/named-file-output-sink.js";
 import { fixedLayoutOutputPath,readFixedLayoutIntent } from "../../../storage/maintenance/fixed-layout.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../../storage/source-closure.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { ArtifactOutboxStorageRecord } from "../../../storage/sqlite/storage-records.js";
-import { createXlsxRetentionSink } from "../../../storage/artifacts/xlsx-retention-sink.js";
 import { i9CheckTrackerTable } from "../../../../rules/i9-check/workbook.js";
 
 export function composeWorkerArtifactProjector(input: Readonly<{
@@ -36,12 +36,19 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     assertCurrent();
     return fixedLayoutOutputPath(snapshot.config.paths[key], profile.sourceRoot, admission.stateRoot);
   };
+  let xlsxSink: Promise<ArtifactSink> | undefined;
+  const loadXlsxSink = () => xlsxSink ??= import("../../../storage/artifacts/xlsx-retention-sink.js").then(({ createXlsxRetentionSink }) =>
+    createXlsxRetentionSink({ artifacts: input.artifacts, workbookPath: row => outputPath(row, "i9CheckTrackerPath"), view: i9CheckTrackerTable }));
   const projector = createArtifactSinkProjector({ authority: database.authority, clock: input.clock, assertCurrent,
     withAuthorityTransaction: work => database.withAuthorityTransaction(work),
     lockDir: join(admission.stateRoot, "scratch", "artifact-sinks"),
     sinks: {
       "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => outputPath(row, "onboardingDocsDir") }),
-      "xlsx-retention": createXlsxRetentionSink({ artifacts: input.artifacts, workbookPath: row => outputPath(row, "i9CheckTrackerPath"), view: i9CheckTrackerTable }),
+      "xlsx-retention": {
+        sinkId: "xlsx-retention",
+        writerLockPath: async row => (await loadXlsxSink()).writerLockPath(row),
+        project: async request => (await loadXlsxSink()).project(request),
+      },
     },
   });
   return Object.freeze({ async projectOutbox(...args: Parameters<typeof projector.projectOutbox>) {
