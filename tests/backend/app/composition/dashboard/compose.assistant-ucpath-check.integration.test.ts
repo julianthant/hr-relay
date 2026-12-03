@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { z } from "zod";
 import { workflowModuleOf } from "../../../../../src/backend/app/registries/workflow-registry.js";
+import { readCrossCheckResult } from "../../../../../src/backend/assistant/ucpath-check-evidence.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
+import { createWorkbookLibraryService } from "../../../../../src/backend/workbooks/workbook-library-service.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
 import { UcpathReadExactTransaction } from "../../../../../src/models/systems/ucpath/read-exact-transaction.js";
@@ -16,9 +19,88 @@ import { UcpathCheckResult } from "../../../../../src/models/workflows/ucpath-ch
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
-import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant } from "../../../../support/helpers/backend/served-assistant.js";
+import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
+import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
+import { unexpectedWorkbookSync } from "../../../../support/helpers/backend/workbook-sync.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
+
+function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, count: number) {
+    const fixtureEidBase = 10_990_000;
+    const repository = context.database.authority.workbooks;
+    const library = createWorkbookLibraryService({ sync: unexpectedWorkbookSync, repository, clock });
+    const fields = ['eid', 'fullName', 'separationDate'], headers = ['Employee ID', 'Full Name', 'Separation Date'];
+    const type = library.putType({ id: 'separations-tracker', name: 'Separations tracker', keyFieldId: 'eid', fields, defaultWorkbookId: null });
+    const row = (values: string[]) => ({ id: randomUUID(), cells: values.map(value => ({ value })) });
+    const workbook = library.create({ name: type.name, themes: [], hasFormulas: false, sheets: [{ id: randomUUID(), name: 'Tracker', width: 3,
+      hidden: [], columnBindings: fields.map((fieldId, index) => ({ id: randomUUID(), sourceColumn: index, sourceHeader: headers[index], fieldId, basis: 'header' })),
+      rows: [row(headers), ...Array.from({ length: count }, (_, index) => row([String(fixtureEidBase + index), 'Fixtureworker, Sample', '2026-09-01']))],
+    }] });
+    const entry = library.catalog().find(candidate => candidate.libraryId === workbook.libraryId); assert.ok(entry);
+    library.localLibraryAction(entry.libraryId, { operationId: randomUUID(), expectedRevision: entry.state.revision, expectedVersion: entry.version,
+      change: { kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } } }, clock.now().toISOString());
+    const expected = library.read(entry.libraryId), journal = library.journal(entry.libraryId);
+    transport.setResponse(init => {
+      if (typeof init.body !== 'string') throw new Error('synthetic request body required');
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+      const outbound = JSON.stringify(request);
+      assert.equal(outbound.includes(String(fixtureEidBase)), false);
+      assert.doesNotMatch(outbound, /Fixtureworker|2026-09-01/u);
+      const reference = /\[\[S[1-9]\d*\.g[1-9]\d*\]\]/u.exec(outbound)?.[0]; assert.ok(reference);
+      const output = [{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'tracker_check',
+        arguments: JSON.stringify({ workflow: 'separations-cross-check', entries: [reference] }), status: 'completed' }];
+      return new Response(completedResponseStream(output, request.model, 'resp_tracker'), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    return () => {
+      assert.deepEqual(library.read(entry.libraryId), expected);
+      assert.deepEqual(library.journal(entry.libraryId), journal);
+    };
+}
+
+const trackerMessage = 'Check the Separations tracker against UCPath';
+
+it('refuses the 201st tracker row before creating any UCPath run or changing the workbook', async () => {
+  await withServedAssistant(async fixture => {
+    const { context, origin } = fixture, sameWorkbook = fixtureTracker(fixture, 201);
+    const sessions = context.database.authority.runSessions.list();
+    const result = await send(clientDoor(createDashboardClient({ baseUrl: origin })), { message: trackerMessage });
+    assert.deepEqual(result, { state: 'answered', text: 'This tracker has 201 rows and a cross-check can check up to 200.' });
+    assert.deepEqual(context.database.authority.runSessions.list(), sessions);
+    sameWorkbook();
+  });
+});
+
+it('serves one cross-check chip and stops admitted UCPath rows without starting the next wave', async () => {
+  await withServedAssistant(async fixture => {
+    const { context, origin, post } = fixture, sameWorkbook = fixtureTracker(fixture, 21);
+    const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), messageId = randomUUID();
+    const conversation = client.assistantConversation?.bind(client);
+    assert.ok(conversation);
+    assert.deepEqual(await post('assistant/history', { operation: 'create', conversationId, title: 'Tracker check' }),
+      { state: 'saved', conversationId, revision: 1 });
+    const started = client.assistantRespond({ conversationId, messageId, expectedRevision: 1, message: trackerMessage });
+    const { authority } = context.database;
+    try {
+      await vi.waitFor(async () => {
+        const view = await conversation(conversationId);
+        assert.deepEqual(view.crossCheck, { messageId, label: 'Cross-check · Separations tracker', total: 21, completed: 0, stopping: false });
+        assert.deepEqual(view.sessions, []);
+        assert.equal(authority.runSessions.list().flatMap(session => authority.runs.listBySession(session.sessionId)).length, 20);
+      }, { timeout: 12_000, interval: 50 });
+    } finally {
+      const stopped = await post('assistant/turns', { operation: 'stop', conversationId, messageId });
+      assert.deepEqual(stopped, { state: 'updated' });
+    }
+    const answer = await started;
+    assert.ok(answer.kind === 'result' && answer.result.state === 'answered');
+    assert.deepEqual(answer.result.reply.parts[0], { kind: 'text', runs: [{ kind: 'plain', text: 'Stopped. Checked 0 of 21 rows against UCPath.' }] });
+    const runs = authority.runSessions.list().flatMap(session => authority.runs.listBySession(session.sessionId));
+    assert.equal(runs.length, 20);
+    assert.ok(runs.every(run => run.envelope.workflow === 'ucpath-check' && !run.envelope.dryRun && run.lifecycle.state === 'terminal' && run.lifecycle.outcome === 'cancelled'));
+    assert.equal((await conversation(conversationId)).crossCheck, undefined);
+    sameWorkbook();
+  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+});
 
 it.each([
   ['job row', { emplId: EXECUTOR_EID, checkKind: 'job-row' }, 'job-row', 'read-transaction', ReadUcpathCheckJobRow.output,
@@ -66,6 +148,15 @@ it.each([
         provenance: Object.keys(value).map(path => ({ path, source: 'live', observedAt: now, originalObservedAt: now })),
       });
       repositories.runCheckpoints.insert(checkpoint);
+      if (value.state === 'found') {
+        const person = SearchPersonOrgOutputSchema.shape.results.element.parse({ emplId: input.emplId, name: 'Fixtureworker, Current',
+          department: 'Fixture department', jobTitle: 'Fixture title', employeeStatus: value.jobStatus, hdh: false, hrStatus: 'Terminated',
+          startDate: '', effectiveDate: '', terminationDate: value.terminationDate, terminationReason: '' });
+        repositories.runCheckpoints.insert(RunCheckpointRecordSchema.parse({ ...checkpoint, nodeId: 'search-person',
+          output: { schemaHash: deriveSchemaHash(SearchPersonOrgOutputSchema, 'output'), value: { results: [person],
+            selection: { status: 'resolved', selected: person, candidateEids: [person.emplId] } } }, provenance: [],
+        }));
+      }
       const built = buildRunResult(descriptor, running.run, [
         { state: 'resolved', nodeId: checkpoint.nodeId, checkpoint },
         { state: 'not-run', nodeId: skippedNodeId, reason: 'condition-false' },
@@ -77,6 +168,8 @@ it.each([
       } }, built.authorization).run;
     });
     assert.ok(settled.lifecycle.state === 'terminal' && settled.lifecycle.outcome === 'done');
+    if (value.state === 'found') assert.deepEqual(readCrossCheckResult(database.authority, settled, descriptor),
+      { state: 'found', fields: { eid: input.emplId, name: 'Fixtureworker, Current', date: value.terminationDate } });
 
     let turns = 0;
     transport.setResponse(init => {
