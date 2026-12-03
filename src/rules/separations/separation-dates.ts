@@ -21,8 +21,7 @@ export const SEPARATION_PLAN_REFUSAL_CODES = [
   /** A future date is later than the document read's day. */
   "separation-date-in-future",
 ] as const;
-export const SeparationPlanRefusalCodeSchema = z.enum(SEPARATION_PLAN_REFUSAL_CODES);
-export type SeparationPlanRefusalCode = z.infer<typeof SeparationPlanRefusalCodeSchema>;
+const SeparationPlanRefusalCodeSchema = z.enum(SEPARATION_PLAN_REFUSAL_CODES);
 
 export const RECONCILED_DATE_REFUSAL_CODES = [
     /* The read succeeded and still established no worked day, so it is refused for the same reason the failed read is: no path through this workflow files a termination on a date nobody read. */
@@ -31,15 +30,14 @@ export const RECONCILED_DATE_REFUSAL_CODES = [
   "leave-date-outside-window",
   "separation-date-in-future",
 ] as const;
-export const ReconciledDateRefusalCodeSchema = z.enum(RECONCILED_DATE_REFUSAL_CODES);
-export type ReconciledDateRefusalCode = z.infer<typeof ReconciledDateRefusalCodeSchema>;
+const ReconciledDateRefusalCodeSchema = z.enum(RECONCILED_DATE_REFUSAL_CODES);
 
 /** The window the New Kronos timecard is read over, both bounds inclusive. */
 export const TimecardWindowSchema = z.strictObject({
   start: SeparationDateSchema,
   end: SeparationDateSchema,
 });
-export type TimecardWindow = z.infer<typeof TimecardWindowSchema>;
+type TimecardWindow = z.infer<typeof TimecardWindowSchema>;
 
 export const SeparationPlanSchema = z.strictObject({
   documentNumber: z.string().min(1),
@@ -55,7 +53,7 @@ export const SeparationPlanSchema = z.strictObject({
 });
 export type SeparationPlan = z.infer<typeof SeparationPlanSchema>;
 
-export const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
+const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("planned"), plan: SeparationPlanSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -63,11 +61,11 @@ export const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
+type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
 
 /** Where a reconciled date came from — the wording a Kuali comment names as its authority. */
-export const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
-export type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
+const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
+type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
 
 export const ReconciledSeparationDatesSchema = z.strictObject({
     /* The physical last day worked — what the UCPath override field is filed with; `source` names which authority established it, so the identity packet and its digest bind it. */
@@ -97,9 +95,9 @@ export const ReconciledSeparationDatesSchema = z.strictObject({
   /** Which authority established these dates (see `lastDayWorked`). */
   source: SeparationDateSourceSchema,
 });
-export type ReconciledSeparationDates = z.infer<typeof ReconciledSeparationDatesSchema>;
+type ReconciledSeparationDates = z.infer<typeof ReconciledSeparationDatesSchema>;
 
-export const ReconciledDatesResolutionSchema = z.discriminatedUnion("state", [
+const ReconciledDatesResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("reconciled"), dates: ReconciledSeparationDatesSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -107,7 +105,7 @@ export const ReconciledDatesResolutionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type ReconciledDatesResolution = z.infer<typeof ReconciledDatesResolutionSchema>;
+type ReconciledDatesResolution = z.infer<typeof ReconciledDatesResolutionSchema>;
 
 /** The New Kronos search window a pair of Kuali dates implies, with the month shift clamped rather than overflowing; the buffer is the measured answer, since narrower windows missed timecards. */
 export function computeTimecardWindow(
@@ -131,7 +129,7 @@ function dateFieldValue(field: KualiDateField): string | null {
 }
 
 /** Refuse invalid document facts before paying for external browser reads. */
-export function planSeparation(input: Readonly<{
+export function planSeparationDates(input: Readonly<{
   documentNumber: string;
   employeeName: { state: "present"; value: string } | { state: "absent"; reason: string };
   lastDayWorked: KualiDateField;
