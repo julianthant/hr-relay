@@ -180,7 +180,7 @@ function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean) {
   assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
 }
 
-export function createEmergencyContactRetryWorld() {
+export function createEmergencyContactRetryWorld(onAuthority?: (authority: OcrFixture["harness"]["authority"]) => void) {
   const world = createOcrReviewWorld();
   const templates = new Map<string, MemberStageTemplate>();
   const adopted: (() => Promise<void>)[] = [];
@@ -272,7 +272,7 @@ export function createEmergencyContactRetryWorld() {
       dryRun, rosterSheets: options.rosterSheets,
       // Omission cases supply identities at review while retaining the source-page evidence for Queue.
       ...(startSteps === undefined ? { reviewedPages: facts } : { startSteps }),
-      onHarness: harness => { live.clock.current = harness.authority.clock; },
+      onHarness: ({ authority }) => { live.clock.current = authority.clock; onAuthority?.(authority); },
       approvedReader: live.approvedReader, onSpan: event => live.hooks.onSpan?.(event),
       onTransactionSettled: run => {
         live.hooks.onTransactionSettled?.();
