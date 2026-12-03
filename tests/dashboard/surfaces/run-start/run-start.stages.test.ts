@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import type { RunStartStage } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
@@ -43,16 +44,16 @@ describe("Run dialog stage contents", () => {
   it("shows options and checks with Start run enabled after checks pass", async () => {
     const dialog = await h.openDialog(h.stubClient({}));
     await dialog.type(h.TYPED);
-    await dialog.press("Next");
+    await act(async () => dialog.press("Next"));
     expectStage(dialog, "Start", ["Options", "Checks"], { label: "Start run", disabled: false });
   });
 
   it("shows steps with Start run enabled on the customized path", async () => {
     const dialog = await h.openDialog(h.stubClient({}));
     await dialog.type(h.TYPED);
-    await dialog.press("Next");
-    await dialog.press("Customize steps");
-    await dialog.press("Next");
+    await act(async () => dialog.press("Next"));
+    await act(async () => dialog.press("Customize steps"));
+    await act(async () => dialog.press("Next"));
     expectStage(dialog, "Steps", ["Steps"], { label: "Start run", disabled: false });
   });
 });
