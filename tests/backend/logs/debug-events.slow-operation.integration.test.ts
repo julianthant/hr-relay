@@ -5,21 +5,20 @@ import { describe, it } from "vitest";
 import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/storage-compose.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import type { DebugEvent } from "../../../src/models/events/timeline.js";
 import { WorkerControlRefusal } from "../../../src/models/run/worker-control.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
-import { bindFixtureLogQueue, captureLogs } from "../../support/helpers/storage/captured-logs.js";
-import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { ManualScheduler } from "../../support/helpers/phase1f-executor-harness.js";
 
 const AT = new Date("2026-11-14T12:00:00.000Z");
 
-function slowOperationEvents(logs: ReturnType<typeof captureLogs>): DebugEvent[] {
-  return logs.debug().flatMap(record =>
+function slowOperationEvents(database: AuthorityDatabase): DebugEvent[] {
+  return database.authority.timelineEvents.debugPage({}).flatMap(record =>
     record.payload.kind === "debug" && record.payload.event.reason === "slow-operation" ? [record.payload.event] : []);
 }
 
@@ -46,7 +45,6 @@ describe("slow storage operations in the debug report", () => {
     const clock = manualClock(AT);
     const context = composeSelectedProfileStorage({ machineAdmission: profile.machine, admission: profile.admission,
       credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
-    const logs = captureLogs(context.database);
     try {
       const slowRead = (durationMs: number) => context.database.withAuthorityReadSnapshot(() => clock.advanceMonotonic(durationMs));
       slowRead(51);
@@ -56,7 +54,7 @@ describe("slow storage operations in the debug report", () => {
       assert.equal(context.database.getMeta().authorityGeneration, firstGeneration);
       clock.advanceMonotonic(60_000);
       slowRead(70);
-      const events = slowOperationEvents(logs).filter(event => event.code === "read-snapshot");
+      const events = slowOperationEvents(context.database).filter(event => event.code === "read-snapshot");
       assert.deepEqual(events.map(event => [event.durationMs, event.omitted]), [[51, undefined], [190, 2]]);
     } finally {
       await context.account.close();
@@ -70,10 +68,9 @@ describe("slow storage operations in the debug report", () => {
     const clock = manualClock(AT);
     const context = composeSelectedProfileStorage({ machineAdmission: profile.machine, admission: profile.admission,
       credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
-    const logs = captureLogs(context.database);
     try {
       context.database.withAuthorityTransaction(() => { clock.advanceMonotonic(51); });
-      const events = slowOperationEvents(logs);
+      const events = slowOperationEvents(context.database);
       assert.equal(events.length, 1);
       assertSlowOperation(events[0], "http");
     } finally {
@@ -88,7 +85,6 @@ describe("slow storage operations in the debug report", () => {
     const clock = manualClock(AT);
     const context = composeSelectedProfileStorage({ machineAdmission: profile.machine, admission: profile.admission,
       credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
-    const logs = captureLogs(context.database);
     try {
       // The run-state fact owner check refuses a lost claim with this exact refusal.
       const ownerLost = new WorkerControlRefusal("worker-execution-lost");
@@ -96,13 +92,13 @@ describe("slow storage operations in the debug report", () => {
         clock.advanceMonotonic(51);
         throw ownerLost;
       }), (error: unknown) => error === ownerLost);
-      assert.equal(slowOperationEvents(logs).length, 0);
+      assert.equal(slowOperationEvents(context.database).length, 0);
       const unrelated = new Error("synthetic slow failure");
       assert.throws(() => context.database.withAuthorityTransaction(() => {
         clock.advanceMonotonic(51);
         throw unrelated;
       }), (error: unknown) => error === unrelated);
-      const events = slowOperationEvents(logs);
+      const events = slowOperationEvents(context.database);
       assert.equal(events.length, 1, "the same hook still reports a slow transaction that failed for any other reason");
       assertSlowOperation(events[0], "http");
     } finally {
@@ -117,19 +113,18 @@ describe("slow storage operations in the debug report", () => {
     const clock = manualClock(AT);
     const context = composeSelectedProfileStorage({ machineAdmission: profile.machine, admission: profile.admission,
       credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
-    const logs = captureLogs(context.database);
     try {
       const publicationFailed = (): void => { throw new Error("publication-failed"); };
       assert.throws(() => context.database.withAuthorityTransaction(() => {
         clock.advanceMonotonic(50);
         context.database.afterAuthorityCommit(publicationFailed);
       }), (error: unknown) => error instanceof Error && error.message === "publication-failed");
-      assert.equal(slowOperationEvents(logs).length, 0);
+      assert.equal(slowOperationEvents(context.database).length, 0);
       assert.throws(() => context.database.withAuthorityTransaction(() => {
         clock.advanceMonotonic(51);
         context.database.afterAuthorityCommit(publicationFailed);
       }), (error: unknown) => error instanceof Error && error.message === "publication-failed");
-      const events = slowOperationEvents(logs);
+      const events = slowOperationEvents(context.database);
       assert.equal(events.length, 1);
       assertSlowOperation(events[0], "http");
     } finally {
@@ -155,16 +150,9 @@ describe("slow storage operations in the debug report", () => {
         duoCeremony: duoCeremonyGatesOver(context.database, clock, new ManualScheduler(clock)),
         sessionFactory: { probeProfile: async () => undefined, open: () => { throw new Error("no browser may open"); } },
         write: () => undefined,
-        openDatabase(options, clock, slowOperation) {
-          const database = AuthorityDatabase.open(profile.admission, options, clock, undefined, undefined, undefined,
-            boundProfileCredentials(profile.admission), slowOperation);
-          bindFixtureLogQueue(database);
-          return database;
-        },
         closeDatabase(database) {
-          const workerLogs = captureLogs(database);
           database.withAuthorityTransaction(() => { clock.advanceMonotonic(51); });
-          events = slowOperationEvents(workerLogs);
+          events = slowOperationEvents(database);
           database.close();
         },
       });
