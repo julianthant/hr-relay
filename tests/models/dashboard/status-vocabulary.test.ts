@@ -3,9 +3,7 @@ import { createActivityReportFixtures } from "../../support/helpers/dashboard/ac
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { dsStatusOf,PROPOSED_STATUS } from "../../../src/dashboard/surfaces/shared/status/status-model.js";
-import {
-activityReportCaveats
-} from "../../../src/models/dashboard/activity.js";
+import { activityReportCaveats } from "../../../src/rules/activity/activity-stats.js";
 import {
 DISPLAY_STATUS_LABELS,
 displayStatusOf,

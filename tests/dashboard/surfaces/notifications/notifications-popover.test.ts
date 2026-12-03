@@ -7,7 +7,7 @@ import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.
 import { inboxProjection } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { NotificationsPopover } from "../../../../src/dashboard/surfaces/notifications/notifications-popover.js";
 import type { NotificationItem, NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
-import { NotificationWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { attemptUnresolved } from "../app/commands/command-outcome.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
-import { listedAhead, upsertListedRow, NotificationWireSchema, UNAVAILABLE_WORKFLOW_LABEL, type NotificationWire } from "../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
+import { listedAhead, upsertListedRow, NotificationWireSchema, type NotificationWire } from "../../models/dashboard/notification-wire.js";
 import type { NotificationArrival } from "../../models/dashboard/subscription.js";
 import type { HeldNotificationStatus } from "../client/subscriptions/row-store.js";
 import type { NotificationCollectionTarget } from "../../models/notifications/notifications.js";

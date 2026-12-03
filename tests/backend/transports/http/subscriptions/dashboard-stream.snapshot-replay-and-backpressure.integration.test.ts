@@ -16,7 +16,8 @@ import { applyDashboardDayPatch, createDashboardClient } from "../../../../../sr
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { WorkerBrowserObservationSchema } from "../../../../../src/models/run/worker-control.js";
-import { notificationWireOf, type DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import { notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
 import {

@@ -6,7 +6,7 @@ NOTIFICATION_FILTERS,
 notificationInboxView,
 type NotificationRowWire,
 } from "../../../../src/dashboard/surfaces/shell/top-bar-model.js";
-import { NotificationWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 
 const PINNED = NotificationWireSchema.parse({
   kind: "backfill-gap",

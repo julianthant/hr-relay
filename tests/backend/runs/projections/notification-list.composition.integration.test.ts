@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { ActorIdSchema, CommandIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
-import { NotificationWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 import { registerNotificationRoutes } from "../../../../src/backend/transports/http/routes/notifications.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { afterAll, afterEach, it, vi } from "vitest";
