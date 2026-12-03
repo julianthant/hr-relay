@@ -147,14 +147,12 @@ describe("run-detail failure diagnostic-bundle linkage", () => {
   it("retains an early terminal failure in Logs when the empty evidence fold skips timeline reads", async () => {
     const h = await fixture();
     const runId = h.run.envelope.runId;
-    const appended = h.f.database.authority.timelineEvents.append({ schemaVersion: 1,
+    const record = h.f.database.authority.timelineEvents.append({ schemaVersion: 1,
       eventId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", workflow: h.run.envelope.workflow,
       scope: { kind: "run", runId }, occurredAt: NOW, recordedAt: NOW, retentionDate: "2026-07-31",
       source: { kind: "native" }, payload: { kind: "span", event: { t: "span.ended", kind: "run", outcome: "failed",
         failureId: h.failure.failureId, runId, attempt: h.failure.attempt, traceId: h.failure.traceId,
-        spanPath: h.failure.traceId, workflow: h.run.envelope.workflow, pid: 4242, ts: NOW } } });
-    if (appended.state === "queued") throw new Error("expected evidence");
-    const { record } = appended;
+        spanPath: h.failure.traceId, workflow: h.run.envelope.workflow, pid: 4242, ts: NOW } } }).record;
     const { world } = h.f;
     const e = h.run.envelope;
     world.authority.records.set(runId, h.run);
