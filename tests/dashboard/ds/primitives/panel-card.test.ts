@@ -3,12 +3,8 @@ import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, it } from "vitest";
 import {
-  Card,
-  CardBase,
-  CardBody,
-  CardFooter,
-  CardHeader,
   Panel,
+  PanelBase,
   PanelBody,
   PanelFooter,
   PanelHeader,
@@ -104,54 +100,54 @@ describe("Panel family markup", () => {
   });
 });
 
-describe("Card family markup", () => {
+describe("Panel card variant markup", () => {
   const base = "relative flex min-w-0 flex-col gap-0 border bg-[var(--ds-surface-1)] p-0 shadow-none rounded-[var(--ds-radius-lg)] ds-motion";
 
-  it("Card is a div card with default tone", () => {
-    const { tag, classes, attrs } = root(h(Card, null, "x"));
+  it("The card variant is a div with default tone", () => {
+    const { tag, classes, attrs } = root(h(Panel, { variant: "card" }, "x"));
     assert.equal(tag, "div");
     assert.deepEqual(attrs, { "data-slot": "card" });
     assert.deepEqual(classes, sorted(`card card--default ${base} border-[color:var(--ds-border)]`));
   });
 
-  it("Card tone, interactive and selected change the class list", () => {
+  it("Card variant tone, interactive and selected change the class list", () => {
     const rail = "border-l-[length:var(--ds-border-w-rail)]";
     assert.deepEqual(
-      root(h(Card, { tone: "attention" }, "x")).classes,
+      root(h(Panel, { variant: "card", tone: "attention" }, "x")).classes,
       sorted(`card card--default ${base} border-[color:var(--ds-border)] ${rail} border-l-[color:var(--ds-status-waiting-mark)]`),
     );
     assert.deepEqual(
-      root(h(Card, { tone: "danger" }, "x")).classes,
+      root(h(Panel, { variant: "card", tone: "danger" }, "x")).classes,
       sorted(`card card--default ${base} border-[color:var(--ds-border)] ${rail} border-l-[color:var(--ds-status-failed-fg)]`),
     );
     assert.deepEqual(
-      root(h(Card, { interactive: true }, "x")).classes,
+      root(h(Panel, { variant: "card", interactive: true }, "x")).classes,
       sorted(`card card--default ${base} border-[color:var(--ds-border)] cursor-pointer hover:border-[color:var(--ds-border-strong)] hover:bg-[var(--ds-surface-2)]`),
     );
     assert.deepEqual(
-      root(h(Card, { selected: true }, "x")).classes,
+      root(h(Panel, { variant: "card", selected: true }, "x")).classes,
       sorted(`card card--default ${base.replace(" bg-[var(--ds-surface-1)]", "")} border-[color:var(--ds-border-loud)] bg-[var(--ds-surface-selected)]`),
     );
   });
 
-  it("CardHeader, CardBody, CardBase and CardFooter keep their elements and classes", () => {
-    const header = root(h(CardHeader, null, "x"));
+  it("Card variants and PanelBase keep their elements and classes", () => {
+    const header = root(h(PanelHeader, { variant: "card", children: "x" }));
     assert.equal(header.tag, "div");
     assert.deepEqual(header.attrs, { "data-slot": "card-header" });
     assert.deepEqual(header.classes, sorted("flex flex-row items-center gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-base)]"));
 
-    const body = root(h(CardBody, null, "x"));
+    const body = root(h(PanelBody, { variant: "card", children: "x" }));
     assert.equal(body.tag, "div");
     assert.deepEqual(body.attrs, { "data-slot": "card-content" });
     assert.deepEqual(body.classes, sorted("block min-w-0 flex-none gap-0 px-[var(--ds-space-cozy)] py-[var(--ds-space-base)]"));
-    assert.ok(root(h(CardBody, { grow: true, children: "x" })).classes.includes("grow"));
+    assert.ok(root(h(PanelBody, { variant: "card", grow: true, children: "x" })).classes.includes("grow"));
 
-    const cardBase = root(h(CardBase, null, "x"));
+    const cardBase = root(h(PanelBase, null, "x"));
     assert.equal(cardBase.tag, "div");
     assert.deepEqual(cardBase.attrs, {});
     assert.deepEqual(cardBase.classes, sorted("mt-auto flex min-w-0 flex-col"));
 
-    const footer = root(h(CardFooter, null, "x"));
+    const footer = root(h(PanelFooter, { variant: "card", children: "x" }));
     assert.equal(footer.tag, "div");
     assert.deepEqual(footer.attrs, { "data-slot": "card-footer" });
     assert.deepEqual(
@@ -162,7 +158,12 @@ describe("Card family markup", () => {
 
   it("composes header, body, base and footer inside the card", () => {
     const markup = renderToStaticMarkup(
-      h(Card, null, h(CardHeader, null, "h"), h(CardBody, null, "b"), h(CardBase, null, "base"), h(CardFooter, null, "f")),
+      h(Panel, { variant: "card" },
+        h(PanelHeader, { variant: "card", children: "h" }),
+        h(PanelBody, { variant: "card", children: "b" }),
+        h(PanelBase, null, "base"),
+        h(PanelFooter, { variant: "card", children: "f" }),
+      ),
     );
     const order = ['data-slot="card"', 'data-slot="card-header"', 'data-slot="card-content"', "mt-auto", 'data-slot="card-footer"'].map((s) => markup.indexOf(s));
     assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), markup);

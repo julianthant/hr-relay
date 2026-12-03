@@ -5,13 +5,8 @@ import {
   Banner,
   BulletList,
   Button,
-  Card,
-  CardBase,
   CompareCard,
   CompareGrid,
-  CardBody,
-  CardFooter,
-  CardHeader,
   Chip,
   ChipRow,
   Disclosure,
@@ -22,6 +17,7 @@ import {
   Kbd,
   KeyValueList,
   Panel,
+  PanelBase,
   PanelBody,
   PanelFooter,
   PanelHeader,
@@ -63,7 +59,7 @@ export function ContainersSection() {
     <Section
       id="containers"
       title="Containers"
-      note="Depth comes from surface plus a hairline, never from a shadow. A Panel sits on the page, a Card sits in a Panel, a Well sits in a Card. Anything with a shadow is floating."
+      note="Depth comes from surface plus a hairline, never from a shadow. The default Panel sits on the page. Its card variant can contain a Well. Anything with a shadow is floating."
     >
       <div className="grid grid-cols-2 gap-[var(--ds-space-cozy)]">
         <Panel className="h-[320px]">
@@ -118,12 +114,12 @@ export function ContainersSection() {
         </Panel>
 
         <div className="flex flex-col gap-[var(--ds-space-cozy)]">
-          <Card tone="attention">
-            <CardHeader>
+          <Panel variant="card" tone="attention">
+            <PanelHeader variant="card">
               <StatusPill status="waiting" age="12m" size="sm" />
               <span className={cn(dsText.ui, "ml-auto font-medium")}>Alvarez, Marisol</span>
-            </CardHeader>
-            <CardBody>
+            </PanelHeader>
+            <PanelBody variant="card">
               <KeyValueList
                 items={[
                   { key: "EID", value: "100844120" },
@@ -131,8 +127,8 @@ export function ContainersSection() {
                   { key: "Pay rate", value: "18.50 → 21.00", tone: "warning" },
                 ]}
               />
-            </CardBody>
-            <CardFooter>
+            </PanelBody>
+            <PanelFooter variant="card">
               <Button size="sm" variant="primary">
                 Approve
               </Button>
@@ -146,8 +142,8 @@ export function ContainersSection() {
                 className="ml-auto"
                 icon={<Trash2 aria-hidden className="size-3.5" />}
               />
-            </CardFooter>
-          </Card>
+            </PanelFooter>
+          </Panel>
 
           <Banner
             tone="danger"
@@ -230,7 +226,7 @@ export function ContainersSection() {
 
       {/* Unequal text lengths must not move sibling actions off their shared baseline. */}
       <div className="flex flex-col gap-[var(--ds-space-snug)]">
-        <SectionLabel>CardBase — a trailing control on the row&apos;s bottom edge, not on its own card&apos;s</SectionLabel>
+        <SectionLabel>PanelBase aligns trailing controls along the row’s bottom edge</SectionLabel>
         <div className="grid grid-cols-3 gap-[var(--ds-space-cozy)]">
           {[
             { name: "Marisol Alvarez", sub: "On the input record", detail: "Read off the separation document." },
@@ -241,18 +237,18 @@ export function ContainersSection() {
             },
             { name: "Typed by you", sub: "Manual entry", detail: "Not on any page." },
           ].map((c) => (
-            <Card key={c.sub}>
-              <CardBody grow className="flex flex-col gap-[var(--ds-space-hair)]">
+            <Panel variant="card" key={c.sub}>
+              <PanelBody variant="card" grow className="flex flex-col gap-[var(--ds-space-hair)]">
                 <SectionLabel>{c.sub}</SectionLabel>
                 <span className={cn(dsText.ui, "font-semibold text-[color:var(--ds-fg)]")}>{c.name}</span>
                 <span className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{c.detail}</span>
-                <CardBase className="pt-[var(--ds-space-tight)]">
+                <PanelBase className="pt-[var(--ds-space-tight)]">
                   <Button size="sm" variant="outline" icon={<Camera aria-hidden className={dsIcon.sm} />}>
                     See this candidate
                   </Button>
-                </CardBase>
-              </CardBody>
-            </Card>
+                </PanelBase>
+              </PanelBody>
+            </Panel>
           ))}
         </div>
       </div>

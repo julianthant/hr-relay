@@ -6,7 +6,7 @@ import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import {
   Badge,
   Button,
-  Card,
+  Panel,
   dsIcon,
   dsText,
   EmptyState,
@@ -260,7 +260,7 @@ function RejectedRowsTable({
       </div>
 
       {correction !== null && (
-        <Card
+        <Panel variant="card"
           key={`${String(correction.sourceRow)}:${correction.field}`}
           role="region"
           aria-labelledby="intake-correction-editor-heading"
@@ -296,11 +296,11 @@ function RejectedRowsTable({
               {INTAKE_REVIEW_COPY.reCoerce}
             </Button>
           </span>
-        </Card>
+        </Panel>
       )}
 
       {exclusion !== null && (
-        <Card
+        <Panel variant="card"
           key={String(exclusion.sourceRow)}
           role="region"
           aria-labelledby="intake-exclusion-editor-heading"
@@ -342,7 +342,7 @@ function RejectedRowsTable({
               {INTAKE_REVIEW_COPY.excludeWithReason}
             </Button>
           </span>
-        </Card>
+        </Panel>
       )}
     </div>
   );

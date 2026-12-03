@@ -114,17 +114,10 @@ export {
   PanelHeader,
   PanelToolbar,
   PanelBody,
+  PanelBase,
   PanelFooter,
-  Card,
-  CardHeader,
-  CardBody,
-  /** The bottom edge of a card. */
-  CardBase,
-  /** Cards read ACROSS rather than down — two identity candidates, a pair of compared readings.
- * `CardBase` pins the bottom edge only */
   CompareGrid,
   CompareCard,
-  CardFooter,
 } from "./primitives/primitives-panel.js";
 
 export {

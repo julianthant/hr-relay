@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { ArrowUpRight, Monitor, PencilLine, X } from "lucide-react";
-import { ButtonLink, Button, Card, dsElev, dsLayer, IconButton, Well } from "../../ds/ui.js";
+import { ButtonLink, Button, Panel, dsElev, dsLayer, IconButton, Well } from "../../ds/ui.js";
 import type { FieldSource } from "./explorer-spec.js";
 
 export function ExplorerSource({ label, destination, source, onClose, onJump }: {
@@ -9,7 +9,7 @@ export function ExplorerSource({ label, destination, source, onClose, onJump }: 
 }) {
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
-  return <Card role="dialog" aria-modal="false" aria-label={`${label} source`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}
+  return <Panel variant="card" role="dialog" aria-modal="false" aria-label={`${label} source`} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); } }}
     className={`fixed right-[var(--ds-space-loose)] top-[calc(var(--ds-h-topbar)+var(--ds-space-section)*3)] max-h-[calc(100dvh-var(--ds-h-topbar)-var(--ds-space-section)*4)] w-[var(--ds-w-body-control-wide)] overflow-hidden ${dsLayer.drawer} ${dsElev.mid}`}>
     <div className="flex items-center gap-2 border-b border-ui-stroke px-4 py-3"><h2 className="min-w-0 flex-1 text-heading">{label}</h2><IconButton ref={close} label="Close field source" size="sm" onClick={onClose} icon={<X aria-hidden className="size-4" />} /></div>
     <div className="flex flex-col gap-4 overflow-y-auto px-4 py-3 text-body">
@@ -28,5 +28,5 @@ export function ExplorerSource({ label, destination, source, onClose, onJump }: 
       </>}
     </div>
     <div className="border-t border-ui-stroke px-4 py-2"><Button size="toolbar" variant="secondary" onClick={onClose}>Back to field</Button></div>
-  </Card>;
+  </Panel>;
 }

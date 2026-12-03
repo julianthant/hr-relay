@@ -2,14 +2,14 @@ import { ChevronRight, Inbox, Settings, Users } from "lucide-react";
 import { cn } from "../../lib/utils.js";
 import {
   Badge,
-  Card,
-  CardBase,
-  CardBody,
-  CardHeader,
   Chip,
   CountBadge,
   Kbd,
   NavRow,
+  Panel,
+  PanelBase,
+  PanelBody,
+  PanelHeader,
   ProgressBar,
   Separator,
   Skeleton,
@@ -86,34 +86,34 @@ export function DisplaySection() {
       </Row>
 
       <div className="grid grid-cols-2 gap-[var(--ds-space-cozy)]">
-        <Card>
-          <CardHeader>
+        <Panel variant="card">
+          <PanelHeader variant="card">
             <span className={cn(dsText.title, "font-semibold")}>Progress</span>
-          </CardHeader>
-          <CardBody grow className="flex flex-col gap-[var(--ds-space-cozy)]">
+          </PanelHeader>
+          <PanelBody variant="card" grow className="flex flex-col gap-[var(--ds-space-cozy)]">
             <ProgressBar label="Records approved" value={64} showValue />
             <ProgressBar label="Pages verified" value={100} tone="success" showValue />
             <ProgressBar label="Retries used" value={80} tone="warning" showValue />
             <ProgressBar label="Failed writes" value={22} tone="danger" showValue />
             <ProgressBar label="Waiting on UCPath" />
             {/* Anchor caveats to the card base so taller neighbors cannot displace them. */}
-            <CardBase>
+            <PanelBase>
               <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>
                 The last bar is indeterminate — never fake a denominator you do not have.
               </span>
-            </CardBase>
-          </CardBody>
-        </Card>
-        <Card>
-          <CardHeader>
+            </PanelBase>
+          </PanelBody>
+        </Panel>
+        <Panel variant="card">
+          <PanelHeader variant="card">
             <span className={cn(dsText.title, "font-semibold")}>Timeline</span>
-          </CardHeader>
-          <CardBody grow className="flex flex-col gap-[var(--ds-space-cozy)]">
+          </PanelHeader>
+          <PanelBody variant="card" grow className="flex flex-col gap-[var(--ds-space-cozy)]">
             <TimelineSteps steps={SAMPLE_STEPS} variant="compact" />
             <Separator />
             <TimelineSteps steps={SAMPLE_STEPS} variant="full" />
-          </CardBody>
-        </Card>
+          </PanelBody>
+        </Panel>
       </div>
     </Section>
   );
