@@ -28,6 +28,12 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/fields",
+      "interfaces": ["src/models/fields/registry.ts", "src/models/fields/field-match.ts"],
+      "private": ["src/models/fields/field-coercers.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
