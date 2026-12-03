@@ -93,8 +93,8 @@ import {
   taskIndexOf,
   type BoundedTaskInvocation,
   type BoundedTaskRecordBatch,
-} from "./write-sequencer/bounded-task.js";
-import { executeIdempotencyProbe, type RuntimeProbeVerdict } from "./write-sequencer/idempotency-probe.js";
+} from "./bounded-task.js";
+import { executeIdempotencyProbe, type RuntimeProbeVerdict } from "./idempotency-probe.js";
 import {
   buildCommittedSettlement,
   executeSequencedWriteCommit,

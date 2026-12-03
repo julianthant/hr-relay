@@ -25,6 +25,63 @@ export type CredentialSourceRetentionCase = "readonly-native-close" | "worker-na
   | "browser-root-native-success" | "browser-root-busy" | "browser-root-close-unproved" | "browser-root-stage-close" | "browser-root-observed-publication" | "browser-root-rm-refusal";
 const retainedChildren = new Set<object>();
 
+const failureNameSchema = z.enum(["Error", "AssertionError", "TypeError", "RangeError", "SyntaxError"]);
+const failureCauseNameSchema = z.enum([...failureNameSchema.options,
+  "TimeoutError", "NativeBrowserClosureUnprovedError", "BrowserLaunchUncertainError", "ProfileCustodyUnavailableError", "BrowserRootUnavailableError"]);
+const failureCodeSchema = z.enum(["EACCES", "EPERM", "ENOENT", "ETIMEDOUT", "EBUSY"]);
+const locationPattern = /(?:^|\/)((?:tests|src)\/[A-Za-z0-9_./-]+\.(?:[cm]?js|tsx?):[1-9]\d*:[1-9]\d*)\)?$/u;
+const locationSchema = z.string().max(240).refine(location => locationPattern.exec(location)?.[1] === location);
+const nativeTimingSchema = z.strictObject({
+  attempt: z.number().int().min(1).max(2), elapsedMs: z.number().int().safe().nonnegative(),
+  spawnObserved: z.boolean(), exitObserved: z.boolean(),
+});
+const failureCauseSchema = z.union([
+  z.enum([...failureCauseNameSchema.options, ...failureCodeSchema.options, "profile-registry-observation-changed", "native-launch-timeout",
+    "native-spawn-observed", "native-spawn-unreported", "native-exit-observed", "native-exit-unreported"]),
+  z.string().regex(/^native-probe-[12]-launch-[0-9]{1,16}ms$/u).endsWith("ms"),
+]);
+
+function retentionFailureFrameSchema(scenario: string) {
+  return z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(false), failure: z.strictObject({
+    name: failureNameSchema, locations: z.array(locationSchema).max(8), causes: z.array(failureCauseSchema).max(20),
+  }) });
+}
+
+export function createRetentionFailureFrame(scenario: string, error: unknown) {
+  const original = error instanceof Error ? error : undefined;
+  const related = original?.cause instanceof Error ? original.cause
+    : original !== undefined && "actual" in original && original.actual instanceof Error ? original.actual : undefined;
+  const name = failureNameSchema.safeParse(original?.name);
+  const locations = [original, related].flatMap(failure => failure === undefined ? [] :
+    (failure.stack ?? "").split("\n").slice(failure.message.split("\n").length)).flatMap(line => {
+    if (!line.trimStart().startsWith("at ")) return [];
+    const match = locationPattern.exec(line.replaceAll("\\", "/").trim());
+    return match?.[1] === undefined || match[1].length > 240 ? [] : [match[1]];
+  }).slice(0, 8);
+  const pending = [error], seen = new Set<unknown>(), causes = new Set<string>();
+  while (pending.length > 0) {
+    const failure = pending.pop();
+    if (!(failure instanceof Error) || seen.has(failure)) continue;
+    seen.add(failure);
+    if (failureCauseNameSchema.safeParse(failure.name).success) causes.add(failure.name);
+    if (failure.message === "runtime-control: profile-registry-observation-changed") causes.add("profile-registry-observation-changed");
+    if (/Timeout [0-9]+ms exceeded/u.test(failure.message)) causes.add("native-launch-timeout");
+    const code = failureCodeSchema.safeParse("code" in failure ? failure.code : undefined);
+    if (code.success) causes.add(code.data);
+    const timing = nativeTimingSchema.safeParse(Reflect.get(failure, "relayNativeProbeTiming"));
+    if (timing.success) {
+      causes.add(`native-probe-${timing.data.attempt}-launch-${timing.data.elapsedMs}ms`);
+      causes.add(timing.data.spawnObserved ? "native-spawn-observed" : "native-spawn-unreported");
+      causes.add(timing.data.exitObserved ? "native-exit-observed" : "native-exit-unreported");
+    }
+    pending.push(failure.cause);
+    if (failure instanceof AggregateError) { const nested: readonly unknown[] = failure.errors; pending.push(...nested); }
+  }
+  return retentionFailureFrameSchema(scenario).parse({ scenario, assertionsComplete: false,
+    failure: { name: name.success ? name.data : "Error", locations, causes: [...causes].slice(0, 20) },
+  });
+}
+
 export async function runCredentialSourceRetentionCase(scenario: CredentialSourceRetentionCase): Promise<void> {
   const profile = await createBoundProfileFixture({ sharedMachine: true });
   const stoppedUpgrade = scenario.startsWith("stopped-upgrade-");
@@ -50,11 +107,7 @@ export async function runCredentialSourceRetentionCase(scenario: CredentialSourc
       assert.equal(next.done, false); assert.ok(++messages <= 3);
       const message = z.union([z.strictObject({ ownedWorkspace: z.string().min(1).max(4096) }), z.strictObject({ ownedSnapshot: z.string().min(1).max(4096) }),
         z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(true), ...(setupNonce === undefined ? {} : { nonce: z.literal(setupNonce) }) }),
-        z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(false), failure: z.strictObject({
-          name: z.enum(["Error", "AssertionError", "TypeError", "RangeError", "SyntaxError"]),
-          locations: z.array(z.string().max(240).regex(/^(?:tests|src)\/[A-Za-z0-9_./-]+\.(?:[cm]?js|tsx?):[1-9]\d*:[1-9]\d*$/u)).max(8),
-          causes: z.array(z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,79}$/u)).max(20),
-        }) })]).parse(next.value?.[0]);
+        retentionFailureFrameSchema(scenario)]).parse(next.value?.[0]);
       if ("ownedWorkspace" in message) {
         assert.equal(setupWorkspace, undefined);
         assert.equal(realpathSync(message.ownedWorkspace), message.ownedWorkspace);
@@ -115,11 +168,8 @@ export async function runCredentialPublicationCrashCase(boundary: "before" | "af
     await profile.lifetime.share(child);
     const result = await Promise.race([closed.then(value => ({ closed: value })), events.next().then(value => ({ message: value }))]);
     if ("message" in result) {
-      const message = z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(false), failure: z.strictObject({
-        name: z.enum(["Error", "AssertionError", "TypeError", "RangeError", "SyntaxError"]),
-        locations: z.array(z.string().max(240).regex(/^(?:tests|src)\/[A-Za-z0-9_./-]+\.(?:[cm]?js|tsx?):[1-9]\d*:[1-9]\d*$/u)).max(8),
-      }) }).parse(result.message.value?.[0]);
-      throw new Error(`credential-publication-crash-failed: ${scenario}; ${message.failure.name}; ${message.failure.locations.join(", ")}`);
+      const { failure } = retentionFailureFrameSchema(scenario).parse(result.message.value?.[0]);
+      throw new Error(`credential-publication-crash-failed: ${scenario}; ${failure.name}; ${failure.causes.join(", ")}; ${failure.locations.join(", ")}`);
     }
     assert.deepEqual(z.tuple([z.number().int().nullable(), z.string().nullable()]).parse(result.closed), [null, "SIGKILL"]);
     assert.equal(stderrBytes, 0); assert.equal(child.connected, false);
@@ -149,7 +199,9 @@ export async function runCredentialPublicationCrashCase(boundary: "before" | "af
   } catch (error) { primary = error; }
   try {
     if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
-    await closed; await events.return?.();
+    await closed;
+    assert.equal(child.connected, false); assert.equal(stderrBytes, 0);
+    await events.return?.();
     await profile.close(); retainedChildren.delete(held);
   } catch (error) { throw new AggregateError(primary === undefined ? [error] : [primary, error], "credential-crash-child-kernel-closure-unproved", { cause: error }); }
   if (primary !== undefined) throw primary instanceof Error ? primary : new Error("credential source child failed", { cause: primary });
@@ -189,10 +241,7 @@ export async function runLogoutSettlementCase(boundary: LogoutSettlementCase, pr
       }
       if ("message" in result) {
         const message = z.union([z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(true) }),
-          z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(false), failure: z.strictObject({
-            name: z.enum(["Error", "AssertionError", "TypeError", "RangeError", "SyntaxError"]),
-            locations: z.array(z.string().max(240).regex(/^(?:tests|src)\/[A-Za-z0-9_./-]+\.(?:[cm]?js|tsx?):[1-9]\d*:[1-9]\d*$/u)).max(8),
-          }) })]).parse(result.message.value?.[0]);
+          retentionFailureFrameSchema(scenario)]).parse(result.message.value?.[0]);
         if (!message.assertionsComplete) throw new Error(`logout-child-failed: ${scenario}; ${message.failure.name}; ${message.failure.locations.join(", ")}`);
         assert.equal(crash, false, "crash scenario must reach its durable parent-nonce marker");
         assert.equal(child.exitCode, null); assert.equal(child.signalCode, null);
@@ -279,10 +328,7 @@ export async function runBrowserRootUnknownHandoffCase(): Promise<void> {
       assert.equal(next.done, false);
       const message = z.union([z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(true), nonce: z.literal(nonce),
         ...(scenario === "browser-root-unknown-seed" ? { keychain: z.array(z.tuple([z.string(), z.string()])) } : {}) }),
-        z.strictObject({ scenario: z.literal(scenario), assertionsComplete: z.literal(false), failure: z.strictObject({
-          name: z.enum(["Error", "AssertionError", "TypeError", "RangeError", "SyntaxError"]),
-          locations: z.array(z.string().max(240).regex(/^(?:tests|src)\/[A-Za-z0-9_./-]+\.(?:[cm]?js|tsx?):[1-9]\d*:[1-9]\d*$/u)).max(8),
-        }) })]).parse(next.value?.[0]);
+        retentionFailureFrameSchema(scenario)]).parse(next.value?.[0]);
       if (!message.assertionsComplete) throw new Error(`unknown-handoff-child-failed: ${scenario}; ${message.failure.name}; ${message.failure.locations.join(", ")}`);
       assert.equal(child.exitCode, null); assert.equal(child.signalCode, null);
       if (scenario === "browser-root-unknown-seed") {
