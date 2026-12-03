@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSessionBackups, SESSION_BACKUP_INTERVAL_MS } from "../../../../src/backend/storage/maintenance/session-backups.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -38,39 +38,69 @@ vi.mock("node:fs", async importOriginal => {
 });
 
 const MINUTE = 60_000;
+const START = "2026-11-16T09:00:00.000Z";
+const NEXT_BACKUP = SESSION_BACKUP_INTERVAL_MS + 1;
 const cleanups: (() => void | Promise<void>)[] = [];
-afterEach(async () => { closeFault.armed = undefined; afterListing.run = undefined; closeFault.descriptors.clear(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+afterEach(async () => {
+  closeFault.armed = undefined;
+  afterListing.run = undefined;
+  closeFault.descriptors.clear();
+  vi.restoreAllMocks();
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
-async function fixture() {
+async function openAuthority(clock: ReturnType<typeof manualClock>) {
   const bound = await createBoundProfileFixture();
-  const clock = manualClock(new Date("2026-11-16T09:00:00.000Z"));
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "session-backups" },
     clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
-  const directory = join(bound.stateRoot, "backups", "authority");
+  const close = async () => {
+    database.close();
+    await bound.close();
+  };
+  return { bound, database, close };
+}
+
+type OpenAuthority = Awaited<ReturnType<typeof openAuthority>>;
+
+function backup(authority: OpenAuthority, directory: string, clock: ReturnType<typeof manualClock>, purpose?: "clean-shutdown" | "in-session") {
+  const { bound, database } = authority;
+  return new AuthorityBackupService(bound.admission, database, { directory, ...(purpose === undefined ? {} : { purpose }) }, clock)
+    .request({ trigger: purpose === "in-session" ? "interval" : "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+}
+
+function startCase(authority: OpenAuthority, clock: ReturnType<typeof manualClock>, directory: string, close: () => void | Promise<void>) {
+  const { bound, database } = authority;
   const sessionBackups = createSessionBackups({ admission: bound.admission, database, clock, directory });
   const events: unknown[] = [];
   sessionBackups.start({ emit: input => events.push(input) });
   cleanups.push(async () => {
-    vi.restoreAllMocks(); sessionBackups.requestCancellation();
-    // A retained unproved closure legitimately fails the drain and makes the profile refuse release; anything else fails the test after closing.
+    sessionBackups.requestCancellation();
+    // An unproved closure legitimately fails the drain and makes a dedicated profile refuse release.
     let drainFailure: { error: unknown } | undefined;
     await sessionBackups.awaitCancellation().catch((error: unknown) => { if (!hasUnprovedSourceClosure(error)) drainFailure = { error }; });
     if (existsSync(directory)) chmodSync(directory, 0o700);
-    try { database.close(); await bound.close(); } catch (error) { if (!hasUnprovedSourceClosure(error)) throw error; }
+    try { await close(); } catch (error) { if (!hasUnprovedSourceClosure(error)) throw error; }
     if (drainFailure !== undefined) throw drainFailure.error;
   });
+  const names = (suffix: string) => readdirSync(directory).filter(name => name.endsWith(suffix)).sort();
+  const damage = (fileName: string) => { const path = join(directory, fileName), bytes = readFileSync(path); bytes[bytes.length - 1] ^= 1; writeFileSync(path, bytes); };
+  const otherBackup = (purpose?: "clean-shutdown") => backup(authority, directory, clock, purpose);
+  return { bound, clock, directory, sessionBackups, events, otherBackup, damage, names };
+}
+
+async function fixture() {
+  const clock = manualClock(new Date(START));
+  const authority = await openAuthority(clock);
+  const { bound, database } = authority;
+  const directory = join(bound.stateRoot, "backups", "authority");
+  const testCase = startCase(authority, clock, directory, authority.close);
   let occurrence = 0;
   const commitChange = () => {
     const at = clock.now().toISOString();
     database.withAuthorityTransaction(repositories => repositories.notificationHealth.put({ concern: "disk-space", active: true, occurrence: ++occurrence, samples: [], observedAt: at, createdAt: at }));
   };
-  const otherBackup = (purpose: "clean-shutdown" | undefined) => new AuthorityBackupService(bound.admission, database, { directory, ...(purpose === undefined ? {} : { purpose }) }, clock)
-    .request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
-  const names = (suffix: string) => readdirSync(directory).filter(name => name.endsWith(suffix)).sort();
-  const sessionBackup = () => new AuthorityBackupService(bound.admission, database, { directory, purpose: "in-session" }, clock)
-    .request({ trigger: "interval", requiredGeneration: database.getMeta().authorityGeneration });
-  const damage = (fileName: string) => { const path = join(directory, fileName), bytes = readFileSync(path); bytes[bytes.length - 1] ^= 1; writeFileSync(path, bytes); };
-  return { bound, clock, database, directory, sessionBackups, events, commitChange, otherBackup, sessionBackup, damage, names };
+  const sessionBackup = () => backup(authority, directory, clock, "in-session");
+  return { ...testCase, commitChange, sessionBackup };
 }
 
 describe("hourly in-session backup", () => {
@@ -218,6 +248,29 @@ describe("hourly in-session backup", () => {
   describe("interrupted replacement", () => {
     const { value: request } = Object.getOwnPropertyDescriptors(AuthorityBackupService.prototype).request;
     assert.ok(request);
+    let retainedAuthority: OpenAuthority | undefined;
+    let seedDirectory: string;
+
+    beforeAll(async () => {
+      const clock = manualClock(new Date(START));
+      retainedAuthority = await openAuthority(clock);
+      seedDirectory = join(retainedAuthority.bound.stateRoot, "backups", "authority");
+      await backup(retainedAuthority, seedDirectory, clock, "in-session");
+      clock.advanceWall(NEXT_BACKUP);
+      await backup(retainedAuthority, seedDirectory, clock, "in-session");
+    });
+    afterAll(async () => { await retainedAuthority?.close(); });
+
+    // Manifests bind backups to this unchanged authority. Give each case independent files and a fresh pass.
+    const retainedFixture = () => {
+      assert.ok(retainedAuthority);
+      const clock = manualClock(new Date(Date.parse(START) + NEXT_BACKUP));
+      const directory = mkdtempSync(join(retainedAuthority.bound.stateRoot, "session-backup-case-"));
+      const testCase = startCase(retainedAuthority, clock, directory, () => rmSync(directory, { recursive: true }));
+      cpSync(seedDirectory, directory, { recursive: true });
+      return testCase;
+    };
+
     it("keeps only the newest verified pair on the next check, even when the answer is recent", async () => {
       const f = await fixture();
       await f.otherBackup(undefined); await f.otherBackup("clean-shutdown");
@@ -233,11 +286,8 @@ describe("hourly in-session backup", () => {
       expect(readdirSync(f.directory).filter(name => !name.includes(".session")).sort()).toEqual(others);
     });
     it("keeps the older verified pair when the newest pair's bytes are broken", async () => {
-      const f = await fixture();
-      await f.sessionBackup();
+      const f = retainedFixture();
       const older = f.names(".session.sqlite.manifest.json")[0];
-      f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
-      await f.sessionBackup();
       const newest = f.names(".session.sqlite").find(name => `${name}.manifest.json` !== older)!;
       f.damage(newest);
       await expect(f.sessionBackups.check()).resolves.toBe("unchanged");
@@ -245,26 +295,23 @@ describe("hourly in-session backup", () => {
       expect(f.names(".session.sqlite")).toEqual([older.slice(0, -".manifest.json".length)]);
     });
     // Makes a file unreadable in place, or moves it behind an unsearchable folder so even its existence cannot be probed; returns the undo.
-    const lock = (f: Awaited<ReturnType<typeof fixture>>, fileName: string, how: "mode" | "unsearchable folder") => {
+    const lock = (f: ReturnType<typeof retainedFixture>, fileName: string, how: "mode" | "unsearchable folder") => {
       const path = join(f.directory, fileName);
       if (how === "mode") { chmodSync(path, 0o000); const undo = () => { if (existsSync(path)) chmodSync(path, 0o600); }; cleanups.push(undo); return undo; }
-      const folder = join(f.bound.stateRoot, "locked"), moved = join(folder, fileName);
-      mkdirSync(folder); renameSync(path, moved); symlinkSync(moved, path); chmodSync(folder, 0o000);
+      const folder = mkdtempSync(join(f.bound.stateRoot, "locked-")), moved = join(folder, fileName);
+      renameSync(path, moved); symlinkSync(moved, path); chmodSync(folder, 0o000);
       const undo = () => { if (!existsSync(folder)) return; chmodSync(folder, 0o700); if (existsSync(moved)) { rmSync(path, { force: true }); renameSync(moved, path); } rmSync(folder, { recursive: true, force: true }); };
       cleanups.push(undo); return undo;
     };
-    const failedOnce = (f: Awaited<ReturnType<typeof fixture>>) => {
+    const failedOnce = (f: ReturnType<typeof startCase>) => {
       expect(f.events).toHaveLength(1);
       expect(f.events[0]).toMatchObject({ category: "worker", phase: "failed", area: "session-backup", reason: "session-backup-failed" });
     };
-    const allFiles = (f: Awaited<ReturnType<typeof fixture>>) => readdirSync(f.directory).sort();
+    const allFiles = (f: ReturnType<typeof startCase>) => readdirSync(f.directory).sort();
     it.each([["backup", "mode"], ["manifest", "mode"], ["backup", "unsearchable folder"]] as const)(
       "retires nothing and reports failed when the newest pair's %s cannot be read (%s)", async (part, how) => {
-        const f = await fixture();
-        await f.sessionBackup();
+        const f = retainedFixture();
         const older = f.names(".session.sqlite.manifest.json")[0];
-        f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
-        await f.sessionBackup();
         const files = allFiles(f);
         const newest = f.names(".session.sqlite.manifest.json").find(name => name !== older)!;
         const undo = lock(f, part === "manifest" ? newest : newest.slice(0, -".manifest.json".length), how);
@@ -276,11 +323,8 @@ describe("hourly in-session backup", () => {
         expect(f.names(".session.sqlite.manifest.json")).toEqual([newest]);
       });
     it("retires nothing and reports failed when an older session pair's backup cannot be read", async () => {
-      const f = await fixture();
-      await f.sessionBackup();
+      const f = retainedFixture();
       const older = f.names(".session.sqlite.manifest.json")[0];
-      f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
-      await f.sessionBackup();
       const files = allFiles(f);
       const undo = lock(f, older.slice(0, -".manifest.json".length), "mode");
       await expect(f.sessionBackups.check()).resolves.toBe("failed");
@@ -291,13 +335,9 @@ describe("hourly in-session backup", () => {
       expect(f.names(".session.sqlite.manifest.json")).toEqual(files.filter(name => name.endsWith(".session.sqlite.manifest.json") && name !== older));
     });
     it("keeps a future-dated session pair when the wall clock was set back between two valid pairs", async () => {
-      const f = await fixture();
-      const start = f.clock.now();
-      await f.sessionBackup();
-      f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
-      await f.sessionBackup();
+      const f = retainedFixture();
       const files = allFiles(f);
-      f.clock.setWall(new Date(start.getTime() + 30 * MINUTE));
+      f.clock.setWall(new Date(Date.parse(START) + 30 * MINUTE));
       await expect(f.sessionBackups.check()).resolves.toBe("recent");
       expect(allFiles(f)).toEqual(files);
     });
@@ -382,10 +422,7 @@ describe("hourly in-session backup", () => {
       failedOnce(f);
     });
     it("retires no session pair when a newer backup of another kind cannot be read", async () => {
-      const f = await fixture();
-      await f.sessionBackup();
-      f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
-      await f.sessionBackup();
+      const f = retainedFixture();
       f.clock.advanceWall(1);
       await f.otherBackup("clean-shutdown");
       const files = allFiles(f);
@@ -395,11 +432,8 @@ describe("hourly in-session backup", () => {
       failedOnce(f);
     });
     it.each(["foreign source identity", "renamed manifest"] as const)("keeps the older usable pair when the newest manifest has a %s", async fault => {
-      const f = await fixture();
-      await f.sessionBackup();
+      const f = retainedFixture();
       const older = f.names(".session.sqlite.manifest.json")[0];
-      f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
-      await f.sessionBackup();
       const newest = f.names(".session.sqlite.manifest.json").find(name => name !== older)!, newestPath = join(f.directory, newest);
       const manifest = JSON.parse(readFileSync(newestPath, "utf8")) as { sourceDatabaseIdentity: string };
       if (fault === "foreign source identity") {
