@@ -318,6 +318,26 @@ for (const fault of ["model", "owner", "epoch", "clear", "expiry"] as const) it(
     assert.equal(envelope.receipt.delivery, "delivery-unknown"); assert.equal(w.counts().usageAttempts, 1);
   } finally { await w.close(); }
 });
+it.each([undefined, 1_800_000_000, "unverified provider text"])("keeps the provider usage-limit refusal with reset value %s", async resetsAt => {
+  const w = await world(); try {
+    const input = w.request();
+    w.script.push(partialTextStream("Discard this incomplete answer") + `data: ${JSON.stringify({
+      type: "error", code: "subscription_sharing_usage_limit_exceeded", resets_at: resetsAt,
+    })}\n\n`);
+    const refusal = result(await w.send(input));
+    assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
+    assert.equal(refusal.reason, "ASSISTANT_USAGE_LIMIT");
+    assert.equal(refusal.canRetry, true);
+    const stored = w.service().conversation(input.conversationId);
+    assert.equal(stored?.messages[0]?.code, "ASSISTANT_USAGE_LIMIT");
+    assert.deepEqual(stored?.messages[1]?.payload.parts, typeof resetsAt === "number"
+      ? [{ kind: "text", runs: [{ kind: "plain", text: "ChatGPT usage limit reached. Try again at 2027-01-15 08:00:00 UTC." }] }]
+      : undefined);
+    const account = w.account.service.readAccount();
+    assert.equal(account.state === "connected" && account.planUsage, "limit-reached");
+    assert.equal(w.counts().posts, 1);
+  } finally { await w.close(); }
+});
 it("records returned usage before a later source-currentness refusal", async () => {
   const w = await world(); try {
     w.onBindings(() => w.changeModel()); w.script.push(message("Answer"));
@@ -413,7 +433,10 @@ for (const operation of ["read", "write"] as const) it(`keeps ${operation} failu
     assert.equal(w.storage.history.conversation(input.conversationId, w.account.clock.now().toISOString())?.messages[0]?.delivery, operation === "read" ? "answered" : "sending");
   } finally { await w.close(); }
 });
-it("settles a quota refusal with actual usage after atomically rolling back an undeliverable reply", async () => {
+it.each([
+  [message("x"), "ASSISTANT_HISTORY_FULL", false],
+  ['data: {"type":"error","code":"subscription_sharing_usage_limit_exceeded","resets_at":1800000000}\n\n', "ASSISTANT_USAGE_LIMIT", true],
+] as const)("settles a refusal after atomically rolling back an undeliverable reply", async (providerReply, reason, canRetry) => {
   const w = await world(); try {
     const timestamp = w.account.clock.now().toISOString(), a = randomUUID(), b = randomUUID();
     const base = { operation: "import" as const, draft: "", composer: "", notice: null };
@@ -421,9 +444,9 @@ it("settles a quota refusal with actual usage after atomically rolling back an u
     w.storage.history.apply({ ...base, conversationId: a, title: "A", total: 200, start: 1, messages: rows(200) }, timestamp);
     w.storage.history.apply({ ...base, conversationId: b, title: "B", total: 49, start: 1, messages: rows(49) }, timestamp);
     w.storage.history.apply({ operation: "draft", conversationId: b, draft: "x".repeat(4000), composer: "x".repeat(3997) }, timestamp);
-    const input = w.request(b, "x"); w.script.push(message("x"));
+    const input = w.request(b, "x"); w.script.push(providerReply);
     const refusal = result(await w.send(input)); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
-    assert.equal(refusal.reason, "ASSISTANT_HISTORY_FULL"); assert.equal(refusal.canRetry, false); assert.equal(refusal.turn?.usage.callCount, 1);
+    assert.equal(refusal.reason, reason); assert.equal(refusal.canRetry, canRetry); assert.equal(refusal.turn?.usage.callCount, 1);
     const stored = w.service().conversation(b); assert.ok(stored);
     assert.equal(stored.messages.length, 50); assert.equal(stored.messages.at(-1)?.delivery, "refused"); assert.equal(w.counts().usageAttempts, 1);
   } finally { await w.close(); }
