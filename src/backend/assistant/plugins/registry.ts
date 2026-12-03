@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { CrossDateSearchPage, CrossDateSearchQueryInput, CrossDateSearchResult } from "../../../models/dashboard/search.js";
 import type { RunDetailWire } from "../../../models/dashboard/run-detail.js";
-import type { UcpathCheckResultSchema } from "../../../models/workflows/ucpath-check/read-job-row.js";
+import type { UcpathCheckResult } from "../../../models/workflows/ucpath-check/input.js";
 import type { NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import type { WorkbookLibraryService } from "../../workbooks/workbook-library-service.js";
 import { ASSISTANT_MAX_TOOLS, AssistantFunctionNamespaceSchema, type AssistantAttachmentRecord, type AssistantDataTarget, type AssistantFunctionNamespace, type AssistantToolTier } from "../../../models/dashboard/assistant.js";
@@ -25,7 +25,7 @@ import { watcherPlugin } from "./watcher/index.js";
 export interface AssistantPluginDeps {
   search(query: CrossDateSearchQueryInput): CrossDateSearchPage;
   runDetail(runId: string): RunDetailWire;
-  ucpathCheckResult(runId: string, expectedVersion: number): z.output<typeof UcpathCheckResultSchema> | null;
+  ucpathCheckResult(runId: string, expectedVersion: number): z.output<typeof UcpathCheckResult> | null;
   runReferenceLabel(runId: string, expectedVersion: number): string;
   navigationPerson?(runId: string, expectedVersion?: number): Extract<AssistantDataTarget, { kind: "person" }>;
   findLookupRuns(eid: string): readonly Readonly<{ runId: string; version: number; day: string; status: CrossDateSearchResult["state"]; label: string }>[];

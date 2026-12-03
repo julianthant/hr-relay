@@ -362,7 +362,7 @@ export function createAssistantChains(ports: Readonly<{
           change("running", step, "running", { phase: "started" });
           const started = observed.length > 0 ? observed : (await ports.session.start(attempt.acceptedTurn, {
             workflowId: operation.workflow,
-            entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E"])),
+            entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E", "X"])),
           }, "ask", signal, check, { id: step.id, claim: (claim, admit) => ports.atomic(() => {
             if (!admit()) return false;
             change("running", step, "running", { phase: "session", sessionClaimId: claim.actionId });

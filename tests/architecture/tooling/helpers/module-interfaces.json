@@ -107,6 +107,12 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/dashboard",
+      "interfaces": ["src/models/dashboard/run-detail.ts"],
+      "private": ["src/models/dashboard/run-detail/*.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/dashboard/kit",
       "interfaces": ["src/dashboard/kit/kit-page.tsx"],
       "private": ["src/dashboard/kit/sections/**"],

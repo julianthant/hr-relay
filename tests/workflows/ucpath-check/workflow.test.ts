@@ -9,12 +9,15 @@ import { projectObservedOperatorFields } from "../../../src/backend/runs/queries
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import { searchPersonOrgAssignmentsTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
+import { readExactTransactionTask } from "../../../src/backend/systems/ucpath/tasks/read-exact-transaction.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../src/models/events/data-observation-origin.js";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
+import { UcpathReadExactTransaction } from "../../../src/models/systems/ucpath/read-exact-transaction.js";
 import { SearchPersonOrgAssignments, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
 import { parseInputRunText, toRawSubmission } from "../../../src/models/workflow/ingress.js";
+import { UcpathCheckTransactionInput } from "../../../src/models/workflows/ucpath-check/input.js";
 import { UcpathCheckInput } from "../../../src/models/workflows/ucpath-check/read-job-row.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workflow-kit/workflow.js";
@@ -121,4 +124,53 @@ it("ends with multiple matches when one Person Org detail contains two assignmen
     input: { kind: "by-eid", emplId }, ctx: { ...ctx, driver, captureScreenshot: async () => {} },
   }));
   assert.deepEqual(await readUcpathCheckJobRowTask.impl.run({ input: { emplId, search }, ctx }), { state: "multiple-matches" });
+});
+
+it("ucpath-check/transaction — admits an exact transaction and projects its recorded status and date to Logs", async () => {
+  const module = workflowModuleOf("ucpath-check");
+  const { descriptor } = module;
+  const input = { checkKind: "transaction", emplId: "10000001", transactionNumber: "T1234567" };
+  const parser = descriptor.surfaces.inputRun?.parser;
+  assert.ok(parser);
+
+  assert.deepEqual(descriptor.input.parse(input), input);
+  assert.deepEqual(descriptor.canonicalInput.parse(input), input);
+  assert.deepEqual(parseInputRunText(parser, "10000001 T1234567").map(toRawSubmission), [input]);
+  assert.deepEqual(parseInputRunText(parser, "10000001").map(toRawSubmission), [{ checkKind: "job-row", emplId: "10000001" }]);
+  for (const transactionNumber of ["", "NEW", "1234567", "T12345", "T1234567extra"]) {
+    assert.equal(descriptor.input.safeParse({ ...input, transactionNumber }).success, false);
+  }
+  assert.throws(() => parseInputRunText(parser, "10000001 T12"));
+  assert.ok(descriptorRuntimeNodes(descriptor).every(node => node.kind !== "transaction"));
+  assert.ok(workflowProjections(descriptor).contracts.every(contract => contract.effect === "read"));
+
+  const transaction = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses === UcpathReadExactTransaction);
+  assert.ok(transaction?.kind === "task");
+  const canonicalInput = UcpathCheckTransactionInput.parse(input);
+  const bound = UcpathReadExactTransaction.input.parse(transaction.bind({ input: canonicalInput, outputs: {} }));
+  assert.deepEqual(bound, { emplId: input.emplId, transactionNumber: input.transactionNumber });
+  const at = "2026-11-28T16:00:00.000Z";
+  const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
+    attempt: 1, traceId: "uc-080000-2222", nodeId: transaction.id, taskId: UcpathReadExactTransaction.id };
+  const spanPath = "uc-080000-2222/read-transaction#1.1";
+  const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution,
+    observationSpanPath: spanPath, upstreamEvidence: { checkpoints: [] }, clock: manualClock(new Date(at)), onRecord() {} });
+  const result = await readExactTransactionTask.impl.run({ input: bound, ctx: {
+    signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
+    recordData: collector.recordData, captureScreenshot: async () => {},
+    fail(_code: string, message: string): never { throw new Error(message); },
+    driver: { ...createDeterministicUcpathPersonOrgDriver(),
+      readExactTransaction: async () => ({ state: "denied", status: "Denied", savedDate: "06/10/26 9:12:34.123456AM" }),
+    },
+  } });
+  const event = SpanEventWireSchema.parse({
+    t: "data.observed", ts: at, observedAt: at, pid: 1, workflow: descriptor.id,
+    runId: execution.runId, attempt: execution.attempt, traceId: execution.traceId, spanPath,
+    nodeId: execution.nodeId, taskId: execution.taskId, points: redactObservedDataPoints(execution.taskId, collector.finalizeRead(result).points),
+  });
+  assert.equal(event.t, "data.observed");
+  const origin = dataOriginViewsOf(module).find(view => view.nodeId === event.nodeId && view.taskId === event.taskId);
+  assert.ok(origin);
+  assert.deepEqual(projectObservedOperatorFields(event, origin.operatorFields).map(field => [field.label, field.value]),
+    [["Lookup result", "Denied"], ["Transaction status", "Denied"], ["Saved date (Requested)", "06/10/26 9:12:34.123456AM"]]);
 });
