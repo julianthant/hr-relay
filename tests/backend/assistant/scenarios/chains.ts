@@ -65,7 +65,7 @@ it.each(["failed", "done"] as const)("Retry checks every claimed read when the s
   const stopped = store.recordProgress({ id, expectedRevision: started.revision, at, state: "stopped",
     step: { id: stepId, state: "stopped", event: { phase: "stopped" } } });
   const start = vi.fn(async () => records);
-  const chains = createAssistantChains({ store, clock, proposals: owner, readClaim: sessions.byAction, session: { start },
+  const chains = createAssistantChains({ store, clock, proposals: owner, readClaim: claimId => sessions.byAction(claimId), session: { start },
     runs: { read(runId) {
       const record = records.find(record => record.envelope.runId === runId);
       assert.ok(record);
