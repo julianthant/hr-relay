@@ -141,7 +141,7 @@ Paths in this table are relative to `src/backend/`.
 | `systems/` | Browser-system sessions, drivers, UI registries, and tasks. CRM, I-9, Kuali, New Kronos, OnBase, and UCPath have driver implementations. Old Kronos, ServiceNow, and SharePoint have session declarations and empty task stores with `unwired` drivers. I-9 owns name-based employee search and Section 2 summary reads; its UCOP login uses the shared UCSD SSO and backend Fast Duo path. |
 | `systems/crm/` | Import `task-registry.ts` for CRM tasks or `session-provider.ts` for its authenticated session. |
 | `systems/kuali/` | Import `task-registry.ts` for Kuali tasks or `session-provider.ts` for its authenticated session. |
-| `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. |
+| `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. The registry composes the RRSS identity, read, finalization, and Action List rows. |
 | `systems/new-kronos/` | Import `task-registry.ts` for New Kronos tasks or `session-provider.ts` for its authenticated session. |
 | `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. |
 | `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. `ui-registry.ts` composes the Person Org, Smart HR template, Smart HR search and Smart HR receipt rows. `person-org-operation.ts` owns searches, identity checks, and assignment selection. `person-org-detail.ts` reads dates and rows from employment instances using the detail recipe exported by `ui-registry.ts` from `ui-person-org-detail.ts`. |

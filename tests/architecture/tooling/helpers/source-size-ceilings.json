@@ -27,7 +27,6 @@
     "src/backend/storage/sqlite/storage-doctor.ts": 942,
     "src/backend/storage/sqlite/workbook-library-repository.ts": 1403,
     "src/backend/systems/kuali/driver/interpreter.ts": 1675,
-    "src/backend/systems/kuali/driver/ui-registry.ts": 957,
     "src/backend/systems/new-kronos/driver/interpreter.ts": 908,
     "src/backend/systems/ucpath/driver/person-org-operation.ts": 904,
     "src/dashboard/app/loaded-app.tsx": 1178,
