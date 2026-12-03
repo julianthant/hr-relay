@@ -1,8 +1,7 @@
 /** Run-surface ingress: closed, serializable domain unions with exhaustive interpreters, so one declaration drives both the server's start command and the client's panel. */
 import { z } from "zod";
-import { DateOnlySchema, PositiveIntSchema } from "../../rules/identity/ids.js";
+import { PositiveIntSchema } from "../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
-import { UsDateFactSchema } from "./step-omission.js";
 import { TimelineCategoryKeySchema } from "./presentation.js";
 import { collapseWhitespace } from "../fields/cell-coercion.js";
 
@@ -372,12 +371,7 @@ const TypedInputControlSchema = z.union([
 export type TypedInputControl = z.infer<typeof TypedInputControlSchema>;
 export type TypedDateControl = Extract<TypedInputControl, { kind: "date" }>;
 
-/** The operator's MM/DD/YYYY as an ISO date, or undefined when it is not one real calendar date. */
-export function parseTypedDate(text: string): string | undefined {
-  if (!UsDateFactSchema.safeParse(text).success) return undefined;
-  const [month, day, year] = text.split("/");
-  return DateOnlySchema.safeParse(`${year}-${month}-${day}`).data;
-}
+export { parseUsDateFact as parseTypedDate } from "./step-omission.js";
 const TypedInputModeSchema = z.strictObject({
   value: z.string().min(1), label: z.string().min(1),
   inputLabel: z.string().min(1), placeholder: z.string().min(1),
