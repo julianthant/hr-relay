@@ -1,6 +1,6 @@
 import { etag } from "hono/etag";
 import { z } from "zod";
-import { NotificationWireSchema } from "../../../../models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../models/dashboard/notification-wire.js";
 import { NotificationCollectionOperationSchema, NotificationCollectionTargetSchema } from "../../../../models/notifications/notifications.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";

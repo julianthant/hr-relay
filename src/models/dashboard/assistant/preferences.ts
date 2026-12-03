@@ -14,7 +14,6 @@ export const AssistantModelPreferenceRecordSchema = z.strictObject({
   format: z.literal(1), id: z.literal("current"), profileId: z.uuid(), revision: z.number().int().positive(),
   preference: AssistantModelPreferenceSchema, commandId: z.uuid(), auditId: z.uuid(), updatedAt: z.iso.datetime(),
 });
-export type AssistantModelPreferenceRecord = z.infer<typeof AssistantModelPreferenceRecordSchema>;
 
 export const AssistantModelCatalogSchema = z.strictObject({
   models: z.array(z.strictObject({ slug: AssistantModelSlugSchema, displayName: z.string().min(1).max(256) })).max(256),

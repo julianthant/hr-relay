@@ -4,7 +4,7 @@ run-name: ${{ github.ref_name }}
 
 on:
   push:
-    branches: ['task/**']
+    branches: ['task/**', 'feasibility/**']
 
 permissions:
   contents: read
@@ -19,12 +19,12 @@ jobs:
   checks:
     uses: ./.github/workflows/checks.yml
     with:
-      kind: fast
+      kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}
 
   development:
-    name: development
+    name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}
     needs: checks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}
     runs-on: ubuntu-slim
     steps:
       - uses: actions/checkout@v7

@@ -2,7 +2,7 @@ import type {
   ActivityPeopleTotal,
   ActivityReportWire,
 } from "../../../models/dashboard/activity.js";
-import { activityWorkflowLabel } from "../../../models/dashboard/activity.js";
+import { activityWorkflowLabel } from "../../../rules/activity/activity-stats.js";
 import { plural } from "../shared/status/format.js";
 
 /** The activity report's range vocabulary — the one shape the URL carries. */

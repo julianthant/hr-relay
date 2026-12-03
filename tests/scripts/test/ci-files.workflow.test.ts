@@ -42,17 +42,17 @@ const taskBranch = "task/ci/demo";
 
 describe("development task push", () => {
   it("goes straight to shared checks and reports one required result on the pushed head", () => {
-    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**']\n");
+    expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: ['task/**', 'feasibility/**']\n");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners/u);
     expect(jobNames(development)).toEqual(["checks", "development"]);
     const call = job(development, "checks");
     expect(call).toContain("uses: ./.github/workflows/checks.yml");
-    expect(call).toContain("kind: fast");
+    expect(call).toContain("kind: ${{ startsWith(github.ref_name, 'feasibility/') && 'feasibility' || 'fast' }}");
     expect(call).not.toMatch(/^ {4}(?:if|needs):/mu);
     const gate = job(development, "development");
-    expect(gate).toContain("name: development");
+    expect(gate).toContain("name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}");
     expect(gate).toContain("needs: checks");
-    expect(gate).toContain("if: ${{ !cancelled() }}");
+    expect(gate).toContain("if: ${{ !cancelled() && startsWith(github.ref_name, 'task/') }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(job(checks, "changes")).not.toContain("names:check");
   });
@@ -122,7 +122,7 @@ describe("development task push", () => {
         unit: skipped, perf: skipped, smoke: plan.smoke ? portableResults.smoke : skipped };
       const run = (result: string, outcomes: Record<string, { result: string }>) => summary(workflow, resultJob, plan,
         { [needed]: { result, outputs: { plan: JSON.stringify(plan), results: JSON.stringify(outcomes) } } },
-        { event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } });
+        { ref_name: taskBranch, event_name: "pull_request", head_ref: "fix/ci-pr", event: { action: "opened" } });
       expect(run("success", positive)).toBe("success");
       for (const result of ["failure", "cancelled"]) {
         expect(run(result, positive)).toBe("failure");

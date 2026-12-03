@@ -22,25 +22,25 @@ import type { SeparationWritePlan } from "./write-plan.js";
 
 /** Retain the source of the EID being checked. */
 export const IdentityEidSourceSchema = z.enum(["document-eid", "canonical-eid", "name-resolved", "operator-entered"]);
-export type IdentityEidSource = z.infer<typeof IdentityEidSourceSchema>;
+type IdentityEidSource = z.infer<typeof IdentityEidSourceSchema>;
 
-export const IdentityCandidateSchema = z.strictObject({
+const IdentityCandidateSchema = z.strictObject({
   eid: EidSchema,
   name: z.string().min(1),
   department: z.string().min(1),
   jobTitle: z.string().min(1),
   employeeStatus: z.enum(["active", "inactive", "terminated", "unknown"]),
 });
-export type IdentityCandidate = z.infer<typeof IdentityCandidateSchema>;
+type IdentityCandidate = z.infer<typeof IdentityCandidateSchema>;
 
-export const IdentityComparisonFieldSchema = z.enum([
+const IdentityComparisonFieldSchema = z.enum([
   "name",
   "eid",
   "employment",
   "name-search",
 ]);
 
-export const IdentityFieldComparisonSchema = z.strictObject({
+const IdentityFieldComparisonSchema = z.strictObject({
   field: IdentityComparisonFieldSchema,
   /** What the separation document (or the run's own claim) says. */
   documentValue: z.string().min(1),
@@ -50,7 +50,7 @@ export const IdentityFieldComparisonSchema = z.strictObject({
   /** Why this comparison matters, in the words an operator needs. */
   note: z.string().min(1),
 });
-export type IdentityFieldComparison = z.infer<typeof IdentityFieldComparisonSchema>;
+type IdentityFieldComparison = z.infer<typeof IdentityFieldComparisonSchema>;
 
 /** The lookup row keeps its stored key. An Employee ID query carries the exact ID where a name query carries its description. */
 export function employeeIdFromLookupComparison({ field, documentValue }: IdentityFieldComparison): Eid | undefined {
@@ -60,7 +60,7 @@ export function employeeIdFromLookupComparison({ field, documentValue }: Identit
 }
 
 /** The Person Org selection under the packet's stored nameSearch key. */
-export const IdentityNameSearchSchema = z.discriminatedUnion("status", [
+const IdentityNameSearchSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("resolved"),
     candidate: IdentityCandidateSchema,
@@ -81,7 +81,7 @@ export const IdentityApprovalShapeSchema = z.enum([
   "choose-a-candidate",
   "type-the-eid",
 ]);
-export type IdentityApprovalShape = z.infer<typeof IdentityApprovalShapeSchema>;
+type IdentityApprovalShape = z.infer<typeof IdentityApprovalShapeSchema>;
 
 export const IdentityEvidencePacketSchema = z.strictObject({
   protectedBindings: SeparationsProtectedInputBindingsSchema.optional(),
@@ -142,7 +142,7 @@ function nameSearchFrom(selection: UcpathPersonSelection): z.infer<typeof Identi
   );
 }
 /** The control's shape, decided by the RISK and nothing else; the order of the tests is the policy, and only a single unambiguous candidate is a one-click approve. */
-export function deriveApprovalShape(input: Readonly<{
+function deriveApprovalShape(input: Readonly<{
   nameTier: z.infer<typeof NameSimilarityTierSchema>;
   emplIdSource: IdentityEidSource;
   documentEidConflicts: boolean;

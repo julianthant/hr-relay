@@ -1,6 +1,7 @@
 import type { RunExistence } from "../../../models/config/authority.js";
 import type { NotificationRecord } from "../../../models/notifications/notifications.js";
-import { NotificationDisplayContextSchema, UNAVAILABLE_WORKFLOW_LABEL, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { NotificationDisplayContextSchema, type NotificationDisplayContext } from "../../../models/dashboard/notification-wire.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { resolveResultTitle, resolveSubjectTitle, type SubjectCheckpointSource } from "../projections/run-subject-title.js";

@@ -11,7 +11,7 @@ import type { DirectoryIdentity } from "../../src/backend/storage/file-identity.
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
-import { notificationTitle } from "../../src/models/dashboard/projection.js";
+import { notificationTitle } from "../../src/models/dashboard/notification-wire.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { SpanEventWireSchema } from "../../src/models/events/types.js";
 import { NotificationRecordSchema, NotificationTriggerSchema } from "../../src/models/notifications/notifications.js";
