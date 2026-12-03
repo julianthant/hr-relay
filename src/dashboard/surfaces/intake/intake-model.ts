@@ -458,12 +458,11 @@ export function intakeTab(value: string): IntakeTab {
 export function rejectRawText(reject: RowReject): string | undefined {
   if (reject.kind !== "cell-coercion" && reject.kind !== "field-schema") return undefined;
   const raw = reject.raw;
-  if (raw.state === "redacted") return `withheld (${raw.classification})`;
-  if (raw.state === "transformed") return `${String(raw.value)} (${raw.transform})`;
+  if (raw.state === "redacted") return `raw: withheld (${raw.classification})`;
+  if (raw.state === "transformed") return `raw: ${String(raw.value)} (${raw.transform})`;
   // Objects have no honest one-line cell display; do not substitute object-string coercion.
-  return typeof raw.value === "object" && raw.value !== null
-    ? "(a structured value)"
-    : String(raw.value);
+  if (typeof raw.value === "object" && raw.value !== null) return "raw: (a structured value)";
+  return `raw: ${String(raw.value) || "(empty)"}`;
 }
 
 /** Operator labels cover every rejection arm; diagnostic codes remain visible. */
