@@ -13,20 +13,21 @@ import {
   redactDiagnosticFields,
   redactValue,
 } from "../../rules/redaction/redaction.js";
-import { i9LookupRows, onboardingRows } from "./evidence-classification/onboarding.js";
+import { fixtureRows } from "./evidence-classification/fixtures.js";
+import { i9CheckRows } from "./evidence-classification/i9-check.js";
+import { i9LookupRows } from "./evidence-classification/i9-lookup.js";
+import { ocrAndIntakeRows } from "./evidence-classification/ocr-and-intake.js";
+import { ocrFormPageRows } from "./evidence-classification/ocr-form-page.js";
 import { onbaseRows } from "./evidence-classification/onbase.js";
+import { onboardingRows } from "./evidence-classification/onboarding.js";
 import { personLookupRows } from "./evidence-classification/person-lookup.js";
-import { separationsFixtureRows, separationsReferenceRows, separationsRows } from "./evidence-classification/separations.js";
-import {
-  evidenceScopeKey,
-  fixtureRows,
-  i9CheckRows,
-  ocrAndIntakeRows,
-  ocrFormPageRows,
-  referenceFieldRows,
-  ucpathReadEvidence,
-  workStudyRows,
-} from "./evidence-classification/shared.js";
+import { referenceFieldRows } from "./evidence-classification/reference-fields.js";
+import { separationsFixtureRows } from "./evidence-classification/separations-fixtures.js";
+import { separationsReferenceRows } from "./evidence-classification/separations-reference.js";
+import { separationsRows } from "./evidence-classification/separations.js";
+import { evidenceScopeKey } from "./evidence-classification/support/row-builders.js";
+import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
+import { workStudyRows } from "./evidence-classification/work-study.js";
 
 export { evidenceScopeKey };
 
