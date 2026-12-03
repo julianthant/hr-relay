@@ -62,7 +62,7 @@
     "tests/scripts/test/ci-files.workflow.test.ts": 830,
     "tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts": 1704,
     "tests/support/fixtures/receipt-run-fixtures.ts": 862,
-    "tests/support/processes/credential-source-retention-worker.ts": 963,
+    "tests/support/processes/credential-source-retention-worker.ts": 931,
     "tests/workflows/emergency-contact/workflow.member-retry.integration.test.ts": 878,
     "tests/workflows/person-lookup/workflow.test.ts": 956
   },
