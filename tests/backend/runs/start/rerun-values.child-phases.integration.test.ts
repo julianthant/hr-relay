@@ -242,6 +242,7 @@ describe("child step facts over a transaction's phases and several child runs", 
       } })).descriptor;
     const h = await harness(child, Output, [WRITE_FIXTURE_EID], [members,
       { key: "first", label: "First write", members: [{ workflow: child.id, step: "first" }] },
+      { key: "stop", label: "Read", members: [{ workflow: child.id, step: "stop" }] },
       { key: "second", label: "Second write", members: [{ workflow: child.id, step: "second" }] }]);
     h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
     const run = await runThrough(h, false);
