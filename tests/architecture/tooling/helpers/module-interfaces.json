@@ -28,6 +28,12 @@
       "frozenImports": []
     },
     {
+      "folder": "src/rules/spreadsheets",
+      "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
+      "private": ["src/rules/spreadsheets/workbook-color.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/assistant.ts"],
       "private": ["src/models/dashboard/assistant/*.ts"],
