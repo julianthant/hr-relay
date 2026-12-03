@@ -213,7 +213,7 @@ export function createI9CheckStartWorld() {
       const pageFacts = pagesByDocument.get(seed.review.accounting.manifest.document.sha256); assert.ok(pageFacts);
       for (const record of records) {
         const [sourcePage] = ocrRecordSourcePages(seed.review.records, record); assert.ok(sourcePage);
-        const eid = pageFacts[sourcePage - 1]?.eid; assert.ok(eid);
+        const eid: string | undefined = pageFacts[sourcePage - 1]?.eid; assert.ok(eid);
         const answers = record.fields.answers.map(answer => answer.path === "dateOfBirth" && answer.state === "read"
           ? { ...answer, raw: "02/03/2001", value: "2001-02-03" } : answer);
         const fields = { ...record.fields, answers, answersFingerprint: answersFingerprint(answers) };
