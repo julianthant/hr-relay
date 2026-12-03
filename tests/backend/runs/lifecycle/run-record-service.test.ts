@@ -513,7 +513,7 @@ afterEach(_afterEachFixture0);
   });
   it.each(["checkpoint","timeline","attempt","audit"])("refuses altered acknowledged authority: %s",async fault=>{
     const f=await fixture();positive(f).apply();
-    const table=fault === "checkpoint" ? "run_checkpoints" : fault === "timeline" ? "run_evidence" : fault === "attempt" ? "write_attempts" : "command_audits";
+    const table=fault === "checkpoint" ? "run_checkpoints" : fault === "timeline" ? "timeline_events" : fault === "attempt" ? "write_attempts" : "command_audits";
     let payloads: { rowKey: number | bigint; payload_json: string }[] = [];
     f.rawMutation(raw=>{
       payloads=raw.prepare(`SELECT rowid AS rowKey, payload_json FROM ${table}`).all() as { rowKey: number | bigint; payload_json: string }[];
@@ -640,7 +640,7 @@ function cancellation(f: Awaited<ReturnType<typeof foundationFixture>>) {
   return {service,request};
 }
 function rawState(path:string) {
-  const db=new DatabaseSync(path,{readOnly:true});try{return canonicalJsonStringify(["runs","run_failures","run_results","run_receipts","commands","command_audits","run_evidence"].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));}finally{db.close();}
+  const db=new DatabaseSync(path,{readOnly:true});try{return canonicalJsonStringify(["runs","run_failures","run_results","run_receipts","commands","command_audits","timeline_events"].map(table=>db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()));}finally{db.close();}
 }
 function trust(db:AuthorityDatabase_m2,f:Awaited<ReturnType<typeof foundationFixture>>){return createReceiptService({database:db,
   runReader:sqliteRunReader(db,f.clock),descriptors:[personLookupDescriptor]});}

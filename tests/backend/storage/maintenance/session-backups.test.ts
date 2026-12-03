@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createSessionBackups, SESSION_BACKUP_INTERVAL_MS } from "../../../../src/backend/storage/maintenance/session-backups.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -48,8 +47,6 @@ async function fixture() {
   const database = AuthorityDatabase.open(bound.admission, { path: bound.path, busyTimeoutMs: 250, migrationOwner: "session-backups" },
     clock, undefined, undefined, undefined, boundProfileCredentials(bound.admission));
   const directory = join(bound.stateRoot, "backups", "authority");
-  const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
-  await writer.ready;
   const sessionBackups = createSessionBackups({ admission: bound.admission, database, clock, directory });
   const events: unknown[] = [];
   sessionBackups.start({ emit: input => events.push(input) });
@@ -59,7 +56,6 @@ async function fixture() {
     let drainFailure: { error: unknown } | undefined;
     await sessionBackups.awaitCancellation().catch((error: unknown) => { if (!hasUnprovedSourceClosure(error)) drainFailure = { error }; });
     if (existsSync(directory)) chmodSync(directory, 0o700);
-    await writer.close();
     try { database.close(); await bound.close(); } catch (error) { if (!hasUnprovedSourceClosure(error)) throw error; }
     if (drainFailure !== undefined) throw drainFailure.error;
   });

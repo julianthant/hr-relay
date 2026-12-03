@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
 import { createSessionBackups, SESSION_BACKUP_INTERVAL_MS } from "../../../../src/backend/storage/maintenance/session-backups.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -29,15 +28,8 @@ async function restoredFrom(order: "session-newer" | "shutdown-newer"): Promise<
   const shutdownBackup = () => new AuthorityBackupService(bound.admission, database, { directory, purpose: "clean-shutdown" }, clock)
     .request({ trigger: "graceful-drain", requiredGeneration: database.getMeta().authorityGeneration });
   const sessionBackup = async () => {
-    const writer = startLogWriter({ statePath: bound.path, root: bound.stateRoot, onFault: () => {} });
     const sessionBackups = createSessionBackups({ admission: bound.admission, database, clock, directory });
-    try {
-      await writer.ready;
-      expect(await sessionBackups.check()).toBe("taken");
-    } finally {
-      sessionBackups.requestCancellation();
-      try { await sessionBackups.awaitCancellation(); } finally { await writer.close(); }
-    }
+    try { expect(await sessionBackups.check()).toBe("taken"); } finally { sessionBackups.requestCancellation(); await sessionBackups.awaitCancellation(); }
   };
   commitChange();
   if (order === "session-newer") { await shutdownBackup(); clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1); commitChange(); await sessionBackup(); }
