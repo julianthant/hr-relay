@@ -33,20 +33,20 @@ afterAll(world.releaseTemplates);
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 let fixture: Fixture;
 beforeEach(async context => {
-  const failedBeforeCheckpoint = context.task.name === "retries a member whose first approved-record read failed before a checkpoint";
-  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint,
-    rosterSheets: context.task.name.startsWith("retries a settled done") ? "conflicting" : undefined, failures: failedBeforeCheckpoint ? 0
-    : context.task.name.startsWith("retries a settled") || context.task.name.endsWith("old accounting in a continuation")
-      || context.task.name.endsWith("at typed refusal failure admission") ? 2 : 1 });
+  const started = performance.now(), name = context.task.name;
+  const failedBeforeCheckpoint = name === "retries a member whose first approved-record read failed before a checkpoint";
+  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint, failures: failedBeforeCheckpoint ? 0 : 1,
+    rosterSheets: name.startsWith("retries a settled done") ? "conflicting" : undefined });
+  // The first failure is already in the template. Only the isolated copy needs the second failure.
+  if (name.startsWith("retries a settled") || name.endsWith("old accounting in a continuation") || name.endsWith("at typed refusal failure admission")) fixture.control.failuresRemaining += 1;
+  console.info("EC member Retry fixture", { milliseconds: Math.round(performance.now() - started) });
 });
 const signal = () => new AbortController().signal;
-
 function failed(f: Fixture) {
   const run = f.children().find(child => child.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed"
     && !f.children().some(replacement => replacement.envelope.retryOf === child.envelope.runId));
   assert.ok(run); return run;
 }
-
 function originalBytes(f: Fixture, runId = f.parentRun.envelope.runId) {
   const database = new DatabaseSync(f.path, { readOnly: true });
   try {
