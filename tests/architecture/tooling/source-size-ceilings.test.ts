@@ -72,25 +72,36 @@ function methodName(node: Method | ts.PropertyDeclaration, source: ts.SourceFile
 
 function declarationName(
   node: ts.ClassLikeDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.FunctionDeclaration,
+  parent: ts.Node,
   source: ts.SourceFile,
 ): string {
   if (node.name) return node.name.getText(source);
-  const parent = node.parent;
   if (ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) {
     return parent.name.getText(source);
   }
   return "<anonymous>";
 }
 
-function measureSizes(sources: Iterable<readonly [string, string]>): Measurements {
+function measureSizes(
+  sources: Iterable<readonly [string, string]>,
+  baseline = emptyBaseline(),
+  parseSource = ts.createSourceFile,
+): Measurements {
   const measured: Measurements = { files: new Map(), functions: new Map(), classes: new Map() };
+  const frozenDeclarations = [...Object.keys(baseline.functions), ...Object.keys(baseline.classes)];
   for (const [path, text] of sources) {
-    measured.files.set(path, text.split("\n").length - Number(text.endsWith("\n") || text === ""));
+    const lines = text.split("\n").length - Number(text.endsWith("\n") || text === "");
+    measured.files.set(path, lines);
     const measureFunctions = !path.startsWith("tests/");
-    // Test files only need an AST for classes. Let TypeScript handle possible escaped keywords.
-    if (!measureFunctions && !text.includes("class") && !text.includes("\\u")) continue;
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    // TypeScript can count line breaks that do not contribute to the file's physical line total.
+    const canExceedFunctionBudget = measureFunctions && (lines > budget("functions", path) || /[\r\u2028\u2029]/u.test(text));
+    const declarationPrefix = `${path}#`;
+    if (!canExceedFunctionBudget && !/\bclass\b/u.test(text) && !text.includes("\\u") &&
+      !frozenDeclarations.some(key => key.startsWith(declarationPrefix))) continue;
+    const source = parseSource(path, text, ts.ScriptTarget.Latest, false);
     const labels = new Map<string, number>();
+    let scope = "";
+    let parent: ts.Node = source;
 
     function qualify(scope: string, name: string): string {
       const key = scope ? `${scope}.${name}` : `${path}#${name}`;
@@ -99,15 +110,17 @@ function measureSizes(sources: Iterable<readonly [string, string]>): Measurement
       return occurrence === 1 ? key : `${key}[${occurrence}]`;
     }
 
-    function visit(node: ts.Node, scope: string): void {
+    function visit(node: ts.Node): void {
+      const enclosingScope = scope;
+      const enclosingNode = parent;
       if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-        scope = qualify(scope, declarationName(node, source));
+        scope = qualify(scope, declarationName(node, parent, source));
         const methods = new Set(node.members.filter(member => isMethod(member) || isCallableField(member))
           .map(member => methodName(member, source)));
         measured.classes.set(scope, methods.size);
       } else if ((isMethod(node) || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) ||
         ts.isArrowFunction(node)) && node.body) {
-        const name = isMethod(node) ? methodName(node, source) : declarationName(node, source);
+        const name = isMethod(node) ? methodName(node, source) : declarationName(node, parent, source);
         scope = qualify(scope, name);
         if (measureFunctions) {
           const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
@@ -115,9 +128,12 @@ function measureSizes(sources: Iterable<readonly [string, string]>): Measurement
           measured.functions.set(scope, last - first + 1);
         }
       }
-      ts.forEachChild(node, child => visit(child, scope));
+      parent = node;
+      ts.forEachChild(node, visit);
+      scope = enclosingScope;
+      parent = enclosingNode;
     }
-    visit(source, "");
+    visit(source);
   }
   return measured;
 }
@@ -217,8 +233,10 @@ function auditTargetRatchet(
   return target === "development" ? auditRatchet(baseline, readDevelopmentBaseline()) : [];
 }
 
-function checkoutSizes(): Measurements {
-  return measureSizes(gitVisibleFiles(ROOTS).filter(isSourceFile).map(path => [path, readFileSync(path, "utf8")]));
+function* checkoutSources(): Generator<[string, string]> {
+  for (const path of gitVisibleFiles(ROOTS).filter(isSourceFile)) {
+    yield [path, readFileSync(path, "utf8")];
+  }
 }
 
 function fixture(lines: number, functionLines = 200, methods = 35): string {
@@ -234,7 +252,7 @@ describe("source-size ceilings", () => {
     const target = git(["config", "--local", "--default", "development", "--get", "relay.sizeCeilingsBase"])
       .toString("utf8").trim();
     const violations = [
-      ...auditSizes(checkoutSizes(), baseline),
+      ...auditSizes(measureSizes(checkoutSources(), baseline), baseline),
       ...auditTargetRatchet(baseline, target),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
@@ -300,6 +318,28 @@ describe("source-size ceilings", () => {
     const source = `it("example", () => { class Counter {\n${methods}\n} });`;
     assert.deepEqual(auditSizes(measureSizes([[path, source]]), emptyBaseline()), [
       `${path}#<anonymous>.Counter: 36 methods exceeds the budget of 35 methods. ${REMEDY}`,
+    ]);
+  });
+
+  it("parses only files that can affect a class or function ceiling", () => {
+    const baseline = { ...emptyBaseline(), functions: { "src/shrunk.ts#shrunk": 201 } };
+    const parsed: string[] = [];
+    const measured = measureSizes([
+      ["tests/dom.test.ts", 'const className = "example";'],
+      ["tests/status.test.ts", 'const classification = "example";'],
+      ["src/small.ts", "function small() {}"],
+      ["src/counter.ts", "class Counter {}"],
+      ["src/shrunk.ts", "function shrunk() {}"],
+      ["src/cr-only.ts", `function oversized() {\r${"// body\r".repeat(199)}}`],
+    ], baseline, (...args) => {
+      parsed.push(args[0]);
+      return ts.createSourceFile(...args);
+    });
+    assert.deepEqual(parsed, ["src/counter.ts", "src/shrunk.ts", "src/cr-only.ts"]);
+    assert.equal(measured.files.size, 6);
+    assert.deepEqual(auditSizes(measured, baseline), [
+      `src/shrunk.ts#shrunk: measured 1 lines, within the budget of 200 lines. Remove the baseline entry. ${REMEDY}`,
+      `src/cr-only.ts#oversized: 201 lines exceeds the budget of 200 lines. ${REMEDY}`,
     ]);
   });
 
