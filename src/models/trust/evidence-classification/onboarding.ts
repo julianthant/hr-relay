@@ -1,5 +1,5 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { gateResult, identifierDigest, open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
+import { gateResult, identifierDigest, open, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 function i9CreationProofLeaves(scope: EvidenceValueScope, prefix: string, remote: boolean): unknown[] {
