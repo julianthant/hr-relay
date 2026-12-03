@@ -28,6 +28,6 @@ Run reaches Done with a planned outcome. Logs show "Sign in to UCPath" and "Subm
 
 ## Gotchas
 
-- Stale backend after a workflow edit refuses the run; restart per hr-manage.
+- A stale backend refuses the run after a workflow edit. Follow Cleanup and Launch in [verify](../SKILL.md) to restart the runtime.
 - A differing date across one start is refused for every entry; one date per start.
 - An unknown Save outcome is never repeated; Retry is not offered.

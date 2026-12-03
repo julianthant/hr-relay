@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { posix } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { developmentRatchetBase, DEVELOPMENT_REF, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const IMPORT_ROOTS = ["src", "scripts", "tests"];
 const REEXPORT_ROOTS = ["src/", "scripts/"];
 const MANIFEST_PATH = "tests/architecture/tooling/helpers/module-interfaces.json";
-const DEVELOPMENT = "refs/remotes/origin/development";
 const DESIGN_SYSTEM_BARREL = "src/dashboard/ds/ui.tsx";
 
 const manifestSchema = z.strictObject({
@@ -188,12 +188,12 @@ function git(args: string[]): string {
   return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-function auditDevelopment(head: Manifest): string[] {
-  const commit = git(["rev-parse", "--verify", `${DEVELOPMENT}^{commit}`]).trim();
-  const paths = new Set(git(["ls-tree", "-r", "--name-only", commit, "--", ...IMPORT_ROOTS]).split("\n"));
-  const read = (path: string) => paths.has(path) ? git(["show", `${commit}:${path}`]) : undefined;
+function auditDevelopment(head: Manifest, readGit = git): string[] {
+  const commit = developmentRatchetBase(readGit);
+  const paths = new Set(readGit(["ls-tree", "-r", "--name-only", commit, "--", ...IMPORT_ROOTS]).split("\n"));
+  const read = (path: string) => paths.has(path) ? readGit(["show", `${commit}:${path}`]) : undefined;
   const base = paths.has(MANIFEST_PATH)
-    ? manifestSchema.parse(JSON.parse(git(["show", `${commit}:${MANIFEST_PATH}`])))
+    ? manifestSchema.parse(JSON.parse(readGit(["show", `${commit}:${MANIFEST_PATH}`])))
     : { modules: [], frozenReexportFiles: [] };
   return auditShrink(head, base, { has: path => paths.has(path), get: read });
 }
@@ -231,6 +231,36 @@ describe("module interface lock", () => {
       ...(target === "development" ? auditDevelopment(manifest) : []),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
+  });
+
+  it("keeps a task's frozen imports when development removes them after the task branches", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "relay-module-interfaces-"));
+    const readGit: typeof git = args => execFileSync("git", args, { cwd, encoding: "utf8" });
+    const manifestPath = join(cwd, MANIFEST_PATH);
+    const frozen = { importer: "src/outside.ts", target: "src/kit/helper.ts" };
+    const base: Manifest = { modules: [{ ...KIT, frozenImports: [frozen] }], frozenReexportFiles: [] };
+    const cleaned: Manifest = { ...base, modules: [KIT] };
+    const commit = (manifest: Manifest) => {
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      readGit(["add", MANIFEST_PATH]);
+      readGit(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Set frozen imports"]);
+    };
+    try {
+      readGit(["init", "-q", "-b", "development"]);
+      mkdirSync(dirname(manifestPath), { recursive: true });
+      commit(base);
+      commit(cleaned);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
+      readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
+      commit(base);
+      assert.deepEqual(auditShrink(base, cleaned, new Map()), [
+        "src/outside.ts -> src/kit/helper.ts: frozen import is not on development; the list can only shrink.",
+      ]);
+      assert.deepEqual(auditDevelopment(base, readGit), []);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("rejects an outside import of a private file and admits the interface", () => {

@@ -47,6 +47,8 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
   const turn = served.state.turn;
   const queue = served.queue, turnQueue = served.state.turnQueue;
   const activeId = turnQueue?.activeId;
+  const crossCheck = served.state.crossCheck;
+  const stopTurn = queue === undefined || activeId == null ? undefined : () => { void model.changeQueue(() => queue.stopTurn(activeId)); };
   const waiting = turn.state === 'waiting' || activeId != null;
   const historyFailed = assistantHistoryState(loading, historyNotice) === 'failed';
   const lastMessage = served.state.messages.at(-1);
@@ -68,7 +70,9 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
           : message.role === 'assistant' && message.parts !== undefined ? <AssistantReplyParts key={message.id} parts={message.parts} sessions={sessions} onOpen={target => onOpenTarget?.(target)} onStop={stop => { void served.stop(stop); }} />
           : message.role === 'operator' ? <div className="hub-message operator" key={message.id}>{message.text}<AssistantAttachments files={message.attachments} /></div> : <AssistantReply key={message.id}><AssistantText text={message.text} /></AssistantReply>)}
         {conversation.files.filter(file => file.status !== 'Attached').map(file => <AssistantFileChip key={file.id} file={file} />)}
-        {waiting && <AssistantReply><div className="hub-typing" role="status"><span className="hub-typing-dots" aria-hidden><i /><i /><i /></span><span>Preparing a reply…</span></div></AssistantReply>}
+        {crossCheck ? <AssistantReplyParts parts={[]} crossCheck={{ ...crossCheck, onStop: crossCheck.messageId === activeId ? stopTurn : undefined }}
+          onOpen={target => onOpenTarget?.(target)} onStop={stop => { void served.stop(stop); }} />
+          : waiting && <AssistantReply><div className="hub-typing" role="status"><span className="hub-typing-dots" aria-hidden><i /><i /><i /></span><span>Preparing a reply…</span></div></AssistantReply>}
         {queue !== undefined && turnQueue?.items.map(item => <QueuedAssistantMessage key={item.messageId} item={item} disabled={model.busy}
           onEdit={message => model.changeQueue(() => queue.editQueued(item.messageId, message))}
           onRemove={() => { void model.changeQueue(() => queue.removeQueued(item.messageId)).then(removed => {
@@ -90,7 +94,7 @@ export function AssistantPanel({ conversationPort, onAttachFile, onRegisterSprea
         settlementKey={served.state.messages.findLast(message => message.role === 'assistant' && (queue === undefined || message.id.startsWith('assistant-')))?.id}
         autoFocus initialText={initialText} onEdit={value => served.onAction({ type: 'edit', value })} preview={false}
         onSend={async value => { if (model.refuseAttachments(value)) return false; onSendMessage?.(); return await model.send(value) && queue !== undefined && assistantSetupCommand(value.text) === undefined; }}
-        onStop={queue === undefined || activeId == null ? undefined : () => { void model.changeQueue(() => queue.stopTurn(activeId)); }}
+        onStop={crossCheck === undefined ? stopTurn : undefined}
         onAttachFile={onAttachFile === undefined ? undefined : model.attachFile} disabled={turn.state === 'unknown' || !canCompose}
         sendDisabled={model.busy || turn.state === 'waiting'} />
     </div>
