@@ -2963,7 +2963,6 @@ function validateStoppedControlUpgrade(control: string, locator: RuntimeLocator,
   readProfileEvidence(staged("marker", markerPath), z.strictObject({ schemaVersion: z.literal(10) }));
   return stages;
 }
-
 export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
   if (!(lifetime instanceof RuntimeLifetimeLock)) fail("runtime-lifetime-required");
   lifetime.assertHeld();
@@ -3285,6 +3284,7 @@ export function acquireStoppedProfileControlUpgrade(workspacePath: string, resto
         assertControlUpgradeReceiptCapacity(backingUp, 256 + backups.length * 64_128);
         const stage = join(backupDirectory, `${pending.operationId}.browser.stage`), bytes = Buffer.from(publishedBrowserJson(pending.browsers));
         const digest = createHash("sha256").update(bytes).digest("hex");
+        // Bind the bytes while preparing so replay can recognize a stage written before the phase advances.
         if (browserStageDigest === undefined) writeControlUpgradeReceipt(intentPath, { ...pending, browserStageDigest: digest });
         if (browserStageDigest === undefined || !lstatMaybe(stage)) writePrivateStage(stage, bytes);
         else fsyncPath(stage);
