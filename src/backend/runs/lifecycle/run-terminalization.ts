@@ -20,7 +20,7 @@ type TerminalizationDependencies = Pick<RunRecordServiceDependencies, "clock"> &
   readonly database: Pick<AuthorityDatabase, "withAuthorityTransaction">;
 };
 type TerminalizationPort = Pick<RunRecordOperationPort, "ownerLostRefusal" | "read" | "inspectJournal" | "recordJournal"
-  | "replayRun" | "transition" | "terminalizeFailure" | "terminalizeSuccess">;
+  | "replayRun" | "transitionRun" | "terminalizeFailure" | "terminalizeSuccess">;
 
 export function terminalize(
   dependencies: TerminalizationDependencies,
@@ -60,7 +60,7 @@ function terminalizeCancellation(
 
 export function cancelClaim(
   dependencies: Pick<TerminalizationDependencies, "clock">,
-  port: Pick<RunRecordOperationPort, "ownerLostRefusal" | "read" | "transition">,
+  port: Pick<RunRecordOperationPort, "ownerLostRefusal" | "read" | "transitionRun">,
   repositories: AuthorityRepositories,
   request: z.infer<typeof CanonicalCancellationTerminalizeRequestSchema>,
 ): Readonly<{ state: "applied"; run: RunRecord }> | Extract<RunMutationOutcome, { state: "refused" }> {
@@ -75,7 +75,7 @@ export function cancelClaim(
   }
   const dependencyRefusal = terminalDependencyRefusal(repositories, request.runId, "cancel", dependencies.clock.now().toISOString());
   if (dependencyRefusal !== undefined) return refused(dependencyRefusal);
-  const outcome = port.transition(repositories, { runId: request.runId, expectedVersion: request.expectedVersion,
+  const outcome = port.transitionRun(repositories, { runId: request.runId, expectedVersion: request.expectedVersion,
     claim: request.claim, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: request.endedAt,
       ...(run.cancelSummary !== undefined && { errorSummary: run.cancelSummary }) },
     now: dependencies.clock.now().toISOString() });

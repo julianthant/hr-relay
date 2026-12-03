@@ -44,7 +44,7 @@ type RecoveryDependencies = Pick<RunRecordServiceDependencies,
   readonly database: Pick<AuthorityDatabase, "authority" | "evidenceSchemaHash" | "withAuthorityTransaction">;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
-  "read" | "inspectJournal" | "recordJournal" | "replayRun" | "transition" | "enqueue" | "pause">;
+  "read" | "inspectJournal" | "recordJournal" | "replayRun" | "transitionRun" | "enqueue" | "pause">;
 
 export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, input: unknown): RunRecoveryOutcome {
   const request = CanonicalRequeueRequestSchema.parse(input);
@@ -104,7 +104,7 @@ export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, 
         if (unfinished.status !== "parked") throw new Error("write-recheck-park-required");
         message = unfinished.message;
       }
-      const parked = port.transition(repositories, { runId: request.runId, expectedVersion: request.expectedVersion,
+      const parked = port.transitionRun(repositories, { runId: request.runId, expectedVersion: request.expectedVersion,
         claim: { workerId: held.workerId, claimGeneration: held.claimGeneration },
         lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId,
           intentGeneration: unfinished.generation, parkedAt: now, code: unfinished.status === "parked" ? unfinished.parkedCode : "unknown", message }, now });
@@ -114,14 +114,14 @@ export function requeue(dependencies: RecoveryDependencies, port: RecoveryPort, 
         intentGeneration: unfinished.generation, parked: true, message };
     }
     const result = run.cancelRequested === true && held !== undefined
-      ? port.transition(repositories, {
+      ? port.transitionRun(repositories, {
           runId: request.runId,
           expectedVersion: request.expectedVersion,
           claim: request.claim ?? { workerId: held.workerId, claimGeneration: held.claimGeneration },
           lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now },
           now,
         })
-      : port.transition(repositories, {
+      : port.transitionRun(repositories, {
           runId: request.runId,
           expectedVersion: request.expectedVersion,
           ...(request.claim === undefined ? {} : { claim: request.claim }),

@@ -29,7 +29,6 @@ CommandIdSchema,
 FingerprintSchema,
 NodeIdSchema,
 RunIdSchema,
-type Fingerprint,
 } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { localDatePart } from "../../../rules/time/clock.js";
@@ -178,7 +177,7 @@ export interface RunRecordOperationPort {
   recordJournal(repositories: AuthorityRepositories, command: z.infer<typeof RunLifecycleCommandRecordSchema>,
     result: z.input<typeof RunLifecycleCommandAuditRecordSchema>["result"]): void;
   replayRun(result: z.infer<typeof RunLifecycleCommandAuditRecordSchema>["result"]): RunMutationOutcome;
-  transition(repositories: AuthorityRepositories, request: unknown): ReturnType<AuthorityRepositories["runs"]["transition"]>;
+  transitionRun(repositories: AuthorityRepositories, request: unknown): ReturnType<AuthorityRepositories["runs"]["transition"]>;
   enqueue(repositories: AuthorityRepositories, run: RunRecord): void;
   terminalizeFailure(descriptor: AnyWorkflowDescriptor, request: z.infer<typeof CanonicalFailureTerminalizeRequestSchema>["terminal"]):
     ReturnType<AuthorityDatabase["terminalizeFailure"]>;
@@ -194,7 +193,7 @@ export class RunRecordService {
     inspectJournal: (repositories, operation, request, fence) => this.inspectJournal(repositories, operation, request, fence),
     recordJournal: (repositories, command, result) => this.recordJournal(repositories, command, result),
     replayRun: result => this.replayRun(result),
-    transition: (repositories, request) => repositories.runs.transition(request),
+    transitionRun: (repositories, request) => repositories.runs.transition(request),
     enqueue: (repositories, run) => repositories.runs.enqueue(run),
     terminalizeFailure: (descriptor, request) => this.dependencies.database.terminalizeFailure(descriptor, request),
     terminalizeSuccess: (request, authorization) => this.dependencies.database.terminalizeSuccess(request, authorization),
