@@ -199,8 +199,8 @@ function* sourceAt(commit: string, readGit: typeof git): Generator<[string, stri
   }
 }
 
-function developmentBaseline(readGit = git, ref = process.env["GITHUB_REF"]): Baseline {
-  const branch = ref ?? readGit(["rev-parse", "--symbolic-full-name", "HEAD"]).toString("utf8").trim();
+function developmentBaseline(readGit = git): Baseline {
+  const branch = readGit(["rev-parse", "--symbolic-full-name", "HEAD"]).toString("utf8").trim();
   const commit = readGit(branch === "refs/heads/development"
     ? ["rev-parse", "--verify", "HEAD^1"]
     : ["merge-base", "HEAD", DEVELOPMENT]).toString("utf8").trim();
@@ -353,14 +353,13 @@ describe("source-size ceilings", () => {
       readGit(["update-ref", DEVELOPMENT, "HEAD"]);
       readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
       commit(task);
-      const taskBaseline = () => developmentBaseline(readGit, "refs/heads/task");
       assert.deepEqual(auditRatchet(task, lowered), [
         `src/other.ts: baseline sets 820 lines, above the development ceiling of 818 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
       ]);
-      assert.deepEqual(auditRatchet(task, taskBaseline()), []);
+      assert.deepEqual(auditRatchet(task, developmentBaseline(readGit)), []);
       commit(raised);
-      assert.deepEqual(auditRatchet(raised, taskBaseline()), [
+      assert.deepEqual(auditRatchet(raised, developmentBaseline(readGit)), [
         `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1631 lines exceeds the development ceiling of 1630 lines. ${REMEDY}`,
       ]);
@@ -368,7 +367,7 @@ describe("source-size ceilings", () => {
       readGit(["switch", "-q", "development"]);
       commit(developmentRaise);
       readGit(["update-ref", DEVELOPMENT, "HEAD"]);
-      assert.deepEqual(auditRatchet(developmentRaise, developmentBaseline(readGit, "refs/heads/development")), [
+      assert.deepEqual(auditRatchet(developmentRaise, developmentBaseline(readGit)), [
         `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
       ]);
