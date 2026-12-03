@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 
-import {
-  buildIntakeManifest,
-  enqueueReadiness,
-  rerunDiff,
-  RowRejectSchema,
-} from "../../../src/models/intake/manifest.js";
+import { RowRejectSchema } from "../../../src/models/intake/manifest.js";
+import { buildIntakeManifest, enqueueReadiness, rerunDiff } from "../../../src/rules/intake/manifest-build.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 
 const AT = "2026-08-05T18:00:00.000Z";

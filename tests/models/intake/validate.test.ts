@@ -4,13 +4,8 @@ import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 
 
-import {
-IntakePlanManifestSchema,
-RerunDiffSchema,
-deriveRowRejectId,
-enqueueReadiness,
-rerunDiff
-} from "../../../src/models/intake/manifest.js";
+import { IntakePlanManifestSchema, RerunDiffSchema } from "../../../src/models/intake/manifest.js";
+import { deriveRowRejectId, enqueueReadiness, rerunDiff } from "../../../src/rules/intake/manifest-build.js";
 import { detectColumns } from "../../../src/models/intake/mapping.js";
 
 import { validateIntakeRows } from "../../../src/models/intake/validate.js";
