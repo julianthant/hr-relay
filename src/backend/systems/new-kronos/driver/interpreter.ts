@@ -1,4 +1,3 @@
-
 import type { FrameLocator, Locator, Page } from "playwright";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -11,8 +10,7 @@ import {
   rangesAreSameDays,
   resolveTimecardColumns,
 } from "../../../../rules/kronos/separation-timecard.js";
-import { readVirtualizedGrid } from "./grid-scroll.js";
-import type { RawTimecardGridRow } from "./grid-scroll.js";
+import { readVirtualizedGrid, type RawTimecardGridRow } from "./grid-scroll.js";
 import { judgeSearchRender, parseSlatIdentity, slatRenderComplete } from "./search-render.js";
 import type { SlatRenderFact } from "./search-render.js";
 import type { TimecardGridRow } from "../../../../rules/kronos/separation-timecard.js";
@@ -72,7 +70,6 @@ const PANEL_SEARCH_TIMEOUT_MS = 20_000;
 // Read identity from each interpolated slat card; the aria-label can be gated off.
 const NEW_KRONOS_SLAT_TABULAR_DATA_SELECTOR = "krn-slats-tabular-data";
 
-
 type PanelRoot = FrameLocator | Page;
 type PanelContext = "portal-frame" | "top-level";
 
@@ -88,6 +85,11 @@ class NewKronosRowPairingError extends NewKronosDriverError {
   readonly code = "timecard-unreadable";
 }
 
+class NewKronosSubjectMismatchError extends NewKronosDriverError {
+  override name = "NewKronosSubjectMismatchError";
+  readonly code = "subject-mismatch";
+}
+
 const ELEMENTS = new Map(NEW_KRONOS_UI_REGISTRY.elements.map((element) => [element.id, element]));
 
 function elementDefinition(id: ElementId) {
@@ -97,7 +99,6 @@ function elementDefinition(id: ElementId) {
   }
   return element;
 }
-
 
 function resolveRecipe(root: PanelRoot, id: ElementId): Locator {
   const { locator } = elementDefinition(id);
@@ -133,7 +134,6 @@ async function exactlyOne(assertCurrent: () => void, clock: Clock, root: PanelRo
     + "expected exactly 1 — refusing to guess which one",
   );
 }
-
 
 async function tick(ms: number): Promise<void> {
   await new Promise<void>((resolve) => { setTimeout(resolve, ms); });
@@ -713,10 +713,8 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
   const readSeparationTimecard = async (
     input: Readonly<{ employeeId: string; rangeStart: string; rangeEnd: string }>,
   ): Promise<NewKronosTimecardRead> => {
-
     assertCurrent();
     const { root } = await selectEmployeeInPanel(input.employeeId);
-
 
     assertCurrent();
     const goTo = await exactlyOne(assertCurrent, clock, root, NEW_KRONOS_SEARCH_GO_TO_BUTTON);
@@ -776,17 +774,21 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
     // Close search before proving the timecard subject; its input echo can masquerade as identity.
     assertCurrent();
     await closeSearchPanel();
-
     assertCurrent();
     const idNode = await exactlyOne(assertCurrent, clock, page, NEW_KRONOS_TIMECARD_EMPLOYEE_ID);
     assertCurrent();
-    const idText = await idNode.textContent();
-    const observedEmployeeId = idText === null ? "" : idText.trim();
-
+    const observedEmployeeId = (await idNode.textContent())?.trim() ?? "";
+    assertCurrent();
     if (observedEmployeeId.length === 0) {
       throw new NewKronosDriverError(
         `the timecard's ${NEW_KRONOS_TIMECARD_DISPLAYED_EID} observation is empty for expected EID `
         + `${directIdentifierDisplay(input.employeeId)} — the header did not render, so the subject cannot be proved`,
+      );
+    }
+    if (observedEmployeeId !== input.employeeId) {
+      throw new NewKronosSubjectMismatchError(
+        `the open New Kronos timecard displays EID ${directIdentifierDisplay(observedEmployeeId)} `
+        + `while the run expected EID ${directIdentifierDisplay(input.employeeId)}.`,
       );
     }
 
@@ -802,14 +804,6 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
         + "refusing to report a subject whose name half could not be read",
       );
     }
-
-    const subject = {
-      observationId: NEW_KRONOS_TIMECARD_DISPLAYED_EID,
-      expectedEid: input.employeeId,
-      observedEmployeeId,
-      observedDisplayName,
-      matches: observedEmployeeId === input.employeeId,
-    } as const;
 
     // Apply the window. Everything below runs on the SAME page visit.
     assertCurrent();
@@ -871,7 +865,13 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
 
     assertCurrent();
     return NewKronosTimecardReadSchema.parse({
-      subject,
+      subject: {
+        observationId: NEW_KRONOS_TIMECARD_DISPLAYED_EID,
+        expectedEid: input.employeeId,
+        observedEmployeeId,
+        observedDisplayName,
+        matches: true,
+      },
       range: {
         requestedStart: formatRangeBound(requested.start),
         requestedEnd: formatRangeBound(requested.end),
