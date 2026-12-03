@@ -194,7 +194,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    "path": "src/models/dashboard/activity-volume.ts",
+    "path": "src/rules/activity/activity-time-zone.ts",
     "reason": "Invalid IANA zones fail the validation predicate; public callers reject with named errors without substituting a zone.",
     "statements": [
       {

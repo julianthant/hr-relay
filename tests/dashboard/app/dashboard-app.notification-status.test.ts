@@ -11,7 +11,7 @@ import { subscribeDashboardDay } from "../../../src/dashboard/client/subscriptio
 import type { DashboardTransport, SseMessage, StreamHandle } from "../../../src/dashboard/client/transport.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
-import { NotificationWireSchema, type NotificationWire } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema, type NotificationWire } from "../../../src/models/dashboard/notification-wire.js";
 import { NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";

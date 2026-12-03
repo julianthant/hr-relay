@@ -28,7 +28,7 @@ const WIRE_SCHEMA_MODULES = [
   "../../../src/models/dashboard/bootstrap.js",
   "../../../src/models/dashboard/diagnostic-bundle.js",
   "../../../src/models/dashboard/explorer.js",
-  "../../../src/models/dashboard/primitives.js",
+  "../../../src/models/dashboard/notification-wire.js", "../../../src/models/dashboard/primitives.js",
   "../../../src/models/dashboard/projection.js",
   "../../../src/models/dashboard/run-detail.js",
   "../../../src/models/dashboard/run-history.js",

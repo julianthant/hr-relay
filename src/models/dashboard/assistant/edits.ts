@@ -9,7 +9,6 @@ export const AssistantRequestSchema = z.strictObject({
   /** Staged attachment IDs in send order; the server record supplies every name, type and size. */
   attachments: z.array(z.uuid()).min(1).max(ASSISTANT_ATTACHMENTS_PER_SEND).refine(ids => new Set(ids).size === ids.length).optional(),
 });
-export type AssistantRequest = z.infer<typeof AssistantRequestSchema>;
 
 export const AssistantDeliverySchema = z.enum(["sending", "answered", "refused", "delivery-unknown", "settled"]);
 export const AssistantMessageKindSchema = z.enum(["turn", "answer", "proposal", "decision", "inert"]);
@@ -20,7 +19,6 @@ export const AssistantStoredMessageSchema = z.strictObject({
   text: DisplayText, delivery: AssistantDeliverySchema, code: FailureCode.nullable(), actionId: z.uuid().nullable(),
   attachments: z.array(z.strictObject({ id: z.uuid(), name: AssistantAttachmentNameSchema })).max(ASSISTANT_ATTACHMENTS_PER_SEND),
 });
-export type AssistantStoredMessage = z.infer<typeof AssistantStoredMessageSchema>;
 
 export const AssistantAcceptedTurnSchema = z.strictObject({
   conversationId: z.uuid(), messageId: z.uuid(), ordinal: PositiveIntSchema, acceptedRevision: PositiveIntSchema, acceptedAt: IsoInstantSchema,

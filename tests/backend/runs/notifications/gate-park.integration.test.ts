@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
 import { createGateParkNotifier } from "../../../../src/backend/runs/notifications/gate-park.js";
 import { createNotificationInbox,type NotificationPublishReport } from "../../../../src/backend/runs/notifications/inbox.js";
-import { notificationWireOf } from "../../../../src/models/dashboard/projection.js";
+import { notificationWireOf } from "../../../../src/models/dashboard/notification-wire.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { NOW,UUID_1,UUID_2 } from "../../../support/fixtures/phase1c-contract-fixtures.js";

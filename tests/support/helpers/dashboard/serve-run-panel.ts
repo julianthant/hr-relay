@@ -1,4 +1,4 @@
-import type { NotificationWire } from "../../../../src/models/dashboard/projection.js";
+import type { NotificationWire } from "../../../../src/models/dashboard/notification-wire.js";
 import { DashboardClientError, type DashboardClient, type RowStoreWriter } from "../../../../src/dashboard/client/index.js";
 import { WireErrorSchema } from "../../../../src/models/dashboard/primitives.js";
 import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
