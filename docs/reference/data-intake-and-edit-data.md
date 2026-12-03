@@ -59,6 +59,10 @@ Within an authority transaction, upload joins an active same-workflow session wi
 
 `GET /api/v1/intake/:sessionId` re-derives columns, samples, suggestions, validation, comparison, and review binding from the immutable source and durable decisions. `src/models/intake/wire.ts` validates their strict wire shape. Missing sessions/manifests and inconsistent terminal identities fail.
 
+Validation moves a session from `mapping` to `validated`. Edits can return it to `mapping`, and enqueue requires `validated`. The dashboard treats `enqueued` and `discarded` as final states. Storage makes an `enqueued` session immutable. The schema accepts `discarded`, which current commands never write.
+
+The storage follow-on belongs to `src/backend/storage/sqlite/imported-artifacts.ts`. Share the command transition check with the stored-session update and cover direct enqueue from `mapping` and edits after `enqueued` in storage tests.
+
 ### 2.3 Saved-mapping reuse
 
 `resolveSavedMapping` is a pure offer resolver. It refuses `workflow-mismatch`, `projection-changed`, and `layout-mismatch` before resolving individual bindings. Resolutions are `held`, `confirmation-required`, or `unbound`. Duplicate headers and moved columns require confirmation. Missing targets, canonical changes, and absent columns unbind with a reason. The stored index never substitutes for column identity.
@@ -75,7 +79,7 @@ Local rejection raw values and correction originals use `retainLocalEvidenceValu
 
 ### 2.5 Suggestions and confirmation
 
-`suggestBindings` in `src/models/intake/suggestions.ts` ranks aliases, labels, token overlap, and real sample coercion. Samples that all fail produce score zero. `SUGGESTION_THRESHOLDS` sets the floor to 0.35 and ambiguity distance to 0.05. Scores are ranks.
+`suggestBindings` in `src/models/intake/suggestions.ts` ranks aliases, labels, token overlap, and real sample coercion. Samples that all fail produce score zero. `SUGGESTION_FLOOR` suppresses candidates scoring below 0.35. `AMBIGUITY_EPSILON` marks the top candidate ambiguous when its lead over the runner-up is at most 0.05. Scores are ranks.
 
 Suggestions contain no `confirmedAt` and do not create bindings. `confirmBinding` is the binding factory. The kernel first checks the submitted `headerFingerprint`, declared target, and present source column. A stale layout refuses with `schema-mismatch`.
 
