@@ -56,11 +56,11 @@ it("binds only a unique authenticated operator selection on the parked attempt",
   }
 });
 
-function finishedCheck(parked: RunRecord, at: string) {
+function finishedCheck(parked: RunRecord, at: string, status: "Pending" | "Error" | "Pushed Back") {
   const { descriptor } = registeredModule(ucpathCheckWorkflow);
   const input = UcpathCheckInput.parse({ checkKind: "transaction", emplId: COMPOSITION_EID, transactionNumber: COMPOSITION_RECEIPT });
   const result = { schemaHash: deriveSchemaHash(UcpathCheckResult, "output"),
-    value: UcpathCheckResult.parse({ state: "saved", status: "Pending", savedDate: "10/12/26 9:12:34.123456AM" }) };
+    value: UcpathCheckResult.parse({ state: status === "Pending" ? "saved" : "not-saved", status, savedDate: "10/12/26 9:12:34.123456AM" }) };
   const runId = randomUUID();
   const envelope = { ...parked.envelope, runId, itemId: randomUUID(), traceId: `uc-100000-${runId.slice(0, 4)}`,
     workflow: descriptor.id, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
@@ -78,13 +78,13 @@ function finishedCheck(parked: RunRecord, at: string) {
   return { run, proof };
 }
 
-it("serves the saved proposal from retained Run Detail selection and Check in UCPath evidence", async () => {
+it.each(["Pending", "Error", "Pushed Back"] as const)("serves the save decision reply for a %s UCPath check", async status => {
   await withServedAssistant(async ({ context, profile, origin, transport, clock }) => {
     const { database } = context, at = clock.now().toISOString();
     const active = database.authority.runtimeConfig.get();
     assert.ok(active);
     const parked = parkedSaveFixture(at, { config: { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
-    const check = finishedCheck(parked.run, at);
+    const check = finishedCheck(parked.run, at, status);
     seedParkedSave(database, profile.path, parked);
     seedTerminationDependencies(database.authority, parked.run, "matching");
     retainSelection(database.authority, parked.run, parked.intent, COMPOSITION_RECEIPT);
@@ -119,15 +119,22 @@ it("serves the saved proposal from retained Run Detail selection and Check in UC
       message: "Did this record save in UCPath?", subjectRef: `run_${parked.run.envelope.runId}_${String(parked.run.version)}` }));
     assert.ok(result.kind === "result" && result.result.state === "answered", JSON.stringify(result));
     assert.equal(calls, 2);
+    const proposal = database.authority.assistantProposals.open(conversationId);
+    assert.equal(database.authority.writeIntents.get(parked.intent.writeIntentId)?.status, "parked");
+    if (status !== "Pending") {
+      assert.deepEqual(result.result.reply.parts, [{ kind: "bullets", items: [[
+        { kind: "plain", text: "The UCPath check conflicts with the waiting record. I left the decision unanswered." },
+      ]] }]);
+      assert.equal(proposal, undefined);
+      return;
+    }
     assert.deepEqual(result.result.reply.parts, [{ kind: "bullets", items: [
       [{ kind: "plain", text: `UCPath shows ${COMPOSITION_RECEIPT} saved 10/12. ` },
         { kind: "link", label: "Check in UCPath", target: { kind: "run", runId: check.run.envelope.runId, day: "2026-10-12", section: "logs" } }],
       [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }],
     ] }]);
-    const proposal = database.authority.assistantProposals.open(conversationId);
     const operation = proposal?.snapshot.rows[0]?.operation;
     assert.ok(operation?.kind === "run-action" && operation.action === "recheck-write");
     assert.equal(operation.check.resultDigest, check.proof.resultDigest);
-    assert.equal(database.authority.writeIntents.get(parked.intent.writeIntentId)?.status, "parked");
   });
 });
