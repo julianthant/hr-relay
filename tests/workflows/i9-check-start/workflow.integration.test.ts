@@ -23,21 +23,23 @@ import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-pa
 import { READ_AT } from "../../support/fixtures/ocr/source-pages.js";
 import { assertContinuedWorksheetReceipt, rerunAfterWorksheetChoice } from "../../support/helpers/backend/worksheet-choice-continuation.js";
 
-describe("I-9 Start worksheet choices", () => {
+describe.each([
+  { multiSheet: "conflicting", rerun: false },
+  { multiSheet: "conflicting", rerun: true },
+  { multiSheet: "blank-pps-id", rerun: false },
+] as const)("I-9 Start worksheet choices ($multiSheet, interrupted Rerun $rerun)", ({ multiSheet, rerun }) => {
   const world = createI9CheckStartWorld();
+  const signal = new AbortController().signal;
+  let f: Awaited<ReturnType<typeof world.fixture>>;
+
+  beforeAll(async () => {
+    f = await world.fixture({ multiSheet, singlePdf: true });
+    await f.canonical.execute(f.run, signal);
+    f.approveNext();
+  });
   afterAll(world.cleanup);
 
-  it.each([
-    { multiSheet: "conflicting", rerun: false },
-    { multiSheet: "conflicting", rerun: true },
-    { multiSheet: "blank-pps-id", rerun: false },
-  ] as const)("takes the selected second-sheet values ($multiSheet, interrupted Rerun $rerun)", async ({ multiSheet, rerun }) => {
-    const f = await world.fixture({ multiSheet });
-    const signal = new AbortController().signal;
-    for (let index = 0; index < 2; index++) {
-      await f.canonical.execute(f.run, signal);
-      f.approveNext();
-    }
+  it("takes the selected second-sheet values", async () => {
     const { run: parked } = await f.canonical.execute(f.run, signal);
     assert.ok(parked?.lifecycle.state === "parked-gate" && parked.lifecycle.gateId === "worksheet-row-choice");
     const authority = f.database.authority;

@@ -10,7 +10,6 @@ type RunRecordRefusal,
 } from "../../../models/config/authority.js";
 import type { RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
 import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
-import { nextAttemptEnvelope } from "../../../models/run/envelope.js";
 import { runClaim,RunRecordSchema,runTransitionViolation,type RunRecord } from "../../../models/run/record.js";
 import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run-interrupt.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
@@ -26,12 +25,10 @@ type RunLifecycleCommandOperationSchema,
 } from "../../../rules/commands/commands.js";
 import { deriveItemId,deriveTraceId,lifecycleCommandId,type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
-ActorIdSchema,
 CommandIdSchema,
 FingerprintSchema,
 NodeIdSchema,
 RunIdSchema,
-type Fingerprint,
 } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { localDatePart } from "../../../rules/time/clock.js";
@@ -40,7 +37,6 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
 import { taskSpanPath } from "../../logs/span-emitter.js";
 import { authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
-import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-safety.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, descriptorRuntimeNodes,workflowPlanning,type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { ChildRunBatchContext } from "../../runtime/execution/run-execution-contract.js";
@@ -48,7 +44,7 @@ import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
-import { authenticateCancellationSource,authenticateDelegationResume,captureDelegationResume,prepareDelegationRetry,assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-authority.js";
+import { authenticateCancellationSource,authenticateDelegationResume,captureDelegationResume,assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-authority.js";
 import { DelegationRetryRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { RunDeletionRefusedError } from "../../storage/sqlite/native-run-deletion.js";
 import { continuationDelegationGroups } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -56,32 +52,27 @@ import { captureRunContinuation,RunContinuationRefusedError,validateRunContinuat
 import {
 ApplicationAdmissionRefusedError,
 CanonicalAcknowledgePauseRequestSchema,
-CanonicalCancellationTerminalizeRequestSchema,
 CanonicalClaimNextRequestSchema,
 CanonicalCreateRunRequestSchema,
 CanonicalDeleteRequestSchema,
-CanonicalFailureTerminalizeRequestSchema,
+type CanonicalFailureTerminalizeRequestSchema,
 CanonicalListRunsRequestSchema,
 CanonicalPauseRequestSchema,
 CanonicalPurgeRequestSchema,
-CanonicalRecoverRunRequestSchema,
 CanonicalRenewClaimRequestSchema,
-CanonicalRequeueRequestSchema,
-CanonicalRetrySourceRequestSchema,
-CanonicalSuccessTerminalizeRequestSchema,
-CanonicalTerminalizeRequestSchema,
+type CanonicalSuccessTerminalizeRequestSchema,
 CanonicalTransitionRequestSchema,
 CanonicalWorkerTransitionRequestSchema,
 CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
 import { runSettingsAvailable,selectNewRunIdentity,selectRunRuntime } from "../settings/run-settings.js";
-import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
-import { assertRunRecoveryCommandScope,planDelegatedRetry,planRunRecovery } from "../start/recovery-plan.js";
+import { protectedSubjectDisplay } from "../start/protected-input.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 import { admitDelegation } from "./delegation-admission.js";
-import { assertOcrChildRetryCurrent,assertOcrRecoverySnapshotCurrent } from "./ocr-review-authority.js";
 import { delegatedCandidateEligible,runRuntimeMatches } from "./run-claim-admission.js";
-import { currentBuildId } from "../../runtime/build-id.js";
+import { journalRun, refused, requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
+import { approvalBuildId, parentRefreshAuthorization, recordAdmission, recover as recoverRun, requeue as requeueRun, retry as retryRun } from "./run-recovery.js";
+import { cancelClaim, terminalDependencyRefusal, terminalize as terminalizeRun } from "./run-terminalization.js";
 
 const TERMINAL_SELF_EDGE_REFUSAL = "terminal has no self-edge; a settled outcome is settled";
 
@@ -132,13 +123,7 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 }
 
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-
-export class RunLifecycleRefusedError extends Error {
-  constructor(readonly outcome: RunMutationOutcome | RunExistence, options?: ErrorOptions) {
-    super(`run lifecycle ${outcome.state === "refused" ? outcome.refusal.reason : outcome.state}`, options);
-    this.name = "RunLifecycleRefusedError";
-  }
-}
+export { requireLifecycleApplied, RunLifecycleRefusedError } from "./run-lifecycle-outcome.js";
 
 /** The storage owner check's refusal as the typed lost refusal; storage still sees its own refusal as the cause. */
 export function ownerLostRefusal(error: unknown): unknown {
@@ -153,20 +138,6 @@ export function isOwnerLost(error: unknown): error is RunLifecycleRefusedError {
 /** After the owner check reports loss, the operation does nothing but cleanup: the same refusal goes on unchanged. */
 export function rethrowIfOwnerLost(error: unknown): void {
   if (isOwnerLost(error)) throw error;
-}
-
-export function requireLifecycleApplied(outcome: RunMutationOutcome | RunExistence): RunRecord {
-  if ((outcome.state === "applied" || outcome.state === "applied-already") && "run" in outcome) return outcome.run;
-  throw new RunLifecycleRefusedError(outcome);
-}
-
-function requireTerminalClaim(existence: RunExistence, claim: RunClaimToken): RunRecord {
-  const run = existence.state === "present" ? existence.run : undefined;
-  const held = run === undefined ? undefined : runClaim(run);
-  if (run === undefined || held?.workerId !== claim.workerId || held.claimGeneration !== claim.claimGeneration) {
-    throw ownerLostRefusal(new WorkerControlRefusal("worker-execution-lost"));
-  }
-  return run;
 }
 
 export type RunRecoveryOutcome = RunMutationOutcome | RunExistence | Readonly<{
@@ -199,8 +170,36 @@ export type RunRecordServiceDependencies = Readonly<{
   resolveDescriptor?: (workflowId: string) => AnyWorkflowDescriptor | undefined;
 }>;
 
+export interface RunRecordOperationPort {
+  readonly ownerLostRefusal: typeof ownerLostRefusal;
+  read(runId: string): RunExistence;
+  inspectJournal(repositories: AuthorityRepositories, operation: LifecycleOperation, request: unknown, fence: LifecycleFence): LifecycleJournalInspection;
+  recordJournal(repositories: AuthorityRepositories, command: z.infer<typeof RunLifecycleCommandRecordSchema>,
+    result: z.input<typeof RunLifecycleCommandAuditRecordSchema>["result"]): void;
+  replayRun(result: z.infer<typeof RunLifecycleCommandAuditRecordSchema>["result"]): RunMutationOutcome;
+  transitionRun(repositories: AuthorityRepositories, request: unknown): ReturnType<AuthorityRepositories["runs"]["transition"]>;
+  enqueue(repositories: AuthorityRepositories, run: RunRecord): void;
+  terminalizeFailure(descriptor: AnyWorkflowDescriptor, request: z.infer<typeof CanonicalFailureTerminalizeRequestSchema>["terminal"]):
+    ReturnType<AuthorityDatabase["terminalizeFailure"]>;
+  terminalizeSuccess(request: z.infer<typeof CanonicalSuccessTerminalizeRequestSchema>["terminal"], factoryAuthorization?: object):
+    ReturnType<AuthorityDatabase["terminalizeSuccess"]>;
+  pause(request: z.input<typeof CanonicalPauseRequestSchema>): RunMutationOutcome | RunExistence;
+}
 
 export class RunRecordService {
+  readonly #operationPort: RunRecordOperationPort = {
+    ownerLostRefusal,
+    read: runId => this.read(runId),
+    inspectJournal: (repositories, operation, request, fence) => this.inspectJournal(repositories, operation, request, fence),
+    recordJournal: (repositories, command, result) => this.recordJournal(repositories, command, result),
+    replayRun: result => this.replayRun(result),
+    transitionRun: (repositories, request) => repositories.runs.transition(request),
+    enqueue: (repositories, run) => repositories.runs.enqueue(run),
+    terminalizeFailure: (descriptor, request) => this.dependencies.database.terminalizeFailure(descriptor, request),
+    terminalizeSuccess: (request, authorization) => this.dependencies.database.terminalizeSuccess(request, authorization),
+    pause: request => this.pause(request),
+  };
+
   constructor(
     private readonly dependencies: RunRecordServiceDependencies,
     private readonly hooks?: Readonly<{ afterCreateReservation?: () => void }>,
@@ -290,7 +289,7 @@ export class RunRecordService {
       validateRunContinuation(repositories, run.envelope);
       const parent = repositories.runs.get(run.envelope.parent.runId);
       if (parent === undefined) throw new RunContinuationRefusedError("run-continuation-delegation-owner-mismatch");
-      const authorization = this.parentRefreshAuthorization(repositories, run);
+      const authorization = parentRefreshAuthorization(this.dependencies, repositories, run);
       const plan = authorization === undefined ? undefined : workflowDelegationAccounting(authorization, parent);
       if (plan === undefined) return;
       const approved = descriptorRuntimeNodes(plan.target).filter(node => node.kind === "task" && node.uses.id === ReadApprovedOcrRecord.id);
@@ -392,7 +391,7 @@ export class RunRecordService {
       this.hooks?.afterCreateReservation?.();
       this.dependencies.admitQueuedRun?.(run);
       repositories.runs.enqueue(run);
-      this.recordAdmission(repositories, run, publication);
+      recordAdmission(repositories, run, publication);
       this.recordJournal(repositories, journal.command, journalRun(run));
       this.dependencies.publishQueued(run, publication);
       return { state: "applied", run };
@@ -837,7 +836,7 @@ export class RunRecordService {
       }
       if (previous.run.cancelRequested === true && repositories.writeIntents.listByRun(request.runId)
         .every(intent => intent.status === "committed" || intent.status === "observed-present")) {
-        const cancelled = this.cancelClaim(repositories, { kind: "cancelled", commandId: request.commandId,
+        const cancelled = cancelClaim(this.dependencies, this.#operationPort, repositories, { kind: "cancelled", commandId: request.commandId,
           runId: request.runId, expectedVersion: request.expectedVersion, claim: request.claim, endedAt: request.now });
         if (cancelled.state !== "applied") return cancelled;
         this.recordJournal(repositories, journal.command, journalRun(cancelled.run), previous.run.lifecycle);
@@ -849,405 +848,20 @@ export class RunRecordService {
     });
   }
 
-  terminalize(
-    input: unknown,
-    descriptor: AnyWorkflowDescriptor,
-    factoryAuthorization?: object,
-  ): RunMutationOutcome {
-    const request = CanonicalTerminalizeRequestSchema.parse(input);
-    if (request.kind === "cancelled") return this.terminalizeCancellation(request);
-    try {
-      return request.kind === "failure"
-        ? this.terminalizeFailure({ commandId: request.commandId, terminal: request.terminal }, descriptor)
-        : this.terminalizeSuccess({ commandId: request.commandId, terminal: request.terminal }, factoryAuthorization);
-    } catch (error) { throw ownerLostRefusal(error); }
-  }
-
-  private terminalizeCancellation(request: z.infer<typeof CanonicalCancellationTerminalizeRequestSchema>): RunMutationOutcome {
-    return this.dependencies.database.withAuthorityTransaction((repositories) => {
-      const journal = this.inspectJournal(repositories, "terminalize", request, {
-        kind: "terminal", expectedVersion: request.expectedVersion,
-        workerId: request.claim.workerId, claimGeneration: request.claim.claimGeneration,
-      });
-      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
-      if (journal.state === "replay") return this.replayRun(journal.result);
-      const outcome = this.cancelClaim(repositories, request);
-      if (outcome.state === "applied") {
-        this.recordJournal(repositories, journal.command, journalRun(outcome.run));
-      }
-      return outcome;
-    });
-  }
-
-  private cancelClaim(repositories: AuthorityRepositories,
-    request: z.infer<typeof CanonicalCancellationTerminalizeRequestSchema>):
-    Readonly<{ state: "applied"; run: RunRecord }> | Extract<RunMutationOutcome, { state: "refused" }> {
-    const run = requireTerminalClaim(this.read(request.runId), request.claim);
-    if (run.version !== request.expectedVersion) return refused({ reason: "lost" });
-    if (run.cancelRequested !== true
-      || !["claimed", "validating", "running"].includes(run.lifecycle.state)
-      || repositories.writeIntents.listAttemptingByItem({ workflowId: run.envelope.workflow,
-        itemId: run.envelope.itemId }).length > 0) {
-      return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
-        message: "cancellation requires admitted intent outside an unfinished write" });
-    }
-    const dependencyRefusal = terminalDependencyRefusal(repositories, request.runId, "cancel", this.dependencies.clock.now().toISOString());
-    if (dependencyRefusal !== undefined) return refused(dependencyRefusal);
-    const outcome = repositories.runs.transition({ runId: request.runId, expectedVersion: request.expectedVersion,
-      claim: request.claim, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: request.endedAt,
-        ...(run.cancelSummary !== undefined && { errorSummary: run.cancelSummary }) },
-      now: this.dependencies.clock.now().toISOString() });
-    if (outcome.state !== "applied") return refused({ reason: "lost" });
-    return { state: "applied", run: outcome.run };
-  }
-
-  private terminalizeFailure(input: unknown, descriptor: AnyWorkflowDescriptor): RunMutationOutcome {
-    const request = CanonicalFailureTerminalizeRequestSchema.parse(input);
-    const { authorization } = request.terminal;
-    return this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
-      const journal = this.inspectJournal(repositories, "terminalize", request, {
-        kind: "terminal",
-        expectedVersion: authorization.expectedVersion,
-        workerId: authorization.claim.workerId,
-        claimGeneration: authorization.claim.claimGeneration,
-      });
-      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
-      if (journal.state === "replay") return this.replayTerminalization(repositories, journal, "failed");
-      const run = requireTerminalClaim(this.read(authorization.runId), authorization.claim);
-      if (run.version !== authorization.expectedVersion) return refused({ reason: "lost" });
-      if (!["claimed", "validating", "running"].includes(run.lifecycle.state)) {
-        return refused({
-          reason: "illegal-transition",
-          from: run.lifecycle.state,
-          to: "terminal",
-          message: "only a claim-holding run may settle failed",
-        });
-      }
-      if (run.cancelRequested === true) {
-        return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
-          message: "an admitted cancellation must settle cancelled" });
-      }
-      const dependencyRefusal = terminalDependencyRefusal(repositories, authorization.runId, "join", this.dependencies.clock.now().toISOString());
-      if (dependencyRefusal !== undefined) return refused(dependencyRefusal);
-      const report = this.dependencies.database.terminalizeFailure(descriptor, request.terminal);
-      this.recordJournal(repositories, journal.command, journalRun(report.run));
-      return { state: report.state === "replayed" ? "applied-already" : "applied", run: report.run };
-    });
-  }
-
-  private terminalizeSuccess(
-    input: unknown,
-    factoryAuthorization?: object,
-  ): RunMutationOutcome {
-    const request = CanonicalSuccessTerminalizeRequestSchema.parse(input);
-    const { authorization } = request.terminal;
-    return this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
-      const journal = this.inspectJournal(repositories, "terminalize", request, {
-        kind: "terminal",
-        expectedVersion: authorization.expectedVersion,
-        workerId: authorization.claim.workerId,
-        claimGeneration: authorization.claim.claimGeneration,
-      });
-      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
-      if (journal.state === "replay") return this.replayTerminalization(repositories, journal, "done");
-      const run = requireTerminalClaim(this.read(authorization.runId), authorization.claim);
-      if (run.version !== authorization.expectedVersion) return refused({ reason: "lost" });
-      if (run.lifecycle.state !== "running") {
-        return refused({
-          reason: "illegal-transition",
-          from: run.lifecycle.state,
-          to: "terminal",
-          message: "only a running run may settle done",
-        });
-      }
-      if (run.cancelRequested === true) {
-        return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
-          message: "an admitted cancellation must settle cancelled" });
-      }
-      const dependencyRefusal = terminalDependencyRefusal(repositories, authorization.runId, "join", this.dependencies.clock.now().toISOString());
-      if (dependencyRefusal !== undefined) return refused(dependencyRefusal);
-      const report = this.dependencies.database.terminalizeSuccess(request.terminal, factoryAuthorization);
-      this.recordJournal(repositories, journal.command, journalRun(report.run));
-      return { state: report.state === "replayed" ? "applied-already" : "applied", run: report.run };
-    });
+  terminalize(input: unknown, descriptor: AnyWorkflowDescriptor, factoryAuthorization?: object): RunMutationOutcome {
+    return terminalizeRun(this.dependencies, this.#operationPort, input, descriptor, factoryAuthorization);
   }
 
   requeue(input: unknown): RunRecoveryOutcome {
-    const request = CanonicalRequeueRequestSchema.parse(input);
-    return this.dependencies.database.withAuthorityTransaction((repositories): RunRecoveryOutcome => {
-      const journal = this.inspectJournal(repositories, "requeue", request, {
-        kind: "version",
-        expectedVersion: request.expectedVersion,
-      });
-      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
-      if (journal.state === "replay") return this.replayRun(journal.result);
-      const existence = this.read(request.runId);
-      if (existence.state !== "present") return existence;
-      const { run } = existence;
-      if (run.version !== request.expectedVersion) {
-        return refused({ reason: "conflict", currentVersion: run.version });
-      }
-      const held = runClaim(run);
-      if (held !== undefined) {
-        if (request.claim !== undefined
-          && (request.claim.workerId !== held.workerId
-            || request.claim.claimGeneration !== held.claimGeneration)) {
-          return refused({ reason: "lost" });
-        }
-        if (request.claim === undefined) {
-          return refused({
-            reason: "illegal-transition",
-            from: run.lifecycle.state,
-            to: "queued",
-            message: "a claimed run requires its claim fence",
-          });
-        }
-
-      } else if (!(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted")) {
-        return refused({
-          reason: "illegal-transition",
-          from: run.lifecycle.state,
-          to: "queued",
-          message: "only an owned or terminal interrupted run may be requeued",
-        });
-      }
-      const now = this.dependencies.clock.now().toISOString();
-      let unfinished = repositories.writeIntents.listAttemptingByItem({
-        workflowId: run.envelope.workflow, itemId: run.envelope.itemId,
-      })[0] ?? repositories.writeIntents.listByRun(request.runId).find(intent => intent.status === "parked");
-      if (unfinished !== undefined) {
-        let message = unfinished.status === "parked" ? unfinished.message
-          : `run ${request.runId} has an unfinished attempting write intent ${unfinished.writeIntentId}; recovery must settle it before release`;
-        if (held === undefined || (run.lifecycle.state !== "running" && unfinished.status !== "parked")) return {
-          state: "recovery-required", run, writeIntentId: unfinished.writeIntentId,
-          intentGeneration: unfinished.generation, parked: false, message,
-        };
-        if (unfinished.status === "parked" && unfinished.recheck !== undefined) {
-          unfinished = repositories.writeIntents.parkRecheck({ writeIntentId: unfinished.writeIntentId, generation: unfinished.generation,
-            expectedVersion: unfinished.version, commandId: unfinished.recheck.commandId, code: "unknown",
-            message: "The write check lost its worker claim; check again to read the target system.",
-            authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "authority-row", "recheck-claim-lost"), now });
-          if (unfinished.status !== "parked") throw new Error("write-recheck-park-required");
-          message = unfinished.message;
-        }
-        const parked = repositories.runs.transition({ runId: request.runId, expectedVersion: request.expectedVersion,
-          claim: { workerId: held.workerId, claimGeneration: held.claimGeneration },
-          lifecycle: { state: "parked-write", writeIntentId: unfinished.writeIntentId,
-            intentGeneration: unfinished.generation, parkedAt: now, code: unfinished.status === "parked" ? unfinished.parkedCode : "unknown", message }, now });
-        if (parked.state !== "applied") return refused({ reason: "lost" });
-        this.recordJournal(repositories, journal.command, journalRun(parked.run));
-        return { state: "recovery-required", run: parked.run, writeIntentId: unfinished.writeIntentId,
-          intentGeneration: unfinished.generation, parked: true, message };
-      }
-      const result = run.cancelRequested === true && held !== undefined
-        ? repositories.runs.transition({
-            runId: request.runId,
-            expectedVersion: request.expectedVersion,
-            claim: request.claim ?? { workerId: held.workerId, claimGeneration: held.claimGeneration },
-            lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now },
-            now,
-          })
-        : repositories.runs.transition({
-            runId: request.runId,
-            expectedVersion: request.expectedVersion,
-            ...(request.claim === undefined ? {} : { claim: request.claim }),
-            lifecycle: {
-              state: "queued",
-              requeuedFrom: request.cause,
-              ...(request.notBefore === undefined ? {} : { notBefore: request.notBefore }),
-            },
-            now,
-          });
-      if (result.state === "conflict") {
-        return request.claim === undefined
-          ? refused({ reason: "conflict", currentVersion: result.currentVersion })
-          : refused({ reason: "lost" });
-      }
-      this.recordJournal(repositories, journal.command, journalRun(result.run));
-      return { state: "applied", run: result.run };
-    });
+    return requeueRun(this.dependencies, this.#operationPort, input);
   }
 
   retry(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication): RunMutationOutcome | RunExistence {
-    const request = CanonicalRetrySourceRequestSchema.parse(input);
-    descriptorRuntimeNodes(descriptor);
-    return this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome | RunExistence => {
-      const journal = this.inspectJournal(repositories, "retry", request, {
-        kind: "version",
-        expectedVersion: request.expectedVersion,
-      });
-      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
-      if (journal.state === "replay") return this.replayRun(journal.result);
-      const source = this.read(request.runId);
-      if (source.state === "deleted") return refused({ reason: "source-deleted" });
-      if (source.state === "absent") return source;
-      const { run } = source;
-      if (run.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: run.version });
-      if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
-      if (source.disposition !== "live" || run.lifecycle.state !== "terminal") return refused({ reason: "invalid-state" });
-      assertOcrChildRetryCurrent(repositories, this, run);
-      const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: this.parentRefreshAuthorization(repositories, run) });
-      if (delegation !== undefined && (repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
-        || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
-      if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-        || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-        return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
-      }
-      if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-      const continuation = delegation === undefined ? undefined : planDelegatedRetry(repositories, descriptor, run, delegation.source.commandId, undefined, this.dependencies.database.evidenceSchemaHash?.bind(this.dependencies.database)).continuation;
-      return this.enqueueSuccessorAttempt(repositories, run, descriptor, {
-        kind: "retry", command: journal.command, delegation, continuation, appVersion: request.appVersion, publication,
-      });
-    });
+    return retryRun(this.dependencies, this.#operationPort, input, descriptor, publication);
   }
 
   recover(input: unknown, descriptor: AnyWorkflowDescriptor, publication?: RunQueuedPublication): RunMutationOutcome | RunExistence {
-    const request = CanonicalRecoverRunRequestSchema.parse(input);
-    descriptorRuntimeNodes(descriptor);
-    return this.dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome | RunExistence => {
-      if (request.continuationOwner === undefined) {
-        const command = assertRunRecoveryCommandScope(repositories, request.sourceCommandId);
-        if (command.target.runId !== request.runId
-        || command.target.expectedVersion !== request.expectedVersion
-        || request.commandId !== lifecycleCommandId("operator-recover-run", command.commandId))
-          throw new RunContinuationRefusedError("run-recovery-command-binding-mismatch");
-      }
-      const journal = this.inspectJournal(repositories, "recover", request, {
-        kind: "version",
-        expectedVersion: request.expectedVersion,
-      });
-      if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
-      if (journal.state === "replay") return this.replayRun(journal.result);
-      const source = this.read(request.runId);
-      if (source.state === "deleted") return refused({ reason: "source-deleted" });
-      if (source.state === "absent") return source;
-      const { run } = source;
-      if (run.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: run.version });
-      if (repositories.runs.admission().state !== "open") return refused({ reason: "policy-refused" });
-      if (source.disposition !== "live" || run.lifecycle.state !== "terminal" || !["failed", "interrupted"].includes(run.lifecycle.outcome)) return refused({ reason: "invalid-state" });
-      if (run.envelope.parent !== undefined && run.lifecycle.outcome === "interrupted")
-        throw new RunContinuationRefusedError("run-recovery-interrupted-child-terminal-proof-unavailable");
-      assertOcrChildRetryCurrent(repositories, this, run, request.continuationOwner);
-      const delegation = run.envelope.parent === undefined ? undefined : prepareDelegationRetry(repositories, run, { ...request, refreshAuthorization: this.parentRefreshAuthorization(repositories, run) });
-      if (delegation !== undefined && (request.continuationOwner === undefined
-        && repositories.runtimeConfig.get()?.configFingerprint !== run.envelope.configFingerprint
-        || !runSettingsAvailable(repositories, run.envelope)
-        || request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint)) return refused({ reason: "runtime-stale" });
-      if (descriptor.id !== run.envelope.workflow || descriptor.version !== run.envelope.descriptorVersion
-        || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
-        return refused({ reason: "schema-mismatch", digest: run.envelope.contractFingerprint });
-      }
-      if (!this.runtimeMatches(request.runtimeConfig)) return refused({ reason: "runtime-stale" });
-      if (request.runtimeConfig.configFingerprint !== run.envelope.configFingerprint) return refused({ reason: "runtime-stale" });
-      const plan = request.continuationOwner === undefined ? planRunRecovery(repositories, descriptor, run, request.sourceCommandId, this.dependencies.database.evidenceSchemaHash?.bind(this.dependencies.database))
-        : planDelegatedRetry(repositories, descriptor, run, request.sourceCommandId, request.continuationOwner, this.dependencies.database.evidenceSchemaHash?.bind(this.dependencies.database));
-      assertOcrRecoverySnapshotCurrent(repositories, this, run, workflowId => this.dependencies.resolveDescriptor?.(workflowId));
-      return this.enqueueSuccessorAttempt(repositories, run, descriptor, {
-        kind: "recover", command: journal.command, delegation, continuation: plan.continuation,
-        continuationOwner: request.continuationOwner, appVersion: request.appVersion, publication,
-      });
-    });
-  }
-
-  private enqueueSuccessorAttempt(
-    repositories: AuthorityRepositories,
-    run: RunRecord,
-    descriptor: AnyWorkflowDescriptor,
-    attempt: {
-      command: z.infer<typeof RunLifecycleCommandRecordSchema>;
-      delegation: ReturnType<typeof prepareDelegationRetry> | undefined;
-      appVersion: RunRecord["appVersion"];
-      publication: RunQueuedPublication | undefined;
-    } & (
-      | { kind: "retry"; continuation: RunRecord["envelope"]["continuation"] }
-      | {
-        kind: "recover";
-        continuation: NonNullable<RunRecord["envelope"]["continuation"]>;
-        continuationOwner: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"];
-      }
-    ),
-  ): RunMutationOutcome {
-    const { command, delegation, continuation, appVersion, publication } = attempt;
-    const { workflow, itemId } = run.envelope;
-    const item = { workflow, itemId };
-    if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem(item)
-      .some(entry => entry.lifecycle.state !== "terminal")) return refused({ reason: "policy-refused" });
-    const runId = RunIdSchema.parse(this.dependencies.ids.uuid());
-    if (repositories.deletedRuns.get(runId) !== undefined) return refused({ reason: "tombstoned" });
-    if (repositories.runs.get(runId) !== undefined) return refused({ reason: "identity-conflict", field: "runId" });
-    const now = this.dependencies.clock.now().toISOString();
-    const envelope = nextAttemptEnvelope(run.envelope, repositories.runs.nextItemAttempt(item));
-    delete envelope.recovery;
-    delete envelope.sourceBound;
-    delete envelope.continuation;
-    const next = RunRecordSchema.parse({
-      envelope: {
-        ...(delegation === undefined ? selectNewRunIdentity(repositories, envelope) : envelope),
-        runId, traceId: deriveTraceId(descriptor.code, runId, this.dependencies.clock),
-        retryOf: run.envelope.runId, enqueuedAt: now,
-        buildId: attempt.kind === "retry" ? approvalBuildId(repositories, envelope.parent) : envelope.buildId,
-        ...(continuation === undefined ? {} : { continuation }),
-      },
-      input: run.input, lifecycle: { state: "queued" }, claimGeneration: 0,
-      runNumber: repositories.runs.nextWorkflowRunNumber(workflow),
-      ...(run.sessionId === undefined ? {} : { sessionId: run.sessionId }),
-      ...(appVersion === undefined ? {} : { appVersion }),
-      version: 1, createdAt: now, updatedAt: now,
-    });
-    this.dependencies.admitQueuedRun?.(next);
-    repositories.runs.enqueue(next);
-    this.recordAdmission(repositories, next, publication);
-    this.recordJournal(repositories, command, journalRun(next));
-    const relatedRunChanges = delegation === undefined ? [] : this.activateDelegationRetry(
-      repositories, delegation, run, next, now, attempt.kind === "recover" ? attempt.continuationOwner : undefined,
-    );
-    this.dependencies.publishQueued(next, publication);
-    return { state: "applied", run: next, relatedRunChanges };
-  }
-
-  private activateDelegationRetry(repositories: AuthorityRepositories, delegation: ReturnType<typeof prepareDelegationRetry>,
-    run: RunRecord, next: RunRecord, now: string, continuationOwner?: z.infer<typeof DelegationRetryRequestSchema>["continuationOwner"]): RelatedRunChange[] {
-    const retryRequest = DelegationRetryRequestSchema.parse({
-      ...(continuationOwner === undefined ? {} : { continuationOwner }), commandId: lifecycleCommandId("delegation-retry", {
-      dependencyId: delegation.child.dependency.dependencyId, previousRunId: run.envelope.runId }),
-      sourceCommandId: delegation.source.commandId, invocationCommandId: delegation.group.invocation.commandId,
-      manifestId: delegation.group.manifest.manifestId, dependencyId: delegation.child.dependency.dependencyId,
-      expectedVersion: delegation.child.dependency.version, parentVersion: delegation.parent.version,
-      originalRunId: delegation.child.original.envelope.runId, originalAttempt: delegation.child.original.envelope.attempt,
-      previousRunId: run.envelope.runId, previousAttempt: run.envelope.attempt, resultDigest: delegation.terminal.result.resultDigest,
-      replacementRunId: next.envelope.runId, replacementAttempt: next.envelope.attempt,
-      planFingerprint: delegation.group.manifest.manifestFingerprint, policy: delegation.group.manifest.policy });
-    const retryJournal = this.inspectJournal(repositories, "delegation-retry", retryRequest, { kind: "version", expectedVersion: retryRequest.expectedVersion });
-    if (retryJournal.state !== "new") throw new Error("delegation-retry-replay-divergent");
-    repositories.dependencies.activateRetry(retryRequest, now, delegation.refreshAuthorization ?? delegation.accountingAuthorization);
-    this.recordJournal(repositories, retryJournal.command, journalRun(next));
-    const change = this.holdParentAfterChildRetry(delegation, retryRequest);
-    return change === undefined ? [] : [change];
-  }
-
-  private parentRefreshAuthorization(repositories: AuthorityRepositories, child: RunRecord) {
-    const parent = child.envelope.parent === undefined ? undefined : repositories.runs.get(child.envelope.parent.runId);
-    if (parent === undefined) return;
-    const descriptor = this.dependencies.resolveDescriptor?.(parent.envelope.workflow);
-    const authorization = descriptor === undefined ? undefined : authorizeWorkflowDelegationRefresh(descriptor, parent);
-    if (authorization !== undefined && workflowDelegationAccounting(authorization, parent) !== undefined) return authorization;
-    return parent.lifecycle.state === "parked-gate" || parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done"
-      || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined ? authorization : undefined;
-  }
-
-  private holdParentAfterChildRetry(delegation: ReturnType<typeof prepareDelegationRetry>, retry: z.infer<typeof DelegationRetryRequestSchema>) {
-    const authorization = delegation.refreshAuthorization;
-    if (authorization !== undefined) this.dependencies.database.withAuthorityTransaction(repositories =>
-      repositories.dependencies.refreshAfterRetry(retry, authorization, this.dependencies.clock.now().toISOString()));
-    const ownerId = retry.continuationOwner?.runId ?? delegation.parent.envelope.runId;
-    const owner = this.read(ownerId);
-    if (owner.state !== "present") throw new RunContinuationRefusedError("delegation-parent-unavailable");
-    if (delegation.group.manifest.join !== "none" && delegation.group.manifest.policy.afterChildRetry === "manual-parent-resume" && owner.run.lifecycle.state !== "terminal") requireLifecycleApplied(this.pause({ commandId: lifecycleCommandId("delegation-manual-pause", retry.commandId),
-      runId: ownerId, expectedVersion: owner.run.version }));
-    const after = this.read(ownerId);
-    if (after.state !== "present") throw new RunContinuationRefusedError("delegation-parent-unavailable");
-    const before = ownerId === delegation.parent.envelope.runId ? delegation.parent.version : owner.run.version;
-    return after.run.version === before ? undefined : { runId: ownerId, before, after: after.run.version };
+    return recoverRun(this.dependencies, this.#operationPort, input, descriptor, publication);
   }
 
   continueDelegations(parent: RunRecord, sourceCommandId: string, relatedRunChanges: RelatedRunChange[] = []): readonly RunRecord[] {
@@ -1459,15 +1073,6 @@ export class RunRecordService {
     return { state: "replay", command: existing, result: audit.result };
   }
 
-  private recordAdmission(repositories: AuthorityRepositories, run: RunRecord, publication: RunQueuedPublication | undefined): void {
-    if (publication === undefined) return;
-    const display = protectedSubjectDisplay(retainedRunProtectedBindings(run), () => publication);
-    if (publication.title !== display.title || publication.subtitle !== display.subtitle) throw new ProtectedSubjectDisplayRefusedError();
-    repositories.runStateFacts.admit(run.envelope.runId, {
-      kind: "admitted", actorId: ActorIdSchema.parse(publication.actorId), title: display.title, subtitle: display.subtitle ?? null,
-    });
-  }
-
   private recordLifecycleEvent(repositories: AuthorityRepositories, operation: LifecycleOperation,
     commandId: string, run: RunRecord): void {
     if (operation === "terminalize" && run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done"
@@ -1593,32 +1198,6 @@ export class RunRecordService {
     return { state: "applied-already", run: existence.run };
   }
 
-  private replayTerminalization(
-    repositories: AuthorityRepositories,
-    journal: Extract<LifecycleJournalInspection, { state: "replay" }>,
-    expectedKind: "failed" | "done",
-  ): RunMutationOutcome {
-    if (journal.result.kind !== "run" || journal.command.fence.kind !== "terminal") {
-      throw new Error("terminalize replay does not carry a run result and terminal fence");
-    }
-    const existence = this.read(journal.result.runId);
-    if (existence.state !== "present") return this.replayRun(journal.result);
-    const { run } = existence;
-    const settlement = repositories.runResults.getSettlement(journal.result.runId,journal.result.appliedVersion);
-    const authorization = settlement?.run.completion;
-    if (journal.result.appliedVersion !== journal.command.fence.expectedVersion + 1
-      || run.version < journal.result.appliedVersion || settlement === undefined
-      || settlement.run.lifecycle.state !== "terminal" || authorization === undefined
-      || authorization.kind !== expectedKind
-      || authorization.expectedVersion !== journal.command.fence.expectedVersion
-      || authorization.claim.workerId !== journal.command.fence.workerId
-      || authorization.claim.claimGeneration !== journal.command.fence.claimGeneration
-      || expectedKind === "failed" && (authorization.kind !== "failed" || repositories.failures.get(authorization.failureId) === undefined)) {
-      throw new Error(`terminalize replay for ${journal.result.runId} does not match its composite authority`);
-    }
-    return { state: "applied-already", run };
-  }
-
   private replayDeletion(
     repositories: AuthorityRepositories,
     result: z.infer<typeof RunLifecycleCommandAuditRecordSchema>["result"],
@@ -1646,33 +1225,4 @@ export class RunRecordService {
       purged: result.purged,
     };
   }
-}
-
-function refused(refusal: RunRecordRefusal): Readonly<{ state: "refused"; refusal: RunRecordRefusal }> {
-  return { state: "refused", refusal };
-}
-
-function journalRun(run: RunRecord) {
-  const lifecycle = run.lifecycle;
-  return { kind: "run" as const, runId: run.envelope.runId, appliedVersion: run.version,
-    ...(run.envelope.continuation === undefined ? {} : { continuation: run.envelope.continuation }),
-    ...(lifecycle.state === "terminal" && (lifecycle.outcome === "cancelled" || lifecycle.outcome === "discarded" || lifecycle.outcome === "superseded")
-      ? { terminal: { outcome: lifecycle.outcome, endedAt: lifecycle.endedAt } } : {}),
-  };
-}
-
-function terminalDependencyRefusal(repositories: AuthorityRepositories, rootRunId: string, intent: "join" | "cancel", now: string): RunRecordRefusal | undefined {
-  repositories.dependencies.reconcile(rootRunId, now);
-  const readiness = repositories.dependencies.readiness(rootRunId, intent);
-  if (readiness.state === "ready") return undefined;
-  return readiness.state === "blocked" ? { reason: "policy-refused" }
-    : { reason: "tree-non-terminal", runId: RunIdSchema.parse(readiness.childRunId) };
-}
-
-/** A root run is approved under the current build; a delegated child carries its parent's approval. */
-function approvalBuildId(repositories: AuthorityRepositories, parent: RunRecord["envelope"]["parent"]): Fingerprint {
-  if (parent === undefined) return currentBuildId();
-  const owner = repositories.runs.get(parent.runId);
-  if (owner === undefined) throw new Error(`parent run ${parent.runId} is unavailable; a child cannot inherit its approval build`);
-  return owner.envelope.buildId;
 }
