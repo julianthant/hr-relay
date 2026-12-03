@@ -19,7 +19,6 @@ import { existsSync,statSync } from "node:fs";
 import { basename,dirname,join,resolve } from "node:path";
 import { DatabaseSync, backup as sqliteBackup, type SQLTagStore, type StatementSync } from "node:sqlite";
 import { z } from "zod";
-
 import { ArtifactRefSchema,type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { CHANGE_LOG_SCHEMA_VERSION, singletonChangeKeys, type ChangeEntry } from "./authority-change-log.js";
 import { AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, CHANGE_LOG_TABLE, RUN_REFERENCES_TABLE, AuthorityEvidenceSchemaUpgradeRecordSchema, AuthorityUpgradeRecordSchema, type AuthorityTableName, type RunRecordRefusal, type TableName } from "../../../models/config/authority.js";
@@ -53,6 +52,7 @@ import { DiagnosticBundleSchema,type DiagnosticBundle } from "../../../models/tr
 import { deriveBulkChildCommand,deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 import { CommandRowStateSchema } from "../../../rules/commands/command-lifecycle.js";
 import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, BulkParentCommandRecordSchema, BulkRunCommandAcceptanceRecordSchema, CommandAuditRecordSchema, CommandIdentityConflictError, CommandIdReusedError, CommandRequestSchema, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema, type StoredAuthorityCommandRecordSchema } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import { deriveStableUuid,lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { deriveCanonicalPerson } from "../../../rules/runs/summary-derivation.js";
 import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
@@ -4634,14 +4634,14 @@ export class AuthorityDatabase implements Disposable {
         listRunResumes: (runId: string, expectedVersion: number) => this.#database.prepare(`SELECT * FROM commands WHERE family='run'
           AND json_extract(request_json,'$.type')='resume' AND json_extract(request_json,'$.target.runId')=?
           AND json_extract(request_json,'$.target.expectedVersion')=? ORDER BY id`).all(RunIdSchema.parse(runId), expectedVersion)
-          .map(row => CommandRequestSchema.parse(commandFromRow(row))),
+          .map(row => parseCommand(commandFromRow(row))),
         listRunBumpCommands: (runId: string) => this.#database.prepare(`SELECT * FROM commands WHERE family='run'
           AND json_extract(request_json,'$.type')='bump' AND json_extract(request_json,'$.target.runId')=? ORDER BY id`)
-          .all(RunIdSchema.parse(runId)).map(row => CommandRequestSchema.parse(commandFromRow(row))),
+          .all(RunIdSchema.parse(runId)).map(row => parseCommand(commandFromRow(row))),
 
         assertIdentity: (input: unknown, parentCommandId?: string) => this.#assertCommandIdentity(AuthorityCommandRecordSchema.parse(input), parentCommandId),
         insert: (input: unknown, parentCommandId?: string) => {
-          const record = CommandRequestSchema.parse(input);
+          const record = parseCommand(input);
           const json = canonicalJsonStringify(record);
           return this.#authorityWrite("commands", () => {
             this.#assertCommandIdentity(record, parentCommandId);
@@ -4702,7 +4702,7 @@ export class AuthorityDatabase implements Disposable {
           if (row === undefined) return undefined;
           const stored = commandFromRow(row);
           if (!("family" in stored)) return undefined;
-          const request = CommandRequestSchema.parse(stored);
+          const request = parseCommand(stored);
           const state = CommandRowStateSchema.parse(z.object({ state: z.string() }).parse(row).state);
           const audit = this.authority.commandAudits.findByCommand(request.commandId);
           return audit === undefined ? { request, state } : { request, state, result: audit.result };

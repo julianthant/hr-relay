@@ -6,7 +6,8 @@ import { acceptsRecheckTransactionId } from "../../../../rules/write-safety/park
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
-import { CommandRequestSchema, ParkedWriteCheckTargetSchema, type CommandRequest, type GateArmAnswerRequest, type IdentityGateAnswerRequest, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
+import { ParkedWriteCheckTargetSchema, type CommandRequest, type GateArmAnswerRequest, type IdentityGateAnswerRequest, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
+import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { requireParkedWriteCheckTarget } from "../../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
@@ -61,7 +62,6 @@ import { projectDecision, rowActionOption, type ServedOption } from "../../decis
 import { decisionAnswerer, type DecisionAnswerer } from "../../decisions/decision-answer.js";
 import { hasProtectedWorkbookReference } from "../../start/protected-input.js";
 import { runCanaryValueTest } from "../../projections/served-run-projection.js";
-
 
 function settledGateWire(
   runId: string,
@@ -183,7 +183,7 @@ function resolveReferenceReviewAnswer(deps: RunDetailQueryDeps, answer: GateArmA
   if (authority.lifecycle.state !== "parked-gate" || authority.lifecycle.gateId !== gateId
     || authority.version !== answer.target.expectedVersion || answer.payload.arm !== "continue" || answer.payload.rowId !== undefined) return refused("invalid-state", REFERENCE_CHECK_REVIEW_TEXT.stale);
   const { commandId, requestedAt, requestedBy, source, target } = answer;
-  return { state: "accepted", request: CommandRequestSchema.parse({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
+  return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
     target, payload: { result: { schemaHash: deriveSchemaHash(ReferenceReviewSchema, "output"), value: { decision: "continue" } } } }) };
 }
 
@@ -299,7 +299,7 @@ export function resolveGateArmAnswer(deps: RunDetailQueryDeps, answer: GateArmAn
     : arm === "existing-person" && person !== undefined ? { decision: "existing-person" as const, emplId: person.emplId, confirmedBy: person.confirmedBy } : undefined;
   if (value === undefined) return refused("invalid-state", STALE_HIRE_REVIEW);
   const { commandId, requestedAt, requestedBy, source, target } = answer;
-  return { state: "accepted", request: CommandRequestSchema.parse({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
+  return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
     target, payload: { result: { schemaHash: deriveSchemaHash(OnboardingWriteApprovalSchema, "output"), value: OnboardingWriteApprovalSchema.parse(value) } } }) };
 }
 
@@ -798,7 +798,7 @@ export function resolveIdentityGateAnswer(
     value = IdentityApprovalResultSchema.parse({ decision: "approved", eid: option.eid, chosenFrom: option.chosenFrom, evidenceDigest: facts.evidenceDigest });
   }
   const { commandId, requestedAt, requestedBy, source, target } = answer;
-  return { state: "accepted", request: CommandRequestSchema.parse({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
+  return { state: "accepted", request: parseCommand({ commandId, requestedAt, requestedBy, source, family: "gate", type: "resolve-gate",
     target, payload: { result: { schemaHash: facts.resultSchemaHash, value } } }) };
 }
 

@@ -1,13 +1,14 @@
 import type { AnyCommitTaskContract } from "../../models/task/task-contract.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence, type WriteIntentRecord } from "./write-safety.js";
-import { CommandAuditRecordSchema, CommandRequestSchema } from "../commands/commands.js";
+import { CommandAuditRecordSchema } from "../commands/commands.js";
+import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
 
 export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
   const attempt = WriteAttemptRecordSchema.parse(attemptInput);
-  const command = CommandRequestSchema.parse(commandInput);
+  const command = parseCommand(commandInput);
   const audit = CommandAuditRecordSchema.parse(auditInput);
   if (intent.status !== "parked" || intent.recheck === undefined || command.family !== "run"
     || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")
@@ -50,7 +51,7 @@ function authenticateResult(audit: ReturnType<typeof CommandAuditRecordSchema.pa
 export function authenticateParkedWriteResolution(intentInput: unknown, attemptInput: unknown, commandInput: unknown, auditInput: unknown) {
   const intent = WriteIntentRecordSchema.parse(intentInput);
   const attempt = WriteAttemptRecordSchema.parse(attemptInput);
-  const command = CommandRequestSchema.parse(commandInput);
+  const command = parseCommand(commandInput);
   const audit = CommandAuditRecordSchema.parse(auditInput);
   if ((intent.status !== "committed" && intent.status !== "retryable") || intent.resolution === undefined
     || attempt.outcome.state !== "parked" || command.family !== "run"
