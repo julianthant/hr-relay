@@ -15,8 +15,7 @@ describe("release command", () => {
       stopIdleDashboard: vi.fn(),
       publish: vi.fn(),
       syncStaging: vi.fn(),
-      deploy: vi.fn(),
-      restartDashboard: vi.fn(),
+      deployAndRestartDashboard: vi.fn(),
     } satisfies ReleaseOperations;
   }
 
@@ -25,7 +24,7 @@ describe("release command", () => {
     await runRelease(true, ops);
     expect(ops.printPlan).toHaveBeenCalledOnce();
     expect(ops.verifyPromotion).toHaveBeenCalledOnce();
-    for (const operation of [ops.stopIdleDashboard, ops.publish, ops.syncStaging, ops.deploy, ops.restartDashboard]) {
+    for (const operation of [ops.stopIdleDashboard, ops.publish, ops.syncStaging, ops.deployAndRestartDashboard]) {
       expect(operation).not.toHaveBeenCalled();
     }
   });
@@ -37,14 +36,12 @@ describe("release command", () => {
     const releasing = runRelease(false, ops);
     await vi.waitFor(() => expect(ops.stopIdleDashboard).toHaveBeenCalledOnce());
     expect(ops.publish).not.toHaveBeenCalled();
-    expect(ops.deploy).not.toHaveBeenCalled();
-    expect(ops.restartDashboard).not.toHaveBeenCalled();
+    expect(ops.deployAndRestartDashboard).not.toHaveBeenCalled();
 
     finishRun.resolve();
     await releasing;
     expect(ops.publish).toHaveBeenCalledBefore(ops.syncStaging);
-    expect(ops.syncStaging).toHaveBeenCalledBefore(ops.deploy);
-    expect(ops.deploy).toHaveBeenCalledBefore(ops.restartDashboard);
+    expect(ops.syncStaging).toHaveBeenCalledBefore(ops.deployAndRestartDashboard);
   });
 
   it("reports active runs and returns the idle snapshot only after another read", async () => {
@@ -66,6 +63,6 @@ describe("release command", () => {
     await expect(runRelease(false, ops)).rejects.toThrow("Production check must pass");
     expect(ops.stopIdleDashboard).not.toHaveBeenCalled();
     expect(ops.publish).not.toHaveBeenCalled();
-    expect(ops.deploy).not.toHaveBeenCalled();
+    expect(ops.deployAndRestartDashboard).not.toHaveBeenCalled();
   });
 });

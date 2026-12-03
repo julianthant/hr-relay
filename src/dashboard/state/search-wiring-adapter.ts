@@ -129,11 +129,13 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     if (controller === undefined || controller.signal.aborted) return;
     paging.current = true;
     readMoreSearch(client, current.snapshot, controller.signal).then(snapshot => {
+      if (active.current !== current.request || controller.signal.aborted) return;
       paging.current = false;
-      if (active.current === current.request && !controller.signal.aborted) setSettled({ request: current.request, snapshot });
+      setSettled({ request: current.request, snapshot });
     }, () => {
+      if (active.current !== current.request || controller.signal.aborted) return;
       paging.current = false;
-      if (active.current === current.request && !controller.signal.aborted) setSettled({ ...current, more: "failed" });
+      setSettled({ ...current, more: "failed" });
     });
   }, [settled, client]);
   return useMemo(() => {

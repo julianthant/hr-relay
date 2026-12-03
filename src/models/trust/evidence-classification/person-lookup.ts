@@ -1,4 +1,5 @@
-import { open, person, population, taskOutput, ucpathReadEvidence, workflowInput, workflowResult } from "./shared.js";
+import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { open, person, population, taskOutput, ucpathReadEvidence, workflowInput, workflowResult } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 const PERSON_LOOKUP_INPUT = workflowInput("person-lookup");
@@ -41,7 +42,7 @@ function personLookupResultLeaves(scope: EvidenceValueScope): unknown[] {
   ];
 }
 
-export const personLookupRows: readonly unknown[] = [
+export const personLookupRows: readonly unknown[] = deepFreeze([
   /* person-lookup ingress */
   ...[PERSON_LOOKUP_INPUT,
     ...["person-lookup-searching", "person-lookup-cross-verify", "person-lookup-active-status", "person-lookup-crm-dates", "person-lookup-reference-check"].map(workflowInput),
@@ -74,4 +75,4 @@ export const personLookupRows: readonly unknown[] = [
   ...open(workflowResult("person-lookup-cross-verify"), "verifiedCrm.state", "verifiedCrm.code", "verifiedCrm.reason"),
   ...activeStatusLeaves(workflowResult("person-lookup-active-status"), ""),
   ...["person-lookup-crm-dates", "person-lookup-reference-check"].flatMap(id => personLookupResultLeaves(workflowResult(id))),
-];
+]);

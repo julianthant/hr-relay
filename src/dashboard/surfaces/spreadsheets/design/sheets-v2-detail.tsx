@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { PageBreadcrumbs, PageHeading, Skeleton, dsIcon, dsRadius, useToasts } from '../../../ds/ui.js';
 import { LoadingRegion, SkeletonText } from '../../shared/loading/loading.js';
@@ -26,9 +26,11 @@ export function SheetDetail({ sheet, onBack, onVersion, onMenu, children }: { sh
 export function WorkbookGrid({ document, fields, onMap, onCopy, copying = false }: { document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void; copying?: boolean }) {
   const [tab, setTab] = useState(document.sheets[0].id);
   const worksheet = document.sheets.find(item => item.id === tab) ?? document.sheets[0];
-  return <MappingGrid key={worksheet.id} fields={fields} dataset={datasetOf(worksheet)} mapping={mappingOf(worksheet, fields)} onMap={patch => onMap(worksheet.id, patch)}
+  const dataset = useMemo(() => datasetOf(worksheet), [worksheet]);
+  const mapping = mappingOf(worksheet, fields);
+  return <MappingGrid key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping} onMap={patch => onMap(worksheet.id, patch)}
     copy={{ count: sameHeaderWorksheets(document, worksheet.id).length, busy: copying, onCopy: () => onCopy(worksheet.id) }}
-    worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, mappingOf(item, fields)) })), current: worksheet.name,
+    worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,
       onSelect: name => setTab(document.sheets.find(item => item.name === name)!.id) }} />;
 }
 

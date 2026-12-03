@@ -63,9 +63,22 @@ export * from "./run-detail/captures.js";
 export * from "./run-detail/identity-gate.js";
 export * from "./run-detail/logs.js";
 export * from "./run-detail/parked-write.js";
-export * from "./run-detail/timeline.js";
+export {
+  NativeRunEventWireSchema,
+  TimelineEventWireSchema,
+  TimelineNotRunReasonSchema,
+  TimelineStepWireSchema,
+  timelineEventDuration,
+  usesTypedLine,
+  type NativeRunEventWire,
+  type TimelineDuration,
+  type TimelineStepWire,
+  type TimelineTypedValuesWire,
+  type TimelineUsesTypedWire,
+  type TypedValueMark,
+} from "./run-detail/timeline.js";
 
-export const RunIdentityWireSchema = z.strictObject({
+const RunIdentityWireSchema = z.strictObject({
   runId: RunIdSchema,
   parentRunId: RunIdSchema.optional(),
   retryOf: RunIdSchema.optional(),
@@ -102,7 +115,7 @@ export const OutcomeWireSchema = z.discriminatedUnion("state", [
     }
   }),
 ]);
-export const ContextSummaryWireSchema = z.strictObject({
+const ContextSummaryWireSchema = z.strictObject({
   dataFacts: z.number().int().nonnegative(),
   evidenceFacts: z.number().int().nonnegative(),
   attempts: z.number().int().positive(),
@@ -190,7 +203,7 @@ export const RunDetailWireSchema = z.strictObject({
   }
 });
 
-export const ReviewRecordWireSchema = z.strictObject({
+const ReviewRecordWireSchema = z.strictObject({
   recordId: ReviewRecordIdSchema,
   runId: RunIdSchema,
   recordRevision: RecordRevisionSchema,
@@ -232,14 +245,14 @@ export const OcrCommandResultWireSchema = z.union([
   z.strictObject({ state: z.literal("recorded"), request: z.union([OcrReviewCommandRequestSchema, GateCommandRequestSchema]), result: CommandResultSchema }),
 ]);
 
-export const PeopleMemberWireSchema = z.strictObject({
+const PeopleMemberWireSchema = z.strictObject({
   runId: RunIdSchema,
   parentRunId: RunIdSchema,
   rowRevision: RowRevisionSchema,
   label: z.string().min(1),
   status: QueueStatusSchema,
 });
-export const PeoplePageSchema = z.strictObject({
+const PeoplePageSchema = z.strictObject({
   parentRunId: RunIdSchema,
   members: z.array(PeopleMemberWireSchema),
   total: z.number().int().nonnegative(),
@@ -363,7 +376,6 @@ export const ContextDataSectionSchema = z.strictObject({
     }
   });
 });
-export type ContextDataSectionWire = z.infer<typeof ContextDataSectionSchema>;
 
 /** The receipt section serves the WHOLE receipt rather than a pointer: redaction is at capture time, so every value already carries its own classification and transform. */
 const ReceiptSectionSchema = RunEvidenceReceiptSchema;

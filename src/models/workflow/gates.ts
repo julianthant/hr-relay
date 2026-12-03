@@ -52,7 +52,7 @@ export const SourceGateResultRecordSchema = z.strictObject({
 export const GateResultRecordSchema = z.union([OperatorGateResultRecordSchema, SourceGateResultRecordSchema]);
 export const AnyGateResultRecordSchema = GateResultRecordSchema;
 
-export function deriveGateResultCheckpointFingerprint(result: unknown): string {
+export function deriveGateResultCheckpointFingerprint(result: unknown) {
   const parsed = SchemaBoundCanonicalValueSchema.parse(result);
   return FingerprintSchema.parse(sha256Hex(
     `hrauto:gate-result-checkpoint:v1\0${canonicalJsonStringify(parsed)}`,

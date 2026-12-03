@@ -13,11 +13,15 @@ export function i9CheckWorkbookTable(rows: readonly I9CheckRow[]) {
 
 export function i9CheckTrackerTable(records: readonly Readonly<{ payload: unknown; projectedAt: string }>[]) {
   const people = new Map<string, { row: I9CheckRow; projectedAt: string }>();
+  const observations = new Map<string, I9CheckRow>();
   for (const record of records) for (const row of I9CheckRowsSchema.parse(record.payload).rows) {
-    const previous = people.get(row.recordId);
-    if (previous?.projectedAt === record.projectedAt && canonicalJsonStringify(previous.row) !== canonicalJsonStringify(row)) {
+    const observationKey = JSON.stringify([row.recordId, record.projectedAt]);
+    const observation = observations.get(observationKey);
+    if (observation !== undefined && canonicalJsonStringify(observation) !== canonicalJsonStringify(row)) {
       throw new Error("i9-check-tracker-conflicting-observations");
     }
+    observations.set(observationKey, row);
+    const previous = people.get(row.recordId);
     if (previous === undefined || previous.projectedAt < record.projectedAt) people.set(row.recordId, { row, projectedAt: record.projectedAt });
   }
   return i9CheckWorkbookTable([...people.values()].map(value => value.row));
