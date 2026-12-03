@@ -324,27 +324,17 @@ describe("isolated runtime composition", () => {
         () => runtime.registerWorkerComposer(() => { throw new Error("duplicate invoked"); }),
         () => runtime.registerDashboardComposer(() => { throw new Error("duplicate invoked"); }),
       ]) assert.throws(duplicate, /already registered; two compositions cannot own one runtime/u);
-      const transport = Object.getOwnPropertyDescriptor(process, "connected");
-      Object.defineProperty(process, "connected", { configurable: true, value: false });
-      try {
-        await assert.rejects(runtime.startRebuildRuntime({
-          isolation: rebuildRuntimeIsolation, args: ["worker", "separations", "--pool-index", "1"],
-          write: value => output.push(value),
-        }), /worker-launch-ipc-required/u);
-      } finally {
-        if (transport === undefined) Reflect.deleteProperty(process, "connected");
-        else Object.defineProperty(process, "connected", transport);
-      }
-      for (const command of ["explain", "ocr", "storage", "test-data"]) {
+      for (const command of ["explain", "ocr", "storage", "test-data", "worker"]) {
         await runtime.startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: [command, "registered-argument"], write: value => output.push(value) });
       }
       const dashboard = runtime.startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard", "--prod"], signals: signals.seam, write: value => output.push(value) });
       await settleEventLoop();
       signals.emit("SIGINT");
       await dashboard;
-      assert.deepEqual(seen, ["explain", "ocr", "storage", "test-data", "dashboard", "stop"]);
+      assert.deepEqual(seen, ["explain", "ocr", "storage", "test-data", "worker", "dashboard", "stop"]);
       assert.deepEqual(output.slice(0, 4), ["explain", "ocr", "storage", "test-data"]);
-      assert.equal(output[4], "dashboard BFF listening on 127.0.0.1:3938 serving dist/dashboard");
+      assert.deepEqual(JSON.parse(output[4] ?? ""), { workerId: "registered-worker", workflowId: "separations", stopped: "idle", closure: "proved", outcomes: [] });
+      assert.equal(output[5], "dashboard BFF listening on 127.0.0.1:3938 serving dist/dashboard");
       assert.deepEqual(signals.counts, { subscriptions: 1, disposals: 1 });
       await runtime.startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["explain"], write: value => output.push(value), explain: () => "override" });
       assert.equal(output.at(-1), "override");

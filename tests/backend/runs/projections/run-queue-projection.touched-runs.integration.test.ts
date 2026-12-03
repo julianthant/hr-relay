@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
-import { claimRunOf, queuedEventOf, taskEventsOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
-import { makeLogFoldedWorld } from "../../../support/helpers/backend/log-folded-world.js";
+import { claimRunOf, makeWorld, queuedEventOf, taskEventsOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -14,7 +13,7 @@ afterEach(async () => {
 });
 
 async function claimedWorld(): Promise<DashboardWorld> {
-  const w = await makeLogFoldedWorld({ profileFixture: profileFixtures.create });
+  const w = await makeWorld({ profileFixture: profileFixtures.create });
   worlds.push(w);
   queuedEventOf(w, { seed: 1 });
   queuedEventOf(w, { seed: 2 });

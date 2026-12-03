@@ -1,8 +1,4 @@
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
-import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
-import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
-import type { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
-import { join } from "node:path";
 import assert from "node:assert/strict";
 import { afterEach, describe, it, vi } from "vitest";
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
@@ -22,27 +18,9 @@ import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { CONFIG_SNAPSHOT, UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, personLookupQueuedRun, sessionFactoryHarness, type SessionFactoryHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 
-const {executorHarness, enqueueAndClaim, SIGNAL, ACTION_BINDING_WORKFLOW_ID, actionBindingCompiled, actionBindingQueuedRun, actionBindingSessions, cleanup } = createRunExecutorTestWorld();
+const {executorHarness, enqueueAndClaim, SIGNAL, ACTION_BINDING_WORKFLOW_ID, actionBindingCompiled, readPersistedNotes, actionBindingQueuedRun, actionBindingSessions, cleanup } = createRunExecutorTestWorld();
 
-const closers: (() => void)[] = [];
-afterEach(async () => { for (const close of closers.splice(0)) close(); await cleanup(); });
-
-/** Notes are log rows: what the store publishes to the log writer, in append order. */
-const publishedNotes = (logs: ReturnType<typeof captureLogs>) => logs.timeline().flatMap(({ payload }) =>
-  payload.kind === "note" ? [NoteWireSchema.parse(payload.note)] : []);
-
-/** The published rows applied to the log files, with a timeline that reads them as the run-detail lane does. */
-function fileLogs(database: AuthorityDatabase, stateRoot: string) {
-  const files = openLogDatabases(join(stateRoot, "state.db"), stateRoot);
-  const logs = captureLogs(database, mutation => { files.apply([mutation]); });
-  const { installationId, profileId } = database.getMeta();
-  if (installationId === undefined || profileId === undefined) throw new Error("log-fixture-profile-unbound");
-  const reader = openTimelineLogReader(stateRoot, { installationId, profileId }, 1000);
-  const timeline = { ...database.authority.timelineEvents, page: reader.page, highWaterMark: reader.highWaterMark,
-    withReadSnapshot: reader.withReadSnapshot };
-  closers.push(() => { logs.unbind(); reader.close(); files.close(); });
-  return { logs, timeline };
-}
+afterEach(cleanup);
 
 it("retains the validating transition when the log acknowledgment times out", async () => {
   const harness = await executorHarness();
@@ -86,8 +64,8 @@ it("writes no timeline rows after an acknowledgement timeout at the task checkpo
   let taskNoteSent = false;
   child.attach(message => {
     if (message.kind === "worker-log-append") {
-      if (message.record.payload.kind === "note") taskNoteSent = true;
-      if (!taskNoteSent) child.receive({ kind: "worker-log-ack", throughSeq: message.seq, rows: [{ sequence: message.seq, eventId: message.record.eventId, result: "inserted" }] });
+      if (message.row.payload.kind === "note") taskNoteSent = true;
+      if (!taskNoteSent) child.receive({ kind: "worker-log-ack", throughSeq: message.seq });
     } else if (taskNoteSent) reached.resolve(database.authority.timelineEvents.page({}));
   });
   try {
@@ -117,7 +95,6 @@ describe("cold login action note secrecy", () => {
     it(`drops unbound raw credentials when cold login ${failed ? "fails" : "succeeds"}`, async () => {
       const h = await executorHarness();
       const { database, clock } = h.authority;
-      const logs = captureLogs(database);
       const { run } = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
       const writer = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
       const secret = "synthetic-cold-password-proof";
@@ -128,7 +105,7 @@ describe("cold login action note secrecy", () => {
         address: { runId: run.envelope.runId, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
           spanPath: run.envelope.traceId }, action }, run); });
       if (failed) await assert.rejects(operation, /synthetic downstream/u); else await operation;
-      const notes = publishedNotes(logs);
+      const notes = readPersistedNotes(database);
       assert.equal(notes.length, 1);
       assert.equal(JSON.stringify(notes).includes(secret), false);
       assert.equal(notes[0].action?.value, undefined);
@@ -138,7 +115,6 @@ describe("cold login action note secrecy", () => {
     it(`never records SSO credential values when the actual fill ${failed ? "precedes failure" : "succeeds"}`, async () => {
       const h = await executorHarness();
       const { database, clock } = h.authority;
-      const logs = captureLogs(database);
       const { run, claim } = enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
       const writer = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
       const credentials = { userId: "synthetic-cold-username-proof", password: "synthetic-cold-password-proof" };
@@ -163,7 +139,7 @@ describe("cold login action note secrecy", () => {
         }));
         if (failed) await assert.rejects(operation, /synthetic downstream/u); else await operation;
       } finally { gate.dispose(); }
-      const notes = publishedNotes(logs);
+      const notes = readPersistedNotes(database);
       assert.equal(notes.length, 3);
       assert.deepEqual(harness.filled(), [`sso-username=${credentials.userId}`, `sso-password=${credentials.password}`]);
       assert.deepEqual(harness.actions(), ["click:sso-submit"]);
@@ -201,8 +177,7 @@ describe("driver gesture notes", () => {
   it("appends completed driver gestures in order and drops protected input before native durability", async () => {
     const sessions = actionBindingSessions({ clicks: 2 });
     const harness = await executorHarness({ sessions, descriptor: actionBindingCompiled.descriptor });
-    const { database, clock, stateRoot } = harness.authority;
-    const files = fileLogs(database, stateRoot);
+    const { database, clock, stateRoot: _stateRoot } = harness.authority;
     const writer = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
     const claimed = enqueueAndClaim(
       database,
@@ -214,7 +189,7 @@ describe("driver gesture notes", () => {
     const outcome = await executeClaimedRun({ ...harness.deps, taskNotes: writer }, { ...claimed, signal: SIGNAL });
     assert.deepEqual(outcome, { state: "done", runId: UUID_5 });
 
-    const noteLines = publishedNotes(files.logs);
+    const noteLines = readPersistedNotes(database);
     const notes = noteLines.map((note) => NoteWireSchema.parse(note));
     const actions = notes.filter((note) => note.action !== undefined);
     assert.deepEqual(noteLines.map((note) => note.message), ["Typed into ucpath person org eid input", "Clicked ucpath person org search button", "Clicked ucpath person org search button"]);
@@ -225,8 +200,8 @@ describe("driver gesture notes", () => {
     const terminal = database.authority.runs.get(UUID_5);
     assert.ok(terminal);
     const page = buildRunLogsSection({
-      timeline: files.timeline,
-      stateRoot,
+      timeline: database.authority.timelineEvents,
+      stateRoot: _stateRoot,
       projection: { runLogSnapshot: () => ({ entries: [] }) },
       descriptors: { resolve: () => actionBindingCompiled.descriptor },
     } as unknown as RunDetailQueryDeps, UUID_5, undefined, terminal);
@@ -247,8 +222,7 @@ describe("driver gesture notes", () => {
       descriptor: actionBindingCompiled.descriptor,
       autoFireAtOrBelowMs: 2_500,
     });
-    const { database, clock } = harness.authority;
-    const logs = captureLogs(database);
+    const { database, clock, stateRoot: _stateRoot } = harness.authority;
     const writer = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
     const claimed = enqueueAndClaim(
       database,
@@ -259,7 +233,7 @@ describe("driver gesture notes", () => {
 
     const outcome = await executeClaimedRun({ ...harness.deps, taskNotes: writer }, { ...claimed, signal: SIGNAL });
     assert.deepEqual(outcome, { state: "done", runId: UUID_5 });
-    const lines = publishedNotes(logs);
+    const lines = readPersistedNotes(database);
     const actions = lines.map((note) => NoteWireSchema.parse(note)).filter((note) => note.action !== undefined);
     assert.equal(lines.length, 4);
     assert.deepEqual(actions.map((note) => note.message), [
@@ -275,8 +249,7 @@ describe("driver gesture notes", () => {
       sessions: actionBindingSessions({ failBeforeGesture: true }),
       descriptor: actionBindingCompiled.descriptor,
     });
-    const { database, clock } = harness.authority;
-    const logs = captureLogs(database);
+    const { database, clock, stateRoot: _stateRoot } = harness.authority;
     const writer = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
     const claimed = enqueueAndClaim(
       database,
@@ -287,6 +260,6 @@ describe("driver gesture notes", () => {
 
     const outcome = await executeClaimedRun({ ...harness.deps, taskNotes: writer }, { ...claimed, signal: SIGNAL });
     assert.equal(outcome.state, "failed");
-    assert.deepEqual(publishedNotes(logs), []);
+    assert.deepEqual(readPersistedNotes(database), []);
   });
 });
