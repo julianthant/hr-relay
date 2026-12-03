@@ -2,9 +2,12 @@ import { createSeparationIdentityPacketFixture } from "../../support/helpers/sep
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { IdentityApprovalResultSchema, verifyIdentityApproval } from "../../../src/rules/separations/identity-approval.js";
-import { deriveIdentityEvidenceDigest } from "../../../src/rules/separations/identity-evidence.js";
-import { SeparationWritePlanSchema } from "../../../src/rules/separations/write-plan.js";
+import {
+  IdentityApprovalResultSchema,
+  verifyIdentityApproval,
+  deriveIdentityEvidenceDigest,
+  SeparationWritePlanSchema,
+} from "../../../src/rules/separations/index.js";
 import { uuidOf } from "../../support/helpers/backend/dashboard-harness.js";
 
 const { packetWithPlan } = createSeparationIdentityPacketFixture();

@@ -1,7 +1,7 @@
 import { createSeparationTaskFixtures, TaskRefusal } from "../../../support/helpers/separation-task-fixtures.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { KUALI_TERMINATION_TYPE_OPTIONS } from "../../../../src/rules/separations/termination-type.js";
+import { KUALI_TERMINATION_TYPE_OPTIONS } from "../../../../src/rules/separations/index.js";
 import { matchTerminationTypeTask } from "../../../../src/workflows/separations/tasks/match-termination-type.js";
 
 const { DOCUMENT, taskContext } = createSeparationTaskFixtures();

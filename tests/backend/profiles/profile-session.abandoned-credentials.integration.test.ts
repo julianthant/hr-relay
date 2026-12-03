@@ -8,7 +8,7 @@ import { it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createDuoCredentialStore } from "../../../src/backend/storage/configuration/duo-credential-store.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
 import { CanonicalCredentialHeadSchema } from "../../../src/backend/storage/configuration/canonical-credential-store.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";

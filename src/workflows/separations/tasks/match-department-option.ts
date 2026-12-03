@@ -3,7 +3,7 @@ import {
   MatchDepartmentOptionOutputSchema,
   SeparationsMatchDepartmentOption,
 } from "../../../models/workflows/separations/match-department-option.js";
-import { resolveKualiDepartmentOption } from "../../../rules/separations/department-option.js";
+import { resolveKualiDepartmentOption } from "../../../rules/separations/index.js";
 
 /** The department-option fold's refusal, executed. Nothing here decides — the fold does; this file turns a pure resolution into a run outcome with the right durable code. */
 export const matchDepartmentOptionTask = defineTask(SeparationsMatchDepartmentOption, {

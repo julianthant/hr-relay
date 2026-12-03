@@ -13,7 +13,7 @@ import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/r
 import { type WorkerPoolMember } from "../../../../../src/models/run/worker-slot.js";
 import { WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 
 const { stubLaunch, PL, required, cleanups, envelope, realStubSpawner, pidAlive, waitFor, cleanup } = createDashboardChildTestWorld(() => releaseAdmissionFixtures(), (root) => releaseAdmissionFixture(root));

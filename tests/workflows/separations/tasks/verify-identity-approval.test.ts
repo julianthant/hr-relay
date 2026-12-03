@@ -2,7 +2,7 @@ import { createSeparationTaskFixtures, TaskRefusal } from "../../../support/help
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { EidSchema, FingerprintSchema } from "../../../../src/rules/identity/ids.js";
-import { IdentityEvidencePacketSchema } from "../../../../src/rules/separations/identity-evidence.js";
+import { IdentityEvidencePacketSchema } from "../../../../src/rules/separations/index.js";
 import { verifyIdentityApprovalTask } from "../../../../src/workflows/separations/tasks/verify-identity-approval.js";
 
 const { taskContext } = createSeparationTaskFixtures();
