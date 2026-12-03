@@ -16,6 +16,38 @@ function world() {
   const fixture = assistantM1HistoryFixture({ now: NOW, acceptedAt: LATER }); databases.push(fixture.database); return fixture;
 }
 
+it("keeps queued turns and their attachment stages across repository restart, promotes only the head, and refuses to revive a removed send", () => {
+  const w = world(), conversationId = w.create(), attachmentId = randomUUID();
+  assert.deepEqual(w.history.queueView(conversationId, LATER), { revision: 0, activeId: null, items: [] });
+  w.history.stage({ id: attachmentId, conversationId, mediaType: "text/plain", name: "Notes.txt", bytes: new TextEncoder().encode("synthetic notes"), now: LATER });
+  const accepted = w.history.accept(w.input(conversationId));
+  assert.equal(accepted.state, "accepted");
+  const first = { operation: "enqueue" as const, expectedQueueRevision: 0, request: { conversationId, expectedRevision: w.revision(conversationId), messageId: randomUUID(), message: "First", attachments: [attachmentId] } };
+  const second = { operation: "enqueue" as const, expectedQueueRevision: 1, request: { ...first.request, messageId: randomUUID(), message: "Second", attachments: undefined } };
+  const preference = { slug: "gpt-6.1-sol", effort: "medium" } as const;
+  w.history.changeQueue(first, LATER, preference);
+  w.history.changeQueue(second, LATER, preference);
+  w.history.changeQueue({ operation: "edit", conversationId, messageId: first.request.messageId, expectedQueueRevision: 2, message: "Edited first" }, LATER);
+  w.history.changeQueue({ operation: "remove", conversationId, messageId: second.request.messageId, expectedQueueRevision: 3 }, LATER);
+  assert.throws(() => w.history.changeQueue(second, LATER, preference), /ASSISTANT_CONVERSATION_STALE/u);
+
+  const restarted = w.restart(), recovered = "2026-11-08T12:30:00.000Z";
+  assert.equal(restarted.settleInterrupted(recovered), 1);
+  assert.deepEqual(restarted.queueView(conversationId, recovered), { revision: 4, activeId: null,
+    items: [{ messageId: first.request.messageId, message: "Edited first", attachments: [{ id: attachmentId, name: "Notes.txt" }] }] });
+  const head = restarted.queueHead(conversationId, recovered); assert.ok(head);
+  assert.equal(head.mayAnswer, false);
+  const reread = restarted.conversation(conversationId, recovered); assert.ok(reread);
+  const nowSending = { ...w.input(conversationId), expectedRevision: reread.revision, messageId: head.request.messageId, text: head.request.message,
+    attachments: [attachmentId], now: recovered, queued: true as const };
+  assert.throws(() => w.outer(() => { restarted.accept(nowSending); throw new Error("rollback"); }), /rollback/u);
+  assert.equal(restarted.queueHead(conversationId, recovered)?.request.messageId, first.request.messageId);
+  assert.equal(restarted.accept(nowSending).state, "accepted");
+  assert.equal(restarted.queueHead(conversationId, recovered), undefined);
+  assert.deepEqual(restarted.turnAttachments(first.request.messageId, recovered).map(file => file.id), [attachmentId]);
+  assert.equal(restarted.repeat(nowSending)?.state, "repeat");
+});
+
 it("prepares real accepted metadata, pending usage and one atomic structured reply settlement", () => {
   const w = world(), id = w.create(), input = w.input(id), accepted = w.history.accept(input);
   assert.equal(accepted.state, "accepted"); if (accepted.state !== "accepted") assert.fail();

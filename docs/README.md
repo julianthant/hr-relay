@@ -2,14 +2,14 @@
 
 Start with the [codebase map](reference/codebase-structure.md) to find source, test, and documentation owners. For workflow changes, use the [workflow authoring guide](guides/workflow-authoring.md).
 
-Read the [root instructions](../AGENTS.md) for task rules. Use the [repository operating reference](../.agents/skills/hr-manage/references/operating-reference.md) for environment, porting, and conventions.
+Read the [root instructions](../AGENTS.md) for task rules. See the [runtime commands](../README.md#running-it) and [environment reference](reference/clock-config-secrets.md#environment-and-private-test-inputs) for setup. For operator workflow and run questions, use the [dashboard Assistant](../README.md#the-assistant).
 
 ## Folder map
 
 | Path | Contents |
 | --- | --- |
 | `reference/` | Current contracts, codebase map, and store catalog. |
-| `guides/` | Workflow authoring guide. |
+| `guides/` | Workflow authoring and Windows launcher guides. |
 | `guard-inventory.json` | Registered guards and their owners. |
 | `images/` | Images used by the repository README. |
 
@@ -28,6 +28,7 @@ Read the [root instructions](../AGENTS.md) for task rules. Use the [repository o
 
 ## Generated documents
 
+The workflow compiler derives descriptors and manifests from the registered definitions. See [Workflow authoring](guides/workflow-authoring.md#1--what-you-author-and-what-is-derived).
 
 ## Repository policy
 
@@ -35,4 +36,4 @@ Read the [root instructions](../AGENTS.md) for task rules. Use the [repository o
 
 ## Evidence
 
-The [task instructions](../AGENTS.md#what-to-build) own evidence placement, and the [Git instructions](../AGENTS.md#git) own worktree naming. Selector manifests used by semantic registry tests live under [`tests/support/fixtures/ui/`](../tests/support/fixtures/ui/).
+The [task instructions](../AGENTS.md#project-overview) own evidence placement, and the [Git instructions](../AGENTS.md#pr-instructions) own worktree naming. Selector manifests used by semantic registry tests live under [`tests/support/fixtures/ui/`](../tests/support/fixtures/ui/).

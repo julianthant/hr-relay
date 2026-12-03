@@ -94,8 +94,8 @@ describe("General ChatGPT account", () => {
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
     assert.equal(port.getSnapshot().state, "signed-out");
     await act(async () => reject(new Error("synthetic-refusal")));
-    assert.match(host?.textContent ?? "", /ChatGPT did not connect\. Try again\./u);
-    assert.equal(button("Connect").disabled, false);
+    assert.match(host?.textContent ?? "", /ChatGPT unavailable/u);
+    assert.equal(button("Retry").disabled, false);
     assert.equal(port.getSnapshot().state, "signed-out");
   });
 

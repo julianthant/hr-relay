@@ -1,4 +1,6 @@
 import type { createWorkerSlotRepository } from "./worker-slots.js";
+import type { createRunStateFacts, RunAdmissionFact, RunStepFact } from "./run-state-facts.js";
+import type { RunClaimToken } from "../../../models/run/worker.js";
 import { z } from "zod";
 import type { RunRecordRefusal } from "../../../models/config/authority.js";
 import type { ActiveRuntimeConfigRecord, RuntimeConfigClaimToken } from "../../../models/config/runtime-generation.js";
@@ -33,7 +35,7 @@ import type { createRunSearchIndex } from "./run-search-index.js";
 import type { AuthenticatedRunContinuation, continuationDelegationGroups } from "./run-continuation-delegation.js";
 import type { RunClaimOutcome, RunHeartbeatOutcome, RunUpdateOutcome, StartPlanConsumeOutcome, WorkerPoolPlanOutcome, RunAdmission } from "./run-store-contracts.js";
 import type { createTransactionHistory } from "./transaction-history.js";
-import type { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
+import type { WorkbookLibrary } from "./workbook-library.js";
 import type { DryRunScenarioResult } from "../../../models/trust/dry-run-scenario-result.js";
 import type { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
@@ -49,6 +51,7 @@ import type { createExclusiveSessionLeaseRepository } from "./exclusive-session-
 import type { AssistantM1HistoryRepository } from "./assistant-history.js";
 import type { AssistantProposalRepository } from "./assistant-proposals.js";
 import type { AssistantChainRepository } from "./assistant-chains.js";
+import type { RunWatchStore } from "./assistant-run-watches.js";
 import type { FailureTerminalizationStorageStep, SuccessTerminalizationStorageStep } from "./run-terminal-contracts.js";
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord, DiagnosticAttachmentStorageRecord } from "./storage-records.js";
 import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./write-commit-contracts.js";
@@ -99,6 +102,7 @@ type CommandAuditRepository = Readonly<{
   findSettingsHistory(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   /** Parked-write check audits for one run, oldest first. */
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
+  parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
 
 type RunLifecycleJournalRepository = Readonly<{
@@ -453,8 +457,14 @@ export type AuthorityRepositories = Readonly<{
   assistantHistory: AssistantM1HistoryRepository;
   assistantProposals: AssistantProposalRepository;
   assistantChains: AssistantChainRepository;
+  assistantRunWatches: RunWatchStore;
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: TimelineRepository;
+  runStateFacts: ReturnType<typeof createRunStateFacts> & {
+    changes(after?: number): { position: number; runIds: readonly string[] | null };
+    admit(runId: string, fact: RunAdmissionFact): void;
+    step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
+  };
   runs: RunRepository;
   failures: FailureRepository;
   runResults: RunResultRepository;
@@ -498,7 +508,7 @@ export type AuthorityRepositories = Readonly<{
     listByIntent(writeIntentId: string): readonly z.infer<typeof WriteAttemptRecordSchema>[];
   }>;
   generatedArtifacts: ReturnType<typeof createGeneratedArtifactRepository>;
-  workbooks: ReturnType<typeof createWorkbookLibraryRepository>;
+  workbooks: WorkbookLibrary;
   artifactOutbox: ArtifactOutboxRepository;
   artifactSinkHeads: ArtifactSinkHeadRepository;
 }>;

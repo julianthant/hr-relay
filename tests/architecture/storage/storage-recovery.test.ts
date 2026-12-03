@@ -53,6 +53,7 @@ describe("authority.health preflight and static recovery boundary", () => {
       "src/backend/storage/sqlite/assistant-history.ts",
       "src/backend/storage/sqlite/assistant-model-preference.ts",
       "src/backend/storage/sqlite/assistant-proposals.ts",
+      "src/backend/storage/sqlite/assistant-run-watches.ts",
       "src/backend/storage/sqlite/authority-change-admission.ts",
       "src/backend/storage/sqlite/authority-connection.ts",
       "src/backend/storage/sqlite/authority-dashboard-snapshot.ts",
@@ -81,12 +82,15 @@ describe("authority.health preflight and static recovery boundary", () => {
       "src/backend/storage/sqlite/run-record-row.ts",
       "src/backend/storage/sqlite/run-search-index.ts",
       "src/backend/storage/sqlite/run-settlement-row.ts",
+      "src/backend/storage/sqlite/run-state-facts.ts",
       "src/backend/storage/sqlite/run-summaries.ts",
       "src/backend/storage/sqlite/settings-activation.ts",
       "src/backend/storage/sqlite/settings-storage.ts",
       "src/backend/storage/sqlite/timeline-repository.ts",
       "src/backend/storage/sqlite/transaction-selection.ts",
       "src/backend/storage/sqlite/workbook-library-repository.ts",
+      "src/backend/storage/sqlite/workbook-migrations.ts",
+      "src/backend/storage/sqlite/workbook-storage-shared.ts",
       "src/backend/storage/sqlite/worker-slots.ts",
     ].sort();
     const sourceFiles = gitVisibleFiles(["src"]).filter(

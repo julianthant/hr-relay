@@ -1,19 +1,19 @@
+import { AssistantTransportRequestSchema, clientDoor, send, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 import { editScenarios } from "../../../assistant/scenarios/applied-edits.js";
 import { undoEditScenarios, undoVersionScenarios } from "../../../assistant/scenarios/undo-edits.js";
-import { faultAuthoritySnapshot, assertHttpFaultOnly, assertOnlyLoopStallWrites, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
-import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantM1Request, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
+import { runWatchScenario } from "../../../assistant/scenarios/run-watch.js";
+import { faultAuthoritySnapshot, assertHttpFaultOnly, assertOnlyLoopStallWrites } from "../../../../support/helpers/backend/http-route-harness.js";
+import { AssistantAcceptedTurnSchema, AssistantM1RespondEnvelopeSchema, assistantSessionAttribution, type AssistantDataTarget, type AssistantM1RespondEnvelope } from "../../../../../src/models/dashboard/assistant.js";
 import { encodeEditableWorkbook } from "../../../../../src/models/dashboard/workbooks.js";
 import type { WorkbookLibraryChangeSchema } from "../../../../../src/models/dashboard/workbook-library.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantHistoryOperation } from '../../../../../src/models/dashboard/assistant.js';
+import { AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema } from '../../../../../src/models/dashboard/assistant.js';
 import { openReadOnlyDatabase } from "../../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import configuredSources from "../../../../../config/dashboard-workflow-sources.json";
 import { z } from "zod";
 import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,35 +23,35 @@ import { populateGlobal } from "vitest/runtime";
 import { DashboardApp } from "../../../../../src/dashboard/app/dashboard-app.js";
 import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
 import * as workerCapacity from "../../../../../src/backend/runs/commands/run-worker-capacity.js";
-
 import * as assistantComposition from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import { attributionOwnsCommand } from "../../../../../src/backend/app/composition/dashboard/assistant.js";
-import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
 import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
-import { ASSISTANT_WORKFLOW_FACTS_PATH, assistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
-import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
-import { ASSISTANT_FAILURES, AssistantInferenceRequestSchema } from "../../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_FAILURES } from "../../../../../src/models/dashboard/assistant.js";
 import { derivePersistedSettingsFingerprint, deriveSettingsPatchFingerprint, mergeSettingsPatch, SETTINGS_SCHEMA_HASH } from "../../../../../src/models/config/settings.js";
 import { CommandResultSchema, deriveSettingsCommandFingerprint, SettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
-import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
-import { chatGptFixture } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 import { healthyRuntimePreflightRunners } from "../../../../support/fixtures/preflight-seams.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { DASHBOARD_TAB_HEADER } from "../../../../../src/dashboard/client/transport.js";
 import { RunDetailWireSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
-import { ScriptedWorkerChild } from "../../../../support/helpers/backend/fake-worker-port.js";
+import { ScriptedWorkerChild, scriptedWorkerSpawner } from "../../../../support/helpers/backend/fake-worker-port.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
+import { buildRunResult } from "../../../../../src/backend/runs/lifecycle/run-result.js";
+import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
+import { ReadActiveStatus } from "../../../../../src/models/workflows/person-lookup/read-active-status.js";
+import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
+import { PERSON_LOOKUP_ACTIVE, personLookupTerminalIdentityEvidence } from "../../../../support/helpers/run-integration-world.js";
+import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { admitFixtureSlot } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, SourceSurfaceIdSchema, WorkflowIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
-import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugins/plugin.js";
-import { createAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { createAssistantController, useAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import { AssistantReplyParts } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { createAssistantHistory } from "../../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import type { AssistantTypedProposalPorts } from "../../../../../src/backend/assistant/typed-proposals.js";
@@ -76,28 +76,8 @@ vi.mock("../../../../../src/backend/assistant/typed-proposals.js", async importO
   } };
 });
 
-type Door = { history(operation: AssistantHistoryOperation): Promise<unknown>; respond(request: AssistantM1Request): Promise<unknown> };
-const clientDoor = (client: ReturnType<typeof createDashboardClient>): Door => ({
-  history: operation => { if (client.assistantHistoryWrite === undefined) throw new Error('assistant history owner required'); return client.assistantHistoryWrite(operation); },
-  respond: request => client.assistantRespond(request) });
-/** One message in a new served chat. Returns the settled result. */
-async function send(door: Door, input: Omit<AssistantM1Request, 'conversationId' | 'expectedRevision' | 'messageId'>) {
-  const conversationId = randomUUID();
-  assert.equal(AssistantHistoryResultSchema.parse(await door.history({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
-  const envelope = AssistantM1RespondEnvelopeSchema.parse(await door.respond({ conversationId, expectedRevision: 1, messageId: randomUUID(), ...input }));
-  assert.equal(envelope.kind, 'result'); if (envelope.kind !== 'result') throw new Error('settled result required');
-  const { result } = envelope;
-  return result.state === 'answered' ? { state: result.state, text: replyText(result.reply.parts) }
-    : { state: 'refused', code: result.reason, message: ASSISTANT_FAILURES[result.reason] };
-}
-
-
-const AssistantTransportRequestSchema = AssistantInferenceRequestSchema.safeExtend({
-  store: z.literal(false), stream: z.literal(true), parallel_tool_calls: z.literal(false),
-  include: z.tuple([z.literal("reasoning.encrypted_content")]),
-});
-
 const FAILURE_REPORT_TOOL_TOKENS = 152;
+const WATCH_TOOL_TOKENS = 160;
 
 function measureWithoutNavigation(body: string, request: z.infer<typeof AssistantTransportRequestSchema>): number {
   const tools = request.tools.flatMap(namespace => namespace.tools);
@@ -108,119 +88,29 @@ function measureWithoutNavigation(body: string, request: z.infer<typeof Assistan
   const failureReport = tools.find(tool => tool.name === "report_failure_patterns");
   assert.ok(failureReport, "the composed assistant offers failure reports");
   assert.ok(Math.ceil(Buffer.byteLength(`,${JSON.stringify(failureReport)}`) / 4) <= FAILURE_REPORT_TOOL_TOKENS, "failure report tool definition budget");
+  const watcher = tools.find(tool => tool.name === "change_run_watch");
+  assert.ok(watcher, "the composed assistant offers run watches");
+  const watcherBytes = Buffer.byteLength(`,${JSON.stringify(watcher)}`);
+  assert.ok(Math.ceil(watcherBytes / 4) <= WATCH_TOOL_TOKENS, "watch tool definition budget");
   return Math.ceil((Buffer.byteLength(body) - navigationBytes) / 4);
 }
 
 function assertEditBudget(measured: readonly number[], expectedRequests: number, scenario: Readonly<{ name: string; largestRequest: number; total: number }>) {
   assert.equal(measured.length, expectedRequests, scenario.name);
   const peak = Math.max(...measured), total = measured.reduce((sum, count) => sum + count, 0);
-  const peakLimit = scenario.largestRequest + FAILURE_REPORT_TOOL_TOKENS, totalLimit = scenario.total + expectedRequests * FAILURE_REPORT_TOOL_TOKENS;
+  const toolAllowance = FAILURE_REPORT_TOOL_TOKENS + WATCH_TOOL_TOKENS;
+  const peakLimit = scenario.largestRequest + toolAllowance, totalLimit = scenario.total + expectedRequests * toolAllowance;
   console.info(`assistant-edit-budget | ${scenario.name} | ${String(expectedRequests)} | ${String(peak)} / ${String(total)} | ${String(scenario.largestRequest)} / ${String(scenario.total)} | ${String(peakLimit)} / ${String(totalLimit)}`);
   assert.ok(peak <= peakLimit, scenario.name);
   assert.ok(total <= totalLimit, scenario.name);
 }
 
-type ServedAssistantFixture = {
-  profile: Awaited<ReturnType<typeof createBoundProfileFixture>>;
-  context: ReturnType<ReturnType<typeof composeProfileRuntime>['selectedContext']>;
-  transport: Awaited<ReturnType<typeof chatGptFixture>>;
-  clock: Awaited<ReturnType<typeof chatGptFixture>>['clock'];
-  originalFetch: typeof fetch;
-  origin: string;
-  post: (path: string, value: unknown) => Promise<unknown>;
-};
 function readFixtureAuthority<T>(context: ServedAssistantFixture["context"], read: (database: ReturnType<typeof openReadOnlyDatabase>) => T): T {
   const path = join(context.admission.stateRoot, "state.db");
   context.admission.assertReadOnlyAuthorityDatabase(path);
   using database = openReadOnlyDatabase(path, 250);
   database.exec("BEGIN");
   return read(database);
-}
-
-type ServedAssistantOwner = {
-  profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>;
-  transport?: Awaited<ReturnType<typeof chatGptFixture>>;
-  runtime?: ReturnType<typeof composeProfileRuntime>;
-  dashboard?: Awaited<ReturnType<typeof composeDashboardRuntime>>;
-  fetchProbe?: { mockRestore(): void };
-  unsettled: Error;
-  primary?: { error: unknown };
-  failures: unknown[];
-};
-let servedAssistantOwner: ServedAssistantOwner | undefined;
-async function withServedAssistant(body: (fixture: ServedAssistantFixture) => Promise<void>,
-  workerProcess?: Parameters<typeof composeDashboardRuntime>[0]["workerProcess"],
-  preflightRunnerFactory: Parameters<typeof composeDashboardRuntime>[0]["preflightRunnerFactory"] = healthyRuntimePreflightRunners,
-  beforeDashboard?: (context: ServedAssistantFixture["context"], clock: ServedAssistantFixture["clock"]) => void) {
-  if (servedAssistantOwner !== undefined) {
-    const error = servedAssistantOwner.primary === undefined ? servedAssistantOwner.unsettled : servedAssistantOwner.primary.error;
-    if (error instanceof Error) throw error;
-    throw new AggregateError([error], 'Predecessor assistant fixture remains unproved', { cause: error });
-  }
-  const owner: ServedAssistantOwner = { unsettled: new Error('Predecessor assistant fixture is unsettled'), failures: [] };
-  servedAssistantOwner = owner;
-  let ready = false;
-  let primary: { error: unknown } | undefined;
-  try {
-    const f = await createBoundProfileFixture();
-    owner.profile = f;
-    const transport = await chatGptFixture(f.admission);
-    owner.transport = transport;
-    const originalFetch = globalThis.fetch;
-    const fetchProbe = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-    if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return originalFetch(input, init);
-    return transport.transport(input, init);
-  });
-    owner.fetchProbe = fetchProbe;
-    const clock = transport.clock;
-    const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-    owner.runtime = runtime;
-    for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
-    const sources = z.record(z.string(), z.enum(["mock", "served", "hidden"])).parse(configuredSources);
-    const target = join(f.workspace, ASSISTANT_WORKFLOW_FACTS_PATH);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, `${assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => sources[descriptor.id] === "served")).bytes}\n`);
-    const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
-    assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("selected fixture required");
-    const context = runtime.selectedContext(active.token);
-    const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
-    beforeDashboard?.(context, clock);
-    const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
-      clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
-      ...(workerProcess === undefined ? {} : { workerProcess }) });
-    owner.dashboard = dashboard;
-    const origin = `http://127.0.0.1:${String(dashboard.port)}`;
-    const post = async (path: string, value: unknown): Promise<unknown> => {
-      const response = await originalFetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(value) });
-      const body: unknown = await response.json(); return body;
-    };
-
-    ready = true;
-    // The startup storage-health pass writes its rows on its own schedule; settle it so no checked span contains it.
-    await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
-      || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
-    await body({ profile: f, context, transport, clock, originalFetch, origin, post });
-  } catch (error) { primary = { error }; owner.primary = primary; }
-  if (!ready) {
-    const error = primary?.error;
-    if (error instanceof Error) throw error;
-    throw new AggregateError([error], 'Assistant fixture construction failed', { cause: error });
-  }
-  try {
-    assert.ok(owner.runtime);
-    assert.ok(owner.transport);
-    assert.ok(owner.fetchProbe);
-    assert.ok(owner.profile);
-    if (owner.dashboard !== undefined) await owner.dashboard.stop(); else await owner.runtime.close();
-    await owner.transport.cleanup();
-    owner.fetchProbe.mockRestore();
-    await owner.profile.close();
-    servedAssistantOwner = undefined;
-  } catch (error) { owner.failures.push(error); owner.primary ??= { error }; }
-  if (primary !== undefined || owner.failures.length > 0) throw new AggregateError(
-    [...(primary === undefined ? [] : [primary.error]), ...owner.failures],
-    'Composed assistant fixture failed', { cause: primary === undefined ? owner.failures[0] : primary.error });
 }
 
 function seedAssistantReadRun({ context, clock }: Pick<ServedAssistantFixture, 'context' | 'clock'>) {
@@ -257,11 +147,9 @@ it('serves the read tools through authenticated composition without private prov
     assert.equal(response.status, 200, wire);
     const detail = RunDetailWireSchema.parse(JSON.parse(wire));
     assert.equal(detail.timeline.events.length, 12, wire);
-
     const mainRunDetail = pluginComposition.mock.lastCall?.[0].runDetail;
     assert.ok(mainRunDetail);
     await vi.waitFor(() => assert.equal(buildRunDetail(mainRunDetail, run.envelope.runId).timeline.events.length, 12));
-
     const ask = (message: string, selected?: string) => send(clientDoor(client), { message, ...(selected === undefined ? {} : { subjectRef: selected }) });
     const outputs: unknown[] = [];
     let turns = 0;
@@ -284,7 +172,7 @@ it('serves the read tools through authenticated composition without private prov
       commands: database.prepare('SELECT * FROM commands ORDER BY id').all(), audits: database.prepare('SELECT * FROM command_audits ORDER BY id').all(),
     }));
     const before = durable();
-    assert.deepEqual(await ask('Explain this run', subjectRef), { state: 'answered', text: `Person Lookup · EID ${EXECUTOR_EID} · ${run.envelope.enqueuedAt} · attempt ${String(run.envelope.attempt)} is ${detail.header.status}.` });
+    assert.deepEqual(await ask('Explain this run', subjectRef), { state: 'answered', text: `Person Lookup · EID ${EXECUTOR_EID} is ${detail.header.status}.` });
     assert.equal(turns, 3);
     const [read, logs] = outputs;
     assert.deepEqual(z.object({ status: z.string(), version: z.number(), attempt: z.number(), workflow: z.string() }).parse(read),
@@ -413,6 +301,83 @@ it('admits no assistant command outside a claimed proposal row or session claim'
   });
 });
 
+it(runWatchScenario.name, async () => {
+  await withServedAssistant(async fixture => {
+    const { origin, transport, clock, post } = fixture, { run, subjectRef } = seedAssistantReadRun(fixture);
+    const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID();
+    assert.equal((await client.assistantHistoryWrite?.({ operation: 'create', conversationId, title: 'Run watch' }))?.state, 'saved');
+    let calls = 0, watchRequestTokens = 0;
+    transport.setResponse(init => {
+      assert.ok(typeof init.body === 'string');
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
+      if (init.body.includes('Tell me when this run started.')) {
+        const token = /selected the run (\[\[R1\.g\d+\]\])/u.exec(init.body)?.[1];
+        assert.ok(token);
+        return new Response(completedResponseStream([{ type: 'function_call', namespace: 'relay', name: 'change_run_watch', call_id: 'refused_watch',
+          status: 'completed', arguments: JSON.stringify({ run: token }) }], request.model, 'resp_refused_watch'), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      calls++;
+      let output: unknown[];
+      if (calls === 1) {
+        assert.ok(request.tools[0]?.tools.some(tool => tool.name === 'change_run_watch'));
+        assert.equal(init.body.includes(run.envelope.runId), false);
+        const token = /selected the run (\[\[R1\.g\d+\]\])/u.exec(init.body)?.[1];
+        assert.ok(token);
+        watchRequestTokens = Math.ceil(Buffer.byteLength(init.body) / 4);
+        output = [{ type: 'function_call', namespace: 'relay', name: 'change_run_watch', call_id: 'watch', status: 'completed',
+          arguments: JSON.stringify({ run: token }) }];
+      } else if (calls === 2) {
+        output = [{ type: 'function_call', namespace: 'relay', name: 'propose_workflow_start', call_id: 'propose', status: 'completed',
+          arguments: JSON.stringify({ workflow: 'person-lookup', entries: [EXECUTOR_EID], dryRun: false }) }];
+      } else {
+        assert.equal(calls, 3, 'a watch event or typed yes made a provider request');
+        output = [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'The plan is ready for review.' }] }];
+      }
+      return new Response(completedResponseStream(output, request.model, `resp_watch_${String(calls)}`), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    const respond = (message: string, expectedRevision: number, selected?: string) => client.assistantRespond({ conversationId, expectedRevision, message,
+      messageId: randomUUID(), ...(selected === undefined ? {} : { subjectRef: selected }) });
+    assert.deepEqual(await send(clientDoor(client), { message: 'Tell me when this run started.', subjectRef }),
+      { state: 'refused', code: 'ASSISTANT_WATCH_TARGET_REQUIRED', message: 'Which run or batch should I watch or unwatch?' });
+    const subscribed = await respond(runWatchScenario.message, 1, subjectRef);
+    assert.ok(subscribed.kind === 'result' && subscribed.result.state === 'answered' && subscribed.receipt);
+    assert.equal(replyText(subscribed.result.reply.parts), runWatchScenario.reply);
+    console.info(`assistant-scenario | ${runWatchScenario.name} | ${String(watchRequestTokens)} | ${String(watchRequestTokens)}`);
+    assert.ok(watchRequestTokens > 0 && watchRequestTokens <= runWatchScenario.budget.largestRequest && watchRequestTokens <= runWatchScenario.budget.total);
+
+    const proposed = await respond(`Start Person Lookup for ${EXECUTOR_EID}.`, subscribed.receipt.revision);
+    assert.ok(proposed.kind === 'result' && proposed.result.state === 'answered');
+    const proposal = fixture.context.database.authority.assistantProposals.open(conversationId);
+    assert.ok(proposal);
+    const providerCalls = transport.calls.length;
+    assert.equal((await client.assistantHistory?.())?.watchEvents?.length, 0);
+    assert.equal(CommandResultSchema.parse(await post('commands', { commandId: randomUUID(), requestedAt: clock.now().toISOString(),
+      requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: 'queue-row', family: 'run', type: 'cancel', target: { runId: run.envelope.runId, expectedVersion: run.version } })).state, 'applied');
+
+    const event = await vi.waitFor(async () => {
+      const history = await client.assistantHistory?.();
+      assert.equal(history?.watchEvents?.length, 1);
+      const event = history?.watchEvents?.[0]; assert.ok(event);
+      return event;
+    }, { timeout: 10_000, interval: 50 });
+    assert.equal(event.conversationId, conversationId);
+    assert.equal(event.state, 'finished');
+    assert.deepEqual(event.target, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
+    const chat = await client.assistantConversation?.(conversationId); assert.ok(chat);
+    const caption = chat.messages.at(-1); assert.ok(caption);
+    assert.equal(caption.id, event.id);
+    assert.equal(caption.payload.recording.kind, 'run-watch');
+    assert.deepEqual(caption.payload.parts, [{ kind: 'text', runs: [{ kind: 'plain', text: `${event.title}. ` }, { kind: 'link', label: 'View run', target: event.target }] }]);
+    assert.equal(transport.calls.length, providerCalls);
+
+    const answered = await respond('yes', chat.revision);
+    assert.ok(answered.kind === 'result' && answered.result.state === 'answered');
+    assert.equal(fixture.context.database.authority.assistantProposals.read(proposal.snapshot.id)?.lifecycle.state, 'answered');
+    assert.equal(transport.calls.length, providerCalls);
+    assert.deepEqual((await client.assistantHistory?.())?.watchEvents, [event]);
+  }, { spawn: request => new ScriptedWorkerChild(7002, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+}, 45_000);
+
 it('serves chain progress and stops the whole chain through the chip’s guarded Cancel', async () => {
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), abort = new AbortController();
@@ -455,6 +420,12 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
       assert.equal(calls, 1);
       const record = context.database.authority.runs.get(chip.runId);
       assert.ok(record?.lifecycle.state === 'terminal' && record.lifecycle.outcome === 'cancelled');
+      await vi.waitFor(async () => {
+        const history = await client.assistantHistory?.();
+        assert.deepEqual(history?.watchEvents?.map(event => [event.conversationId, event.target.runId, event.state]), [[conversationId, chip.runId, 'finished']]);
+        assert.equal((await client.assistantConversation?.(conversationId))?.messages.filter(row => row.payload.recording.kind === 'run-watch').length, 1);
+      }, { timeout: 10_000, interval: 50 });
+      assert.equal(calls, 1);
     } finally {
       abort.abort();
       await sending.catch(() => undefined);
@@ -488,10 +459,20 @@ it('starts with an interrupted chain stopped and resumes only on an explicit Ret
   });
 });
 
-it('recovers a served read-only session after a lost reply, serves it in Queue and Logs, and cancels it with Stop', async () => {
-  // A worker that never becomes ready keeps the started run queued, so Stop has a live run to cancel.
-  await withServedAssistant(async ({ context, transport, origin, originalFetch, clock }) => {
+it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session after a lost reply in Queue and Logs with Stop', async workflowId => {
+  const workers: ScriptedWorkerChild[] = [];
+  await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const served = createDashboardClient({ baseUrl: origin });
+    assert.equal(context.database.authority.workerSlots.active(workflowId).length, 0);
+    if (workflowId === 'ucpath-check') {
+      const plan = await served.submitStartPlan({ workflowId, submissions: [{ emplId: EXECUTOR_EID, checkKind: 'job-row' }], dryRun: false,
+        browserMode: 'headless', captureBrowserScreenshots: false });
+      assert.equal(plan.planned.length, 1);
+      const attemptedStart = CommandResultSchema.parse(await post('commands', { family: 'start', type: 'start-run',
+        commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: 'dashboard',
+        target: { workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints }));
+      assert.ok(attemptedStart.state === 'rejected' && attemptedStart.code === 'policy-refused', JSON.stringify(attemptedStart));
+    }
     const deliveries: { messageId: string; kind: AssistantM1RespondEnvelope['kind'] }[] = [];
     const client = { ...served, async assistantRespond(...args: Parameters<typeof served.assistantRespond>) {
       const [request] = args;
@@ -505,7 +486,7 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
       if (typeof init.body !== 'string') throw Error('synthetic request body required');
       const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       turns++;
-      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', arguments: JSON.stringify({ workflow: 'person-lookup', entries: [EXECUTOR_EID] }), status: 'completed' }]
+      const output = turns === 1 ? [{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', arguments: JSON.stringify({ workflow: workflowId, entries: [EXECUTOR_EID] }), status: 'completed' }]
         : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Started.' }] }];
       return new Response(completedResponseStream(output, request.model, `resp_${String(turns)}`), { headers: { 'Content-Type': 'text/event-stream' } });
     });
@@ -522,7 +503,8 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
         return history.outcome(chatId, messageId);
       },
       refresh: () => history.refresh(chatId), unsaved: () => { history.unsaved(); } });
-    controller.action({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.action({ type: 'send' });
+    controller.action({ type: 'edit', value: workflowId === 'ucpath-check' ? `Run ucpath-check for ${EXECUTOR_EID}` : `Look up ${EXECUTOR_EID}` });
+    controller.action({ type: 'send' });
     await vi.waitFor(() => assert.equal(controller.snapshot().turn.state, 'failed'), { timeout: 30_000, interval: 50 });
     assert.equal(controller.snapshot().sessions?.length ?? 0, 0);
     controller.action({ type: 'retry' });
@@ -539,6 +521,11 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     const [startId] = commandId; assert.equal(commandId.length, 1); assert.ok(startId);
     const claimed = starts.byCommand(startId.id), start = context.database.authority.commands.get(startId.id); assert.ok(claimed); assert.ok(start);
     assert.deepEqual(claimed.outcome, { state: 'started', runIds: [runId] });
+    assert.equal(claimed.claim.dryRun, false);
+    assert.equal(claimed.claim.command.target.workflowId, workflowId);
+
+    await vi.waitFor(() => assert.equal(workers.length, 1, 'Assistant start launches a worker from an empty pool'), { timeout: 10_000, interval: 50 });
+    assert.deepEqual(context.database.authority.workerSlots.active(workflowId).map(slot => slot.workerId), workers.map(worker => worker.workerId));
     // The composed submit refuses any attribution but the owning claim's, before the kernel sees the command.
     const owned = assistantSessionAttribution(claimed.claim), profileId = context.admission.profileBinding.profileId, store = context.database.authority.assistantProposals;
     assert.equal(attributionOwnsCommand(store, start, owned, profileId), true);
@@ -557,7 +544,8 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     assert.deepEqual(row.startedBy, { kind: 'assistant', readOnly: true });
     // The real dashboard app, mounted over the composed backend, selects the served run and shows the line in its Queue and its Logs header.
     const { actor } = await served.bootstrap(), line = `Started by the assistant for ${actor.label} · read only`;
-    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: `${origin}/?day=${day.day}`, pretendToBeVisual: true });
+    const openRun = workflowId === 'ucpath-check' ? `&run=${runId}` : '';
+    const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: `${origin}/?day=${day.day}${openRun}`, pretendToBeVisual: true });
     const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
     Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
     Reflect.set(dom.window.navigator, 'locks', { request: async (_name: string, run: () => unknown) => run() });
@@ -569,7 +557,7 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     try {
       await act(async () => root.render(createElement(DashboardClientProvider, { client: appClient, children: createElement(DashboardApp) })));
       await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-queue-column')?.textContent ?? '', new RegExp(line)), { timeout: 20_000, interval: 100 });
-      await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
+      if (workflowId === 'person-lookup') await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
       await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-log-column')?.textContent ?? '', new RegExp(line)), { timeout: 30_000, interval: 100 });
     } finally {
       await act(async () => root.unmount());
@@ -586,7 +574,121 @@ it('recovers a served read-only session after a lost reply, serves it in Queue a
     assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
     assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
     controller.retire();
-  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: false, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
+  }, { spawn: scriptedWorkerSpawner(workers) });
+});
+
+it.each([
+  { timing: 'after Running paints', label: 'Done' },
+  { timing: 'before the start reply settles', label: 'Done' },
+  { timing: 'after an interruption', label: 'Stopped' },
+])('updates the open Assistant card to $label $timing', async ({ timing, label }) => {
+  await withServedAssistant(async ({ context, transport, origin, clock }) => {
+    const client = createDashboardClient({ baseUrl: origin }), abort = new AbortController();
+    const assistantHistory = client.assistantHistory?.bind(client), assistantConversation = client.assistantConversation?.bind(client);
+    const assistantHistoryWrite = client.assistantHistoryWrite?.bind(client);
+    assert.ok(assistantHistory && assistantConversation && assistantHistoryWrite);
+    const history = await createAssistantHistory({ assistantHistory, assistantConversation, assistantHistoryWrite }, { getItem: () => null, removeItem() {} }, context.admission.profileBinding.profileId, abort.signal);
+    const chatId = history.chats.selectedId?.(); assert.ok(chatId);
+    const { database } = context, { runs, runCheckpoints, workerSlots } = database.authority;
+    const workflow = personLookupDescriptor.id;
+    function takeRun() {
+      const [slot] = workerSlots.active(workflow); assert.ok(slot);
+      const { workerId } = slot, now = clock.now().toISOString();
+      const claimed = runs.claimNext({ workflow, workerId, now }); assert.ok(claimed.state === 'claimed');
+      const { runId } = claimed.run.envelope, claim = { workerId, claimGeneration: claimed.run.claimGeneration };
+      const times = { workerId, claimedAt: now, heartbeatAt: now };
+      const validating = runs.transition({ runId, expectedVersion: claimed.run.version, now, claim, lifecycle: { state: 'validating', ...times } });
+      assert.ok(validating.state === 'applied');
+      const running = runs.transition({ runId, expectedVersion: validating.run.version, now, claim, lifecycle: { state: 'running', currentNodeId: 'active-status', ...times } });
+      assert.ok(running.state === 'applied');
+      return running.run;
+    }
+    function finish(run: ReturnType<typeof takeRun>) {
+      assert.ok(run.lifecycle.state === 'running');
+      const { envelope } = run, now = clock.now().toISOString();
+      const checkpoint = RunCheckpointRecordSchema.parse({ workflowId: workflow, itemId: envelope.itemId, runId: envelope.runId,
+        nodeId: 'active-status', attempt: envelope.attempt, claimGeneration: run.claimGeneration,
+        output: { schemaHash: deriveSchemaHash(ReadActiveStatus.output, 'output'), value: PERSON_LOOKUP_ACTIVE },
+        descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, implFingerprint: envelope.configFingerprint,
+        provenance: [{ path: 'state', source: 'derived', observedAt: now, originalObservedAt: now }], writtenAt: now });
+      const identity = personLookupTerminalIdentityEvidence(run);
+      for (const entry of identity) if (entry.state === 'resolved') runCheckpoints.insert(entry.checkpoint);
+      runCheckpoints.insert(checkpoint);
+      const built = buildRunResult(personLookupDescriptor, run, [...identity, { state: 'resolved', nodeId: 'active-status', checkpoint },
+        { state: 'not-run', nodeId: 'crm-dates', reason: 'condition-false' }], clock);
+      const { runId, workflowId, attempt, descriptorVersion, contractFingerprint, resultDigest } = built.record;
+      const result = database.terminalizeSuccess({ result: built.record, authorization: { kind: 'done', runId, workflowId, attempt, descriptorVersion,
+        contractFingerprint, resultDigest, expectedVersion: run.version, authorizedAt: now,
+        claim: { workerId: run.lifecycle.workerId, claimGeneration: run.claimGeneration } } }, built.authorization);
+      assert.equal(result.state, 'applied');
+    }
+    transport.setResponse(init => {
+      assert.ok(typeof init.body === 'string');
+      const { model, input } = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), last = input.at(-1);
+      if (last !== undefined && 'type' in last && last.type === 'function_call_output') {
+        const { runs: [token] } = z.strictObject({ runs: z.array(z.string()).length(1) }).parse(JSON.parse(last.output));
+        if (timing === 'before the start reply settles') finish(takeRun());
+        return new Response(completedResponseStream([{ type: 'message', role: 'assistant', status: 'completed',
+          content: [{ type: 'output_text', text: `Started ${token}.` }] }], model, 'resp_run_status_reply'), { headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return new Response(completedResponseStream([{ type: 'function_call', namespace: 'relay', name: 'start_session', call_id: 'start', status: 'completed',
+        arguments: JSON.stringify({ workflow, entries: [EXECUTOR_EID] }) }], model, 'resp_run_status_start'), { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: origin, pretendToBeVisual: true });
+    const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
+    const actEnvironment: unknown = Reflect.get(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+    const host = dom.window.document.getElementById('root')!;
+    const root = createRoot(host);
+    let controller!: ReturnType<typeof useAssistantController>, opened: AssistantDataTarget | undefined;
+    function OpenConversation() {
+      controller = useAssistantController(client, 'run-card-test', undefined, false, chatId, undefined, { history, readModels: false });
+      const parts = controller.state.messages.flatMap(message => message.parts ?? []);
+      const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
+      return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });
+    }
+    const card = () => host.querySelector('.reply-session');
+    const waitForStatus = async (status: string) => vi.waitFor(async () => {
+      await act(async () => {});
+      assert.equal(card()?.querySelector('small')?.textContent, status);
+    }, { timeout: 8_000, interval: 50 });
+    try {
+      await act(async () => root.render(createElement(OpenConversation)));
+      await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
+      if (timing !== 'before the start reply settles') {
+        await waitForStatus('Queued');
+        assert.ok(card()?.querySelector('.reply-spinner'));
+        assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
+        const running = takeRun();
+        await waitForStatus('Running');
+        if (label === 'Done') finish(running);
+        else {
+          assert.ok(running.lifecycle.state === 'running');
+          const now = clock.now().toISOString();
+          const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
+            claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
+          assert.equal(stopped.state, 'applied');
+        }
+      }
+      await waitForStatus(label);
+      assert.ok(card()?.querySelector('.reply-spinner, button') === null);
+      const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
+      const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
+      assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
+      await act(async () => link.click());
+      assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
+    } finally {
+      abort.abort();
+      await act(async () => root.unmount());
+      dom.window.close();
+      Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
+      for (const key of globals.keys) { const original = globals.originals.get(key); if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original); }
+    }
+  }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) },
+  healthyRuntimePreflightRunners, (context, clock) => {
+    context.database.withAuthorityTransaction(repositories => admitFixtureSlot(repositories, personLookupDescriptor.id, 1, clock.now().toISOString()));
+  });
 });
 
 it.each([

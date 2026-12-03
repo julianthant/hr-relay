@@ -11,7 +11,8 @@ import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import { createDashboardClient } from '../../../src/dashboard/client/index.js';
 import { SETTINGS_READ_DEADLINE_MS } from '../../../src/dashboard/client/read-deadline.js';
 import type { WorkbookLibraryQueries } from '../../../src/dashboard/client/queries/workbook-library-queries.js';
-import { SavedWorkbookSchema, encodeEditableWorkbook, type SavedWorkbook, type WorkbookSummary } from '../../../src/models/dashboard/workbooks.js';
+import { SavedWorkbookSchema, encodeEditableWorkbook, encodeSavedWorkbook, type SavedWorkbook, type WorkbookSummary } from '../../../src/models/dashboard/workbooks.js';
+import type { EditableWorkbook } from '../../../src/rules/spreadsheets/workbook-io.js';
 const book = () => ({ ...newEditableWorkbook(), libraryId: 'saved' });
 const saved = (version = 3, workbook = book()): SavedWorkbook => SavedWorkbookSchema.parse({ libraryId: workbook.libraryId, version, createdAt: '2026-10-01T00:00:00Z', savedAt: '2026-10-15T00:00:00Z', workbook });
 const summaryOf = (record: SavedWorkbook): WorkbookSummary => ({ libraryId: record.libraryId, name: record.workbook.name, typeId: 'general', version: record.version, createdAt: record.createdAt, savedAt: record.savedAt,
@@ -21,7 +22,7 @@ const summaryOf = (record: SavedWorkbook): WorkbookSummary => ({ libraryId: reco
 function setup() {
   const client = {
     workbookClone: vi.fn<WorkbookLibraryQueries['workbookClone']>(async () => { throw new Error('Unexpected workbookClone call'); }),
-    workbookImportSharePoint: vi.fn<WorkbookLibraryQueries['workbookImportSharePoint']>(async () => { throw new Error('Unexpected workbookImportSharePoint call'); }),
+    workbookImport: vi.fn<WorkbookLibraryQueries['workbookImport']>(async () => { throw new Error('Unexpected workbookImport call'); }),
     workbookCompatibility: vi.fn<WorkbookLibraryQueries['workbookCompatibility']>(async () => WorkbookCompatibilitySchema.parse({ workflows: [], libraries: [
       { libraryId: 'saved', versionId: 'original', sheets: [{ sheetId: 'sheet', sheetName: 'People', mappings: [], workflows: [] }] },
     ] })),
@@ -171,6 +172,26 @@ it('retains the exact loaded library during a shared pending revisit and ends re
   assert.equal(adapter.snapshot().files, files); assert.equal(adapter.snapshot().error, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
 });
 
+it('reopens a clean workbook at the current version after read-authority replacement', async () => {
+  const { client, adapter } = setup();
+  await adapter.open('saved');
+  assert.equal(adapter.draft('saved')?.opened?.version, 3);
+  const current = saved(4, { ...book(), name: 'Current.xlsx' });
+  client.workbookOpen.mockResolvedValue(current);
+  client.workbookList.mockResolvedValue([summaryOf(current)]);
+
+  adapter.setReadAuthority({});
+  await adapter.list();
+  await adapter.open('saved');
+
+  assert.equal(adapter.draft('saved')?.opened?.version, 4);
+  assert.deepEqual(adapter.draft('saved')?.document, current.workbook);
+  assert.deepEqual(adapter.snapshot().files.map(file => file.version), [4]);
+  assert.deepEqual(client.workbookOpen.mock.calls, [['saved'], ['saved']]);
+  assert.equal(client.workbookSave.mock.calls.length, 0);
+  assert.equal(client.workbookCreate.mock.calls.length, 0);
+});
+
 for (const operation of ['save', 'create'] as const) it(`keeps the exact UNKNOWN ${operation} reservation across read-authority replacement and refresh without redispatch`, async () => {
   const { client, adapter } = setup();
   const document = operation === 'save' ? book() : newEditableWorkbook();
@@ -182,14 +203,23 @@ for (const operation of ['save', 'create'] as const) it(`keeps the exact UNKNOWN
   const writes = client.workbookSave.mock.calls.length + client.workbookCreate.mock.calls.length;
   adapter.setReadAuthority({}); assert.equal(adapter.snapshot().files.length, 0); assert.equal(adapter.draft(key), draft); assert.equal(adapter.draft(key)?.intent, intent);
   await adapter.list(); assert.equal(adapter.draft(key), draft); assert.equal(adapter.draft(key)?.intent, intent);
+  await adapter.open(key); assert.equal(adapter.draft(key), draft);
   assert.equal((await adapter.save(key, document)).state, 'uncertain');
   assert.equal(client.workbookSave.mock.calls.length + client.workbookCreate.mock.calls.length, writes);
   assert.equal(adapter.draft(key)?.intent, intent);
 });
 it('blocks a new save after read-authority replacement until current library data is read', async () => {
   const { client, adapter } = setup(); await adapter.open('saved');
-  adapter.setReadAuthority({}); assert.equal((await adapter.save('saved', book())).state, 'refused'); assert.equal(client.workbookSave.mock.calls.length, 0);
-  await adapter.list(); client.workbookOpen.mockResolvedValueOnce(saved(4)); assert.equal((await adapter.save('saved', book())).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);
+  const document = { ...book(), name: 'Edited.xlsx' };
+  adapter.change('saved', document, true);
+  const draft = adapter.draft('saved');
+  adapter.setReadAuthority({}); assert.equal((await adapter.save('saved', document)).state, 'refused'); assert.equal(client.workbookSave.mock.calls.length, 0);
+  await adapter.list();
+  await adapter.open('saved');
+  assert.equal(adapter.draft('saved'), draft);
+  assert.equal(adapter.draft('saved')?.document, document);
+  assert.equal(client.workbookOpen.mock.calls.length, 1);
+  client.workbookOpen.mockResolvedValueOnce(saved(4, document)); assert.equal((await adapter.save('saved', document)).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);
 });
 
 describe('named library actions', () => {
@@ -315,41 +345,42 @@ describe('named library actions', () => {
 });
 
 describe('spreadsheet page writes', () => {
+  const importReceipt = (document: EditableWorkbook) => ({ workbook: encodeSavedWorkbook(saved(1, { ...document, libraryId: 'generated' })) });
+
   it('resumes an uncertain import instead of creating a second workbook, even for an edited document', async () => {
     const { client, adapter } = setup(); const first = newEditableWorkbook(), edited = { ...first, name: 'Renamed.xlsx' };
-    client.workbookOpen.mockRejectedValueOnce(new Error('lost'));
-    assert.equal((await importWorkbook(adapter, 'a', first)).state, 'pending');
-    client.workbookOpen.mockResolvedValueOnce(saved(1, { ...first, libraryId: 'generated' }));
-    assert.equal((await importWorkbook(adapter, 'a', edited)).state, 'added');
-    assert.equal(client.workbookCreate.mock.calls.length, 1);
+    client.workbookImport.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(importReceipt(first));
+    assert.equal((await importWorkbook(adapter, 'a', first, ['Original'])).state, 'pending');
+    assert.equal((await importWorkbook(adapter, 'a', edited, ['Edited'])).state, 'added');
+    const request = { importId: 'a', workbook: first, tags: ['Original'] };
+    assert.deepEqual(client.workbookImport.mock.calls, [[request], [request]]);
+    assert.equal(client.workbookCreate.mock.calls.length, 0);
   });
   it('counts rows without a usable Employee ID on the import it confirms, not on a later dialog document', async () => {
     const { client, adapter } = setup();
     const roster = (ids: readonly string[]) => { const blank = newEditableWorkbook(); return prepareSpreadsheetColumns({ ...blank, name: 'Roster.csv', sheets: [{ ...blank.sheets[0], width: 2, hidden: [], rows: [['UCPath ID', 'Legal Name'], ...ids.map(id => [id, 'Example, Avery'])].map((cells, index) => ({ id: `row-${index}`, cells: cells.map(value => ({ value })) })) }] }); };
     const missing = roster(['10000001', 'pending', '']), valid = roster(['10000001', '10000006', '10000001']);
-    client.workbookOpen.mockRejectedValueOnce(new Error('lost'));
-    assert.equal((await importWorkbook(adapter, 'a', missing)).state, 'pending');
-    client.workbookOpen.mockResolvedValueOnce(saved(1, { ...missing, libraryId: 'generated' }));
-    assert.deepEqual(await importWorkbook(adapter, 'a', valid), { state: 'added', name: 'Roster.csv', libraryId: 'generated', rowsWithoutEid: 2 });
-    client.workbookOpen.mockResolvedValueOnce(saved(1, { ...valid, libraryId: 'generated' }));
-    assert.deepEqual(await importWorkbook(adapter, 'a', valid), { state: 'added', name: 'Roster.csv', libraryId: 'generated', rowsWithoutEid: 0 });
+    client.workbookImport.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(importReceipt(missing)).mockResolvedValueOnce(importReceipt(valid));
+    assert.equal((await importWorkbook(adapter, 'a', missing, [])).state, 'pending');
+    assert.deepEqual(await importWorkbook(adapter, 'a', valid, []), { state: 'added', name: 'Roster.csv', rowsWithoutEid: 2 });
+    assert.deepEqual(await importWorkbook(adapter, 'b', valid, []), { state: 'added', name: 'Roster.csv', rowsWithoutEid: 0 });
   });
   it('joins an import that is still saving instead of creating again', async () => {
     const { client, adapter } = setup(); const document = newEditableWorkbook();
-    let release!: (record: SavedWorkbook) => void; client.workbookCreate.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-    const first = importWorkbook(adapter, 'a', document), second = importWorkbook(adapter, 'a', { ...document, name: 'Again.xlsx' });
-    client.workbookOpen.mockResolvedValue(saved(1, { ...document, libraryId: 'generated' })); release(saved(1, { ...document, libraryId: 'generated' }));
+    const { promise, resolve } = Promise.withResolvers<ReturnType<typeof importReceipt>>();
+    client.workbookImport.mockReturnValueOnce(promise);
+    const first = importWorkbook(adapter, 'a', document, []), second = importWorkbook(adapter, 'a', { ...document, name: 'Again.xlsx' }, []);
+    resolve(importReceipt(document));
     assert.deepEqual((await Promise.all([first, second])).map(outcome => outcome.state), ['added', 'added']);
-    assert.equal(client.workbookCreate.mock.calls.length, 1);
+    assert.deepEqual(client.workbookImport.mock.calls, [[{ importId: 'a', workbook: document, tags: [] }]]);
   });
   it('never lets another draft take over an unconfirmed import; that draft is created on its own', async () => {
     const { client, adapter } = setup(); const first = { ...newEditableWorkbook(), name: 'A.xlsx' }, second = { ...newEditableWorkbook(), name: 'B.xlsx' };
     client.workbookCatalog.mockResolvedValue([]); client.workbookTypes.mockResolvedValue([]);
-    client.workbookOpen.mockRejectedValueOnce(new Error('lost'));
-    assert.equal((await importWorkbook(adapter, 'a', first)).state, 'pending');
-    client.workbookOpen.mockResolvedValueOnce(saved(1, { ...second, libraryId: 'generated' }));
-    assert.deepEqual(await importWorkbook(adapter, 'b', second), { state: 'added', name: 'B.xlsx', libraryId: 'generated', rowsWithoutEid: 0 });
-    assert.deepEqual(client.workbookCreate.mock.calls.map(([workbook]) => (workbook as { name: string }).name), ['A.xlsx', 'B.xlsx']);
+    client.workbookImport.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(importReceipt(second));
+    assert.equal((await importWorkbook(adapter, 'a', first, [])).state, 'pending');
+    assert.deepEqual(await importWorkbook(adapter, 'b', second, []), { state: 'added', name: 'B.xlsx', rowsWithoutEid: 0 });
+    assert.deepEqual(client.workbookImport.mock.calls, [[{ importId: 'a', workbook: first, tags: [] }], [{ importId: 'b', workbook: second, tags: [] }]]);
   });
   it('refuses "Use for all" on a 4xx, leaves a lost reply uncertain, and does not trust a copy whose draft changed meanwhile', async () => {
     const { client, adapter } = setup(); await adapter.list(); await adapter.open('saved');

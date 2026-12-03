@@ -3,13 +3,13 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { ActorIdSchema, CommandIdSchema } from "../../../../src/rules/identity/ids.js";
-import { NotificationWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
+import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 import { registerNotificationRoutes } from "../../../../src/backend/transports/http/routes/notifications.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { afterAll, afterEach, it, vi } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
-import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { registerQueueRoutes } from "../../../../src/backend/transports/http/routes/queue.js";
 import { DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
@@ -39,7 +39,7 @@ it("serves the same storage group through the inbox route and stream row, keepin
     ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
     healthDueAt: () => Infinity,
   };
-  const input = { database, clock, lifecycle, descriptors, runDetailDeps: createRunDetailTestWorld().depsOf(w) };
+  const input = { database, clock, lifecycle, descriptors };
   const routes = composeNotificationRoutes({ ...input, assertCurrent: () => undefined, notificationObserver: observer,
     notificationTarget: () => ({ kind: "storage" }) });
   const publications = composeNotificationPublications({ ...input, notificationInbox: inbox, target: routes.target });
@@ -139,9 +139,15 @@ it("serves the same storage group through the inbox route and stream row, keepin
 
     const linked = queuedEventOf(w, { seed: 1, descriptor: { ...personLookupDescriptor, version: personLookupDescriptor.version - 1 }, displayName: "First name" });
     const otherRun = queuedEventOf(w, { seed: 2, descriptor: personLookupDescriptor });
-    const appendEvidence = ({ workflow, runId, traceId, attempt, ts }: typeof linked) => {
-      w.writer.emit({ t: "transaction.fenced", ts, workflow, runId, traceId, attempt,
-        spanPath: `${traceId}/removed-node/commit`, node: "removed-node", taskId: "ucpath/search-person-org" });
+    const appendEvidence = ({ runId, ts }: typeof linked) => {
+      const run = database.authority.runs.get(runId);
+      assert.ok(run?.input.parsed);
+      const { workflow, itemId, attempt, descriptorVersion, contractFingerprint } = run.envelope;
+      database.authority.runCheckpoints.insert(RunCheckpointRecordSchema.parse({
+        workflowId: workflow, itemId, nodeId: "removed-node", attempt, runId, claimGeneration: 1,
+        descriptorVersion, contractFingerprint, implFingerprint: contractFingerprint,
+        output: { schemaHash: run.input.parsed.schemaHash, value: {} }, provenance: [], writtenAt: ts,
+      }));
     };
     await inbox.publish({ kind: "command-unknown", commandId: CommandIdSchema.parse(uuidOf(900)) });
     const done = emitted.at(-1);
@@ -209,7 +215,7 @@ it("refreshes a streamed storage notice when only its concern's health clears", 
   const reads = composeNotificationReads(database);
   let listFailed = false;
   const reportListReadFailure = vi.fn();
-  const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors, runDetailDeps: createRunDetailTestWorld().depsOf(w),
+  const routes = composeNotificationRoutes({ database, clock, lifecycle, descriptors,
     assertCurrent: () => undefined, notificationObserver: observer, notificationTarget: () => ({ kind: "storage" }), reportListReadFailure,
     notificationReads: { ...reads, list: actor => {
       if (listFailed) throw new Error("synthetic inbox read failure");
@@ -248,6 +254,43 @@ it("refreshes a streamed storage notice when only its concern's health clears", 
     connection.close();
   } finally {
     hub.close();
+    await observer.stop();
+  }
+});
+
+it("publishes a retired workflow's gate notice neutral beside a registered one", async () => {
+  const w = await world();
+  const { database, clock } = w;
+  let seed = 500;
+  const ids = { uuid: () => uuidOf(++seed) };
+  const lifecycle = new RunRecordService({ database, clock, ids, publishQueued: () => undefined });
+  const descriptors = { resolve: (id: string) => id === "person-lookup" ? personLookupDescriptor : undefined as never };
+  const inbox = createNotificationInbox({ authority: database, clock, ids, runReader: w.runReader, actorId: "local-operator" });
+  queuedEventOf(w, { seed: 74, descriptor: personLookupDescriptor });
+  queuedEventOf(w, { seed: 75, workflow: "retired-workflow" });
+  const observer = {
+    ...createNotificationObserver({ inbox, read: () => ({ observations: [], diagnostics: [] }), health: async () => undefined }),
+    healthDueAt: () => Infinity,
+  };
+  const input = { database, clock, lifecycle, descriptors };
+  const routes = composeNotificationRoutes({ ...input, assertCurrent: () => undefined, notificationObserver: observer,
+    notificationTarget: () => ({ kind: "storage" }) });
+  const publications = composeNotificationPublications({ ...input, notificationInbox: inbox, target: routes.target });
+  const emitted: NotificationPublication[] = [];
+  const unsubscribe = publications.subscribe(publication => emitted.push(publication));
+  try {
+    await inbox.publish({ kind: "gate-opened", runId: uuidOf(74), workflowId: "person-lookup", gateId: "registered-gate" });
+    await inbox.publish({ kind: "gate-opened", runId: uuidOf(75), workflowId: "retired-workflow", gateId: "retired-gate" });
+    assert.equal(emitted.length, 2);
+    const [registered, retired] = emitted.map(publication => publications.project(publication));
+    assert.ok(registered !== undefined && retired !== undefined);
+    assert.ok(registered.publication.notification.kind === "notification" && retired.publication.notification.kind === "notification");
+    assert.match(registered.publication.notification.summary ?? "", /registered-gate/u);
+    assert.equal(retired.publication.notification.summary, "Unavailable workflow. Open the run for details.");
+    assert.doesNotMatch(JSON.stringify(retired), /retired-workflow|retired-gate/u);
+    assert.doesNotMatch(JSON.stringify(routes.snapshot("local-operator")), /retired-workflow|retired-gate/u);
+  } finally {
+    unsubscribe();
     await observer.stop();
   }
 });

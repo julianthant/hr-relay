@@ -6,9 +6,10 @@ import { it } from "vitest";
 import { z } from "zod";
 import { REPO_ROOT, repoRelative, walkFiles } from "../support/helpers/guard-files.js";
 
-const PRODUCTION_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules", "scripts/dev", "scripts/release"];
+const PRODUCTION_ROOTS = ["src/backend", "src/workflow-kit", "src/workflows", "src/models", "src/rules", "scripts/dev", "scripts/release", "electron"];
 // The resolver names tsx for source runs only; the build id digests it as the source run's loader.
 const TSX_OWNERS = new Set(["src/backend/app/host/backend-entry.ts", "src/backend/runtime/build-id.ts"]);
+const RELAY_START = "scripts/dev/relay-start.ts";
 const STARTERS = new Set(["spawn", "spawnSync", "fork", "execFile", "execFileSync", "Worker"]);
 
 function calleeName(node: ts.Expression): string | undefined {
@@ -35,7 +36,8 @@ export function entryViolations(path: string, text: string): string[] {
   // Each start follows a binding once, so shared names cannot multiply the walk.
   const unresolved = (node: ts.Node, start: ts.Node, followed: Set<string>): void => {
     if (ts.isCallExpression(node) && calleeName(node.expression) === "backendEntry") return;
-    if (ts.isStringLiteralLike(node) && /\.[cm]?ts$/u.test(node.text)) found.push(`${at(start)} starts a .ts entry`);
+    // relay-start.ts imports only Node builtins, so plain Node runs it by type stripping.
+    if (ts.isStringLiteralLike(node) && /\.[cm]?ts$/u.test(node.text) && !/(?:^|\/)relay-start\.ts$/u.test(node.text)) found.push(`${at(start)} starts a .ts entry`);
     if (ts.isMetaProperty(node) || ts.isStringLiteralLike(node) && node.text === "tsx") found.push(`${at(start)} starts a module without backendEntry`);
     if (ts.isIdentifier(node) && !followed.has(node.text) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
       followed.add(node.text);
@@ -74,24 +76,44 @@ it("detects tsx and unresolved entries in a process or thread start", () => {
   ]);
 });
 
+// The release smoke re-runs itself under tsx once per deploy, in the checkout it verifies; it is not a dashboard process.
+const RELEASE_SMOKE = "scripts/release/production-smoke.ts";
+
+function releaseSmokeProbeLines(text: string): string[] {
+  return text.split("\n").flatMap((line, index) =>
+    /^\s*execFile\(join\(checkout, "node_modules", "\.bin", "tsx"\), \[join\(checkout, "scripts", "release", "production-smoke\.ts"\), origin\],$/u.test(line)
+      ? [`${RELEASE_SMOKE}:${String(index + 1)}`] : []);
+}
+
 it("starts every production process and thread from the resolver, never through tsx or a .ts entry", () => {
-  const violations = PRODUCTION_ROOTS.flatMap(root => walkFiles(join(REPO_ROOT, root)))
-    .flatMap(file => entryViolations(repoRelative(file), readFileSync(file, "utf8")));
+  const probes = releaseSmokeProbeLines(readFileSync(join(REPO_ROOT, RELEASE_SMOKE), "utf8"));
+  assert.equal(probes.length, 1, "the release smoke starts only its own checkout probe");
+  const violations = [...PRODUCTION_ROOTS.flatMap(root => walkFiles(join(REPO_ROOT, root))), join(REPO_ROOT, "src/cli.ts")]
+    .filter(file => repoRelative(file) !== RELAY_START)
+    .flatMap(file => entryViolations(repoRelative(file), readFileSync(file, "utf8")))
+    .filter(found => !probes.includes(found.replace(/ (?:starts|names).*$/u, "")));
   assert.deepEqual(violations, []);
+});
+
+it("lets relay-start.ts start only its short-lived tsx build, and keeps the launcher free of the build", () => {
+  const text = readFileSync(join(REPO_ROOT, RELAY_START), "utf8");
+  const builds = text.split("\n").flatMap((line, index) => /\bfork\(join\(ROOT, "scripts", "build", "backend\.ts"\), \["bound"\], \{.*execArgv: \["--import", "tsx"\]/u.test(line) ? [`${RELAY_START}:${String(index + 1)}`] : []);
+  assert.equal(builds.length, 1);
+  assert.deepEqual([...new Set(entryViolations(RELAY_START, text).map(found => found.replace(/ (?:starts|names).*$/u, "")))], builds);
+  assert.doesNotMatch(text, /^import .* from "(?!node:)/mu, "plain Node runs it: Node builtins only");
+  assert.doesNotMatch(readFileSync(join(REPO_ROOT, "scripts/dev/relay.ts"), "utf8"), /build\/backend/u, "the launcher never builds");
 });
 
 it("runs the production entries from the built bundle", () => {
   const { scripts } = z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")));
-  assert.equal(scripts["dashboard:prod"], "node dist/backend/secure-env-bootstrap.js cli dashboard --prod");
+  assert.equal(scripts["dashboard:prod"], "node scripts/dev/relay-start.ts serve", "dashboard:prod runs plain Node, which holds the profile bind and builds only in a short-lived child");
+  assert.deepEqual(Object.entries(scripts).filter(([name, command]) => /^(pre|post)/u.test(name) && /npm run (?:build|build:backend|web:build)(?![\w:-])/u.test(command)), [], "no hook builds a bundle");
   const launcher = readFileSync(join(REPO_ROOT, "relay.cmd"), "utf8");
-  assert.match(launcher, /"%RELAY_NODE%" "%~dp0dist\\backend\\relay\.js" %\*/u);
-  assert.doesNotMatch(launcher.replace(/^.*scripts\\build\\backend\.ts.*$/mu, ""), /tsx/u);
   const lines = launcher.split(/\r?\n/u);
-  const stop = lines.findIndex(line => line === 'if /i "%~1"=="stop" goto launch');
-  const build = lines.findIndex(line => line.includes("scripts\\build\\backend.ts"));
-  assert.ok(stop !== -1 && stop < build, "stop reaches the launcher before any rebuild");
-  const reopen = lines.findIndex(line => line === '"%RELAY_NODE%" "%~dp0dist\\backend\\relay.js" reopen %*');
-  assert.ok(reopen !== -1 && reopen < build, "a live launcher reopens before any rebuild");
+  const start = lines.findIndex(line => line === '"%RELAY_NODE%" "%~dp0scripts\\dev\\relay-start.ts" %*');
+  assert.doesNotMatch(launcher.replace(/^rem .*$/gmu, ""), /tsx|dist\\backend/u, "every start goes to relay-start.ts under plain Node, which takes the profile bind before any build");
+  assert.doesNotMatch(launcher, /relay\.lock/u, "the profile bind is the only start ownership");
   const validated = lines.findIndex(line => line === ":valid");
-  assert.ok(validated !== -1 && validated < stop && validated < lines.findIndex(line => line.includes("dist\\backend\\relay.js\" goto build")), "arguments are validated before any branch");
+  assert.equal(lines.some(line => /^if \/i/u.test(line)), false, "commands match case-sensitively, as relay.js does");
+  assert.ok(validated !== -1 && validated < start, "arguments are validated before the start");
 });

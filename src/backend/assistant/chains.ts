@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import type { RunRecord } from "../../models/run/record.js";
 import { type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../rules/identity/ids.js";
@@ -27,12 +28,13 @@ const Parameters = z.strictObject({ steps: z.array(z.union([
   z.strictObject({ kind: z.literal("start"), workflow, entries: z.union([staticEntries, z.strictObject({ peopleFrom: z.number().int().min(1).max(5) })]), dryRun: z.boolean() }),
   z.strictObject({ kind: z.literal("rerun"), run: referenceSchema("R"), dryRun: z.boolean() }),
   z.strictObject({ kind: z.literal("action"), run: referenceSchema("R"), action: z.enum(["pause", "resume", "cancel"]) }),
+  z.strictObject({ kind: z.literal("action"), run: referenceSchema("R"), action: z.literal("answer-save"), checkFrom: z.number().int().min(1).max(5) }),
 ])).min(1) });
 const output = z.strictObject({ status: z.literal("proposed") });
 export const ASSISTANT_CHAIN_TOOL = "propose_chain";
 export function assistantChainPlugin(): AssistantPlugin {
   return { domain: "chains", tools: [{ kind: "proposal", tier: "leaves-machine", name: ASSISTANT_CHAIN_TOOL, parameters: Parameters,
-    description: "Propose one ordered plan of at most five steps. Use lookup to find people; session for a read-only workflow with one entry; start, rerun or action for steps that require yes. For a start using the people found by an earlier lookup, set entries to {peopleFrom: the 1-based step number}. Use references verbatim. Relay owns execution, confirmation and retry.",
+    description: "Plan up to five steps: lookup people, session for one read, or start/rerun/action after yes. Reference earlier steps by 1-based peopleFrom for start or checkFrom for answer-save after a Check in UCPath session.",
     output, privacy: [], prepare: () => { throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED"); } }] };
 }
 const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSchema("P") })).max(20), morePeople: z.boolean() });
@@ -48,7 +50,8 @@ type ChainText = z.infer<typeof AssistantChainTextSchema>;
 const reference = (entry: Exclude<ChainText[number], string>, table: AssistantReferenceTable) =>
   table.issue(entry.kind, entry.target, entry.display, entry.expand, entry.version);
 const expand = (source: ChainText, table: AssistantReferenceTable) => source.map(segment => typeof segment === "string" ? segment : reference(segment, table)).join("");
-const depends = (operation: AssistantChainOperation | undefined) => operation?.kind === "start" && !Array.isArray(operation.entries);
+const depends = (operation: AssistantChainOperation | undefined) => operation?.kind === "start" && !Array.isArray(operation.entries)
+  || operation?.kind === "action" && operation.action === "answer-save";
 type Step = AssistantChain["steps"][number];
 type Row = AssistantProposalDraft["rows"][number];
 const rowKey = ({ operation }: Row) => canonicalJsonStringify(operation.kind === "workflow-start"
@@ -64,6 +67,35 @@ type ProposalOwner = Pick<AssistantTypedProposals, "issueChain" | "answerChain" 
 
 class StepFailure extends Error {
   constructor(readonly code: ErrorCatalogCode, readonly text: string) { super(code); }
+}
+
+async function waitForChainRun(runId: string, run: (id: string) => RunRecord,
+  { signal, check, readOnly, observe }: Readonly<{ signal: AbortSignal; check(): void; readOnly: boolean; observe?: (runId: string, listener: () => void) => () => void }>) {
+  for (;;) {
+    check();
+    const record = run(runId);
+    if (record.lifecycle.state === "terminal") {
+      if (record.lifecycle.outcome === "done") return;
+      const safe = record.envelope.dryRun || readOnly;
+      throw new StepFailure(safe ? "ASSISTANT_PROPOSAL_REFUSED" : unknown, `Run ${record.lifecycle.outcome}.`);
+    }
+    if (record.lifecycle.state === "parked-write" || record.lifecycle.state === "parked-gate")
+      throw new StepFailure(unknown, "The run is waiting for review.");
+    if (observe === undefined) throw new StepFailure(unknown, "Live run progress is unavailable.");
+    let remove: (() => void) | undefined;
+    let abort: (() => void) | undefined;
+    try {
+      await new Promise<void>(resolve => {
+        abort = () => resolve();
+        remove = observe(runId, resolve);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      });
+    } finally {
+      remove?.();
+      if (abort !== undefined) signal.removeEventListener("abort", abort);
+    }
+  }
 }
 
 export function createAssistantChains(ports: Readonly<{
@@ -107,7 +139,8 @@ export function createAssistantChains(ports: Readonly<{
   const label = (operation: AssistantChainOperation | undefined): string => {
     if (operation === undefined) return "Step";
     if (operation.kind === "lookup") return "Look up people";
-    if (operation.kind === "action") return operation.action === "cancel" ? "Cancel run" : operation.action === "pause" ? "Pause run" : "Resume run";
+    if (operation.kind === "action") return operation.action === "answer-save" ? "Request save verification"
+      : operation.action === "cancel" ? "Cancel run" : operation.action === "pause" ? "Pause run" : "Resume run";
     if (operation.kind === "rerun") return operation.dryRun ? "Dry rerun" : "Rerun";
     return `${operation.kind === "session" ? "Read" : operation.dryRun ? "Dry run" : "Start"} ${ports.label(operation.workflow)}`;
   };
@@ -236,8 +269,17 @@ export function createAssistantChains(ports: Readonly<{
         });
         input = { workflow: operation.workflow, entries, dryRun: operation.dryRun };
       } else {
-        const run = reference(operation.run, local.references);
-        input = operation.kind === "rerun" ? { run, dryRun: operation.dryRun } : { run, action: operation.action };
+        const target = reference(operation.run, local.references);
+        if (operation.kind === "rerun") input = { run: target, dryRun: operation.dryRun };
+        else {
+          const source = operation.action === "answer-save" ? chain.steps[operation.checkFrom - 1] : undefined;
+          const checks = source?.state === "done" && source.ordinal < step.ordinal && source.operation?.kind === "session"
+            && source.operation.workflow === "ucpath-check" ? runIds(source) : [];
+          if (operation.action === "answer-save" && checks.length !== 1) throw new StepFailure("ASSISTANT_READ_UNAVAILABLE", "There’s no finished Check in UCPath run.");
+          const checkRun = checks[0] === undefined ? undefined : run(checks[0]);
+          const check = checkRun === undefined ? null : local.references.issue("R", checkRun.envelope.runId, "Check in UCPath", checkRun.envelope.runId, checkRun.version);
+          input = { run: target, action: operation.action, check };
+        }
       }
       const draft = await tool.prepare(input, local);
       check();
@@ -258,37 +300,10 @@ export function createAssistantChains(ports: Readonly<{
       if (drafts.length === 0) return undefined;
       const waiting = new Set(drafts.map(draft => draft.stepId));
       chain = { ...chain, state: "waiting-for-yes", steps: chain.steps.map(step => waiting.has(step.id) ? { ...step, state: "waiting-for-yes" } : step) };
-      draftParts.push(plain("Reply yes to approve these steps."));
+      if (!drafts.some(({ draft }) => draft.reply !== undefined)) draftParts.push(plain("Reply yes to approve these steps."));
       return answer(drafts);
     };
-    const wait = async (runId: string) => {
-      for (;;) {
-        check();
-        const record = run(runId);
-        if (record.lifecycle.state === "terminal") {
-          if (record.lifecycle.outcome === "done") return;
-          const safe = record.envelope.dryRun || current?.operation?.kind === "session";
-          throw new StepFailure(safe ? "ASSISTANT_PROPOSAL_REFUSED" : unknown, `Run ${record.lifecycle.outcome}.`);
-        }
-        if (record.lifecycle.state === "parked-write" || record.lifecycle.state === "parked-gate")
-          throw new StepFailure(unknown, "The run is waiting for review.");
-        const observe = ports.onRunChange;
-        if (observe === undefined) throw new StepFailure(unknown, "Live run progress is unavailable.");
-        let remove: (() => void) | undefined;
-        let abort: (() => void) | undefined;
-        try {
-          await new Promise<void>(resolve => {
-            abort = () => resolve();
-            remove = observe(runId, resolve);
-            signal.addEventListener("abort", abort, { once: true });
-            if (signal.aborted) abort();
-          });
-        } finally {
-          remove?.();
-          if (abort !== undefined) signal.removeEventListener("abort", abort);
-        }
-      }
-    };
+    const wait = (runId: string) => waitForChainRun(runId, run, { signal, check, readOnly: current?.operation?.kind === "session", observe: ports.onRunChange });
     try {
       check();
       const bound = attempt.acceptedTurn.proposalAnswer;
@@ -358,11 +373,11 @@ export function createAssistantChains(ports: Readonly<{
           const claimed = session?.phase === "session" ? ports.readClaim(session.sessionClaimId)?.outcome : undefined;
           if (claimed?.state === "claimed" || claimed?.state === "unknown" || session !== undefined && claimed === undefined)
             throw new StepFailure(unknown, "The step outcome is unknown.");
-          const observed = prior.filter(id => { const { lifecycle } = run(id); return lifecycle.state !== "terminal" || lifecycle.outcome === "done"; });
+          const hasLiveOrDone = prior.some(id => { const { lifecycle } = run(id); return lifecycle.state !== "terminal" || lifecycle.outcome === "done"; });
           change("running", step, "running", { phase: "started" });
-          const started = observed.length > 0 ? observed : (await ports.session.start(attempt.acceptedTurn, {
+          const started = hasLiveOrDone || prior.length > operation.entries.length ? prior : (await ports.session.start(attempt.acceptedTurn, {
             workflowId: operation.workflow,
-            entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E"])),
+            entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E", "X"])),
           }, "ask", signal, check, { id: step.id, claim: (claim, admit) => ports.atomic(() => {
             if (!admit()) return false;
             change("running", step, "running", { phase: "session", sessionClaimId: claim.actionId });
@@ -398,13 +413,19 @@ export function createAssistantChains(ports: Readonly<{
   return Object.freeze({
     latest: ports.store.latest,
     render,
-    async propose(input: unknown, attempt: AssistantM1Attempt, context: AssistantToolContext) {
+    async propose(input: unknown, attempt: AssistantM1Attempt, context: AssistantToolContext, selectWorkflow: (value: string, kind: "session" | "start") => string) {
       const plan = Parameters.parse(input);
       if (plan.steps.length > 5) return { modelText: "A chain can have at most five steps.", parts: [plain("A chain can have at most five steps.")] };
       const steps = plan.steps.map(value => {
-        const operation = persistedOperation(value, context.references);
+        const selected = value.kind === "session" || value.kind === "start" ? { ...value, workflow: selectWorkflow(value.workflow, value.kind) } : value;
+        const operation = persistedOperation(selected, context.references);
         return { id: randomUUID(), kind: assistantChainStepKind(operation), operation };
       });
+      if (steps.some(({ operation }, index) => {
+        if (operation.kind !== "action" || operation.action !== "answer-save") return false;
+        const source = steps[operation.checkFrom - 1]?.operation;
+        return operation.checkFrom > index || source?.kind !== "session" || source.workflow !== "ucpath-check";
+      })) throw refused();
       context.assertCurrent();
       const chain = ports.store.create({ id: randomUUID(), conversationId: context.conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, steps, at: now() });
       return advance(chain.id, attempt, context, false);

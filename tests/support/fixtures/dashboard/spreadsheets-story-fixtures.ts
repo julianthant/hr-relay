@@ -3,10 +3,11 @@
  * one revision up, the new state returned as the action's result. Browser-safe. */
 import { DateOnlySchema, IsoInstantSchema, RunIdSchema, WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
-import { WorkbookCloneRequestSchema, WorkbookLibraryActionSchema, projectWorkbookCompatibility, type WorkbookLibraryAction, type WorkbookLibraryEntry,
+import { WorkbookCloneRequestSchema, WorkbookLibraryActionSchema, WorkbookLibraryImportRequestSchema, projectWorkbookCompatibility, workbookLocalImportLibraryId, type WorkbookLibraryAction, type WorkbookLibraryEntry,
   type WorkbookLibraryState, type WorkbookLibraryVersion, type WorkbookLibrarySyncStatus, type WorkflowWorkbookRequirementInput } from "../../../../src/models/dashboard/workbook-library.js";
 import { decodeEditableWorkbook, encodeEditableWorkbook, type EditableWorkbookWire, type WorkbookSummary, type WorkbookType } from "../../../../src/models/dashboard/workbooks.js";
 import { copyColumnMapping } from "../../../../src/rules/spreadsheets/column-mapping.js";
+import { cellText } from "../../../../src/rules/spreadsheets/cell-text.js";
 
 const BASE_URL = "http://relay.story.test";
 const SHAREPOINT_URL = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Shared%20Documents/Roster.xlsx";
@@ -119,11 +120,12 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
     return { libraryId: entry.libraryId, version: entry.version, createdAt: entry.state.versions[0].savedAt, savedAt: entry.updatedAt, workbook }; };
   const summary = (library: Library): WorkbookSummary => { const record = saved(library);
     return { libraryId: record.libraryId, name: library.entry.name, typeId: TYPE.id, version: record.version, createdAt: record.createdAt, savedAt: record.savedAt, rowCount: library.entry.rowCount,
-      sheets: record.workbook.sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.headerRow ?? 1, columns: [...HEADERS], ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }) })) }; };
+      sheets: decodeEditableWorkbook(record.workbook).sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.headerRow ?? 1,
+        columns: sheet.rows[(sheet.headerRow ?? 1) - 1].cells.map(cellText), ...(sheet.columnBindings === undefined ? {} : { columnBindings: sheet.columnBindings }) })) }; };
 
-  const addLibrary = (name: string, from?: Library): Library => {
+  const addLibrary = (name: string, from?: Library, stableId?: string): Library => {
     created += 1;
-    const id = `added-${created}`;
+    const id = stableId ?? `added-${created}`;
     const library = libraryOf({ id, name, rows: from?.entry.rowCount ?? 4 }, 20 + created);
     libraries.set(id, library);
     return library;
@@ -163,9 +165,22 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
     if (pathname === "/api/v1/workbooks/types") return json([TYPE]);
     if (pathname === "/api/v1/workbooks/list") return json([...libraries.values()].map(summary));
     if (pathname === "/api/v1/workbooks/import" && method === "POST") {
-      const request = body as { source?: string; name?: string; url?: string };
+      const request = WorkbookLibraryImportRequestSchema.parse(body);
+      if ('workbook' in request) {
+        if (options.add === "refused") return refusal("WORKBOOK_INVALID", "The library refused the spreadsheet.");
+        const id = request.importId === undefined ? undefined : workbookLocalImportLibraryId(request.importId);
+        const original = id === undefined ? undefined : libraries.get(id);
+        if (original) return json({ workbook: saved(original) });
+        const library = addLibrary(request.workbook.name, undefined, id);
+        const { entry } = library;
+        library.workbooks.set(entry.state.selectedVersionId, { ...request.workbook, libraryId: entry.libraryId });
+        library.entry = { ...entry, state: { ...entry.state, tags: request.tags ?? [] },
+          rowCount: request.workbook.sheets.reduce((count, sheet) => count + sheet.rows.length - (sheet.headerRow ?? 1), 0),
+          worksheets: request.workbook.sheets.map(({ id, name }) => ({ id, name })) };
+        return json({ workbook: saved(library) });
+      }
       if (options.add === "refused") return refusal("WORKBOOK_SYNC_IMPORT_FAILED", "The downloaded file is not a supported workbook.");
-      const library = addLibrary(request.name ?? "Imported.xlsx");
+      const library = addLibrary(request.name);
       return json({ workbook: saved(library) });
     }
     if (pathname === "/api/v1/workbooks" && method === "POST") {

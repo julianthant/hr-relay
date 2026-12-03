@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AssistantRefusalCode } from "../../models/profiles/assistant-permissions.js";
 import { type AssistantCommandAttributionSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
-import { AssistantAcceptedTurnSchema, AssistantSessionClaimSchema, assistantSessionAttribution, type AssistantAcceptedTurn, type AssistantApprovalMode,
+import { ASSISTANT_START_ROWS_MAX, AssistantAcceptedTurnSchema, AssistantSessionClaimSchema, assistantSessionAttribution, type AssistantAcceptedTurn, type AssistantApprovalMode,
   type AssistantSessionClaim, type AssistantSessionOutcome } from "../../models/dashboard/assistant.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -57,11 +57,13 @@ export function createAssistantSessionAuthorization(ports: AssistantSessionPorts
       chainStep?: Readonly<{ id: string; claim(claim: AssistantSessionClaim, admit: () => boolean): boolean }>): Promise<readonly RunRecord[]> {
       const turn = AssistantAcceptedTurnSchema.parse(acceptedTurn), current = ports.current();
       if (turn.profileId !== current.profileId || turn.epoch !== current.epoch) throw new AssistantAuthorizationError("assistant-session-owner-stale", "ASSISTANT_BINDING_STALE");
+      if (request.entries.length === 0 || request.entries.length > ASSISTANT_START_ROWS_MAX) throw sessionRefusal();
       if (approvalMode === "full-access" && !ports.fullAccessAllowed()) throw sessionRefusal();
       const descriptor = ports.descriptors.resolve(request.workflowId);
       if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined) throw sessionRefusal();
       const support = workflowDryRunSupport(descriptor);
       const dryRun = !(support.state === "unsupported" && support.reason === "no-transaction-node");
+      if (descriptor.surfaces.inputRun?.assistantOnly === true && dryRun) throw sessionRefusal();
       if (dryRun && (approvalMode !== "full-access" || support.state !== "supported")) throw sessionRefusal();
       // A dry run exists only through Full access; turning it off stops the start at every later boundary.
       const stillAllowed = () => { assertCurrent(); if (dryRun && !ports.fullAccessAllowed()) throw sessionRefusal(); };

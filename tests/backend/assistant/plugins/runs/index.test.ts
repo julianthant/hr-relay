@@ -6,6 +6,7 @@ import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugi
 import type { AssistantPluginDeps } from "../../../../../src/backend/assistant/plugins/registry.js";
 import { createAssistantReferenceTable } from "../../../../../src/backend/assistant/references.js";
 import { RunDetailWireSchema, type RunDetailWire } from "../../../../../src/models/dashboard/run-detail.js";
+import { CrossDateSearchPageSchema, CROSS_DATE_SEARCH_ORDER } from "../../../../../src/models/dashboard/search.js";
 import type { SpanNotRunReasonSchema } from "../../../../../src/models/events/types.js";
 import { NodeIdSchema } from "../../../../../src/rules/identity/ids.js";
 import type { z } from "zod";
@@ -41,7 +42,7 @@ function failedRun(skipped: z.infer<typeof SpanNotRunReasonSchema> = "branch-not
 function logs(detail: RunDetailWire, version: number = detail.rowRevision) {
   const unused = () => { throw new Error("not read by read_run_logs"); };
   const deps: AssistantPluginDeps = { runDetail(id) { assert.equal(id, detail.runId); return detail; },
-    search: unused, runReferenceLabel: unused, findLookupRuns: unused, notifications: unused, workbooks: unused,
+    search: unused, runReferenceLabel: unused, findLookupRuns: unused, ucpathCheckResult: unused, notifications: unused, workbooks: unused,
     attachment: unused, settings: unused, facts: unused };
   const tool = runsPlugin(deps, id => id).tools.find(candidate => candidate.name === "read_run_logs");
   assert.ok(tool?.kind === "read");
@@ -61,6 +62,60 @@ it("names each action's served Logs step, including the failed step, without ret
   assert.deepEqual(await tool.read(1), { total: 3, steps: [
     { at: AT, label: "Update Work-Study", stepLabel: "Update the appointment", state: "skipped", skipped: "branch-not-selected" },
   ] });
+});
+
+it("reads only the strict UCPath check result for the selected run revision", async () => {
+  const fixture = failedRun();
+  const detail = RunDetailWireSchema.parse({ ...fixture, header: { ...fixture.header, workflowId: "ucpath-check",
+    status: "done" }, outcome: { state: "terminal", result: "verified-done", completedAt: AT } });
+  const allowed = { state: "found", jobStatus: "terminated", terminationDate: "09/01/2026" } as const;
+  let result: ReturnType<AssistantPluginDeps["ucpathCheckResult"]> = allowed;
+  const unused = () => { throw new Error("unexpected read"); };
+  const deps: AssistantPluginDeps = {
+    runDetail: () => detail, ucpathCheckResult(id, version) { assert.equal(id, detail.runId); assert.equal(version, detail.rowRevision); return result; },
+    search: () => CrossDateSearchPageSchema.parse({ wireVersion: 1, generatedAt: AT, totalMatches: 0, results: [],
+      snapshot: { authorityGeneration: 1, order: CROSS_DATE_SEARCH_ORDER, token: "signed-snapshot" },
+      coverage: { matched: 0, subjectUnavailable: 0, actorUnavailable: 0, candidateLimit: 10000 }, nextCursor: { state: "absent", reason: "end" } }),
+    runReferenceLabel: unused, findLookupRuns: unused, notifications: unused, workbooks: unused, attachment: unused, settings: unused, facts: unused,
+  };
+  const tool = runsPlugin(deps, id => id).tools.find(candidate => candidate.name === "read_run");
+  assert.ok(tool?.kind === "read");
+  const references = createAssistantReferenceTable(3), run = references.issue("R", detail.runId, "selected run", detail.runId, detail.rowRevision);
+  const context = { references, signal: new AbortController().signal, actorId: "local-operator", conversationId: randomUUID(),
+    operatorText: "", assertCurrent() {}, assertRetainedCurrent() {} };
+  const read = async () => {
+    const value = await tool.invoke({ run }, context);
+    assert.ok(value !== null && typeof value === "object" && !Array.isArray(value));
+    assert.equal(JSON.stringify(value).includes("Synthetic private run title"), false);
+    const check: unknown = Reflect.get(value, "ucpathCheck");
+    return check;
+  };
+  assert.deepEqual(await read(), allowed);
+  for (const state of ["not-found", "multiple-matches"] as const) {
+    result = { state };
+    assert.deepEqual(await read(), { state });
+  }
+  const otherPhones = [{ type: "Work", number: "202-555-0110", extension: "12" }];
+  const contact = {
+    name: "Example Contact", relationship: "Parent",
+    phone: { type: "Primary", number: "2025550100" },
+    otherPhones,
+    address: { kind: "explicit", fields: {
+      address1: "1 Example Street", address2: null, city: "Example", state: "CA", postalCode: "90000", country: null,
+    } },
+  } as const;
+  result = { state: "contacts-on-file", contacts: [contact] };
+  assert.deepEqual(await read(), { state: "contacts-on-file", contacts: [contact] });
+  result = { state: "no-contacts" };
+  assert.deepEqual(await read(), { state: "no-contacts" });
+  const unexpectedContact = { ...contact, extraField: "private" };
+  result = { state: "contacts-on-file", contacts: [unexpectedContact] };
+  await assert.rejects(read(), /unrecognized|Unrecognized/u);
+  const unexpected = { ...allowed, ssn: "private" };
+  result = unexpected;
+  await assert.rejects(read(), /unrecognized|Unrecognized/u);
+  result = { ...allowed, terminationDate: "02/31/2026" };
+  await assert.rejects(read());
 });
 
 it("names the owning step for an additional comparison node", async () => {

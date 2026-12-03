@@ -22,6 +22,8 @@ async function browserFixture(options: {
   foreign?: boolean; changeProtected?: boolean; loseName?: boolean; insert?: boolean;
   address?: boolean; disabledViewAll?: boolean; totalRows?: number; saveResponse?: "persist" | "ignore";
   backgroundOnSave?: boolean; savePost?: "different-action" | "http-error";
+  otherPhones?: readonly (readonly { type: string; number: string; extension: string | null }[])[];
+  incompletePhones?: boolean; otherPhoneEid?: string;
 } = {}) {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -29,6 +31,7 @@ async function browserFixture(options: {
   if (options.foreign) data.page.displayedEid = "10000002";
   if (options.insert) data.page.rows = data.page.rows.slice(0, 1);
   if (options.address) data.page.rows[0].address = structuredClone(data.savedRow.address);
+  if ((options.otherPhones?.length ?? 0) > 1) data.page.rows[1] = UcpathContactPageSnapshotSchema.shape.rows.element.parse(data.savedRow);
   const body = template.replace("__FIXTURE__", JSON.stringify({ ...data, ...options }));
   const navigations: string[] = [];
   const backgroundRequests: string[] = [];
@@ -55,6 +58,44 @@ async function browserFixture(options: {
     { ...clock, now: () => { clock.advanceWall(1); return clock.now(); } });
   return { browser, page, driver, navigations, backgroundRequests, clock, revoke: () => { active = false; } };
 }
+
+describe("Check in UCPath contact phone read on a synthetic browser page", () => {
+  const mobile = { type: "Mobile", number: "202-555-0101", extension: null };
+  const work = { type: "Work", number: "+44 20 7946 0958", extension: "12" };
+  const home = { type: "Home", number: "202-555-0102", extension: null };
+
+  it.each([
+    { otherPhones: [[], [home]], expanded: [] },
+    { otherPhones: [[mobile], [work, home]], expanded: ["other-phones-view-all:1"] },
+  ])("reads all additional numbers against the correct persisted contact", async ({ otherPhones, expanded }) => {
+    const h = await browserFixture({ otherPhones });
+    try {
+      const before = await h.driver.readEmergencyContacts(input);
+      const result = await h.driver.readContactsWithOtherPhones(input);
+      assert.deepEqual(result.rows.flatMap(row => row.kind === "contact" ? [row.effect.otherPhones] : []), otherPhones);
+      assert.deepEqual(result.rows.map(row => {
+        if (row.kind === "blank") return row;
+        const { otherPhones: _, ...effect } = row.effect;
+        return { ...row, effect };
+      }), before.rows);
+      const observed = await events(h.page);
+      assert.equal(observed.saves, 0);
+      assert.deepEqual(observed.actions.filter(action => action.startsWith("other-")), ["other-phone-numbers", ...expanded]);
+    } finally { await h.browser.close(); }
+  });
+
+  it.each([
+    { incompletePhones: true, code: "contact-set-incomplete" },
+    { otherPhoneEid: "10000002", code: "contact-subject-mismatch" },
+  ])("refuses additional phone data without a complete subject-bound read", async ({ code, ...options }) => {
+    const h = await browserFixture({ otherPhones: [[mobile, work]], ...options });
+    try {
+      await assert.rejects(h.driver.readContactsWithOtherPhones(input), (error: unknown) =>
+        error instanceof UcpathContactRefusedError && error.code === code);
+      assert.equal((await events(h.page)).saves, 0);
+    } finally { await h.browser.close(); }
+  });
+});
 
 async function events(page: Awaited<ReturnType<typeof browserFixture>>["page"]) {
   return page.evaluate(() => {

@@ -25,6 +25,7 @@ export interface SignInScene {
   readonly draft?: ProfileOnboardingState;
   /** Setup window opened over a signed-in profile that is setting Duo up again. */
   readonly reenrol?: boolean;
+  readonly reenrolSwitch?: ServedOnboardingPort["reenrolSwitch"];
   readonly resumable?: boolean;
   /** Sign up past step 1: the details are typed and Continue is pressed; `fill` also types the UCPath login. */
   readonly ucpath?: boolean;
@@ -52,7 +53,8 @@ const lost = async (): Promise<never> => { throw new Error("lost response"); };
 /** Every action stays pending, except a refused sign-in and lost finish and cancel replies, so a story shows the state and never moves on. */
 export function sceneStubPort(scene: SignInScene): ServedOnboardingPort {
   return Object.freeze<ServedOnboardingPort>({
-    validate: validateOnboarding, onboarding: scene.draft, ...(scene.reenrol === true ? { reenrol: true } : {}), ...(scene.unavailable === true ? { unavailable: true } : {}),
+    validate: validateOnboarding, onboarding: scene.draft, reenrolSwitch: scene.reenrolSwitch,
+    ...(scene.reenrol === true ? { reenrol: true } : {}), ...(scene.unavailable === true ? { unavailable: true } : {}),
     complete: scene.noReply === true ? lost : never, cancel: scene.noReply === true ? lost : never, cancelDuo: never, showBrowser: never, reopenBrowser: never,
     openPortal: never, start: never, confirmDuo: never, resume: never, submit: scene.refuse === true ? refused : never,
   });

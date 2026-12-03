@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { z } from "zod";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createDashboardReadHost, ReadLaneRestartedError, type DashboardReadReply } from "../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -159,16 +159,34 @@ it("starts a click queued behind a background read while the main thread is stil
 
 it("runs a queued checkpoint first, then the interactive request before the background one", async () => {
   const { fixture, lanes } = await host({ checkpoint: { thresholdBytes: 0 } });
-  createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
-    address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "grow the write-ahead log" });
-  // The WAL is over the threshold, so the first request posts a checkpoint ahead of itself; both reads queue behind it in the lane.
-  const scan = lanes.read(laneBackground, { tag: "scan", ms: 0 });
-  const click = lanes.read(laneSleep, { tag: "click", ms: 0 });
-  assert.deepEqual(await Promise.all([run(click), run(scan)]), [1, 2]);
-  const [checkpoint] = lanes.status().checkpoints;
-  assert.ok(checkpoint !== undefined);
-  assert.equal(checkpoint.busy, 0);
-  assert.equal(checkpoint.walBytesAfter, 0);
+  // Drain any boot checkpoint before observing the checkpoint triggered by the test write.
+  await run(lanes.read(laneSleep, { tag: "settle", ms: 0 }));
+  const { dir, release } = barrierDir();
+  const held = lanes.read(laneBackgroundBarrier, { tag: "held", dir });
+  const postMessage = vi.spyOn(Worker.prototype, "postMessage");
+  const checkpointPost = z.tuple([z.object({ kind: z.literal("checkpoint") })]);
+  let reads: Promise<number[]>;
+  try {
+    await until(() => existsSync(join(dir, "started")));
+    const before = lanes.status().checkpoints.length;
+    createNoteTimelineWriter({ repository: fixture.database.authority.timelineEvents, clock: systemClock }).emitNote({ workflow: "person-lookup",
+      address: { workerId: "worker-1", spanPath: "worker-1" }, level: "step", message: "grow the write-ahead log" });
+    // Keep the lane held until the asynchronous WAL watcher posts the checkpoint.
+    await until(() => postMessage.mock.calls.some(call => checkpointPost.safeParse(call).success));
+    const scan = lanes.read(laneBackground, { tag: "scan", ms: 0 });
+    const click = run(lanes.read(laneSleep, { tag: "click", ms: 0 })).then(order => {
+      const checkpoint = lanes.status().checkpoints[before];
+      assert.ok(checkpoint !== undefined, "the checkpoint completed before the click replied");
+      assert.equal(checkpoint.busy, 0);
+      assert.equal(checkpoint.walBytesAfter, 0);
+      return order;
+    });
+    reads = Promise.all([run(held), click, run(scan)]);
+  } finally {
+    postMessage.mockRestore();
+    release();
+  }
+  assert.deepEqual(await reads, [2, 3, 4]);
 });
 
 it("fails every read in flight to an exited lane and dispatches the interactive request first after the restart", async () => {

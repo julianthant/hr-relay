@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { z } from 'zod';
 import {
   ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, AssistantModelPreferenceViewSchema, type AssistantM1ConversationWire, type AssistantFailureCode,
-  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
+  type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantRunWatchEvent, type AssistantHistoryView, type AssistantModelPreferenceView, type AssistantReceipt,
 } from '../../../models/dashboard/assistant.js';
 import { deriveStableUuid } from '../../../rules/identity/stable-uuid.js';
 import { systemClock } from '../../../rules/time/clock.js';
@@ -20,6 +20,7 @@ const PENDING_REPLY = 'This request is still waiting for its reply.';
 const IMPORT_NOTICES = { 'unknown': "The previous request's outcome is unknown. Do not retry it.", 'proposal-expired': 'The previous request expired. Ask again.' } as const;
 const IMPORT_NAMESPACE = 'relay-assistant-history-import';
 const OLD_KEY = 'relay-assistant-history:';
+const WATCH_SEEN_KEY = 'relay-assistant-watch-seen:';
 
 // The old tab history, read once for its forward conversion.
 const OldMessage = z.strictObject({ id: z.string().max(100), role: z.enum(['operator', 'assistant']), text: z.string().max(8000),
@@ -64,19 +65,28 @@ function chatOf(summary: AssistantHistoryView['chats'][number], now: number): Hu
 /** Restored transcript from served rows: replies keep their parts, older cards and decisions read as captions, and the delivery of every turn is stated. */
 export function restoredState(view: AssistantM1ConversationWire): AssistantState | undefined {
   const messages: AssistantMessage[] = [];
+  const quotaRefusals = new Set(view.messages.filter(row => row.delivery === 'refused' && row.code === 'ASSISTANT_USAGE_LIMIT').map(row => row.id));
+  const explained = new Set(view.messages.flatMap(({ payload }) =>
+    payload.recording.kind === 'reply' && quotaRefusals.has(payload.recording.acceptedMessageId) ? [payload.recording.acceptedMessageId] : []));
   const notice = () => { if (view.importNotice !== null) messages.push({ id: `${view.id}-import-notice`, role: 'assistant', text: IMPORT_NOTICES[view.importNotice] }); };
   if (view.importTotal === 0) notice();
   for (const row of view.messages) {
     const text = replyText(row.payload.parts);
+    const record = row.payload.recording;
     if (row.kind === 'proposal' && text === ASSISTANT_PROPOSAL_CAPTION) messages.push({ id: row.id, role: 'assistant', text: RESTORED_PROPOSAL });
-    else messages.push({ id: row.id, role: row.role, text, ...(row.payload.recording.kind === 'reply' ? { parts: row.payload.parts } : {}) });
-    if (row.kind === 'turn' && row.delivery === 'refused' && row.code !== null) messages.push({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code });
+    else if (record.kind === 'reply' && explained.has(record.acceptedMessageId)) messages.push({
+      id: `${record.acceptedMessageId}-refused`, role: 'assistant', text, code: 'ASSISTANT_USAGE_LIMIT',
+    });
+    else messages.push({ id: row.id, role: row.role, text, ...(record.kind === 'reply' ? { parts: row.payload.parts } : {}),
+      ...(row.attachments.length === 0 ? {} : { attachments: row.attachments }) });
+    if (row.kind === 'turn' && row.delivery === 'refused' && row.code !== null && !explained.has(row.id)) messages.push({ id: `${row.id}-refused`, role: 'assistant', text: ASSISTANT_FAILURES[row.code], code: row.code });
     if (row.kind === 'turn' && row.delivery === 'delivery-unknown') messages.push({ id: `${row.id}-unknown`, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY });
-    if (row.kind === 'turn' && row.delivery === 'sending') messages.push({ id: `${row.id}-sending`, role: 'assistant', text: PENDING_REPLY });
+    if (row.kind === 'turn' && row.delivery === 'sending' && view.turnQueue === undefined) messages.push({ id: `${row.id}-sending`, role: 'assistant', text: PENDING_REPLY });
     if (row.ordinal === view.importTotal) notice();
   }
-  if (messages.length === 0 && !view.draft) return undefined;
-  return { draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions };
+  if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
+  return { draft: view.draft, messages, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
+    ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }), crossCheck: view.crossCheck };
 }
 
 type Client = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -84,11 +94,25 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
   const key = OLD_KEY + z.uuid().parse(profileId);
   let view: AssistantHistoryView = { chats: [], selectedId: null };
   const conversations = new Map<string, AssistantM1ConversationWire>();
+  const drafts = new Map<string, { inFlight: boolean; next?: { draft: string; composer: string } }>();
   let notice = '', blocked = false;
   /** The old key stays authoritative and sending pauses until a reload. */
   const block = (text: string) => { notice = text; blocked = true; };
   const listeners = new Set<() => void>();
   const changed = () => { for (const listener of listeners) listener(); };
+  // Watch events already shown, kept per profile so a reload never repeats one; the first read of a profile shows none of the earlier ones.
+  const seenKey = WATCH_SEEN_KEY + profileId;
+  let seen: Set<string> | undefined;
+  try { const stored = localStorage.getItem(seenKey); if (stored !== null) seen = new Set(z.array(z.string()).parse(JSON.parse(stored))); } catch { /* unreadable: treated as the first read */ }
+  let fresh: AssistantRunWatchEvent[] = [];
+  let watcher: ((events: readonly AssistantRunWatchEvent[]) => void) | undefined;
+  const announce = (events: readonly AssistantRunWatchEvent[] = []) => {
+    const shown = seen;
+    if (shown !== undefined) fresh.push(...events.filter(event => !shown.has(event.id) && !fresh.some(held => held.id === event.id)));
+    seen = new Set(events.map(event => event.id));
+    try { localStorage.setItem(seenKey, JSON.stringify([...seen])); } catch { /* the events can show again after a reload */ }
+    if (watcher !== undefined && fresh.length > 0) { const batch = fresh; fresh = []; watcher(batch); }
+  };
   const write = async (operation: AssistantHistoryOperation): Promise<Extract<AssistantHistoryResult, { state: 'saved' | 'cleared' }>> => {
     const result = await client.assistantHistoryWrite(operation, signal);
     if (result.state === 'refused') {
@@ -98,10 +122,17 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     }
     return result;
   };
+  const observe = (conversation: AssistantM1ConversationWire) => {
+    const { id, title, revision } = conversation, known = conversations.get(id);
+    if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
+    conversations.set(id, known !== undefined && drafts.get(id)?.inFlight === true ? { ...conversation, draft: known.draft, composer: known.composer } : conversation);
+    view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title, revision } : chat) };
+    return true;
+  };
   /** Boot loads the open conversation only; a re-read refreshes it and the chats already opened; the one-time import check loads all. */
   const reload = async (all = false) => {
     const list = await client.assistantHistory(signal);
-    view = list; assistantNeeds.reportProposals(list.needsYou);
+    view = list; assistantNeeds.reportProposals(list.needsYou); announce(list.watchEvents);
     const open = view.selectedId ?? view.chats[0]?.id;
     const loaded = await Promise.all(view.chats.filter(chat => all || chat.id === open || conversations.has(chat.id)).map(chat => client.assistantConversation(chat.id, signal)));
     conversations.clear(); for (const conversation of loaded) conversations.set(conversation.id, conversation);
@@ -110,9 +141,8 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
   const refresh = async (id: string) => {
     // A turn can open or answer a proposal, so the needs-you count is re-read with the chat.
     const [conversation, list] = await Promise.all([client.assistantConversation(id, signal), client.assistantHistory(signal)]);
-    assistantNeeds.reportProposals(list.needsYou);
-    conversations.set(id, conversation);
-    view = { ...view, chats: view.chats.map(chat => chat.id === id ? { ...chat, title: conversation.title, revision: conversation.revision } : chat) };
+    assistantNeeds.reportProposals(list.needsYou); announce(list.watchEvents);
+    observe(conversation);
     changed();
   };
   const revisionOf = (id: string) => conversations.get(id)?.revision ?? view.chats.find(chat => chat.id === id)?.revision;
@@ -147,7 +177,6 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     await reload();
     if (view.chats.length === 0) { const id = crypto.randomUUID(); await write({ operation: 'create', conversationId: id, title: 'New chat' }); await reload(); }
   }
-  const drafts = new Map<string, { inFlight: boolean; next?: { draft: string; composer: string } }>();
   function saveDraft(id: string, draft: string, composer: string) {
     const conversation = conversations.get(id);
     // A blocked conversion keeps the old key authoritative; the import must read back unchanged.
@@ -185,8 +214,17 @@ export async function createAssistantHistory(client: Client, storage: Pick<Stora
     profileId, chats, notice: () => notice, blocked: () => blocked,
     subscribe(this: void, listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     has: (id: string) => conversations.has(id),
+    /** Receives each watch event once, those held since the last receiver left included; the served chat line is already in the rows. */
+    onWatch(receive: (events: readonly AssistantRunWatchEvent[]) => void) {
+      watcher = receive;
+      if (fresh.length > 0) { const batch = fresh; fresh = []; receive(batch); }
+      return () => { if (watcher === receive) watcher = undefined; };
+    },
+    /** Re-reads the served chats so a run that finished meanwhile shows its toast and chat line. */
+    poll: async () => { try { await reload(); } catch { notice = ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE; changed(); } },
     read: (id: string) => { const conversation = conversations.get(id); return conversation === undefined ? undefined : restoredState(conversation); },
     revision: requireRevision,
+    observe,
     /** Re-reads one chat, so its session chips show current status and Stop. */
     refresh: (id: string) => refresh(id),
     /** A send's receipt advances the cached revision; the served rows are re-read in the background. */

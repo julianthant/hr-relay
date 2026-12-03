@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
-import { addPendingShutdownBackup, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/app/composition/storage-compose.js";
+import { addPendingShutdownBackup, createShutdownBackupLaunch, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { acquireLifetimeLockAfterShutdownBackup, completePendingShutdownBackup, SHUTDOWN_BACKUP_WAIT_MS } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import { RuntimeAlreadyRunningError, type RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { retainCleanShutdownBackups } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+
+vi.mock("../../../../src/backend/storage/maintenance/profile-inventory.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../src/backend/storage/maintenance/profile-inventory.js")>(),
+  prepareStoppedBackupClosure: vi.fn(),
+}));
+vi.mock("../../../../src/backend/storage/maintenance/upgrade.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../src/backend/storage/maintenance/upgrade.js")>(),
+  backupStoppedAuthority: vi.fn(() => Promise.resolve({ manifests: [{ backupFileName: "authority.shutdown.sqlite" }] })),
+}));
+vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>(),
+  retainCleanShutdownBackups: vi.fn(),
+}));
 
 function waiting(busyAttempts: number, backendListening = false, backupPending = true) {
   const lock = {} as RuntimeLifetimeLock, calls = { acquire: 0, sleeps: [] as number[], waits: 0 };
@@ -72,7 +87,7 @@ function pending(record: string[] | undefined, backupError?: Error, removeError?
   const calls = { backed: [] as string[][], removed: 0, kept: [] as string[][], warned: [] as unknown[] };
   const deps = {
     read: () => record === undefined ? undefined : new Set(record),
-    backup: (people: ReadonlySet<string>) => { calls.backed.push([...people]); return backupError === undefined ? Promise.resolve() : Promise.reject(backupError); },
+    backup: (people: ReadonlySet<string>) => { calls.backed.push([...people]); return backupError === undefined ? Promise.resolve(people) : Promise.reject(backupError); },
     remove: () => { if (removeError !== undefined) throw removeError; calls.removed++; },
     write: (people: readonly string[]) => { calls.kept.push([...people]); },
   };
@@ -100,6 +115,73 @@ it("a starting dashboard completes the pending backup once with the record peopl
   const f = pending([A, B]);
   await completePendingShutdownBackup({ ...f.deps, warn: f.warn });
   assert.deepEqual(f.calls, { backed: [[A, B]], removed: 1, kept: [], warned: [] });
+});
+
+it("replays a held READY saved person's pending backup once the profile becomes eligible", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "pending-backup-"));
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try {
+    const control = join(workspace, ".tracker", "control");
+    mkdirSync(control, { recursive: true });
+    writeFileSync(join(control, "installation.json"), "{}");
+    writePendingShutdownBackup(workspace, [A, B]);
+    const admitted: string[] = [], warned: unknown[] = [];
+    let held = true;
+    const stateRoot = join(workspace, rebuildRuntimeIsolation.stateRoot);
+    const machine = {
+      stateRoot,
+      maintenanceOperation: () => ({ consume() {} }),
+      readProfileRegistry: () => ({ profiles: [A, B].map(profileId => ({ profileId, lifecycle: "ready", credentialState: "saved" })) }),
+      admitStoppedProfileBackup: (profileId: string) => {
+        admitted.push(profileId);
+        return { stateRoot: join(stateRoot, "profiles", profileId) };
+      },
+    };
+    vi.spyOn(AuthorityDatabase, "readProfileMaintenanceInventory").mockReturnValue({
+      authorityGeneration: 0, settingsAuthority: { state: "never-initialized" }, configSnapshots: [], slots: [],
+      runs: [], writeIntents: [], duoLeases: [], exclusiveSessionLeases: [], pendingArtifacts: [], upgrades: [], artifactReferences: [],
+    });
+    const { backupRegisteredPeopleAtCleanShutdown } = createShutdownBackupLaunch({
+      withStoppedMachineStorage: (_workspace, _lifetime, work) => {
+        // @ts-expect-error The unit test substitutes stopped storage and native backup verification.
+        return work(machine, []);
+      },
+      isStartupProfileHeld: (_lifetime, profileId) => held && profileId === A,
+      profileBrowserClosure: { workerDirectory: () => assert.fail("unexpected browser lookup"), probeClosed: () => assert.fail("unexpected browser probe") },
+    });
+    const replay = (only?: ReadonlySet<string>) => completePendingShutdownBackup({
+      read: () => readPendingShutdownBackup(workspace),
+      backup: people => backupRegisteredPeopleAtCleanShutdown(workspace, lifetime, undefined, people),
+      remove: () => { removePendingShutdownBackup(workspace); },
+      write: people => { writePendingShutdownBackup(workspace, people); },
+      only,
+      warn: error => { warned.push(error); },
+    });
+
+    await replay();
+    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([A]));
+    assert.deepEqual(admitted, [B]);
+    assert.deepEqual(warned, []);
+
+    await replay(new Set([A]));
+    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([A]));
+    assert.deepEqual(admitted, [B]);
+
+    held = false;
+    vi.mocked(retainCleanShutdownBackups).mockRejectedValueOnce(new Error("backup verification failed"));
+    await replay();
+    assert.deepEqual(readPendingShutdownBackup(workspace), new Set([A]));
+    assert.equal(warned.length, 1);
+
+    await replay();
+    assert.equal(readPendingShutdownBackup(workspace), undefined);
+    assert.deepEqual(admitted, [B, A, A]);
+    assert.equal(warned.length, 1);
+  } finally {
+    vi.restoreAllMocks();
+    await lifetime.close();
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });
 
 it("a failed completion at start keeps the record, warns and does not throw", async () => {
@@ -136,7 +218,7 @@ it("a delayed finisher after a later quit leaves the later quit's people recorde
     addPendingShutdownBackup(workspace, [B]);
     const backed: string[][] = [];
     await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), only: new Set([A]),
-      backup: people => { backed.push([...people]); return Promise.resolve(); },
+      backup: people => { backed.push([...people]); return Promise.resolve(people); },
       remove: () => { removePendingShutdownBackup(workspace); }, write: people => { writePendingShutdownBackup(workspace, people); } });
     assert.deepEqual(backed, [[A]]);
     assert.deepEqual([...readPendingShutdownBackup(workspace) ?? []], [B]);

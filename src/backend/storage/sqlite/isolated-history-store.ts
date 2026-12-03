@@ -4,20 +4,20 @@ import { lstatSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SpanEventWireSchema, type SpanEventWire } from "../../../models/events/types.js";
-import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord, type TimelineRepository } from "../../../models/events/timeline.js";
+import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineRepository } from "../../../models/events/timeline.js";
 import { NotificationRecordSchema, type NotificationRecord } from "../../../models/notifications/notifications.js";
 import { RunRecordSchema, type RunRecord } from "../../../models/run/record.js";
 import { RunSessionRecordSchema, type RunSessionRecord } from "../../../models/run/session.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { FailureRecordSchema, type FailureRecord } from "../../../models/trust/failure.js";
-import type { IsoInstant, NodeId } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, WorkerIdSchema, type IsoInstant, type NodeId } from "../../../rules/identity/ids.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteAttemptRecord, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { capturedInstantClock, localDatePart } from "../../../rules/time/clock.js";
 import { createTimelineEmitter } from "../events/timeline-emitter.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_COLUMN_SQL } from "./migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_COLUMN_SQL, RUN_SEARCH_ADMISSION_BACKFILL_SQL, RUN_STATE_FACTS_BACKFILL_SELECT } from "./migrations.js";
 import { initialFailureColumns, initialNotificationColumns } from "./native-record-row.js";
 import { backupReadOnlyDatabase, openReadOnlyDatabase } from "./readonly-authority-snapshot.js";
 import { runRecordColumns, runRecordFromRow } from "./run-record-row.js";
@@ -28,6 +28,7 @@ import { timelineEventColumns } from "./timeline-repository.js";
 import { privatePathRejects } from "../private-path.js";
 import { changeLogHighWater, readAuthorityChanges } from "./authority-change-admission.js";
 import { readIntPragma } from "./authority-connection.js";
+import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 
 export function historyArchivePath(stateRoot: string): string {
   const directory = join(stateRoot, "files");
@@ -49,6 +50,7 @@ const historyTables = {
   runs: "", run_batches: "", deleted_runs: "", run_delegations: "", delegation_dependencies: "",
   run_checkpoints: "", gate_results: "", run_results: "", run_failures: "", run_receipts: "",
   write_intents: "", write_attempts: "", timeline_events: "", notifications: "", run_search: "",
+  run_state_facts: "",
   diagnostic_snapshots: "", diagnostic_files: "", dryrun_results: "", ocr_approved_snapshots: "", ocr_review_revisions: "",
   commands: ` WHERE ${commandFamilies}`,
   command_audits: ` WHERE command_id IN (SELECT id FROM commands WHERE ${commandFamilies})`,
@@ -167,7 +169,7 @@ function removePreviousSeed(archive: DatabaseSync): void {
       if (!NotificationRecordSchema.parse(JSON.parse(row.payload_json)).title.startsWith("Synthetic ")) throw new Error("copy-seed-notification-membership-mismatch");
     }
   }
-  for (const table of ["write_attempts", "write_intents", "run_search", "timeline_events", "run_failures", "runs"] as const) {
+  for (const table of ["write_attempts", "write_intents", "run_search", "timeline_events", "run_state_facts", "run_failures", "runs"] as const) {
     archive.exec(`DELETE FROM ${table} WHERE ${table === "runs" ? "id" : "run_id"} IN (SELECT id FROM copy_seed_members WHERE kind='run')`);
   }
   // Seed members are gone, so any run still in a seed batch is foreign.
@@ -189,8 +191,8 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
     const from = z.iso.date().parse(seed.fromDay);
     const existing = [archive, local].flatMap(database => database.prepare("SELECT * FROM runs WHERE local_day>=?").all(from).map(runRecordFromRow));
     const population = seed.build(existing);
-    let { cursor } = z.strictObject({ cursor: z.number().int().nonnegative() }).parse(
-      archive.prepare("SELECT coalesce(max(cursor),0) AS cursor FROM timeline_events").get());
+    let { cursor } = z.strictObject({ cursor: z.number().int().nonnegative() }).parse(archive.prepare(
+      "SELECT max(coalesce((SELECT max(cursor) FROM timeline_events),0),coalesce((SELECT max(cursor) FROM run_state_facts),0)) AS cursor").get());
     const membership = archive.prepare("INSERT INTO copy_seed_members(kind,id) VALUES(?,?)");
     const insert = (table: "runs" | "run_search" | "run_failures" | "write_intents" | "write_attempts" | "timeline_events" | "notifications", columns: Record<string, SQLInputValue>) => {
       const key = table === "run_search" ? "run_id" : "id";
@@ -214,7 +216,7 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
       if (failure !== undefined && (failure.runId !== runId || run.lifecycle.state !== "terminal" || run.lifecycle.failureId !== failure.failureId)) throw new Error("copy-seed-failure-owner-mismatch");
       insert("runs", runRecordColumns(run));
       if (failure !== undefined) insert("run_failures", initialFailureColumns(failure));
-      let queued: TimelineEventRecord | undefined, index = 0;
+      let admission: RunAdmissionFact | undefined, index = 0;
       // The archive's side of the span writer: every ID is derived from the run and event position, so a reseed is identical.
       const repository: Pick<TimelineRepository, "append"> = { append: input => {
         const append = TimelineAppendSchema.parse(input);
@@ -222,12 +224,20 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
         const record = TimelineEventRecordSchema.parse({ ...append, cursor: found ? cursor : ++cursor });
         if (found) return { state: "existing", record };
         insert("timeline_events", timelineEventColumns(record));
-        if (record.payload.kind === "span" && record.payload.event.t === "run.queued") queued = record;
         return { state: "inserted", record };
       } };
       for (const event of SpanEventWireSchema.array().parse(row.events)) {
+        const at = IsoInstantSchema.parse(event.ts);
+        let fact: RunStateFact | undefined;
+        if (event.t === "run.queued") fact = admission = { kind: "admitted", actorId: ActorIdSchema.parse(event.actorId), title: event.title ?? null, subtitle: event.subtitle ?? null };
+        else if (event.t === "run.claimed") fact = { kind: "claimed", workerId: WorkerIdSchema.parse(event.workerId), attempt: PositiveIntSchema.parse(event.attempt), at };
+        else if (event.t === "span.started" && event.kind === "task") fact = { kind: "step-started", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, at, name: event.name };
+        else if (event.t === "span.ended" && event.kind === "task") fact = { kind: "step-finished", attempt: PositiveIntSchema.parse(event.attempt), execution: event.spanPath, at,
+          outcome: event.outcome, notRunReason: event.notRunReason ?? null };
         createTimelineEmitter({ repository, clock: capturedInstantClock(event.ts), pid: event.pid,
           uuid: () => deriveStableUuid("relay-copy-seed-event", `${runId}/${String(index)}`) }).emit(event);
+        if (fact !== undefined) archive.prepare("INSERT INTO run_state_facts(cursor,run_id,payload_json,kind,worker_id) VALUES(?,?,?,?,?)")
+          .run(cursor, runId, canonicalJsonStringify(fact), fact.kind, fact.kind === "claimed" ? fact.workerId : null);
         index += 1;
       }
       if (row.write !== undefined) {
@@ -244,8 +254,8 @@ export function writeCopyHistorySeed(local: DatabaseSync, path: string, binding:
           payload: { kind: "write-parked", runId, workflow, attempt: run.envelope.attempt, traceId: run.envelope.traceId,
             nodeId: row.write.nodeId, writeIntentId: intent.writeIntentId, generation: intent.generation } });
       }
-      if (queued === undefined) throw new Error("copy-seed-queue-event-missing");
-      insert("run_search", copySeedSearchColumns(run, queued, failure?.code ?? null));
+      if (admission === undefined) throw new Error("copy-seed-admission-missing");
+      insert("run_search", copySeedSearchColumns(run, admission, failure?.code ?? null));
       membership.run("run", runId);
       byWorkflow[workflow] = (byWorkflow[workflow] ?? 0) + 1;
     }
@@ -378,6 +388,16 @@ const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, format: 
   49: () => undefined, // Assistant chains live in the person database.
   50: () => undefined, // Chain plans and attempts live in the person database.
   51: () => undefined, // Assistant attachments live in the person database.
+  52: () => undefined, // Assistant run watches live in the person database.
+  53: archive => {
+    createHistoryTable(archive, "run_state_facts", ["cursor", "run_id", "payload_json", "kind", "worker_id"]);
+    archive.exec(`INSERT INTO run_state_facts
+      SELECT cursor,run_id,payload_json,payload_json->>'$.kind',payload_json->>'$.workerId'
+      FROM (${RUN_STATE_FACTS_BACKFILL_SELECT})`);
+    archive.exec(RUN_SEARCH_ADMISSION_BACKFILL_SQL);
+  },
+  54: () => undefined, // Change-log capture triggers live in the person database.
+  55: () => undefined, // Assistant turn queues and replies live in the person database.
 };
 const ArchiveVersion = z.strictObject({ format: z.literal([1, archiveFormat]), schema_version: z.number().int(), installation_id: z.uuid(), profile_id: z.uuid() });
 
@@ -429,10 +449,13 @@ export function attachHistoryArchive(database: DatabaseSync, path: string, bindi
   attach(database, path, binding, mode);
   const { offset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
     database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.timeline_events").get());
+  const { offset: stateOffset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(
+    database.prepare("SELECT coalesce(max(cursor),0) AS offset FROM history.run_state_facts").get());
   for (const [name] of tables) {
     const columns = database.prepare(`SELECT * FROM main.${name} LIMIT 0`).columns().map(column => Column.parse(column.name));
     const selection = columns.map(key => {
       if (name === "timeline_events" && key === "cursor") return `cursor+${String(offset)} AS cursor`;
+      if (name === "run_state_facts" && key === "cursor") return `cursor+${String(stateOffset)} AS cursor`;
       if (name === "timeline_events" && key === "payload_json") return `json_set(payload_json,'$.cursor',cursor+${String(offset)}) AS payload_json`;
       return key;
     });

@@ -50,6 +50,8 @@ html[data-motion=off] :is(#hub-panel-assistant,.hub-assistant-menu) *,html[data-
 #hub-panel-assistant[data-source=served] .hub-message{white-space:pre-line}
 #hub-panel-assistant .hub-sent-file{display:flex;align-items:center;gap:6px;margin-top:8px;padding:4px 8px;border:1px solid var(--ui-stroke);border-radius:999px;width:fit-content;max-width:100%;font-size:11px;color:var(--ui-secondary);overflow-wrap:anywhere}
 #hub-panel-assistant .hub-sent-file svg{width:12px;height:12px;flex:none}
+#hub-panel-assistant .hub-queued-controls{display:flex;align-items:center;gap:4px;margin-top:4px}
+#hub-panel-assistant .hub-queued-controls .hub-caption{margin-right:auto}
 #hub-panel-assistant .hub-assistant-line .hub-message{background:transparent;padding:0;max-width:100%;flex:1;min-width:0}
 
 #hub-panel-assistant strong{font-weight:500}

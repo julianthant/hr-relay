@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { afterEach, it, vi } from "vitest";
+import * as accountService from "../../../src/backend/accounts/chatgpt-account-service.js";
+import { composeProfileSettings } from "../../../src/backend/app/composition/dashboard/settings.js";
+import { assertProfileBrowserRoot, composeProfileClosureInventory } from "../../../src/backend/app/composition/profile-credential-inventory.js";
+import { attachStorageSlowOperations, createSlowOperationEvents } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/profiles/profile-runtime.js";
+import { createProfileSession } from "../../../src/backend/profiles/profile-session.js";
+import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
+import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
+import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { RunRecordSchema } from "../../../src/models/run/record.js";
+import { manualClock } from "../../../src/rules/time/clock.js";
+import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
+import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+
+const signIn = { ...BOUND_FIXTURE_SIGN_IN, at: "2026-11-04T12:00:00.000Z" };
+
+function runtimeFor(admission: RuntimeAdmission, effects: string[]) {
+  return composeProfileRuntime({
+    assertProfileBrowserRoot, composeProfileSettings, createSlowOperationEvents, attachStorageSlowOperations,
+    composeProfileClosureInventory(input) {
+      const inventory = composeProfileClosureInventory(input);
+      return {
+        prepare: inventory.prepare,
+        async prepareShutdown() {
+          effects.push("shutdown inventory started");
+          await inventory.prepareShutdown();
+          effects.push("shutdown inventory proved");
+        },
+      };
+    },
+  }, { admission, clock: manualClock(new Date(signIn.at)), hostFacts: { primaryDisplay: null } });
+}
+
+function recordAuthorityCommits(effects: string[], describe: (database: AuthorityDatabase) => string = () => "settlement committed") {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the spy forwards the database receiver.
+  const transaction = AuthorityDatabase.prototype.withAuthorityTransaction;
+  const transacting = new WeakSet<AuthorityDatabase>();
+  vi.spyOn(AuthorityDatabase.prototype, "withAuthorityTransaction").mockImplementation(function (this: AuthorityDatabase, work) {
+    if (transacting.has(this)) return transaction.call(this, work);
+    transacting.add(this);
+    try {
+      return transaction.call(this, repositories => {
+        this.afterAuthorityCommit(() => effects.push(describe(this)));
+        return work(repositories);
+      });
+    } finally { transacting.delete(this); }
+  });
+}
+
+function recordAccountClosure(effects: string[]) {
+  const createAccount = accountService.createChatGptAccountService;
+  vi.spyOn(accountService, "createChatGptAccountService").mockImplementation(input => {
+    const account = createAccount(input);
+    return {
+      ...account,
+      async signOut() {
+        effects.push("account sign-out started");
+        const signedOut = await account.signOut();
+        effects.push("account signed out");
+        return signedOut;
+      },
+      async close() {
+        effects.push("account closure started");
+        await account.close();
+        effects.push("account closed");
+      },
+    };
+  });
+}
+
+function recordStoppedLogout(stopped: Awaited<ReturnType<AuthorityDatabase["settlePendingLogout"]>>, effects: string[]) {
+  effects.push("stopped custody proved");
+  return {
+    ...stopped,
+    async complete() {
+      effects.push("logout completion started");
+      await stopped.complete();
+      effects.push("logout completion published");
+    },
+    dispose() {
+      stopped.dispose();
+      effects.push("stopped custody released");
+    },
+  };
+}
+
+function signedInRuntime(machine: RuntimeAdmission, effects: string[]) {
+  recordAccountClosure(effects);
+  const runtime = runtimeFor(machine, effects), active = runtime.storage.session.signIn(signIn);
+  assert.equal(active.state, "active");
+  const { database } = runtime.storage.selectedContext(active.token);
+  const config = database.authority.runtimeConfig.get();
+  assert.ok(config);
+  const runId = QUEUED_RUN.envelope.runId;
+  database.authority.runs.enqueue(RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope,
+    configSnapshotId: config.configSnapshotId, configFingerprint: config.configFingerprint } }));
+
+  const releaseActivity = Promise.withResolvers<void>(), workerStopped = Promise.withResolvers<void>();
+  let commandPending = true;
+  runtime.activity.registerCommandActivity(active.token, {
+    hasUnquiescedWork: () => commandPending,
+    requestCancellation: () => { effects.push("command cancellation requested"); },
+    async awaitCancellation() {
+      effects.push("command drain started");
+      await releaseActivity.promise;
+      commandPending = false;
+      effects.push("command drained");
+    },
+  });
+  runtime.activity.beginSupervisorConstruction(active.token);
+  runtime.activity.bindSupervisor(active.token, {
+    snapshot: () => [],
+    async stopAll(reason) {
+      effects.push(`supervisor stopping for ${reason}`);
+      assert.equal(database.authority.runs.admission().state, "draining");
+      assert.equal(database.authority.runs.get(runId)?.pause?.state, "paused");
+      await Promise.resolve();
+      effects.push("supervisor stopped");
+      workerStopped.resolve();
+      return [];
+    },
+  });
+  recordAuthorityCommits(effects, committed => {
+    if (committed !== database) return "settlement committed";
+    const admission = database.authority.runs.admission();
+    const hold = admission.state === "open" ? "open" : admission.hold;
+    const pause = database.authority.runs.get(runId)?.pause?.state ?? "unpaused";
+    return `committed ${hold} admission with ${pause} run`;
+  });
+  return { runtime, active, database, releaseActivity, workerStopped };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+it("commits the logout hold and run pause before stopping supervision and settling logout", async () => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
+  const { runtime, active, database, releaseActivity, workerStopped } = signedInRuntime(profile.machine, effects);
+  const awaitChildren = profile.lifetime.awaitOwnedChildrenClosed.bind(profile.lifetime);
+  vi.spyOn(profile.lifetime, "awaitOwnedChildrenClosed").mockImplementation(async () => {
+    effects.push("checking owned child closure");
+    await awaitChildren();
+  });
+  const capture = database.capturePendingLogoutSource.bind(database);
+  vi.spyOn(database, "capturePendingLogoutSource").mockImplementation(() => {
+    effects.push("logout source captured");
+    return capture();
+  });
+  const settle = database.settlePendingLogout.bind(database);
+  vi.spyOn(database, "settlePendingLogout").mockImplementation(async (...args) => {
+    effects.push("warm settlement started");
+    return recordStoppedLogout(await settle(...args), effects);
+  });
+  try {
+    const draining = runtime.logout.drainForLogout(active.token);
+    await Promise.race([workerStopped.promise, draining]);
+    releaseActivity.resolve();
+    await draining;
+    const logout = runtime.storage.session.logOut(active.token, signIn);
+    assert.equal(logout.state, "cancelling");
+    assert.ok(logout.operationId);
+    await runtime.logout.awaitClosurePreparation(active.profileId);
+    assert.deepEqual(runtime.storage.session.resumeLogout(logout.operationId), { state: "signed-out" });
+    assert.deepEqual(effects, [
+      "committed logout admission with unpaused run", "command cancellation requested", "command drain started",
+      "committed logout admission with paused run", "supervisor stopping for logout", "supervisor stopped", "command drained",
+      "checking owned child closure", "account sign-out started", "account signed out", "account closure started", "account closed",
+      "logout source captured",
+      "checking owned child closure", "warm settlement started", "checking owned child closure",
+      "settlement committed", "stopped custody proved", "logout completion started", "logout completion published", "stopped custody released",
+    ]);
+  } finally {
+    releaseActivity.resolve();
+    try { await runtime.logout.close("shutdown"); }
+    finally { await profile.close(); }
+  }
+});
+
+it("commits cold logout settlement before publishing completion and releasing stopped custody", async () => {
+  const profile = await createBoundProfileFixture(), effects: string[] = [];
+  const clock = manualClock(new Date(signIn.at));
+  try {
+    const seed = createProfileSession({ machineRoot: profile.machine.stateRoot, admission: profile.machine, clock,
+      activity: { hasUnquiescedWork: () => true },
+      prepareLogout(_profileId, admission) {
+        const credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
+        const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250,
+          migrationOwner: "cold-logout", openMode: "read-write" }, clock, undefined, undefined, undefined, credentials);
+        try {
+          return { source: database.capturePendingLogoutSource(), intentFailed(error: unknown): never { throw error; } };
+        } finally { database.close(); }
+      },
+    });
+    const pending = (() => {
+      try {
+        const active = seed.signIn(signIn);
+        assert.equal(active.state, "active");
+        const logout = seed.logOut(active.token, signIn);
+        assert.equal(logout.state, "cancelling");
+        assert.ok(logout.operationId);
+        return { profileId: active.profileId, operationId: logout.operationId };
+      } finally { seed.close(); }
+    })();
+    await profile.closeController();
+
+    const lifetime = await RuntimeLifetimeLock.acquire(profile.lifetime.port);
+    const machine = acquireEntrypointAdmission(profile.workspace, "shared", lifetime);
+    const runtime = runtimeFor(machine, effects);
+    try {
+      recordAuthorityCommits(effects);
+      const resume = AuthorityDatabase.resumePendingLogout.bind(AuthorityDatabase);
+      vi.spyOn(AuthorityDatabase, "resumePendingLogout").mockImplementation(async (...args) => {
+        effects.push("cold settlement started");
+        return recordStoppedLogout(await resume(...args), effects);
+      });
+      const continuation = runtime.storage.session.authorizeLogoutContinuation(signIn);
+      assert.equal(continuation.state, "authorized");
+      assert.equal(continuation.resume().state, "cancelling");
+      await runtime.logout.awaitClosurePreparation(pending.profileId);
+      assert.deepEqual(runtime.storage.session.resumeLogout(pending.operationId), { state: "signed-out" });
+      assert.deepEqual(effects, [
+        "cold settlement started", "settlement committed", "stopped custody proved",
+        "logout completion started", "logout completion published", "stopped custody released",
+      ]);
+    } finally {
+      try { await runtime.logout.close("shutdown"); }
+      finally { machine.release(); await lifetime.close(); }
+    }
+  } finally { await profile.close(); }
+});
+
+it("commits shutdown holds and drains commands before proving closure and closing storage", async () => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true }), effects: string[] = [];
+  const { runtime, database, releaseActivity, workerStopped } = signedInRuntime(profile.machine, effects);
+  const closeDatabase = database.close.bind(database);
+  vi.spyOn(database, "close").mockImplementation(() => {
+    closeDatabase();
+    effects.push("profile storage closed");
+  });
+  try {
+    const closing = runtime.logout.close("shutdown");
+    await Promise.race([workerStopped.promise, closing]);
+    releaseActivity.resolve();
+    await closing;
+    assert.deepEqual(effects, [
+      "command cancellation requested", "command drain started", "committed shutdown admission with paused run",
+      "supervisor stopping for shutdown", "supervisor stopped", "command drained", "account closure started", "account closed",
+      "shutdown inventory started", "shutdown inventory proved", "profile storage closed",
+    ]);
+  } finally {
+    releaseActivity.resolve();
+    try { await runtime.logout.close("shutdown"); }
+    finally { await profile.close(); }
+  }
+});

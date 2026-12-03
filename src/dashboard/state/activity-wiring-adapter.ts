@@ -3,7 +3,9 @@ import { useSettingsRead } from "./settings-read-model.js";
 import { systemClock } from "../../rules/time/clock.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection, type ActivityPopulationBrowseResult, type ActivityPopulationRun } from "../../models/dashboard/activity-population.js";
+import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection, type ActivityPopulationBrowseResult, type ActivityPopulationRun } from "../../models/dashboard/activity.js";
+import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { DashboardClientError } from "../client/errors.js";
@@ -11,8 +13,9 @@ import type { DashboardClient } from "../client/index.js";
 import type { ActivityBrowse, ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivitySummary, ActivityViewState } from "../surfaces/activity/activity-view-model.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
-import type { WorkflowSourcePolicy } from "../app/workflow-sources.js";
-import { readRunLogs, projectRunLogs } from "./run-wiring-adapter.js";
+import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
+import { readRunLogs } from "./run-log-adapter.js";
+import { projectRunLogs } from "./run-wiring-adapter.js";
 import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
 export type ActivityClient = Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
@@ -27,19 +30,18 @@ function refused(): DashboardClientError {
 function runRecord(row: ActivityPopulationRun, selection: ActivityPopulationSelection): ActivityRunRecord {
   const registration = selection.report.workflows.find(workflow => workflow.workflowId === row.workflowId)?.registration;
   return { id: row.runId, displayId: row.runId, subject: row.title, day: row.day, workflowId: row.workflowId,
-    workflowLabel: registration?.state === "registered" ? registration.label : row.workflowId,
+    workflowLabel: activityWorkflowLabel(registration),
     status: row.status === "done" ? "completed" : row.status,
     seconds: row.durationMs === null ? null : row.durationMs / 1000, attempt: row.attempt, readback: row.readback };
 }
 
 function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData {
   const { report } = selection;
-  const label = (workflow: { workflowId: string; registration: { state: string; label?: string } }) => workflow.registration.label ?? workflow.workflowId;
   return {
     running: report.inFlightRuns,
     typicalSeconds: report.typicalMedian.medianMs.state === "present" ? report.typicalMedian.medianMs.value / 1000 : null,
     workflows: report.workflows.map(workflow => ({
-      id: workflow.workflowId, label: label(workflow), ...workflow.outcomes,
+      id: workflow.workflowId, label: activityWorkflowLabel(workflow.registration), ...workflow.outcomes,
       typicalSeconds: workflow.typicalMedian.medianMs.state === "present" ? workflow.typicalMedian.medianMs.value / 1000 : null,
       failedAt: workflow.failedAt.map(step => ({ label: step.state === "known" ? step.title : "Step not recorded", runs: step.runs })),
       days: workflow.days.map(day => ({ date: day.day, ...day.outcomes, seconds: day.typicalTime.medianMs.state === "present" ? day.typicalTime.medianMs.value / 1000 : null })),
@@ -54,7 +56,7 @@ export function projectActivityPopulation(selection: ActivityPopulationSelection
   const workflows = report.workflows.map(workflow => {
     const timing = selection.successfulTiming.find(row => row.workflowId === workflow.workflowId);
     if (timing === undefined) throw new Error(ERROR_CATALOG.ACTIVITY_POPULATION_SOURCE_MISMATCH.text);
-    return { id: workflow.workflowId, label: workflow.registration.state === "registered" ? workflow.registration.label : workflow.workflowId,
+    return { id: workflow.workflowId, label: activityWorkflowLabel(workflow.registration),
       completed: population.filter(row => row.workflowId === workflow.workflowId && row.status === "done").length,
       outstanding: population.filter(row => row.workflowId === workflow.workflowId && outstanding.has(row.status)).length,
       failed: workflow.failed, total: workflow.runs,
@@ -84,19 +86,21 @@ export async function projectActivityBrowse(client: ActivityClient, selection: A
   const selected = result.run;
   let run: ActivityRunRecord | undefined;
   if (selected !== null) {
-    if (sources[selected.workflowId] !== "served") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
+    if (readWorkflowSource(selected.workflowId, sources) === "hidden") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
     const day = await client.dashboardDay(selected.day);
     signal.throwIfAborted();
     const row = day.queueSurfaces.find(row => row.runId === selected.runId);
     if (row === undefined || row.workflowId !== selected.workflowId || row.attempt !== selected.attempt) throw refused();
-    const metadata = runRecord(selected, selection);
+    const source = storedRunWorkflowSource(row, sources);
+    const metadata = { ...runRecord(selected, selection),
+      ...(source === "unavailable" ? { workflowLabel: UNAVAILABLE_WORKFLOW_LABEL } : {}) };
     const logs = await readRunLogs(client, { row, workflowLabel: metadata.workflowLabel }, signal);
     run = { ...metadata, ...projectRunLogs(logs, client) };
   }
   const workflowId = result.identity.browse.workflow;
   const registration = selection.report.workflows.find(row => row.workflowId === workflowId)?.registration;
   return { state: "loaded", total: result.total, totalMatches: result.totalMatches, start: result.start, rows, run,
-    workflowLabel: workflowId === undefined ? undefined : registration?.state === "registered" ? registration.label : workflowId };
+    workflowLabel: workflowId === undefined ? undefined : activityWorkflowLabel(registration) };
 }
 
 const unavailableActivityClient = {};

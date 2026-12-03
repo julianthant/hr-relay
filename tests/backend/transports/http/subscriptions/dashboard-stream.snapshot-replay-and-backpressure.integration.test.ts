@@ -16,11 +16,12 @@ import { applyDashboardDayPatch, createDashboardClient } from "../../../../../sr
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { WorkerBrowserObservationSchema } from "../../../../../src/models/run/worker-control.js";
-import { notificationWireOf, type DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import { notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import type { DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { NotificationRecordSchema } from "../../../../../src/models/notifications/notifications.js";
 import {
-claimEventOf,
+claimEventOf, claimRunOf,
 DAY,
 makeWorld,
 queuedEventOf,
@@ -58,7 +59,7 @@ async function harness(nativeWorkers = false): Promise<{ w: DashboardWorld; hub:
     }, descriptors: { resolve: workflow => workflow === personLookupDescriptor.id ? personLookupDescriptor : undefined },
   }) : original.projection;
   const w: DashboardWorld = nativeWorkers ? { ...original, projection, writer: { emit: event => {
-    original.writer.emit(event); projection.ingestFromTimeline();
+    original.writer.emit(event); projection.ingestFromTimeline(); projection.ingestAuthority();
   } } } : original;
   worlds.push(w);
   const hub = createDashboardStreamHub({
@@ -107,7 +108,7 @@ describe("dashboard stream hub", () => {
   it("delivers a buffered multi-run timeline page to the real client without a reconnect or dropped row", async () => {
     const { w, hub } = await harness();
     queuedEventOf(w, { seed: 1 }); queuedEventOf(w, { seed: 2 });
-    claimEventOf(w, 1); claimEventOf(w, 2);
+    claimRunOf(w, 1); claimRunOf(w, 2);
     const connection = await hub.connect({ day: DAY });
     const days: DashboardDayWire[] = [];
     let output: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -128,7 +129,7 @@ describe("dashboard stream hub", () => {
       const before = days[0];
       const buffered = { ...w, writer: createTimelineEmitter({ repository: w.timeline, clock: w.clock, pid: 777 }) };
       taskEventsOf(buffered, 1, "searching", "done"); taskEventsOf(buffered, 2, "searching", "done");
-      w.projection.ingestFromTimeline();
+      w.projection.ingestFromTimeline(); w.projection.ingestAuthority();
       const live = await drain(connection);
       assert.deepEqual(live.map(envelope => envelope.type), ["snapshot"]);
       send(live);
@@ -258,6 +259,8 @@ describe("dashboard stream hub", () => {
       sessionId: uuidOf(50), system: "ucpath", instance: "prod", configFingerprint: runtime.configFingerprint,
       signInFingerprint: runtime.configFingerprint, browserMode: "headless", acceptDownloads: false, exclusive: false,
       health: "unknown", openedAt: w.clock.now().toISOString(), observedAt: w.clock.now().toISOString(), profileRevision: 1 })] }));
+    // The supervisor reports the member change; the browser span only feeds Logs.
+    w.projection.reconcileWorkerAuthority();
     w.writer.emit({
       t: "span.started",
       kind: "browser",
@@ -406,7 +409,7 @@ describe("dashboard stream hub", () => {
     const heldCursor = w.projection.cursor();
     const heldGeneration = w.projection.generation();
 
-    w.projection.rebuildFromTimeline();
+    w.projection.rebuildFromAuthority();
     const replacement = await hub.connect({
       day: DAY,
       lastEventId: heldCursor,
@@ -451,7 +454,7 @@ describe("dashboard stream hub", () => {
       backfillGaps: {
         detected: (input: unknown) => {
           const gap = BackfillGapObservationSchema.parse(input);
-          w.projection.rebuildFromTimeline();
+          w.projection.rebuildFromAuthority();
           return Promise.resolve({ published: false as const, gap });
         },
       },
@@ -594,7 +597,7 @@ describe("dashboard stream hub", () => {
     const { w, hub } = await harness();
     queuedEventOf(w, { seed: 1 });
     const connection = await hub.connect({ day: DAY });
-    w.projection.rebuildFromTimeline();
+    w.projection.rebuildFromAuthority();
     const live = await drain(connection);
     assert.deepEqual(live.map(({ type }) => type), ["reset-required"]);
     if (live[0].type !== "reset-required") assert.fail("expected reset-required");
@@ -619,14 +622,7 @@ describe("dashboard stream hub", () => {
   });
 
   it("greets a degraded projection with health degraded instead of a fabricated snapshot", async () => {
-    const { w } = await harness();
-    w.projection.apply({
-      t: "run.claimed", ts: w.clock.now().toISOString(), workflow: "person-lookup", pid: 1,
-      runId: uuidOf(60), attempt: 1, traceId: "pl-100000-6060", spanPath: "pl-100000-6060",
-      workerId: "person-lookup-worker-1",
-    } as never);
-    // collectRebuilds is off, so the default schedule ran the rebuild
-    // immediately and recovered; force a degraded state via corrupt storage.
+    // collectRebuilds holds the rebuild, so the projection stays degraded.
     const degradedWorld = await makeWorld({ profileFixture: profileFixtures.create, collectRebuilds: true });
     worlds.push(degradedWorld);
     const degradedHub = createDashboardStreamHub({
@@ -634,11 +630,11 @@ describe("dashboard stream hub", () => {
       backfillGaps: VALIDATING_BACKFILL_GAPS,
     });
     hubs.push(degradedHub);
-    degradedWorld.projection.apply({
-      t: "run.claimed", ts: degradedWorld.clock.now().toISOString(), workflow: "person-lookup", pid: 1,
-      runId: uuidOf(61), attempt: 1, traceId: "pl-100000-6161", spanPath: "pl-100000-6161",
-      workerId: "person-lookup-worker-1",
-    } as never);
+    // Counts come from authority, so an unreadable authority source is what degrades them.
+    degradedWorld.authority.workerMembers = () => {
+      throw new Error("pool unreadable");
+    };
+    degradedWorld.projection.reconcileWorkerAuthority();
     assert.equal(degradedWorld.projection.health().state, "degraded");
     const connection = await degradedHub.connect({ day: DAY });
     assert.deepEqual(connection.initial.map(({ type }) => type), ["hello", "health"]);

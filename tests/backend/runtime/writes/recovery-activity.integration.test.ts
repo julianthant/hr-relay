@@ -96,7 +96,7 @@ describe("durable recovery activity authority", () => {
     assert.equal(start.writeAttemptId, f.input.intent.currentAttemptId);
     assert.equal(start.generation, f.input.intent.generation);
     const page = buildRunLogsSection({ timeline: f.h.database.authority.timelineEvents,
-      projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => undefined },
+      projection: { runLogSnapshot: () => ({ entries: [] }) }, descriptors: { resolve: () => writeFixtureDescriptor },
     } as unknown as RunDetailQueryDeps, WRITE_FIXTURE_RUN_ID, undefined, f.input.run);
     assert.equal(page.section, "logs");
     if (page.section !== "logs") throw new Error("expected recovery logs");

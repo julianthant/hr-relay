@@ -13,7 +13,7 @@ if (process.argv.slice(2).length !== 3 || !workspace || !["erase-plan-fsync", "e
 const { z } = await import("zod");
 const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
 const { acquireEntrypointAdmission } = await import("../../../src/backend/storage/admission/bootstrap-admission.js");
-const { composeProfileRuntime } = await import("../../../src/backend/app/composition/storage-compose.js");
+const { composeProfileRuntime } = await import("../../../src/backend/app/composition/profile-runtime.js");
 const { observeProcessIdentity } = await import("../../../src/backend/storage/admission/process-identity.js");
 const { SignUpOperationSchema } = await import("../../../src/models/profiles/profile.js");
 const { systemClock } = await import("../../../src/rules/time/clock.js");
@@ -50,6 +50,6 @@ syncBuiltinESMExports();
 process.on("message", (message: unknown) => {
   if (message !== "cancel" || armed) process.exit(96);
   armed = true;
-  void profile.session.recoverOnboarding().then(() => process.exit(96), () => process.exit(96));
+  void profile.storage.session.recoverOnboarding().then(() => process.exit(96), () => process.exit(96));
 });
 process.send({ type: "ready", pid: process.pid, keychain: FakeKeyringEntry.snapshot() });

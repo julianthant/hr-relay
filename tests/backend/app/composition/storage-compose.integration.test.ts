@@ -1,7 +1,7 @@
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { takeStoppedProfileBackupFixture } from "../../../support/helpers/storage/backup-fixtures.js";
 import { backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-service.js";
-import { restoreNewestPersonBackup } from "../../../../src/backend/app/composition/storage-compose.js";
+import { restoreNewestPersonBackup } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { storageTree } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
@@ -25,7 +25,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join as join_m0 } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
-import { composeStorageCommand as composeStorageCommand_m0 } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand as composeStorageCommand_m0 } from "../../../../src/backend/transports/cli/storage-command.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createCredentialSecretSource } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { type RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";

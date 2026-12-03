@@ -64,7 +64,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     "statements": [
       {
         "kind": "try",
-        "sha256": "ee18655defb027768cebf035aca42d85e3f20db705b56d9895f3e3f1727ec916",
+        "sha256": "3510a22320cc2324ac5bd6f20bd40478135e6875621012e1f04af8cc20179a0a",
         "occurrences": 1
       }
     ]
@@ -194,7 +194,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    "path": "src/models/dashboard/activity-volume.ts",
+    "path": "src/rules/activity/activity-time-zone.ts",
     "reason": "Invalid IANA zones fail the validation predicate; public callers reject with named errors without substituting a zone.",
     "statements": [
       {
@@ -239,11 +239,11 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     "path": "src/backend/runtime/workers/worker-pool.ts",
-    "reason": "A failed re-settlement of a prior exit keeps that failure as settlementFailure, releases the settling reservation and throws WORKER_EXIT_SETTLEMENT_FAILED with the cause; a failed spawn releases the reservation and rethrows. Neither marks the exit settled nor publishes a member.",
+    "reason": "A failed settlement retry keeps the exit in the failed state with its cause. The retry releases the reservation and propagates the failure. A failed spawn also releases the reservation and propagates the failure.",
     "statements": [
       {
         "kind": "try",
-        "sha256": "c0e13aa136ee1dede2bf1a5a57ae05a6bec578b62a5bceb73a6535f71f133952",
+        "sha256": "3b14b60d7e412dee94766f352c3755c5fb9bed32ddb0c5d026703caa5550c8ca",
         "occurrences": 1
       },
       {
@@ -330,7 +330,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
     "statements": [
       {
         "kind": "try",
-        "sha256": "4fda8ade33505067575dc04d404c5df161c78980321f39d34154ef5681bfdd26",
+        "sha256": "377e736b99ad546fcb6ace4a20d72801979c42b3dd8c670c16bacde0568b6182",
         "occurrences": 1
       }
     ]

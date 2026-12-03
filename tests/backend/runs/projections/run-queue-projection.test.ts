@@ -3,7 +3,7 @@ import { describe,it,vi } from "vitest";
 import { applyDashboardDayPatch } from "../../../../src/dashboard/client/queries/day-state.js";
 import { lookupBatchId, queueBatches, queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { RunSessionRecordSchema } from "../../../../src/models/run/session.js";
-import { workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { DESCRIPTORS, workflowQueueCapabilities } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { declareProjectionWorker, instantOffsetOf,makeWorld,DAY as PROJECTION_DAY,queuedEventOf,runRecordOf,uuidOf as runUuidOf,taskEventsOf, workerMemberOf } from "../../../support/helpers/backend/dashboard-harness.js";
 
 
@@ -16,7 +16,8 @@ describe("session origin projection", () => {
     { name: "native operation", workflow: "person-lookup", grouped: true, shape: "operation", itemScope: "session", layout: "items" },
     { name: "presented operation", workflow: "person-lookup", grouped: true, shape: "single", itemScope: "session", layout: "items", child: true },
   ] as const)("serves item identity and layout for $name", async (input) => {
-    const w = await makeWorld({ queueCapabilities: workflowQueueCapabilities });
+    const w = await makeWorld({ queueCapabilities: workflowQueueCapabilities,
+      descriptors: { resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) } });
     try {
       const batch = RunSessionRecordSchema.parse({ sessionId: runUuidOf(70), workflow: input.workflow,
         origin: { kind: "start-plan", startPlanId: runUuidOf(71), actorId: "local-operator" },
@@ -105,7 +106,7 @@ describe("batch presentation publication", () => {
         // Every intermediate client state must render, not merely the final snapshot.
         assert.doesNotThrow(() => queueBatches(wire.queueSurfaces));
       }
-      assert.deepEqual(w.changes.map((change) => change.kind), ["snapshot"]);
+      assert.deepEqual(w.changes.map((change) => change.kind), trigger === "span" ? ["runs", "snapshot"] : ["snapshot"]);
       assert.deepEqual(queueBatches(wire.queueSurfaces).map(({ groupInQueue, version }) => ({ groupInQueue, version })), [{ groupInQueue: false, version: 2 }]);
       assert.deepEqual(wire, w.projection.buildDashboardDayWire(PROJECTION_DAY));
       w.changes.length = 0;

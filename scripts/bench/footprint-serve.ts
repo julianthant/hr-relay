@@ -16,11 +16,11 @@ export function applyLaunchSeams(workspace: string, url: string, source: string)
     return text.replace(seam, replacement);
   };
   if (url === config) {
-    return replace(source, /host\s*\?\?=\s*currentApplicationDataHostFacts\(\);/u,
-      `if (host === undefined && profile === runtimeProfile) return ${workspace};\nhost ??= currentApplicationDataHostFacts();`);
+    return replace(source, /return installedApplicationDataWorkspace\(host \?\? currentApplicationDataHostFacts\(\), profile\);/u,
+      `if (host === undefined && profile === runtimeProfile) return ${workspace};\nreturn installedApplicationDataWorkspace(host ?? currentApplicationDataHostFacts(), profile);`);
   }
   if (url !== cli) return source;
-  return replace(replace(source, /composeStorageCommand,\s*detachedShutdownBackup/u, "composeStorageCommand, backupRegisteredPeopleAtCleanShutdown"),
+  return replace(replace(source, /\bimport\s*\{\s*detachedShutdownBackup(?=\s*\})/u, "import { backupRegisteredPeopleAtCleanShutdown"),
     /shutdownBackup:\s*detachedShutdownBackup\(productionWorkerLaunch\(REPOSITORY_ROOT,\s*(?:undefined|void 0),\s*options\.frontend\s*===\s*"vite-dev"\)\)/u,
     "shutdownBackup: backupRegisteredPeopleAtCleanShutdown");
 }

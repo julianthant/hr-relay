@@ -45,11 +45,14 @@ function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {
       const current = input.reader.read(runId);
       if (current.state !== "present" || current.disposition !== "live") return false;
+      if (descriptors.resolve(current.run.envelope.workflow) === undefined) return false;
       const ocr = current.run.envelope.workflow === "ocr" ? current.run : hostedOcrRun(database.authority, current.run);
-      return ocr !== undefined && !endedUnfinished(current.run) && offeredOcrReview(database.authority, input.reader, ocr) !== undefined;
+      return ocr !== undefined && !endedUnfinished(current.run)
+        && offeredOcrReview(database.authority, input.reader, ocr, id => descriptors.resolve(id)) !== undefined;
     }),
     listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
     listGateResults: runId => database.authority.gateResults.listByRun(runId),
+    runStateFacts: database.authority.runStateFacts,
     listWorkerSlots: () => database.authority.workerSlots.list(),
     ...(input.samples === undefined ? {} : { listSampleWorkerSlots: input.samples.slots }),
     listWorkerRuns: workerId => database.authority.runs.listByWorker(workerId),
@@ -155,7 +158,7 @@ interface LaneReplica {
 }
 const replicas = new WeakMap<AuthorityDatabase, LaneReplica>();
 
-/** One projection per lane connection, folded from the timeline pages that connection reads. */
+/** One state projection per lane connection. */
 function laneReplica(context: LaneWarmContext): LaneReplica {
   const held = replicas.get(context.history);
   if (held !== undefined) return held;
@@ -191,7 +194,7 @@ const QueueDayArgsSchema = z.strictObject({
   day: LocalDateSchema,
 });
 
-/** Queue and Sessions use a replica built on the first day read from the timeline in that read's snapshot. */
+/** Queue and Sessions build the replica from authority inside the day's snapshot. */
 export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day", {
   lane: "navigation", priority: "interactive", processFacts: true, args: QueueDayArgsSchema, sourceProof: "per-read",
   run(context, { day }) {
@@ -204,7 +207,7 @@ export const queueDayRead = defineLaneRead(import.meta.url, "dashboard-queue-day
       replica.projection.processFactsChanged();
     }
     return context.history.withDashboardQueueRead(() => {
-      replica.projection.ingestFromTimeline();
+      replica.projection.ingestAuthority();
       const health = replica.projection.health();
       if (health.state === "degraded") throw new Error(`queue-day-fold-degraded: ${health.lastError ?? "unknown"}`);
       return replica.projection.buildLaneDay(day);

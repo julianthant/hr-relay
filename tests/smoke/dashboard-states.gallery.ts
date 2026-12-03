@@ -27,6 +27,19 @@ async function checkRule(name: StateRuleName, context: StateRuleContext, ticket?
 
 test.describe.configure({ mode: "parallel" });
 
+test("opens the check run's Logs from the assistant's answered decision", { tag: "@assistant-phase3-mock" }, async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("the gallery page exposes no mount function");
+    Reflect.apply(mount, window, [{ story: "assistant-phase3-mock/answered/below" }]);
+  });
+  const answered = page.locator("p[data-answered]");
+  await expect(answered).toContainText(/Saved in UCPath · \d{1,2}:\d{2} [AP]M · assistant on behalf of Sam Rivera/u);
+  await answered.getByRole("link", { name: "Check in UCPath", exact: true }).click();
+  await expect(page).toHaveURL(/\?day=2026-11-28&run=00000000-0000-4000-8000-0000000000d1&section=logs$/u);
+});
+
 const cancellingStory = "sign-in/action/cancelling";
 test("the keyboard walk reaches controls before the restored sign-up focus", { tag: galleryTags(cancellingStory, "sign-in") }, async ({ mount, page, diagnostics }) => {
   const storyId = cancellingStory;
@@ -40,7 +53,6 @@ test("the keyboard walk reaches controls before the restored sign-up focus", { t
 
   await checkRule("named-and-focusable", context);
 
-  await page.getByRole("button", { name: "Your details", exact: true }).evaluate(button => { button.tabIndex = -1; });
   await page.evaluate(() => {
     const group = document.createElement("div");
     group.setAttribute("role", "group");
@@ -50,7 +62,6 @@ test("the keyboard walk reaches controls before the restored sign-up focus", { t
     document.body.append(group);
   });
   expect(await STATE_RULES["named-and-focusable"].check(context)).toEqual([
-    '"Your details" cannot be reached with the keyboard',
     '"Skipped group" cannot be reached with the keyboard',
   ]);
 });

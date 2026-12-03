@@ -70,9 +70,14 @@ export function useComposer({ onSend, draft, initialText = '', settlementKey, fu
   async function send() {
     if (!text.trim() || sending.current) return;
     sending.current = true;
-    submitted.current = { version: draftVersion.current, text, files };
+    const sent = { version: draftVersion.current, text, files };
+    submitted.current = sent;
     try {
-      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) { setText(''); setFiles([]); setMenu(null); }
+      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode })) {
+        submitted.current = undefined;
+        if (sent.version === draftVersion.current) { setText(''); setMenu(null); }
+        if (sent.files.length) setFiles(current => current.filter(file => !sent.files.some(submittedFile => submittedFile.id === file.id)));
+      }
     } finally { sending.current = false; }
   }
   return { text, setText, files, setFiles, effort, approvalMode, setApprovalMode, menu, setMenu, textarea, fileInput, popup, send };

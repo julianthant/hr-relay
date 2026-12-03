@@ -54,7 +54,7 @@ import { createDashboardApp,type DashboardAppDeps } from "../../../../src/backen
 import { createDashboardStreamHub,type DashboardStreamHub, type DashboardStreamHubDeps } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import type { ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
 import { initialSettingsFileRecord,settingsRuntimeIdentity } from "../../../../src/models/config/settings.js";
-import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity-selection.js";
+import { ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { type PreflightDeadlineScheduler } from "../../../../src/models/preflight/preflight.js";
 import { RunRecordSchema,type RunRecord } from "../../../../src/models/run/record.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
@@ -294,6 +294,7 @@ export async function harness(options: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
       listCheckpoints: (workflowId, itemId) => database.authority.runCheckpoints.listByItem(workflowId, itemId),
       listGateResults: runId => database.authority.gateResults.listByRun(runId),
+      runStateFacts: database.authority.runStateFacts,
       listWorkerPools: () => database.authority.workerPools.list(),
       listRunBatches: () => database.authority.runSessions.list(),
       getRunBatch: (id) => database.authority.runSessions.get(id),
@@ -449,7 +450,7 @@ export async function harness(options: {
     ...(options.ocr === undefined ? {} : { ocr: options.ocr }),
     ...(options.notifications === undefined ? {} : { notifications: options.notifications(database) }),
     intakeCommandResult: createIntakeCommandResultQuery(database),
-    workerCommandResult: createWorkerCommandResultQuery(database),
+    workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
     workbooks: { library: workbookLibrary, workflows: options.workbookWorkflows ?? [fixtureDescriptor],
       withReadPosition: serve => database.withAuthorityReadSnapshot(() => serve(database.capturedChangeKey().changeLogSeq)) },
     bootstrap: {
@@ -500,7 +501,7 @@ export async function harness(options: {
             artifactReader,
           },
         }),
-    runDetail: { ...runDetailDeps, itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runDetailDeps.runReader }) },
+    runDetail: { ...runDetailDeps, itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runDetailDeps.runReader, descriptors: runDetailDeps.descriptors }) },
     commands,
     startPlans,
     hub,
@@ -737,6 +738,8 @@ export function projectCurrentSeparationsRuns(h: Harness, runs: readonly RunReco
     });
   }
   h.projection.ingestFromTimeline();
+  // The queue projection publishes run changes from the authority change log, not the timeline.
+  h.projection.ingestAuthority();
 }
 
 export async function activityPeople(h: Harness): Promise<unknown> {

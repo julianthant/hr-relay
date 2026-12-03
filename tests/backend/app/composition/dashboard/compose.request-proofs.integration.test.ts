@@ -5,7 +5,7 @@ import { rmSync } from "node:fs";
 import { it, vi } from "vitest";
 import * as preferences from "../../../../../src/backend/storage/sqlite/assistant-model-preference.js";
 import { AssistantModelPreferenceViewSchema } from "../../../../../src/models/dashboard/assistant.js";
-import * as storage from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as storage from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { WorkflowExplorerWireSchema } from "../../../../../src/models/dashboard/explorer.js";
@@ -55,7 +55,7 @@ it("proves mounted reads once, requires the session, and reads one authenticated
   let proofs = 0;
   const profile = vi.spyOn(storage, "composeProfileRuntime").mockImplementation(input => {
     const runtime = compose(input);
-    return { ...runtime, assertCurrent(token) { proofs++; runtime.assertCurrent(token); } };
+    return { ...runtime, storage: { ...runtime.storage, assertCurrent(token) { proofs++; runtime.storage.assertCurrent(token); } } };
   });
   let preferenceReads = 0;
   const createPreferences = preferences.createAssistantModelPreferenceRepository;

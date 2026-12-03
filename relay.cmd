@@ -8,29 +8,15 @@ if not exist "%RELAY_NODE%" (
 )
 pushd "%~dp0"
 if errorlevel 1 goto done
-rem Relay accepts no argument, start or stop; anything else, including an explicit "", fails before it can build or reach a live launcher.
+rem Relay accepts exactly no argument, start or stop, as relay.js does; anything else, including an explicit "" or START, fails before it can build or reach a live launcher.
 if not [%2]==[] goto invalid
 if [%1]==[] goto valid
-if /i [%1]==[start] goto valid
-if /i [%1]==[stop] goto valid
+if [%1]==[start] goto valid
+if [%1]==[stop] goto valid
 goto invalid
 :valid
-rem Stop goes to the running launcher before any rebuild can change the bytes its workers load.
-if /i "%~1"=="stop" goto launch
-if not exist "%~dp0dist\backend\relay.js" goto build
-rem A live launcher reopens its window; 3 means none is running, so build and start.
-"%RELAY_NODE%" "%~dp0dist\backend\relay.js" reopen %*
-set "relay_result=%ERRORLEVEL%"
-if not "%relay_result%"=="3" goto restore
-set "relay_result=1"
-:build
-"%RELAY_NODE%" --import tsx "%~dp0scripts\build\backend.ts"
-if errorlevel 1 (
-  echo Relay could not build its backend. Run npm run build:backend and retain the error.
-  goto restore
-)
-:launch
-"%RELAY_NODE%" "%~dp0dist\backend\relay.js" %*
+rem relay-start.ts runs under plain Node: it takes the profile lifetime bind first, builds under it in a short-lived child, and only its owner builds; any other start reopens the owner's window.
+"%RELAY_NODE%" "%~dp0scripts\dev\relay-start.ts" %*
 set "relay_result=%ERRORLEVEL%"
 goto restore
 :invalid

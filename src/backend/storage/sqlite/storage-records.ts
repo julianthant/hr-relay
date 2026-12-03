@@ -1,5 +1,6 @@
 import { AssistantAppliedEditRowSchema } from "./assistant-applied-edits.js";
 import { AssistantChainRowSchema, AssistantChainStepRowSchema } from "./assistant-chains.js";
+import { AssistantRunWatchRowSchema } from "./assistant-run-watches.js";
 import { ASSISTANT_START_ROWS_MAX, AssistantAttachmentRecordSchema, AssistantConversationRecordSchema, AssistantM1MessageRecordSchema, AssistantProposalSnapshotSchema,
   AssistantProposalStateSchema, AssistantRowResultSchema, AssistantMessageRecordSchema, AssistantModelPreferenceRecordSchema,
   AssistantSessionClaimSchema, AssistantSessionOutcomeSchema } from "../../../models/dashboard/assistant.js";
@@ -78,6 +79,8 @@ const AssistantSessionClaimStorageRowSchema = z.strictObject({
     && row.request_digest === claim.requestDigest && row.command_id === claim.command.commandId && row.state === row.outcome_json.state;
 }, "assistant-session-claim-storage-row-mismatch");
 
+import { RunStateFactSchema } from "./run-state-facts.js";
+
 export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   assistant_model_preference: AssistantModelPreferenceRecordSchema,
   database_upgrades: AuthorityUpgradeRecordSchema,
@@ -96,9 +99,11 @@ export const AUTHORITY_RECORD_SCHEMA_REGISTRY = Object.freeze({
   assistant_applied_edits: AssistantAppliedEditRowSchema,
   assistant_chains: AssistantChainRowSchema,
   assistant_chain_steps: AssistantChainStepRowSchema,
+  assistant_run_watches: AssistantRunWatchRowSchema,
   run_batches: RunSessionRecordSchema,
   deleted_runs: DeletedRunRecordSchema,
   runs: RunRecordSchema,
+  run_state_facts: RunStateFactSchema,
   run_requests: StartPlanRecordSchema,
   run_delegations: DelegationManifestSchema,
   delegation_dependencies: DependencyRecordSchema,

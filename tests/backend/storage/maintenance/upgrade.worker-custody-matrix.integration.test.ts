@@ -50,7 +50,7 @@ type SourceVersion = 20 | 21 | 22 | 23;
 type Variant = "converted" | "attempting-write" | "kept-reference";
 const hostFacts = { primaryDisplay: null };
 // Tables the conversion (and on 20/21 the pre-build run deletion) rewrites; every other table must come through byte for byte.
-const CHANGED_TABLES = new Set(["runs", "deleted_runs", "run_failures", "run_batches", "database_upgrades", "commands", "command_audits", "timeline_events", "run_search", "run_results", "run_receipts",
+const CHANGED_TABLES = new Set(["runs", "deleted_runs", "run_failures", "run_batches", "database_upgrades", "commands", "command_audits", "timeline_events", "run_state_facts", "run_search", "run_results", "run_receipts",
   "run_checkpoints", "run_delegations", "delegation_dependencies", "run_requests", "worker_slots", "notifications", "write_intents", "write_attempts",
   "artifact_outbox", "database_states", ...RUN_SEARCH_FTS_TABLES]);
 
@@ -250,7 +250,10 @@ it.each([20, 21, 22, 23] as const)("deletes the schema %s digest-linked recover-
   const { assistant_grants: grants, ...keptBefore } = before.kept;
   assert.deepEqual(grants, []);
   assert.deepEqual(kept, { ...keptBefore, workbook_payloads: [], debug_events: [], assistant_applied_edits: [],
-    assistant_chains: [], assistant_chain_steps: [] });
+    assistant_chains: [], assistant_chain_steps: [], assistant_run_watches: [] });
+  // Schema 54 admits each kept run from its queued timeline event.
+  assert.deepEqual(after.rows("SELECT run_id FROM run_state_facts WHERE kind='admitted' ORDER BY run_id"),
+    after.rows("SELECT run_id FROM timeline_events WHERE kind='run.queued' ORDER BY run_id"));
   assert.deepEqual(after.upgrades.slice(0, before.upgrades.length), before.upgrades);
   assert.ok(after.upgrades.length > before.upgrades.length);
   assert.deepEqual(after.triggers, s.freshTriggers, "the upgraded trigger definitions match a fresh current authority");

@@ -11,6 +11,7 @@ import { DashboardDayWireSchema, QueueSurfaceWireSchema } from "../../../src/mod
 import { RunDetailWireSchema, NotePageSchema } from "../../../src/models/dashboard/run-detail.js";
 import { parseViewRoute } from "../../../src/dashboard/app/navigation/view-route-model.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
+import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
@@ -67,6 +68,7 @@ it("opens shared-lookup records through real routes and keyboard selection witho
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {
       workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview"),
     }) })));
+    await loadLazyPages();
     await vi.waitFor(() => assert.ok(host.querySelector(`[data-queue-record-id="${records[0].recordId}"]`)));
     await act(async () => host.querySelector<HTMLElement>(`[data-queue-record-id="${records[0].recordId}"]`)?.click());
     await vi.waitFor(() => assert.equal(document.activeElement?.closest<HTMLElement>("[data-review-record-id]")?.dataset.reviewRecordId, records[0].recordId));

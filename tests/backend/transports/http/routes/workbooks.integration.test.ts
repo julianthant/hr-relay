@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { createWorkbookLibraryRepository, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository } from '../../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from '../../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { createWorkbookLibraryService, projectWorkbookCompatibilityFromRepository, snapshotWorkbookReference } from '../../../../../src/backend/workbooks/workbook-library-service.js';
 import { buildRunWorkbookSection } from '../../../../../src/backend/runs/workbooks.js';
 import { manualClock } from '../../../../../src/rules/time/clock.js';
@@ -289,6 +290,65 @@ it("refuses malformed workbook dates and dimensions with WORKBOOK_INVALID before
     assert.equal(response.status, 400); assert.equal((await response.json() as { code: string }).code, "WORKBOOK_INVALID");
     assert.deepEqual(h.database.authority.workbooks.list(), []);
   }
+});
+
+it("refuses a streamed workbook import one byte over budget before parsing JSON", async () => {
+  const h = await harness();
+  const invalidJson = new Uint8Array(1024 * 1024).fill(0x78);
+  let chunks = 0;
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (chunks < 64) controller.enqueue(invalidJson);
+      else if (chunks === 64) controller.enqueue(invalidJson.subarray(0, 1));
+      else controller.close();
+      chunks++;
+    },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  const init: RequestInit & { duplex: "half" } = { method: "POST", headers, body, duplex: "half" };
+  const response = await h.app.request(new Request("http://localhost/api/v1/workbooks/import", init));
+
+  assert.equal(response.status, 413);
+  assert.deepEqual(await response.json(), {
+    state: "error", code: "WORKBOOK_INVALID", message: "Workbook requests are limited to 64 MiB.", retryable: false,
+  });
+  assert.equal(chunks, 65);
+  assert.equal(cancelled, true);
+  assert.equal(body.locked, false);
+  assert.deepEqual(h.database.authority.workbooks.list(), []);
+});
+
+it("imports and saves a large workbook with multibyte cell values", async () => {
+  const h = await harness();
+  const base = "http://localhost/api/v1/workbooks";
+  const value = "漢".repeat(4096);
+  const large = encodeEditableWorkbook({ ...workbook,
+    sheets: [{ ...workbook.sheets[0], rows: Array.from({ length: 192 }, (_, row) => ({
+      id: `row-${row}`, cells: [{ value }],
+    })) }],
+  });
+  const importBody = JSON.stringify({ workbook: large });
+  assert.ok(Buffer.byteLength(importBody) > 2 * 1024 * 1024);
+  const imported = await h.app.request(`${base}/import`, { method: "POST", headers, body: importBody });
+  assert.equal(imported.status, 201);
+  const { workbook: first } = WorkbookImportResultSchema.parse(await imported.json());
+  const updated = { ...large, libraryId: first.libraryId, name: "Large saved.xlsx" };
+  const saveUrl = `${base}/${first.libraryId}/save`;
+  const oversized = new Request(saveUrl, {
+    method: "POST", headers: { ...headers, "content-length": String(64 * 1024 * 1024 + 1) }, body: "{",
+  });
+  assert.equal((await h.app.request(oversized)).status, 413);
+  assert.equal(oversized.bodyUsed, false);
+  assert.deepEqual(h.database.authority.workbooks.read(first.libraryId), decodeSavedWorkbook(first));
+  const response = await h.app.request(saveUrl, {
+    method: "POST", headers, body: JSON.stringify({ workbook: updated, expectedVersion: first.version }),
+  });
+  assert.equal(response.status, 200);
+  const saved = decodeSavedWorkbook(await response.json());
+  assert.equal(saved.version, first.version + 1);
+  assert.deepEqual(saved.workbook, updated);
+  assert.deepEqual(h.database.authority.workbooks.read(first.libraryId), saved);
 });
 
 it('serves persisted types and manual named versions, refusing forged sources and unlinked Sync', async () => {

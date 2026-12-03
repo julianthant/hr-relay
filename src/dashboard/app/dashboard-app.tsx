@@ -134,7 +134,7 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
       ) : (publicProfile.failure || session !== undefined && (session.state !== "active" || session.duoState !== "ready")) ? (
         <Onboarding step={session?.state === PROFILE_ONBOARDING_STATE ? "duo" : session?.state === "active" ? "duo" : session?.state === "signed-out" && session.resumable ? "login" : route.onboarding === "signup" && profileCreationChosen || route.onboarding !== "login" && session?.state === "signed-out" && session.signUpRequired ? "signup" : "login"}
           authenticated={session?.state === "active"} port={publicProfile.port}
-          {...signInProblems(session, Boolean(publicProfile.failure) || startup.unavailable)}
+          {...signInProblems(session, Boolean(publicProfile.failure) || startup.unavailable, publicProfile.signInRefusal)}
           onStep={onboarding => { setProfileCreationChosen(onboarding === "signup"); setRoute({ start: false, onboarding }); }} onDashboard={() => setRoute({ start: false })} />
       ) : route.onboarding !== undefined ? (
         <Onboarding step={route.onboarding} port={publicProfile.port} authenticated={session?.state === "active"} onStep={onboarding => setRoute({ start: false, onboarding })} onDashboard={() => setRoute({ start: false })} />
@@ -150,10 +150,9 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
           onProfileLogout={publicProfile.logout}
           deleteAccount={session?.state === "active" && session.duoState === "ready"
             ? <DeleteAccountControl key={`${session.profileId}:${session.epoch}`} presentation={publicProfile.accountDeletion.state === "idle"
-              ? { state: "ready", personName: session.account?.name ?? boot.actor.label, onConfirm: () => { void publicProfile.deleteAccount(); } }
-              : publicProfile.accountDeletion.state === "deleting" ? { state: "deleting", personName: session.account?.name ?? boot.actor.label }
-                : { state: publicProfile.accountDeletion.state, personName: session.account?.name ?? boot.actor.label,
-                  message: operatorFailureSentence(publicProfile.accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : publicProfile.accountDeletion.code) }} />
+              ? { state: "ready", onConfirm: () => { void publicProfile.deleteAccount(); } }
+              : publicProfile.accountDeletion.state === "deleting" ? { state: "deleting" }
+                : { state: publicProfile.accountDeletion.state, message: operatorFailureSentence(publicProfile.accountDeletion.state === "uncertain" ? "PROFILE_ACCOUNT_DELETION_REFUSED" : publicProfile.accountDeletion.code) }} />
             : undefined}
           accountPage={session?.state === "active" && session.account !== undefined ? { values: session.account, duoKeys: accountOwner?.duoKeys, onDuoSetup: session.duoState === "ready" ? duoReenrol.begin : undefined, details: request => profileClient.changeProfileDetails(request), readAccount: async () => sameSessionAccount(await profileClient.readProfileSession(), session), login: { changePassword: request => profileClient.changeProfilePassword(request), changeUsername: request => profileClient.changeProfileUsername(request), readUsername: async () => sameSessionAccount(await profileClient.readProfileSession(), session)?.username } } : undefined}
           workflowComposition={workflowComposition}

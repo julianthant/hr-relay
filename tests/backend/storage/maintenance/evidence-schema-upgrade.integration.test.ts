@@ -25,17 +25,17 @@ const CLOCK = manualClock(new Date("2026-08-14T10:00:00.000Z"));
 const tables = ["runs", "run_results", "run_checkpoints", "write_intents", "write_attempts", "gate_results", "run_delegations", "commands", "command_audits", "run_receipts", "timeline_events", "delegation_dependencies", "run_failures"] as const;
 async function assertConversionRefused(workspace: string, lifetime: RuntimeLifetimeLock) {
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock: CLOCK, hostFacts: { primaryDisplay: null } });
   try {
     const custodyUnavailable = (error: unknown): boolean => error instanceof Error
       && (("code" in error && error.code === "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE")
         || custodyUnavailable(error.cause) || error instanceof AggregateError && error.errors.some(custodyUnavailable));
-    assert.throws(() => runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() }),
+    assert.throws(() => runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === "PROFILE_STARTUP_CONVERSION_REFUSED"
         && (process.platform !== "win32" || custodyUnavailable(error.cause)));
-  } finally { await runtime.close("shutdown"); machine.release(); }
+  } finally { await runtime.logout.close("shutdown"); machine.release(); }
 }
 function frozenRows(path: string) {
   const database = new DatabaseSync(path, { readOnly: true });
@@ -61,7 +61,8 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
   assert.ok(f.writes.some(intent => intent.status === "committed"));
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { initializeRegisteredPersonStores, composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");
   const { testRunService } = await import("../../../support/fixtures/run-lifecycle-fixtures.js");
@@ -101,7 +102,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
     const machine = acquireEntrypointAdmission(f.workspace, "exclusive", lifetime);
     const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: CLOCK });
     try {
-      const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
+      const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-evidence-sign-in-refused");
       const admission = machine.admitProfile(active.profileId);
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "converted-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
@@ -143,7 +144,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
           assert.throws(() => database.evidenceSchemaHash(certificate.owner, { ...intent, bindingProofDigest: "f".repeat(64) }, certificate.sourceSchemaHash, certificate.currentSchemaHash), /source-changed/u);
         }
       } finally { database.close(); admission.release(); }
-    } finally { await runtime.close(); machine.release(); }
+    } finally { await runtime.logout.close(); machine.release(); }
   } finally { restoreFault?.(); await lifetime.close(); await f.cleanup(); }
 });
 
@@ -151,7 +152,8 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
   const f = await predecessorSeparationsRerun();
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { initializeRegisteredPersonStores, composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
+  const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createCredentialStore } = await import("../../../../src/backend/storage/configuration/credential-store.js");
   const { createCredentialSecretSource, readAdmittedProfileIdentity } = await import("../../../../src/backend/runtime/settings/settings-runtime.js");
@@ -176,10 +178,10 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
     const machine = acquireEntrypointAdmission(f.workspace, "exclusive", lifetime);
     const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: CLOCK });
     try {
-      const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
+      const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("converted-rerun-sign-in-refused");
       // The account enters initials of its own, so a plan that derived letters from the name would be caught.
-      assert.equal(runtime.session.changeDetails(active.token, { timekeeperInitials: "QZ" }).state, "changed");
+      assert.equal(runtime.storage.session.changeDetails(active.token, { timekeeperInitials: "QZ" }).state, "changed");
       const admission = machine.admitProfile(active.profileId), credentials = createCredentialStore({ admission, stateRoot: admission.stateRoot });
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "certified-rerun-readback", busyTimeoutMs: 250 }, CLOCK,
         undefined, undefined, undefined, credentials);
@@ -217,6 +219,6 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
         assert.deepEqual(database.authority.runs.get(f.run.envelope.runId), f.run);
         assert.deepEqual(database.authority.writeIntents.listByRun(f.run.envelope.runId), f.writes);
       } finally { database.close(); admission.release(); }
-    } finally { await runtime.close(); machine.release(); }
+    } finally { await runtime.logout.close(); machine.release(); }
   } finally { await lifetime.close(); await f.cleanup(); }
 });

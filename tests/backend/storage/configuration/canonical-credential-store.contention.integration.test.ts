@@ -9,6 +9,7 @@ import { CanonicalCredentialError, CanonicalCredentialHeadSchema, createCanonica
 import { createCredentialStore, CredentialStoreCommitUncertainError } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { DuoCredentialRecordSchema } from "../../../../src/models/config/duo-credential-store.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsApplyInputSchema } from "../../../../src/models/config/protected-settings.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
@@ -22,7 +23,8 @@ async function fixture(kind: "protected" | "counter") {
   const actualEntry: unknown = Entry; assert.equal(actualEntry, FakeKeyringEntry);
   const f = await createBoundProfileFixture();
   try {
-    const producer = createCanonicalCredentials(f.admission), peer = createCanonicalCredentials(f.admission);
+    const clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
+    const producer = createCanonicalCredentials(f.admission, { clock }), peer = createCanonicalCredentials(f.admission, { clock });
     const protectedStore = createCredentialStore({ admission: f.admission, stateRoot: f.stateRoot });
     const profileId = f.admission.profileBinding.profileId;
     const protectedPath = join(f.stateRoot, "credentials", "protected.json"), duoPath = join(f.machine.stateRoot, "machine", "duo-credentials", `${profileId}.json`);
@@ -33,6 +35,7 @@ async function fixture(kind: "protected" | "counter") {
     const head = CanonicalCredentialHeadSchema.parse(JSON.parse(fs.readFileSync(headPath, "utf8"))); assert.equal(head.state, "active");
     if (head.state !== "active") throw new Error("contention fixture requires active canonical head");
     const protectedRevision = protectedStore.read().revision, count = head.counters.find(row => row.credentialId === credential.credentialId)?.count ?? 0;
+    const nextCount = Math.max(count + 1, clock.nowMs() / 1000);
     const peerRequest = randomUUID(), producerRequest = randomUUID(), input = request(protectedRevision);
     const target = kind === "protected" ? protectedPath : headPath;
     const sources = [protectedPath, duoPath, headPath];
@@ -40,7 +43,7 @@ async function fixture(kind: "protected" | "counter") {
     const unchanged = (before: ReturnType<typeof snapshot>) => { for (const source of before) assert.deepEqual(fs.readFileSync(source.path), source.bytes); };
     const publish = () => {
       if (kind === "protected") assert.equal(protectedStore.apply(input).state, "applied");
-      else assert.deepEqual(producer.reserveDuoCounter(credential.credentialId, producerRequest), { count: count + 1, revision: head.revision + 1 });
+      else assert.deepEqual(producer.reserveDuoCounter(credential.credentialId, producerRequest), { count: nextCount, revision: head.revision + 1 });
     };
     const assertBusy = () => {
       for (const observe of [() => peer.readRecord("protected"), () => peer.assertCurrent(), () => peer.reserveDuoCounter(credential.credentialId, peerRequest)])
@@ -53,11 +56,11 @@ async function fixture(kind: "protected" | "counter") {
       const currentHead = CanonicalCredentialHeadSchema.parse(JSON.parse(fs.readFileSync(headPath, "utf8")));
       assert.ok(currentHead.state === "active");
       assert.equal(currentHead.revision, head.revision + (kind === "counter" ? 1 : 0));
-      assert.equal(currentHead.counters.find(row => row.credentialId === credential.credentialId)?.count ?? 0, count + (kind === "counter" ? 1 : 0));
+      assert.equal(currentHead.counters.find(row => row.credentialId === credential.credentialId)?.count ?? 0, kind === "counter" ? nextCount : count);
       const fresh = createCredentialStore({ admission: f.admission, stateRoot: f.stateRoot }), revision = fresh.read().revision;
       assert.equal(fresh.apply(request(revision)).state, "applied"); assert.equal(fresh.read().revision, revision + 1);
       assert.deepEqual(peer.reserveDuoCounter(credential.credentialId, peerRequest), {
-        count: count + (kind === "counter" ? 2 : 1), revision: head.revision + (kind === "counter" ? 2 : 1),
+        count: nextCount + (kind === "counter" ? 1 : 0), revision: head.revision + (kind === "counter" ? 2 : 1),
       });
       assert.throws(() => peer.reserveDuoCounter(credential.credentialId, peerRequest), { code: "CREDENTIAL_CONFLICT" });
     };

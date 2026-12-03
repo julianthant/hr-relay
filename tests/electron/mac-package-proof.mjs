@@ -54,7 +54,9 @@ const probe = `
   import { join } from "node:path";
   assert.equal(process.arch, ${JSON.stringify(architecture)});
   assert.match(process.version, /^v26\\./u);
-  await import("./dist/backend/relay-backend.js");
+  const generation = readFileSync("dist/backend/current", "utf8").trim();
+  assert.match(generation, /^[a-f0-9]{64}$/u);
+  await import("./dist/backend/" + generation + "/relay-backend.js");
   process.stdout.write("Packaged Node " + process.version + " " + process.arch + " loaded the backend\\n");
 
   const { Entry } = await import("@napi-rs/keyring");

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 3,
   "profiles": {
-    "production": { "namespace": "Relay", "backendPort": 3938, "lockPort": 3939, "frontendPort": 5174 },
-    "staging": { "namespace": "Relay-staging", "backendPort": 3941, "lockPort": 3942, "frontendPort": 5175 },
-    "development": { "namespace": "Relay-development", "backendPort": 3940, "lockPort": 3943, "frontendPort": 5176 }
+    "production": { "namespace": "Relay", "backendPort": 3938, "lockPort": 3939, "launcherLockPort": 3944, "frontendPort": 5174 },
+    "staging": { "namespace": "Relay-staging", "backendPort": 3941, "lockPort": 3942, "launcherLockPort": 3945, "frontendPort": 5175 },
+    "development": { "namespace": "Relay-development", "backendPort": 3940, "lockPort": 3943, "launcherLockPort": 3946, "frontendPort": 5176 }
   },
   "legacy": {
     "sourceRoot": "src",
@@ -26,7 +26,7 @@
     "entrypoint": "src/cli.ts",
     "commands": {
       "dashboard": "tsx scripts/dev/dashboard.ts",
-      "dashboard:prod": "node dist/backend/secure-env-bootstrap.js cli dashboard --prod",
+      "dashboard:prod": "node scripts/dev/relay-start.ts serve",
       "cli": "tsx scripts/dev/secure-env-bootstrap.ts cli"
     },
     "stateRoot": ".tracker/data",

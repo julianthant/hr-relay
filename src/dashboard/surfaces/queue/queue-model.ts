@@ -1,5 +1,6 @@
 /** The queue's pure half: the band vocabulary and its sort, the row title folds
  * the member ordering, and the visible/attention run-id lists the keyboard */
+import { Pause } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isQueueMember, isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import type { z } from "zod";
@@ -10,10 +11,15 @@ import {
   statusText,
   type ProposedStatus,
   NEEDS_YOU_STATUSES,
+  PROPOSED_STATUS,
 } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";
+import { cn } from "../../lib/utils.js";
+import { dsIcon } from "../../ds/theme/tokens.js";
 import { formatDuration } from "../../lib/date-format.js";
+import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { useServedView } from "../../state/served-clock.js";
 
 /** ONE ROW'S ⓘ CONTENT, as a fold rather than as JSX.
  * WHAT THE ⓘ IS FOR, in the operator's own words */
@@ -77,8 +83,6 @@ export const NEEDS_DUO_MEANING = "Relay is waiting for your Duo approval. Approv
 
 export type OperationSurfaceWire = Extract<QueueSurfaceWire, { surfaceKind: "operation" }>;
 
-export type PipelineStep = QueueSurfaceWire["pipeline"][number];
-
 export type QueueStatusFilter = QueueSurfaceWire["status"] | "needsYou" | "all";
 
 export interface QueueItemGroup {
@@ -89,13 +93,15 @@ export interface QueueItemGroup {
 }
 
 export function queueItemKey(surface: QueueSurfaceWire): string {
-  const sessionId = surface.session.state === "present" && surface.session.itemScope === "session" ? surface.session.sessionId : undefined;
-  return JSON.stringify([surface.workflowId, surface.itemId, sessionId]);
+  const sessionId = surface.session.state === "present" ? surface.session.sessionId : undefined;
+  // Every retired workflow shares the neutral ID, so a retained row groups only within its own session, or alone.
+  if (surface.workflowUnavailable === true) return JSON.stringify([surface.workflowId, surface.itemId, sessionId ?? surface.runId]);
+  return JSON.stringify([surface.workflowId, surface.itemId, surface.session.state === "present" && surface.session.itemScope === "session" ? sessionId : undefined]);
 }
 
 /** The served layout identifies presentation batches. */
 export function lookupBatchId(surface: QueueSurfaceWire): string | undefined {
-  return surface.session.state === "present" && surface.session.presentation?.layout === "batch"
+  return surface.workflowUnavailable !== true && surface.session.state === "present" && surface.session.presentation?.layout === "batch"
     ? surface.session.sessionId : undefined;
 }
 
@@ -276,6 +282,11 @@ export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string
   )).toLowerCase()}`;
 }
 
+/** The row's accessible name, re-read on each served clock tick for the gate age. */
+export function useQueueRowName(surface: QueueSurfaceWire, nowIso: string): string {
+  return useServedView(nowIso, now => queueRowAccessibleName(surface, now));
+}
+
 export function sortQueueBand<Row extends QueueSortRow>(
   rows: readonly Row[],
   order: QueueOrder,
@@ -383,25 +394,30 @@ export function queueMemberLines(surface: OperationSurfaceWire | QueueBatch, mem
   return [...runs, ...records].sort((a, b) => MEMBER_TIER[dsStatusOf(status(a))] - MEMBER_TIER[dsStatusOf(status(b))]);
 }
 
-/** A failed card's chip repeats the served plain sentence; the receipt's first warning carries task names and codes. */
-export function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
-  if (surface.warnings.state !== "present") return undefined;
-  return dsStatusOf(surface.status) === "failed" && surface.liveMessage.state === "present" ? surface.liveMessage.value : surface.warnings.first;
-}
-
 /** Assistive name of a member row: "<name>, <workflow>, <status>". */
 export function queueMemberAccessibleName(name: string, workflow: string, status: string): string {
   return `${name}, ${workflow}, ${status.toLowerCase()}`;
 }
 
+function memberStatusPresentation(status: ProposedStatus, paused: boolean) {
+  const spec = PROPOSED_STATUS[paused ? "queued" : status];
+  return {
+    icon: paused ? Pause : spec.icon,
+    iconClass: cn(dsIcon.sm, "shrink-0", spec.iconClass, status === "running" && !paused && "animate-spin motion-reduce:animate-none"),
+    tone: paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone,
+  };
+}
+
 export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "") {
   if (line.kind === "record") return { key: line.key, title: line.member.title, status: line.member.status,
+    ...memberStatusPresentation(dsStatusOf(line.member.status), false),
     statusLabel: line.member.statusLabel, statusAccessibleLabel: line.member.statusLabel, paused: false, buttonTitle: line.member.title,
     accessibleName: queueMemberAccessibleName(line.member.title, workflowLabel, line.member.statusLabel), native: undefined };
   const item = line.item;
   const surface = item.attempts.find(attempt => attempt.runId === selectedRunId) ?? item.representative;
   const pause = queuePauseLabel(surface), status = dsStatusOf(surface.status), title = queueRowTitle(surface);
   return { key: String(surface.runId), title, status: surface.status, paused: pause === "Paused",
+    ...memberStatusPresentation(status, pause === "Paused"),
     statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status), buttonTitle: surface.subtitle.state === "present" ? surface.subtitle.value : surface.subtitle.reason,
     accessibleName: queueMemberAccessibleName(title, workflowLabel, pause ?? surface.outcome?.label ?? statusAccessibleName(status)),
     native: { surface, item } };
@@ -573,3 +589,9 @@ export function queueItemLayout(top: readonly QueueSurfaceWire[]) {
   }
   return { displayTop, itemGroups, itemByRunId };
 }
+
+/** How a surface reaches its served actions. The default is honest emptiness. */
+export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescriptorWire[];
+
+export const NO_ACTIONS: QueueActionsOf = () => [];
+export const NO_MEMBERS: readonly QueueSurfaceWire[] = [];

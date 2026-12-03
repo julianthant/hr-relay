@@ -4,7 +4,7 @@ import { buildExplainRunView, renderExplainRun } from "../../../src/backend/runs
 import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import { inboxProjection } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
-import { NotificationWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { FailureRecordSchema, projectFailureForOperator } from "../../../src/models/trust/failure.js";
 import { RunRecordSchema, type RunRecord } from "../../../src/models/run/record.js";
 import { projectNotificationTrigger } from "../../../src/rules/notifications/notification-triggers.js";

@@ -9,7 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { composeDashboardRuntime } from "../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { CHILD_ONLY_WORKFLOW_MODULES, READABLE_WORKFLOW_MODULES, WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
 import { queryActivitySummaries } from "../../../src/backend/runs/queries/activity-summaries.js";
@@ -22,23 +22,28 @@ import { createTransactionHistory } from "../../../src/backend/storage/sqlite/tr
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore } from "../../../src/dashboard/client/index.js";
 import { RunStateChips } from "../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
-import { projectRunLogs, readRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { runPanelSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NEEDS_DUO_LABEL, isNeedsDuo, isStarting, queueBatches } from "../../../src/dashboard/surfaces/queue/queue-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { createSessionPreviewPort } from "../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
 import { sessionWorkerAuthorityKey, sessionsFromDay } from "../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
 import { parseWorkflows } from "../../../src/dashboard/surfaces/shell/shell-model.js";
 import { buildWorkflowCatalog } from "../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
+import { projectRunTimeline } from "../../../src/workflow-kit/workflow-definition.js";
 import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workflow-kit/workflow.js";
 import workflowSources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { searchPartitionDay } from "../../../src/models/dashboard/search-calendar.js";
+import { servesWorkflowRuns, WorkflowSourcePolicySchema } from "../../../src/models/config/dashboard-workflow-sources.js";
+import { RUN_PANEL_BATCH_LIMIT } from "../../../src/models/dashboard/run-panel-batch.js";
 import { NotificationTriggerSchema } from "../../../src/models/notifications/notifications.js";
 import type { ProfileDatabaseBinding } from "../../../src/models/profiles/profile.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { canonicalInputSamples } from "../../../src/models/workflow/canonical-input.js";
+import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../src/models/workflows/person-lookup/input.js";
 import { WorkStudyCanonicalInput } from "../../../src/models/workflows/work-study/input.js";
-import { manualClock } from "../../../src/rules/time/clock.js";
+import { manualClock, type Clock } from "../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT, NOTIFICATION } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 import { runRecordOf } from "../../support/helpers/backend/dashboard-harness.js";
@@ -49,21 +54,21 @@ import { createBackupFixtures } from "../../support/helpers/storage/backup-fixtu
 
 const entry = fileURLToPath(new URL("../../../scripts/profiles/seed-copy.ts", import.meta.url));
 const cleanups: (() => void | Promise<void>)[] = [];
-const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => (workflowSources as Record<string, string>)[descriptor.id] === "served");
+const sources = WorkflowSourcePolicySchema.parse(workflowSources);
+const servedModules = WORKFLOW_MODULES.filter(({ descriptor }) => servesWorkflowRuns(sources[descriptor.id]));
 const hasBrowsers = (workflowId: string) => WORKFLOW_MODULES.some(({ descriptor }) => descriptor.id === workflowId && workflowProjections(descriptor).systems.length > 0);
-const clock = manualClock(new Date("2026-11-24T20:00:00.000Z"));
-const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
+const fixtureInstant = "2026-11-24T20:00:00.000Z";
 afterEach(async () => { try { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); } finally { vi.unstubAllGlobals(); } });
 
-async function openSeededDashboard(workspace: string) {
+async function openSeededDashboard(workspace: string, clock: Clock) {
   const lock = await acquireRuntimeLifetimeLock(0);
   cleanups.push(() => lock.close());
   const machine = acquireEntrypointAdmission(workspace, "exclusive", lock);
   cleanups.push(() => machine.release());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.close());
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  cleanups.push(() => runtime.logout.close());
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.ok(active.state === "active");
   const realFetch = globalThis.fetch, outbound: string[] = [];
   vi.stubGlobal("fetch", ((url, options) => {
@@ -80,7 +85,7 @@ async function openSeededDashboard(workspace: string) {
   return { client: createDashboardClient({ baseUrl: `http://127.0.0.1:${String(dashboard.port)}` }), outbound, spawn, preflight };
 }
 
-function isolatedHome() {
+function isolatedHome(seedAt = Date.parse(fixtureInstant)) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "relay-seed-copy-")));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const preload = join(home, "seed-copy-home.mjs");
@@ -90,7 +95,7 @@ function isolatedHome() {
     const user = os.userInfo();
     os.userInfo = () => ({ ...user, homedir: process.env.HOME });
     syncBuiltinESMExports();
-    const seedAt = ${String(clock.nowMs())};
+    const seedAt = ${String(seedAt)};
     Date.now = () => seedAt;
     globalThis.Date = new Proxy(Date, {
       construct(target, args, newTarget) {
@@ -153,8 +158,14 @@ it("refuses while the development lifetime port is held", async () => {
   } finally { await lock.close(); }
 });
 
-it("replaces its synthetic history and retains imported rows outside operational authority", async () => {
-  const { data, run } = isolatedHome();
+it.each([
+  { at: fixtureInstant, from: ["2026-11-18", "2026-10-26", "2026-08-27"], to: "2026-11-24" },
+  { at: "2026-11-30T20:00:00.000Z", from: ["2026-11-24", "2026-11-01", "2026-09-02"], to: "2026-11-30" },
+  { at: "2026-12-01T20:00:00.000Z", from: ["2026-11-25", "2026-11-02", "2026-09-03"], to: "2026-12-01" },
+])("replaces its synthetic history and retains imported rows outside operational authority at $at", async ({ at, from: startDays, to }) => {
+  const clock = manualClock(new Date(at));
+  const { openCurrentWorld, takeBackup } = createBackupFixtures(cleanups, clock);
+  const { data, run } = isolatedHome(clock.nowMs());
   const workspace = join(data, "Relay-development");
   mkdirSync(workspace, { mode: 0o700 });
   const source = await openCurrentWorld();
@@ -204,8 +215,8 @@ it("replaces its synthetic history and retains imported rows outside operational
           expect(history.authority.timelineEvents.page({ runId, limit: 20 })).toEqual(importedTimeline);
           const generated = runs.listWorkflows().flatMap(workflow => runs.listByWorkflow(workflow)).filter(row => row.envelope.runId !== imported.envelope.runId);
           const notices = notifications.listByActor("local-operator").filter(row => row.notificationId !== importedNotice.notificationId);
-          const analytics = ["2026-11-18", "2026-10-26", "2026-08-27"].map(from => queryActivitySummaries(history,
-            { from, to: "2026-11-24", generatedAt: clock.now().toISOString() },
+          const analytics = startDays.map(from => queryActivitySummaries(history,
+            { from, to, generatedAt: clock.now().toISOString() },
             { ledger: createTransactionHistory(history.authority), descriptors: { resolve: id => READABLE_WORKFLOW_MODULES.find(row => row.descriptor.id === id)?.descriptor } }));
           const timelines = generated.map(row => history.authority.timelineEvents.page({ runId: row.envelope.runId, limit: 200 }));
           return { generated, notices, analytics, timelines };
@@ -225,7 +236,7 @@ it("replaces its synthetic history and retains imported rows outside operational
   assert.deepEqual(await readHistory(), seeded);
   expect(readFileSync(copy.path)).toEqual(localBefore);
 
-  const { client, outbound, spawn, preflight } = await openSeededDashboard(workspace);
+  const { client, outbound, spawn, preflight } = await openSeededDashboard(workspace, clock);
   const days = new Set([imported, ...seeded.generated].map(row => searchPartitionDay(new Date(row.envelope.enqueuedAt))));
   expect(days.size).toBe(90);
   const rows = new Map<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>();
@@ -233,7 +244,7 @@ it("replaces its synthetic history and retains imported rows outside operational
   const notificationIds = (await client.notificationSnapshot()).map(row => row.notificationId);
   expect(notificationIds).toEqual(expect.arrayContaining([importedNotice, ...seeded.notices].map(row => row.notificationId)));
   await expectTimelines(client, seeded.generated, rows);
-  await expectLiveSamples(client, seeded.generated, preflight);
+  await expectLiveSamples(client, seeded.generated, preflight, clock);
   expect(outbound).toEqual([]);
   expect(spawn).not.toHaveBeenCalled();
 
@@ -253,13 +264,15 @@ it("replaces its synthetic history and retains imported rows outside operational
   expect(seeded.analytics.map(report => report.days.length)).toEqual([7, 30, 90]);
   expect(seeded.generated.every(row => row.displayName?.startsWith("Synthetic ") === true && row.envelope.dryRun === (row.lifecycle.state !== "parked-write"))).toBe(true);
   const workStudyEid = WorkStudyCanonicalInput.parse(canonicalInputSamples(WorkStudyCanonicalInput)[0]).emplId;
+  const sampleEids = new Map([["work-study", workStudyEid], ["ucpath-check", PERSON_LOOKUP_EXAMPLE_EID]]);
   for (const { descriptor } of WORKFLOW_MODULES) {
     const runs = seeded.generated.filter(row => row.envelope.workflow === descriptor.id);
     for (const { input } of runs) {
       expect(descriptor.canonicalInput.parse(descriptor.input.parse(input.raw))).toEqual(input.parsed.value);
       const values = JSON.stringify([input.raw, input.parsed.value]);
       expect(values).not.toMatch(/\b(?:\d{9}|\d{3}-\d{2}-\d{4})\b/u);
-      expect(values.match(/\b10\d{6}\b/gu) ?? []).toEqual(descriptor.id === "work-study" ? [workStudyEid, workStudyEid] : []);
+      const eid = sampleEids.get(descriptor.id);
+      expect(values.match(/\b10\d{6}\b/gu) ?? []).toEqual(eid === undefined ? [] : [eid, eid]);
     }
     const outcomes = runs.flatMap(({ lifecycle }) => lifecycle.state === "terminal" ? [lifecycle.outcome] : []);
     for (const outcome of ["done", "failed", "cancelled", "interrupted"]) expect(outcomes, descriptor.id).toContain(outcome);
@@ -279,19 +292,27 @@ const HEADER_STATUS: Record<string, string> = { queued: "Queued", running: "Runn
 /** Every generated run reads as a real one: its recorded setup leads its Logs in order, its state card follows, and the header says its state. */
 async function expectTimelines(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[],
   rows: ReadonlyMap<string, Awaited<ReturnType<typeof client.dashboardDay>>["queueSurfaces"][number]>) {
+  const panels = new Map<string, Awaited<ReturnType<typeof client.runPanels>>[number]>();
+  for (let start = 0; start < generated.length; start += RUN_PANEL_BATCH_LIMIT) {
+    const ids = generated.slice(start, start + RUN_PANEL_BATCH_LIMIT).map(run => run.envelope.runId);
+    for (const panel of await client.runPanels(ids)) panels.set(panel.detail.runId, panel);
+  }
   for (const run of generated) {
     const row = rows.get(run.envelope.runId), name = run.displayName ?? "";
     assert.ok(row !== undefined, name);
+    const panel = panels.get(run.envelope.runId);
+    assert.ok(panel !== undefined, name);
     const state = name.split(" ").at(-1) ?? "";
     expect(renderToStaticMarkup(createElement(RunStateChips, { row })).replace(/<[^>]*>/gu, " "), name).toContain(HEADER_STATUS[state]);
     expect(isStarting(row), name).toBe(false);
     expect(isNeedsDuo(row), name).toBe(state === "needs-duo");
     if (run.claimGeneration === 0) {
       expect(state, name).toBe("queued");
-      expect((await client.runDetail(run.envelope.runId)).runId).toBe(run.envelope.runId);
+      expect(panel.detail.runId).toBe(run.envelope.runId);
       continue;
     }
-    const logs = await readRunLogs(client, { row, workflowLabel: row.workflowId }, new AbortController().signal);
+    assert.equal(panel.detail.rowRevision, row.rowRevision, name);
+    const logs = runPanelSnapshot(row, panel);
     expect(logs.detail.runId).toBe(run.envelope.runId);
     const { steps } = projectRunLogs(logs, client);
     expect(steps.map(step => step.time), name).not.toContain("—");
@@ -299,9 +320,9 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
     assert.ok(descriptor !== undefined, name);
     const noted = steps.flatMap((step, index) => descriptor.timeline.some(group => group.label === step.title) ? [{ index, title: step.title }] : []);
     expect(steps.map(step => step.title), name).not.toContain("Run note");
-    // Every started step has a row under its descriptor title, in descriptor order.
+    // Every started step has a row under its displayed group, in group order.
     const spanless = new Set<string>(descriptorRuntimeNodes(descriptor).filter(node => node.kind === "gate" || node.kind === "child-run").map(node => node.id));
-    const order = descriptor.timeline.filter(group => group.nodes.some(node => !spanless.has(node.id)));
+    const order = projectRunTimeline(descriptor.timeline).filter(group => group.nodes.some(node => !spanless.has(node.id)));
     const positions = noted.map(note => order.findIndex(group => group.label === note.title));
     expect(noted.length, name).toBeGreaterThan(0);
     expect(positions.every(position => position >= 0), name).toBe(true);
@@ -335,7 +356,7 @@ async function expectTimelines(client: ReturnType<typeof createDashboardClient>,
 }
 
 /** Today's sample queue and Sessions show every live state, and every action on them is refused or stays on the card. */
-async function expectLiveSamples(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[], preflight: { mock: { calls: unknown[] } }) {
+async function expectLiveSamples(client: ReturnType<typeof createDashboardClient>, generated: readonly RunRecord[], preflight: { mock: { calls: unknown[] } }, clock: Clock) {
   const today = searchPartitionDay(clock.now());
   const live = generated.filter(row => row.displayName?.includes(" today ") === true);
   const served = new Set(servedModules.map(({ descriptor }) => descriptor.id));
@@ -367,10 +388,12 @@ async function expectLiveSamples(client: ReturnType<typeof createDashboardClient
   assert.ok(day.workerAuthority.state === "present");
   expect(day.workerAuthority.members.filter(member => cards.some(card => card.workerId === member.workerId))).toEqual([]);
   const boot = await client.bootstrap();
-  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability);
+  const catalog = buildWorkflowCatalog(launchWorkflows(parseWorkflows(boot.workflows)), undefined, boot.featureAvailability, "served");
+  expect(catalog.find(entry => entry.id === "ucpath-check")?.launch.state).toBe("unavailable");
   const sessions = sessionsFromDay(day, catalog, clock.now().toISOString());
   assert.ok(sessions.state === "ready", JSON.stringify(sessions));
   expect(sessions.workers.map(worker => worker.id)).toEqual(expect.arrayContaining(cards.map(card => card.workerId)));
+  expect(sessions.workers.find(worker => worker.workflowId === "ucpath-check")?.workflow).toBe("Check in UCPath");
   expect(new Set(cards.map(card => card.state))).toEqual(new Set(["running", "idle", "waiting", "starting", "failed"]));
   // A stopping worker reads as a real one does: still running its cancelled step, with the stop pending.
   const stopping = cards.filter(card => card.directive === "stop");

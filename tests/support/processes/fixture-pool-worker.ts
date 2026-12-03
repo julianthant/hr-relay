@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { captureSelectedProfileStorage } from "../../../src/backend/app/composition/storage-compose.js";
+import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { WorkerParentMessageSchema } from "../../../src/backend/runtime/workers/worker-messages.js";

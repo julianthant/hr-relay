@@ -34,7 +34,9 @@ import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
 import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
-import { captureSelectedProfileStorage, createSlowOperationEvents, RuntimeCustodyUncertainError } from "./storage-compose.js";
+import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
+import { createSlowOperationEvents } from "./storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { assertProfileBrowserRoot } from "./profile-credential-inventory.js";
 import { type RuntimeAdmission } from "../../storage/admission/admission.js";
@@ -59,8 +61,7 @@ import { systemIdFactory, type IdFactory } from "../../../rules/identity/identif
 import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import type { PositiveInt } from "../../../rules/identity/ids.js";
 import type { RunId, WorkerId, WorkflowId } from "../../../rules/identity/ids.js";
-import { assertNoMigratedEnvironmentKeys } from "../../../models/config/secrets.js";
-import { hostAwareResolutionEnvironment } from "../../../models/config/secrets.js";
+import { assertNoMigratedEnvironmentKeys, hostAwareResolutionEnvironment } from "../../../models/config/secrets.js";
 import { probePrimaryDisplay } from "../host/primary-display.js";
 import { createContentAddressedArtifactWriter } from "../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../logs/diagnostics/diagnostic-capture.js";
@@ -69,7 +70,6 @@ import { withCurrentSettings, readAdmittedProfileIdentity, createCredentialSecre
 import { createTimelineEmitter } from "../../storage/events/timeline-emitter.js";
 import { createDebugEventWriter, emitFaultWithCauses, emitOptionalDiagnostic } from "../../logs/debug-events.js";
 import { createNoteTimelineWriter } from "../../storage/events/note-timeline-writer.js";
-
 
 import { createTimeoutDeadlineScheduler } from "../../runtime/scheduling/timeout-deadline-scheduler.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
@@ -369,7 +369,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
           { path: authorityPath, busyTimeoutMs: 5000, migrationOwner: "rebuild-worker" }, clock);
       } catch (error) {
         appendEmergencyFault({ stateRoot, build, area: "worker-startup", reason: "database-unavailable",
-          code: "DATABASE_WRITER_UNAVAILABLE", error: error instanceof Error ? error : new Error("Database writer unavailable"), now: clock.now() });
+          code: "DATABASE_WRITER_UNAVAILABLE", now: clock.now() });
         throw error;
       }
       const database = opened;
@@ -414,7 +414,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
   let channelFailure: unknown, announcedWorkerReady = false, receivedProcessSignal = false;
   const logChannel = launch === undefined ? undefined : createWorkerLogChannel(error => {
     channelFailure = error;
-    database.refuseWritesAfterLogFailure(error);
+    // Stop admitting work while the current claim can still commit or park.
     stopController.abort(error);
   });
   const removeLogPublisher = logChannel === undefined ? undefined : database.bindLogPublisher(logChannel.publish);
@@ -435,7 +435,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
     },
   });
   const childRuns = createDurableChildRunExecutor({ authority: database,
-    ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+    ...(logChannel === undefined ? {} : { diagnostics: { flush: logChannel.flush, log } }),
     admission: { admitAndRelease: (context, plan) => runRecordService.admitDelegation(context, plan) },
     resolveTarget: id => {
       const target = executionDescriptor(id);
@@ -659,7 +659,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         log,
         debugEvents,
         taskNotes,
-        ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+        ...(logChannel === undefined ? {} : { flushDiagnostics: logChannel.flush }),
         stopSignal: stopController.signal,
         exitWhenIdle: drain,
         controlPoll: () => stopRequested ? "stop" : paused() ? "pause" : "run",
@@ -727,7 +727,7 @@ async function composeOwnedWorkerRuntime(input: WorkerComposeInput, closeDatabas
         artifacts,
         artifactProjector,
         writeSequencerFor: (sessions, taskDeadlineMs) => createWriteSequencer({
-          ...(logChannel === undefined ? {} : { beforeConfirmedWrite: logChannel.flush }),
+          ...(logChannel === undefined ? {} : { flushDiagnostics: logChannel.flush }),
           stores,
           authority: database,
         lifecycle,

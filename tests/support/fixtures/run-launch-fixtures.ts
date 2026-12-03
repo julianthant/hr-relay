@@ -121,7 +121,7 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
       { runId: c.req.param("id"), expectedVersion: Number(c.req.query("expectedVersion")) });
     return c.json(response, response.state === "available" ? 200 : response.code === "target-deleted" ? 410 : response.code === "target-not-found" ? 404 : 409);
   });
-  const history = createItemAttemptHistoryQuery({ database: h.database, reader: h.lifecycle });
+  const history = createItemAttemptHistoryQuery({ database: h.database, reader: h.lifecycle, descriptors: { resolve: () => ({}) } });
   app.get("/api/v1/runs/:runId/attempt-history", c => {
     const limit = c.req.query("limit"); const cursor = c.req.query("cursor");
     return c.json(history.read(c.req.param("runId"), ItemAttemptHistoryRequestSchema.parse({

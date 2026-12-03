@@ -1,5 +1,5 @@
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
-import type { ActivityPopulationSelection } from "../../models/dashboard/activity-population.js";
+import type { ActivityPopulationSelection } from "../../models/dashboard/activity.js";
 import { createKeptResults } from "./async-resource.js";
 
 export interface RunDataRevision {

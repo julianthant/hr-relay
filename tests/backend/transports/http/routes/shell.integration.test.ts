@@ -23,7 +23,7 @@ import { failureStatus } from "../../../../../src/backend/transports/http/routes
 import { registerShellRoutes } from "../../../../../src/backend/transports/http/routes/shell.js";
 import { CalendarWireSchema } from "../../../../../src/models/dashboard/calendar.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
-import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity-selection.js";
+import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
@@ -664,9 +664,10 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       }));
       const record = h.database.authority.runs.get(runId);
       if (record === undefined) assert.fail(`run ${runId} did not enqueue`);
+      // Each run publishes on its own, so the authority change log yields one update per run.
+      projectCurrentSeparationsRuns(h, [record]);
       return record;
     });
-    for (const run of runs) projectCurrentSeparationsRuns(h, [run]);
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     const live: DashboardStreamEnvelope[] = [];

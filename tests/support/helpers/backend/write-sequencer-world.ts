@@ -16,7 +16,7 @@ import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { buildWriteFixtureRegistry, createWriteFixtureWorld, WRITE_FIXTURE_EID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode, type WriteFixtureWorld, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY_DIGEST, WRITE_FIXTURE_OBSERVATION, WRITE_FIXTURE_STAGED_STATE } from "../../fixtures/write-sequencer-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../phase1f-executor-harness.js";
 import { AuthorityDatabase } from "../synthetic-storage-admission.js";
-import type { AuthorityWriteCommitHooks } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import type { AuthorityWriteCommitHooks, SlowOperationHook } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { releaseSeededWriteOwners } from "../timeline-write-fixture.js";
 
@@ -26,6 +26,7 @@ interface Harness {
   readonly retain: (error: unknown) => Error;
   readonly admitWorker: (poolIndex: number) => void;
   readonly database: AuthorityDatabase;
+  readonly authorityPath: string;
   readonly clock: TestClock;
   readonly manager: WorkerSessionManager;
   readonly sessions: ReturnType<typeof writeFixtureSessions>;
@@ -46,9 +47,14 @@ export function createWriteSequencerTestWorld() {
     onCapture?: (boundary: "step" | "before-submit" | "after-submit" | undefined) => Promise<void>;
     captureFailure?: "before-submit" | "after-submit" | "probe" | "prepare" | "verify";
     log?: ReturnType<typeof recordingLogger>["log"];
+    flushDiagnostics?: () => Promise<void>;
     hooks?: WriteSequencerHooks;
     commitHooks?: AuthorityWriteCommitHooks;
     emitterThrowsOn?: "data.observed" | "failed-task-span" | "transaction.fenced" | "verify-start";
+    beforeSpanDelivery?: (event: Parameters<ReturnType<typeof recordingEmitter>["emitter"]["emit"]>[0], database: AuthorityDatabase) => void;
+    authority?: (database: AuthorityDatabase) => AuthorityDatabase;
+    onLeaseEndCapture?: (outcome: string) => void;
+    slowOperation?: SlowOperationHook;
   }> = {}): Promise<Harness> {
     const held: { profile?: Awaited<ReturnType<typeof createBoundProfileFixture>>; database?: AuthorityDatabase; manager?: WorkerSessionManager; primary?: { error: unknown }; failure?: Error } = {};
     retainedWriteSequencerOwners.add(held);
@@ -59,6 +65,10 @@ export function createWriteSequencerTestWorld() {
       { path: profile.path, busyTimeoutMs: 250, migrationOwner: "write-sequencer-test" },
       clock,
       options.commitHooks,
+      undefined,
+      undefined,
+      undefined,
+      options.slowOperation,
     );
     held.database = database;
     let closeAttempted = false;
@@ -82,6 +92,7 @@ export function createWriteSequencerTestWorld() {
     const sessions = writeFixtureSessions(world);
     const manager = await writeFixtureSessionManager(sessions, registry, clock, duoCeremonyGatesOver(database, clock, new ManualScheduler(clock)), {
       capture: async context => {
+        if (context.trigger.kind === "lease-end") options.onLeaseEndCapture?.(context.trigger.outcome);
         if (context.trigger.kind !== "task-point") return;
         await options.onCapture?.(context.trigger.boundary);
         if (options.captureFailure !== undefined) world.events.push(`capture:${context.trigger.boundary}`);
@@ -93,6 +104,7 @@ export function createWriteSequencerTestWorld() {
     const emitter = recordingEmitter();
     const spanSink = {
       emit(event: Parameters<typeof emitter.emitter.emit>[0]): void {
+        options.beforeSpanDelivery?.(event, database);
         const throwOnFailedTaskSpan = options.emitterThrowsOn === "failed-task-span"
           && event.t === "span.ended"
           && event.kind === "task"
@@ -120,7 +132,7 @@ export function createWriteSequencerTestWorld() {
     const sequencer = createWriteSequencer({
       lifecycle: testRunLifecycle(database, clock),
       stores: registry,
-      authority: database,
+      authority: options.authority?.(database) ?? database,
       sessions: manager,
       emitter: spanSink,
       clock,
@@ -129,6 +141,7 @@ export function createWriteSequencerTestWorld() {
       taskDeadlineMs: 60_000,
       operator: "local-operator",
       log: options.log ?? recordingLogger().log,
+      ...(options.flushDiagnostics === undefined ? {} : { flushDiagnostics: options.flushDiagnostics }),
       ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
     });
     const execute = (context: WriteSequencerContext): Promise<unknown> =>
@@ -150,7 +163,7 @@ export function createWriteSequencerTestWorld() {
       held.failure ??= retainAuthoritySourceClosure([held.primary.error], { admission: held });
       return held.failure;
     };
-    return { world, lifetime: profile.lifetime, retain, admitWorker, database, clock, manager, sessions, scheduler, emitter, ids, sequencer, execute, executeDryRun };
+    return { world, lifetime: profile.lifetime, retain, admitWorker, database, authorityPath: profile.path, clock, manager, sessions, scheduler, emitter, ids, sequencer, execute, executeDryRun };
     } catch (error) {
       held.primary = { error }; held.failure = retainAuthoritySourceClosure([error], { admission: held }); throw held.failure;
     }

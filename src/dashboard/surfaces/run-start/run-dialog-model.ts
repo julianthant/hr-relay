@@ -1,15 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values.js";
 import type { RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
+import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
 import type { CommandResult, RunWorkerStartupFailure } from "../../../rules/commands/commands.js";
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import { commandAttemptView, type CommandAttemptView } from "../../app/commands/command-outcome.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
+import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js";
 import type { LaunchFinalCommand, LaunchVerificationPlan } from "./run-launch-recovery.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
+import type { RunStartInput } from "./run-start-input.js";
+import { planRefusalNotice, type BrowserMode, type StartPriority } from "./run-start-model.js";
+import type { runStartGates } from "./run-start-request-model.js";
 import { rerunsInOneClick } from "./run-start-rerun-model.js";
+import type { RunStartSteps } from "./run-start-steps.js";
+import type { RunStartWorkflow } from "./run-start.js";
 
 /** The Run and Rerun dialog stages: a run walks Input then Start (then Steps when it customizes them), a rerun Steps then Start. The last stage plans and submits. */
 export type RunStartStage = "Input" | "Steps" | "Start";
@@ -462,6 +469,64 @@ export function runDialogControls(view: RunDialogState, gates: LaunchGates, fing
   const label = shownRepeatWarning(view, fingerprint) === undefined ? start : `${start} again`;
   const event = (input: RunDialogPrimaryInput) => ({ type: "start", ...input }) as const;
   return { primary: { label, enabled: startRefusal(view, gates, view.shown) === undefined, loading, event } };
+}
+
+type RunDialogViewInput = Readonly<{
+  input: Omit<ComponentProps<typeof RunStartInput>, "referencesOnly" | "update">;
+  stepsView: Omit<ComponentProps<typeof RunStartSteps>, "workflow" | "isRerun" | "sending" | "stepLabel" | "update">;
+  isRerun: boolean;
+  workflows: readonly RunStartWorkflow[];
+  steps: RunStartWorkflow["steps"];
+  customizeSteps: boolean;
+  defaultStepKeys: readonly string[];
+  priority: StartPriority;
+  typedOcr: boolean;
+  browserMode: BrowserMode;
+  supportsDryRun: boolean;
+  dryRunDescription: string;
+  dryRun: boolean;
+  launchFields: ReturnType<typeof runStartGates>["launchFields"];
+  checks: RunChecksState;
+  typedDeclaration: TypedInputSurface | undefined;
+  sourceError: string | null;
+  recoveryError: string | null;
+  readback: boolean;
+  error: string | null;
+  sentOmittedSteps: readonly string[];
+  planOmittedSteps: readonly string[];
+  blockedReason: string | null;
+  stepsBlockedReason: string | null;
+  optionsBlockedReason: string | null;
+}>;
+
+export type RunDialogView = ReturnType<typeof runDialogView>;
+
+/** Projects the visible machine state and the current form together for the body and footer. */
+export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerprint: string, {
+  blockedReason, stepsBlockedReason, optionsBlockedReason, ...display
+}: RunDialogViewInput) {
+  const { input, isRerun, customizeSteps, checks, stepsView } = display;
+  const currentStage = view.stage;
+  const onLastStage = gates.next === null;
+  const showSteps = currentStage === "Steps" && (isRerun ? stepsView.snapshot !== null : customizeSteps);
+  const showInput = isRerun ? showSteps && Object.keys(input.draft.referenceSelections).length > 0 : currentStage === "Input";
+  const showChecks = currentStage === "Start";
+  const plan = view.shown?.plan ?? null;
+  const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, input.preview.entries, isRerun) : null;
+  const planHint = planRefusal?.sentence.replace(/\. .*$/u, ".") ?? null;
+  const nothingEntered = input.preview.entries.length === 0 && input.preview.problem === null && !input.pdfInput.loading;
+  const stageHint = currentStage === "Input" ? (input.spreadsheets.compatibilityMissing || nothingEntered ? null : blockedReason)
+    : currentStage === "Steps" ? stepsBlockedReason ?? (onLastStage ? planHint : null)
+    : optionsBlockedReason ?? (onLastStage ? stepsBlockedReason ?? planHint : null);
+  const { primary } = runDialogControls(view, gates, fingerprint);
+  const checksInFooter = onLastStage || showChecks;
+  return {
+    ...display, currentStage, onLastStage, showSteps, showInput, showChecks, plan, planRefusal,
+    warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
+    omissionMismatch: gates.omissionMismatch, primary,
+    footer: { stageHint, failedChecks: checksInFooter ? failedCheckSentence(checks) : undefined,
+      loading: primary.loading || checksInFooter && checks.state === "checking" },
+  };
 }
 
 /** The dialog's side effects. Each async result becomes the settled event for the effect's request number. */

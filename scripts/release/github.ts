@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { systemClock } from "../../src/rules/time/clock.js";
+import type { ProductionReleaseTarget } from "./production-smoke.js";
 import { nextReleaseTag } from "./release.js";
 
 export const repository = "julianthant/hr-relay";
@@ -7,12 +8,14 @@ export const remote = `https://github.com/${repository}.git`;
 const api = `repos/${repository}`;
 const shaSchema = z.string().regex(/^[0-9a-f]{40}$/u);
 const tagPattern = /^v\d{4}\.\d{2}\.\d{2}(?:\.[1-9]\d*)?$/u;
+const releaseTagOrder = new Intl.Collator("en", { numeric: true });
 const branchSchema = z.object({ ref: z.string(), sha: shaSchema, repo: z.object({ full_name: z.string() }).nullable() });
 const pullSchema = z.object({
   head: branchSchema, base: branchSchema, state: z.enum(["open", "closed"]), draft: z.boolean(),
   merged: z.boolean(), merge_commit_sha: shaSchema.nullable(), mergeable_state: z.string(),
 });
 type Run = (program: string, args: string[]) => string;
+export type PublishedReleaseTarget = ProductionReleaseTarget & { previous?: ProductionReleaseTarget };
 
 export function githubRelease(number: string, run: Run, report: (message: string) => void) {
   const gh = (...args: string[]) => run("gh", args);
@@ -58,6 +61,7 @@ export function githubRelease(number: string, run: Run, report: (message: string
   let approvedHead: string | undefined;
   let tag: string | undefined;
   let commit: string | undefined;
+  let previous: ProductionReleaseTarget | undefined;
   const pickTag = (target: string | null) => {
     const currentTags = tags();
     const existing = releases();
@@ -100,6 +104,15 @@ export function githubRelease(number: string, run: Run, report: (message: string
         report(gh("release", "create", tag, "--repo", repository, "--generate-notes", ...target));
       }
       if (tags().get(tag) !== commit) throw new Error("The published tag does not point to the promotion merge commit.");
+      previous = undefined;
+      for (const release of plan.existing) {
+        const priorCommit = plan.currentTags.get(release.tag);
+        if (priorCommit !== undefined && !release.draft && tagPattern.test(release.tag)
+          && releaseTagOrder.compare(release.tag, tag) < 0
+          && (previous === undefined || releaseTagOrder.compare(release.tag, previous.tag) > 0)) {
+          previous = { tag: release.tag, commit: priorCommit };
+        }
+      }
       report(`Published ${tag} at ${commit}.`);
     },
     syncStaging() {
@@ -110,9 +123,9 @@ export function githubRelease(number: string, run: Run, report: (message: string
       report(existing[0]?.html_url ?? gh("pr", "create", "--repo", repository, "--base", "staging", "--head", "main",
         "--title", `Release: Sync main into staging after ${tag}`, "--body", `Sync the merge commit for release ${tag} back into staging.`));
     },
-    target() {
+    target(): PublishedReleaseTarget {
       if (tag === undefined || commit === undefined) throw new Error("Publish the release before deploying.");
-      return { tag, commit };
+      return previous === undefined ? { tag, commit } : { tag, commit, previous };
     },
   };
 }

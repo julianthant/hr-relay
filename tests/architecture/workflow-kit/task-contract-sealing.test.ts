@@ -266,7 +266,9 @@ describe("task contract sealing architecture", () => {
       "src/models/systems/ucpath/match-hire.ts",
       "src/models/systems/ucpath/match-paypath-work-study.ts",
       "src/models/systems/ucpath/match-pending-terminations.ts",
+      "src/models/systems/ucpath/read-contacts-with-other-phones.ts",
       "src/models/systems/ucpath/read-emergency-contacts.ts",
+      "src/models/systems/ucpath/read-exact-transaction.ts",
       "src/models/systems/ucpath/read-hire-findings.ts",
       "src/models/systems/ucpath/read-hire-receipt.ts",
       "src/models/systems/ucpath/read-job-summary.ts",
@@ -296,6 +298,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/emergency-contact/read-result.ts",
       "src/models/workflows/i9-check-start/read-people.ts",
       "src/models/workflows/i9-check-start/read-publication.ts",
+      "src/models/workflows/i9-check-start/read-reference-conflicts.ts",
       "src/models/workflows/i9-check-start/read-requests.ts",
       "src/models/workflows/i9-check-start/read-rows.ts",
       "src/models/workflows/i9-check/read-employment-candidates.ts",
@@ -323,6 +326,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/separations/read-separation-plan.ts",
       "src/models/workflows/separations/verify-identity-approval.ts",
       "src/models/workflows/separations/verify-termination-receipt.ts",
+      "src/models/workflows/ucpath-check/read-job-row.ts",
       "src/models/workflows/work-study/read-transaction-plan.ts",
     ]);
     const base = readFileSync(resolve(REPO_ROOT, "src/models/task/task-contract.ts"), "utf8");

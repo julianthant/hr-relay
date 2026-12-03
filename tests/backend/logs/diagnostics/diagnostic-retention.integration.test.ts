@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { composeDashboardTimeline } from "../../../../src/backend/app/composition/dashboard/timeline.js";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import type { StartupCleanup } from "../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
@@ -129,7 +129,8 @@ it("sweeps diagnostics and timeline rows daily on an unref'd timer and clears it
     assert.equal(timeline.diagnosticRetentionTimer.hasRef(), false);
     // Debug entries keep 7 days, so the startup sweep already removed the 30-day-old one.
     assert.equal(repository.get(debug.eventId), undefined);
-    const projectionGeneration = fixture.world.projection.generation();
+    const projectionGeneration = fixture.world.projection.runLogSnapshot(run.envelope.runId).projectionGeneration;
+    const queueGeneration = fixture.world.projection.generation();
     clock.advanceWall(DAY_MS - 1);
     vi.advanceTimersByTime(DAY_MS - 1);
     assert.ok(fixture.database.authority.diagnosticBundles.get(bundle.bundleId));
@@ -141,7 +142,8 @@ it("sweeps diagnostics and timeline rows daily on an unref'd timer and clears it
     assert.equal(fixture.database.authority.diagnosticBundles.get(bundle.bundleId), undefined);
     assert.equal(existsSync(capture.path(bundle)), false);
     assert.equal(repository.get(record.eventId), undefined);
-    assert.ok(fixture.world.projection.generation() > projectionGeneration);
+    assert.ok(fixture.world.projection.runLogSnapshot(run.envelope.runId).projectionGeneration > projectionGeneration);
+    assert.equal(fixture.world.projection.generation(), queueGeneration);
     await timeline.stop();
     assert.equal(vi.getTimerCount(), 0);
   } finally {
@@ -195,7 +197,7 @@ it("clears the retention timer when the composed dashboard shuts down normally",
   const profile = composeProfileRuntime({ admission: fixture.machine, clock, hostFacts: { primaryDisplay: null } });
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
-    const active = profile.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
     assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("synthetic active profile required");
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -214,7 +216,7 @@ it("clears the retention timer when the composed dashboard shuts down normally",
   } finally {
     if (dashboard !== undefined) await dashboard.stop();
     vi.useRealTimers();
-    await profile.close();
+    await profile.logout.close();
     await fixture.close();
   }
 });

@@ -34,7 +34,8 @@ const deps = async (records: ReturnType<typeof checkpoint>[], current = descript
     descriptor: () => current,
     receipt: () => undefined,
     checkpoints: { listByAttempt: () => records },
-    presentation: { timeline: owned.timeline, authority: { listCheckpoints: () => records, listGateResults: () => [] } },
+    presentation: { listCheckpoints: () => records, listGateResults: () => [] },
+    runStateFacts: owned.authority.runStateFacts,
     command: () => undefined,
   };
 };
@@ -84,7 +85,7 @@ it("propagates evidence read failures instead of treating corruption as incompat
   const regular = await deps([checkpoint()]);
   const failure = new Error("synthetic checkpoint read failure");
   assert.throws(() => notificationDisplayContext(row, { ...regular, descriptor: () => current,
-    presentation: { ...regular.presentation, authority: { ...regular.presentation.authority, listCheckpoints: () => { throw failure; } } },
+    presentation: { ...regular.presentation, listCheckpoints: () => { throw failure; } },
   }), error => error === failure);
 });
 
@@ -92,18 +93,16 @@ it("does no compatibility evidence reads for a current-version notification whil
   const regular = await deps([checkpoint()]);
   const current = { ...descriptor, timeline: [{ key: "replacement", label: "Replacement", nodes: [{ id: "replacement", label: "Replacement" }] }] };
   let compatibilityCheckpointReads = 0;
-  let timelineReads = 0;
+  let stateReads = 0;
   let subjectReads = 0;
   const display = notificationDisplayContext(row, { ...regular, descriptor: () => current,
     checkpoints: { listByAttempt: () => { subjectReads++; return [checkpoint()]; } },
-    presentation: {
-      timeline: { ...regular.presentation.timeline, page(input) { timelineReads++; return regular.presentation.timeline.page(input); } },
-      authority: { ...regular.presentation.authority, listCheckpoints: () => { compatibilityCheckpointReads++; return []; } },
-    },
+    presentation: { ...regular.presentation, listCheckpoints: () => { compatibilityCheckpointReads++; return []; } },
+    runStateFacts: { list(id) { stateReads++; return regular.runStateFacts.list(id); } },
   });
   assert.deepEqual(display, { state: "available", workflow: "Person lookup", subject: "Alice" });
   assert.equal(compatibilityCheckpointReads, 0);
-  assert.equal(timelineReads, 0);
+  assert.equal(stateReads, 0);
   assert.equal(subjectReads, 1);
 });
 
@@ -138,7 +137,7 @@ const onboardingRun = (overrides: Record<string, unknown> = {}, schemaHash = der
     parsed: { schemaHash, protectedBindings: [], value: ONBOARDING_INPUT_EXAMPLE } },
   ...overrides,
 });
-/** Display deps over a world whose timeline holds the run's `run.queued` with `queuedTitle`, or none when it is omitted. */
+/** Display deps over a world with the run's admission title, or none when it is omitted. */
 const queuedDeps = async (current: ReturnType<typeof onboardingRun>, workflow: AnyWorkflowDescriptor, seed: number, queuedTitle?: string) => {
   const world = await makeWorld();
   worlds.push(world);
@@ -219,6 +218,12 @@ it("reads as unavailable when the notice's source is truly gone", async () => {
   const current = onboardingRun();
   const regular = await queuedDeps(current, onboarding, 4, QUEUED_TITLE);
   assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, read: () => ({ state: "absent", runId: current.envelope.runId }) }), { state: "unavailable" });
-  assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, descriptor: () => undefined }), { state: "unavailable" });
   assert.deepEqual(notificationDisplayContext(notice("command", [{ kind: "command-result", commandId: "11111111-1111-4111-8111-111111111111" }]), regular), { state: "unavailable" });
+});
+
+it("reads the stored name of a linked run whose workflow is unavailable", async () => {
+  const current = onboardingRun({ displayName: "Retained run name" });
+  const regular = await queuedDeps(current, onboarding, 4, QUEUED_TITLE);
+  assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, descriptor: () => undefined }),
+    { state: "available", workflow: "Unavailable workflow", subject: "Retained run name" });
 });

@@ -27,8 +27,9 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
   /** Shared by both close actions and set at dispatch, so a second press before React re-renders sends nothing. */
   const closeLatch = useRef(false);
   const [closeFailure, setCloseFailure] = useState<string>();
+  const reenrolSwitch = port.reenrolSwitch;
   const closeReenrol = async (action: "complete" | "cancel") => {
-    if (closeLatch.current) return;
+    if (closeLatch.current || reenrolSwitch?.switching) return;
     closeLatch.current = true; setClosing(action); setCloseFailure(undefined);
     try { await port[action](); }
     catch (error) {
@@ -68,6 +69,9 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
     : !setup.connected ? "Open this window from Relay to continue."
     : setup.unavailable && !failedMethod ? "The Duo tab is closed. Reopen it to continue."
     : waitStage === "still" ? "Still waiting for Duo." : undefined;
+  const switching = closing === "complete" || reenrolSwitch?.switching === true;
+  const closingSetup = closing !== undefined || switching;
+  const feedback = reenrolSwitch?.feedback ?? closeFailure;
   return <div className="hub-duo-setup">
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
@@ -96,8 +100,8 @@ export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: Se
       {reopenFailure !== undefined && reopenFailure !== browserNotice && <p role="alert" className="setup-notice" data-tone="failure">{reopenFailure}</p>}
       {!statusReadFailed && status !== undefined && browserNotice === undefined && <p role="status" className="setup-notice" data-tone="info">{status}</p>}
     </main>
-    <footer className="setup-footer">{closeFailure !== undefined && <p role="alert" className="setup-notice" data-tone="failure">{closeFailure}</p>}
-      {reenrol ? <div className="action-row"><Button variant="secondary" size="lg" disabled={closing !== undefined} aria-busy={closing === "cancel" || undefined} onClick={() => void closeReenrol("cancel")}>{closing === "cancel" && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{closing === "cancel" ? "Cancelling…" : "Cancel setup"}</Button><Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closing !== undefined} aria-busy={closing === "complete" || undefined} onClick={() => void closeReenrol("complete")}>{closing === "complete" && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{closing === "complete" ? "Switching…" : "Use new key"}</Button></div>
+    <footer className="setup-footer">{feedback !== undefined && <p role={reenrolSwitch?.waiting ? "status" : "alert"} className="setup-notice" data-tone={reenrolSwitch?.waiting ? "info" : "failure"}>{feedback}</p>}
+      {reenrol ? <div className="action-row"><Button variant="secondary" size="lg" disabled={closingSetup} aria-busy={closing === "cancel" || undefined} onClick={() => void closeReenrol("cancel")}>{closing === "cancel" && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{closing === "cancel" ? "Cancelling…" : "Cancel setup"}</Button><Button variant={added ? "primary" : "secondary"} size="lg" disabled={!added || closingSetup || reenrolSwitch?.waiting} aria-busy={switching || undefined} onClick={() => void closeReenrol("complete")}>{switching && <LoaderCircle aria-hidden className="icon animate-spin motion-reduce:animate-none" />}{switching ? "Switching…" : "Use new key"}</Button></div>
         : <div className="action-row"><Button variant="secondary" size="lg" onClick={() => window.close()}>Close</Button><Button variant={added ? "primary" : "secondary"} size="lg" onClick={() => setup.returnToParent()}>Back to Relay</Button></div>}
     </footer>
     <span className="sr-only" role="status">{summary}</span>

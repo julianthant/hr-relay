@@ -2,7 +2,7 @@ import { identityGateDecision } from "../../../../src/backend/runs/queries/run-d
 import { IDENTITY_REVIEW_TEXT } from "../../../../src/backend/runs/decisions/decision-catalog.js";
 import type { ActionDescriptorWire } from "../../../../src/models/dashboard/actions.js";
 import { IdentityGateDetailWireSchema, type IdentityGateDetailWire } from "../../../../src/models/dashboard/run-detail.js";
-import type { IdentityEvidencePacket } from "../../../../src/rules/separations/identity-evidence.js";
+import type { IdentityEvidencePacket } from "../../../../src/rules/separations/index.js";
 
 export const IDENTITY_GATE_REF = "00000000-0000-4000-8000-0000000000a1";
 export const identityOptionRef = (index: number): string => `00000000-0000-4000-8000-0000000000b${String(index)}`;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
-import { notificationWireOf } from "../../../../src/models/dashboard/projection.js";
+import { notificationWireOf } from "../../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
@@ -45,7 +45,7 @@ it.each([
   const deps: Parameters<typeof notificationDisplayContext>[1] = {
     read: id => world.runReader.read(id), descriptor: () => descriptor, receipt: () => undefined,
     checkpoints: { listByAttempt: (workflow, item, node, attempt) => world.authority.listNotificationCheckpoints(workflow, item, node, attempt) },
-    presentation: world, command: () => undefined,
+    presentation: world.authority, runStateFacts: world.database.authority.runStateFacts, command: () => undefined,
   };
   assert.equal(world.runReader.read(current.envelope.runId).state, "present");
   assert.deepEqual(notificationDisplayContext(record, { ...deps, descriptor: () => ({ ...descriptor, version: current.envelope.descriptorVersion }) }),

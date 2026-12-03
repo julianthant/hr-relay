@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, afterEach, beforeEach, it } from "vitest";
+import { afterAll, afterEach, beforeEach, it, vi } from "vitest";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { aggregateMemberRetryAvailable } from "../../../src/backend/runs/queries/run-retry.js";
 import { assertDelegationRetryUnwritten, delegationAccountingExecution } from "../../../src/backend/storage/sqlite/delegation-authority.js";
@@ -9,6 +9,7 @@ import { runClaim } from "../../../src/models/run/record.js";
 import { DiagnosticBundleSchema } from "../../../src/models/trust/diagnostic.js";
 import { CanonicalTerminalizeRequestSchema } from "../../../src/backend/storage/sqlite/run-store-contracts.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { runStatePresentation } from "../../../src/backend/runs/projections/run-state-presentation.js";
 import { EmergencyContactResultSchema, EmergencyContactMemberResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
@@ -18,6 +19,8 @@ import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from
 import { runWorkerLoop } from "../../../src/backend/runtime/workers/worker-loop.js";
 import { createDebugEventWriter } from "../../../src/backend/logs/debug-events.js";
 import { workerRunLifecyclePort } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { buildTerminalAuthorization } from "../../../src/backend/runs/lifecycle/terminal-authorization.js";
+import type { RunDiagnosticCapture } from "../../../src/workflow-kit/diagnostics.js";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createOcrApprovedSnapshotAdapter } from "../../../src/backend/processing/providers/ocr-approved-snapshot-adapter.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
@@ -31,7 +34,8 @@ type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 let fixture: Fixture;
 beforeEach(async context => {
   const failedBeforeCheckpoint = context.task.name === "retries a member whose first approved-record read failed before a checkpoint";
-  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint, failures: failedBeforeCheckpoint ? 0
+  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint,
+    rosterSheets: context.task.name.startsWith("retries a settled done") ? "conflicting" : undefined, failures: failedBeforeCheckpoint ? 0
     : context.task.name.startsWith("retries a settled") || context.task.name.endsWith("old accounting in a continuation")
       || context.task.name.endsWith("at typed refusal failure admission") ? 2 : 1 });
 });
@@ -124,22 +128,20 @@ function assertAccounting(f: Fixture, expectedIds: readonly string[], previousGe
   return { result, accounting };
 }
 
-for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable readable receipts and fresh accounting`, async () => {
+for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable receipts, retained choices and fresh accounting`, async () => {
   const f = fixture;
   f.control.failAccounting = parentFailure;
   await f.canonical.execute(f.parentRun, signal());
-  const original = f.current(); assert.ok(original.completion);
+  const original = f.current(), originalChoices = f.database.authority.gateResults.listByRun(original.envelope.runId); assert.ok(original.completion);
+  assert.deepEqual(originalChoices.map(gate => gate.nodeId), parentFailure ? [] : ["worksheet-row-choice"]);
   const authorization = authorizeWorkflowDelegationRefresh(f.root.descriptor, original); assert.ok(authorization);
   const plan = workflowDelegationAccounting(authorization, original); assert.ok(plan);
   assert.deepEqual(plan.recompute, ["read-result"]);
-  assert.deepEqual(plan.retain, ["read-document", "approved-records"]);
+  assert.deepEqual(plan.retain, ["worksheet-row-choice", "read-roster-choice", "read-document", "approved-records"]);
   assert.throws(() => workflowDelegationAccounting({ ...authorization }, original), /delegation-refresh-factory-authorization-unavailable/);
   assert.equal(original.lifecycle.state === "terminal" ? original.lifecycle.outcome : "active", parentFailure ? "failed" : "done");
   const originalChildren = f.children().map(child => child.envelope.runId);
-  const memberAuthority = () => f.database.authority.dependencies.groups(original.envelope.runId)
-    .map(({ manifest, group }) => ({ manifestId: manifest.manifestId, invocationCommandId: group.invocation.commandId,
-      members: group.children.map(member => ({ dependencyId: member.dependency.dependencyId, originalRunId: member.original.envelope.runId })) }));
-  const originalAuthority = memberAuthority();
+  const originalAuthority = delegationAuthorityIds(f);
   const originalVersion = original.completion.expectedVersion + 1;
   const receipt = trust(f).ensureReceipt(original.envelope.runId);
   const originalRows = originalBytes(f);
@@ -182,7 +184,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
     ? JSON.stringify(f.database.authority.failures.get(refreshed.outcome.failureId)) : JSON.stringify(refreshed.outcome));
   assert.equal(heartbeats, 1);
   assert.equal(f.control.snapshotReads, snapshotReads + 1);
-  assert.deepEqual(memberAuthority(), originalAuthority);
+  assert.deepEqual(delegationAuthorityIds(f), originalAuthority);
   assert.deepEqual(f.children().map(child => child.envelope.runId).sort(), [...originalChildren, first.envelope.runId].sort());
   const firstAccounting = assertAccounting(f, [successful.envelope.runId, first.envelope.runId], original.claimGeneration);
   assert.deepEqual(EmergencyContactResultSchema.parse(firstAccounting.result.result.value).members.map(member => member.state), ["done", "failed"]);
@@ -201,7 +203,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
     ? JSON.stringify(f.database.authority.failures.get(refreshedAgain.outcome.failureId)) : JSON.stringify(refreshedAgain.outcome));
   assert.equal(heartbeats, 2);
   assert.equal(f.control.snapshotReads, snapshotReads + 2);
-  assert.deepEqual(memberAuthority(), originalAuthority);
+  assert.deepEqual(delegationAuthorityIds(f), originalAuthority);
   assert.deepEqual(f.children().map(child => child.envelope.runId).sort(), [...originalChildren, first.envelope.runId, second.envelope.runId].sort());
   const secondAccounting = assertAccounting(f, [successful.envelope.runId, second.envelope.runId], firstAccounting.accounting.claimGeneration);
   assert.notEqual(secondAccounting.result.resultDigest, firstAccounting.result.resultDigest);
@@ -214,6 +216,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
   readOld();
   assert.deepEqual(f.current().envelope, original.envelope);
+  assert.deepEqual(f.database.authority.gateResults.listByRun(original.envelope.runId), originalChoices);
   assert.ok(f.database.authority.evidenceReceipts.listByRun(original.envelope.runId).length >= 2);
   assert.deepEqual(f.database.authority.evidenceReceipts.get(nextReceipt.receiptId), nextReceipt);
   const finalRows = originalBytes(f);
@@ -229,6 +232,30 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   assert.deepEqual(finalRows.receipts.find(row => row.id === nextReceiptRow.id), nextReceiptRow);
 });
 
+function observeRefusedStep(f: Fixture, runId: string, nodeId: string) {
+  const native = f.canonical.lifecycle.terminalize.bind(f.canonical.lifecycle);
+  let execution: string | undefined;
+  let settled = false;
+  f.hooks.onSpan = event => {
+    if (event.t === "span.started" && event.kind === "task" && event.runId === runId && event.spanPath.includes(`/${nodeId}#`)) {
+      execution = event.spanPath;
+    }
+  };
+  const spy = vi.spyOn(f.canonical.lifecycle, "terminalize").mockImplementation((...args) => {
+    const request = CanonicalTerminalizeRequestSchema.parse(args[0]);
+    if (request.kind === "failure" && request.terminal.authorization.runId === runId) {
+      assert.ok(execution);
+      assert.equal(request.terminal.failure.code, "RUN_CONTINUATION_REFUSED");
+      assert.deepEqual(f.database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+        fact.kind === "step-finished" && fact.execution === execution ? [fact.outcome] : []), ["failed"]);
+      f.database.afterAuthorityCommit(() => { settled = true; });
+      assert.equal(settled, false, "the finish and terminal failure share the open authority transaction");
+    }
+    return native(...args);
+  });
+  return { assertCommitted: () => { assert.ok(settled); }, restore: () => { spy.mockRestore(); delete f.hooks.onSpan; } };
+}
+
 it("refuses a changed fresh approved snapshot before adopting a Retry accounting prerequisite", async () => {
   const f = fixture;
   await f.canonical.execute(f.parentRun, signal());
@@ -242,7 +269,9 @@ it("refuses a changed fresh approved snapshot before adopting a Retry accounting
   const groups = canonicalJsonStringify(dependencyState());
   const snapshotReads = f.control.snapshotReads;
   f.control.changeApprovedSnapshot = true;
-  const refreshed = await f.canonical.step(f.parentRun, signal());
+  const step = observeRefusedStep(f, f.parentRun.envelope.runId, "approved-records");
+  const refreshed = await f.canonical.step(f.parentRun, signal()).finally(step.restore);
+  step.assertCommitted();
   assert.equal(refreshed.outcome.state, "failed");
   assert.ok(refreshed.outcome.state === "failed");
   const failure = f.database.authority.failures.get(refreshed.outcome.failureId); assert.ok(failure);
@@ -280,7 +309,9 @@ it("refuses a changed fresh approved record before adopting an unwritten member 
   const originalAuthority = authorityIds(), envelope = canonicalJsonStringify(f.current().envelope), recordReads = f.control.recordReads;
   f.clock.advanceWall(1_000);
   f.control.changeApprovedRecord = true;
-  const refreshed = await f.canonical.step(f.parentRun, signal());
+  const step = observeRefusedStep(f, replacement.envelope.runId, "approved-record");
+  const refreshed = await f.canonical.step(f.parentRun, signal()).finally(step.restore);
+  step.assertCommitted();
   assert.equal(refreshed.run.envelope.runId, replacement.envelope.runId);
   assert.ok(refreshed.outcome.state === "failed");
   const failure = f.database.authority.failures.get(refreshed.outcome.failureId); assert.ok(failure);
@@ -298,6 +329,45 @@ it("refuses a changed fresh approved record before adopting an unwritten member 
   assert.equal(canonicalJsonStringify(f.current().envelope), envelope);
   assert.equal(f.current().pause?.state, "paused");
   assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 0]);
+});
+
+it.each(["pause", "cancel"] as const)("settles a pending %s at a Retry accounting boundary before an abort arrives", async control => {
+  const f = fixture;
+  await f.canonical.execute(f.parentRun, signal());
+  await replaceAndResume(f);
+  const runId = f.parentRun.envelope.runId;
+  const liveSignal = signal();
+  let execution: string | undefined;
+  let committed = false;
+  const assertFinishInTransaction = () => {
+    assert.ok(execution);
+    assert.deepEqual(f.database.authority.runStateFacts.list(runId).flatMap(({ fact }) =>
+      fact.kind === "step-finished" && fact.execution === execution ? [fact.outcome] : []), ["cancelled"]);
+    f.database.afterAuthorityCommit(() => { committed = true; });
+    assert.equal(committed, false);
+  };
+  const lifecycle = f.canonical.lifecycle;
+  const terminalize = lifecycle.terminalize.bind(lifecycle), acknowledge = lifecycle.acknowledgePause.bind(lifecycle);
+  const spy = control === "cancel" ? vi.spyOn(lifecycle, "terminalize").mockImplementation((...args) => {
+    assert.equal(CanonicalTerminalizeRequestSchema.parse(args[0]).kind, "cancelled");
+    assertFinishInTransaction();
+    return terminalize(...args);
+  }) : vi.spyOn(lifecycle, "acknowledgePause").mockImplementation((...args) => {
+    assertFinishInTransaction();
+    return acknowledge(...args);
+  });
+  f.hooks.onSpan = event => {
+    if (event.t !== "span.started" || event.kind !== "task" || event.runId !== runId || !event.spanPath.includes("/approved-records#")) return;
+    execution = event.spanPath;
+    const command = f.runCommand("pause", f.current());
+    assert.equal(f.canonical.kernel.execute(control === "pause" ? command : { ...command, type: "cancel" }).state, "applied");
+  };
+  const { outcome } = await f.canonical.step(f.parentRun, liveSignal).finally(() => { spy.mockRestore(); delete f.hooks.onSpan; });
+  assert.equal(liveSignal.aborted, false);
+  assert.deepEqual(outcome, { state: "abandoned", runId, reason: control === "cancel" ? "cancelled" : "paused" });
+  assert.equal(committed, true);
+  assert.equal(runClaim(f.current()), undefined);
+  assert.equal(runStatePresentation(f.current(), f.database.authority.runStateFacts).steps.find(step => step.spanPath === execution)?.outcome, "cancelled");
 });
 
 it("retries a member whose first approved-record read failed before a checkpoint", async () => {
@@ -513,6 +583,10 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     return joined;
   };
   let discarded = 0, captured = false, settling = false;
+  let interruptedExecution: string | undefined;
+  let interruptedSpan: { committed: boolean; outcome: string; pause: string | undefined } | undefined;
+  const accountingSteps = () => runStatePresentation(f.current(), f.database.authority.runStateFacts).steps;
+  const interruptedStep = () => accountingSteps().find(step => step.spanPath === interruptedExecution);
   const retryHeldParent = () => {
     reached = true;
     const claim = runClaim(f.current()); assert.ok(claim);
@@ -524,18 +598,28 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     if (pauseFirst) assert.deepEqual(f.current().pause, operatorPause);
     assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), writes);
   };
-  const diagnostics = !diagnosticCapture ? undefined : {
-    captureForFailure: async (context: { failure: { failureId: string }; configFingerprint: string; descriptorFingerprint: string }) => {
+  const diagnostics: RunDiagnosticCapture | undefined = !diagnosticCapture && !failureAdmission ? undefined : {
+    captureForFailure: async (context) => {
       assert.equal(captured, false);
       captured = true;
       const original = f.current(); assert.ok(runClaim(original));
       assert.equal(original.lifecycle.state, "running");
       assert.equal(original.pause, undefined);
+      if (diagnosticCapture) {
+        const open = accountingSteps().findLast(step => step.spanPath.includes("/read-result#") && step.endedAt === undefined);
+        assert.ok(open);
+        interruptedExecution = open.spanPath;
+      }
       if (pauseFirst) {
         assert.equal(f.canonical.kernel.execute(f.runCommand("pause", original)).state, "applied");
         assert.equal(f.current().pause?.state, "requested");
       }
-      if (!settlementRetry) retryHeldParent();
+      if (failureAdmission) {
+        // Commit the competing Retry before the executor takes its settlement transaction.
+        const { failure } = context;
+        const authorization = buildTerminalAuthorization({ run: original, authorizedAt: failure.occurredAt, consequence: { kind: "failed", failure } });
+        assert.equal(lifecycle.terminalize({ kind: "failure", commandId: randomUUID(), terminal: { authorization, failure } }, f.root.descriptor).state, "refused");
+      } else if (!settlementRetry) retryHeldParent();
       settling = true;
       return DiagnosticBundleSchema.parse({ bundleId: randomUUID(), runId: original.envelope.runId,
         origin: { kind: "failure", failureId: context.failure.failureId }, createdAt: f.clock.now().toISOString(),
@@ -588,6 +672,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     return refused;
   }, acknowledgePause: (...args) => {
     if (settlementRetry && reached && holdAcknowledged === undefined) holdAcknowledged = { transactionDepth, outerTransaction: outerTransactions };
+    if (diagnosticCapture) assert.equal(interruptedStep()?.outcome, "cancelled");
     return nativeLifecycle.acknowledgePause(...args);
   } };
   const transaction = f.database.withAuthorityTransaction.bind(f.database);
@@ -622,6 +707,14 @@ it(`retries a member while its parent is ${boundary}`, async () => {
     duoCeremony: duoCeremonyGatesOver(f.database, f.clock, f.harness.scheduler),
     heartbeatIntervalMs: 500, idleRepollMs: 1_000, stopSignal: signal(), exitWhenIdle: true,
     childRuns: f.canonical.childRuns, artifacts: f.artifacts,
+    emitter: { emit(event) {
+      if (event.t === "span.ended" && event.kind === "task" && event.spanPath === interruptedExecution) {
+        let committed = false;
+        f.database.afterAuthorityCommit(() => { committed = true; });
+        interruptedSpan = { committed, outcome: event.outcome, pause: f.current().pause?.state };
+      }
+      f.harness.deps.emitter.emit(event);
+    } },
     taskNotes: createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }),
     resolveExecution: run => { const descriptor = f.resolve(run.envelope.workflow); return descriptor === undefined ? undefined : { descriptor, stores: f.stores }; },
     resourcesForRun: run => ({ sessionFactory: f.harness.sessions.factory, sessionAcquireMs: 20_000, taskDeadlineMs: 60_000,
@@ -650,7 +743,7 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   });
   } finally { f.database.withAuthorityTransaction = transaction; }
   assert.equal(reached, true);
-  assert.equal(discarded, diagnosticCapture ? 1 : 0);
+  assert.equal(discarded, diagnostics === undefined ? 0 : 1);
   // The hold check and its acknowledgment must share the first outer transaction after capture: no Retry or Pause can commit between them.
   if (settlementRetry) assert.deepEqual(holdAcknowledged, { transactionDepth: 1, outerTransaction: 1 });
   if (diagnosticCapture) assert.deepEqual(f.database.authority.failures.listByRun(f.parentRun.envelope.runId), []);
@@ -677,6 +770,19 @@ it(`retries a member while its parent is ${boundary}`, async () => {
   assert.equal(f.canonical.kernel.execute(retry).state, "already-applied");
   assert.equal(f.children().filter(child => child.envelope.retryOf === previous.envelope.runId).length, 1);
   assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
+  if (diagnosticCapture) {
+    const closed = interruptedStep();
+    assert.equal(closed?.outcome, "cancelled");
+    assert.ok(closed.endedAt);
+    assert.deepEqual(interruptedSpan, { committed: true, outcome: "cancelled", pause: "paused" });
+
+    f.control.failAccounting = false;
+    assert.equal(f.canonical.kernel.execute(f.runCommand("resume", f.current())).state, "applied");
+    assert.equal((await f.canonical.step(f.parentRun, signal())).outcome.state, "done");
+    assert.deepEqual(interruptedStep(), closed);
+    assert.ok(accountingSteps().some(step => step.spanPath !== closed.spanPath
+      && step.spanPath.includes("/read-result#") && step.outcome === "done"));
+  }
 });
 
 for (const existing of [false, true]) it(`recomputes accounting after Retry wins at publication with ${existing ? "old accounting in a continuation" : "no continuation"}`, async () => {

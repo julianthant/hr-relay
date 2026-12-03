@@ -7,7 +7,8 @@ import { z } from "zod";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { createWorkbookLibraryRepository, validateWorkbookLibrary, WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { WORKBOOK_PAYLOAD_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { encodeSavedWorkbook, type SavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -74,9 +75,9 @@ const storedBytes = (database: DatabaseSync, tables: readonly string[]) => table
   total + z.object({ bytes: z.number() }).parse(database.prepare(`SELECT coalesce(sum(length(payload_json)),0) AS bytes FROM ${table}`).get()).bytes, 0);
 
 describe("workbook payload migration 38", () => {
-  it("is under the current schema 52 and adds only the payload table", () => {
+  it("is under the current schema 56 and adds only the payload table", () => {
     assert.equal(WORKBOOK_PAYLOAD_MIGRATION.version, 38);
-    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 52);
+    assert.equal(CURRENT_AUTHORITY_SCHEMA_VERSION, 56);
     assert.deepEqual(migrationTableNames(38).filter(table => !migrationTableNames(37).includes(table)), ["workbook_payloads"]);
     assert.deepEqual(auditMigrationTableCoverage(), []);
   });

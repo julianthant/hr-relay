@@ -96,32 +96,57 @@ export const fieldsOf = (compatibility: WorkbookCompatibility): readonly Field[]
   [...new Set(compatibility.workflows.flatMap(workflow => workflow.requiredWorkbookFields))].map(key => ({ key, label: spreadsheetField(key).label }));
 
 /** Header labels are unique and never blank, so a label picks exactly one column. */
-export function datasetOf(sheet: EditableSheet): Dataset {
-  const header = spreadsheetHeaderRow(sheet), used = new Set<string>();
-  const headers = Array.from({ length: sheet.width }, (_, column) => {
-    const text = cellText(sheet.rows[header - 1].cells[column]).trim() || `Column ${columnName(column)}`;
-    let label = text, count = 1;
-    while (used.has(label)) label = `${text} (${++count})`;
+function headersOf(sheet: EditableSheet, header: number): readonly string[] {
+  const cells = sheet.rows[header - 1].cells;
+  const used = new Set<string>(), lastSuffix = new Map<string, number>();
+  return Array.from({ length: sheet.width }, (_, column) => {
+    const text = cellText(cells[column]).trim() || `Column ${columnName(column)}`;
+    let label = text;
+    if (used.has(label)) {
+      let count = lastSuffix.get(text) ?? 1;
+      do { label = `${text} (${++count})`; } while (used.has(label));
+      lastSuffix.set(text, count);
+    }
     used.add(label);
     return label;
   });
+}
+
+export function datasetOf(sheet: EditableSheet): Dataset {
+  const header = spreadsheetHeaderRow(sheet), headers = headersOf(sheet, header);
   return { headers, rows: sheet.rows.slice(header).map(row => headers.map((_, column): Cell => {
     const cell = row.cells[column], value = cell?.value;
     return { text: cell ? cellText(cell) : '', fill: cell?.background, align: typeof value === 'number' ? 'right' : undefined };
   })) };
 }
 export const mappingOf = (sheet: EditableSheet, fields: readonly Field[]): Mapping => {
-  const { headers } = datasetOf(sheet);
+  const headers = headersOf(sheet, spreadsheetHeaderRow(sheet));
   return Object.fromEntries(fields.map(field => { const column = sheet.columnBindings?.findIndex(binding => binding.fieldId === field.key) ?? -1; return [field.key, column < 0 ? null : headers[column]]; }));
 };
 /** A field lives in one column: choosing a column moves the field there. */
 export function withMapping(sheet: EditableSheet, patch: Readonly<Record<string, string | null>>): EditableSheet {
-  const { headers } = datasetOf(sheet);
+  const headers = headersOf(sheet, spreadsheetHeaderRow(sheet));
   return Object.entries(patch).reduce((current, [fieldId, header]) => {
     const cleared = current.columnBindings?.flatMap((binding, column) => binding.fieldId === fieldId ? [column] : []).reduce((next, column) => setSpreadsheetColumnField(next, column, null), current) ?? current;
     return header === null ? cleared : setSpreadsheetColumnField(cleared, headers.indexOf(header), fieldId);
   }, sheet);
 }
-export const samplesOf = (dataset: Dataset, header: string): string => { const column = dataset.headers.indexOf(header); return column < 0 ? '' : dataset.rows.map(row => row[column].text).filter(Boolean).slice(0, 2).join(', '); };
+export function samplesOf(dataset: Dataset, column: number): string {
+  const samples: string[] = [];
+  for (const row of dataset.rows) {
+    if (row[column].text) samples.push(row[column].text);
+    if (samples.length === 2) break;
+  }
+  return samples.join(', ');
+}
 /** How many of the fields have a column. */
 export const matchedCount = (fields: readonly Field[], mapping: Mapping): number => fields.filter(field => mapping[field.key]).length;
+
+export const PREVIEW_ROW_HEIGHT = 28;
+export const PREVIEW_GUTTER_WIDTH = 60;
+
+export function previewWindow(length: number, offset: number, viewport: number, size: number) {
+  const start = Math.min(length, Math.max(0, Math.floor(offset / size) - 2));
+  const end = Math.min(length, start + Math.ceil(viewport / size) + 5);
+  return { start, end, before: start * size, after: (length - end) * size };
+}

@@ -4,7 +4,7 @@ import { AuthorityDatabase as CanonicalAuthorityDatabase } from "../../../../src
 import { AuthorityDatabaseOptionsSchema } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import type { Clock } from "../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { installationAdmission, createBoundProfileFixture } from "../admission-fixture.js";
 import assert from "node:assert/strict";
 import { copyFileSync } from "node:fs";
@@ -42,14 +42,14 @@ export function createDashboardPortTestWorld(resetMocks: () => void, releaseAdmi
       let closed = false;
       const close = async () => {
         if (closed) return;
-        await runtime?.close();
+        await runtime?.logout.close();
         storage.admission?.release();
         machine.release();
         closed = true;
       };
       profileClosures.push(close);
       runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-      const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+      const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
       assert.equal(active.state, "active");
       if (active.state !== "active") throw new Error("fixture-profile-sign-in-required");
       const admission = machine.admitProfile(active.profileId);

@@ -1,4 +1,5 @@
 import { runSearchIndexFromRow } from "./run-search-index.js";
+import { assertRunStateFactOwner, RUN_STATE_FACTS_SCHEMA_VERSION, runStateFactFromRow } from "./run-state-facts.js";
 import { importedArtifactFromRow } from "./imported-artifacts.js";
 import { generatedArtifactFromRow } from "./generated-artifacts.js";
 import { extractedArtifactFromRow } from "./extracted-artifact-row.js";
@@ -165,6 +166,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
     {table:"run_receipts",key:"id",where:"run_id=?"},
     {table:"run_results",key:"id",where:"run_id=?"},
     {table:"run_failures",key:"id",where:"run_id=?"},
+    ...(schemaVersion >= RUN_STATE_FACTS_SCHEMA_VERSION ? [{table:"run_state_facts",key:"cursor",where:"run_id=?"} as const] : []),
     {table:"timeline_events",key:"cursor",where:"run_id=?"},
     {table:"gate_results",key:"id",where:"run_id=?"},
     {table:"run_checkpoints",key:"id",where:"run_id=?"},
@@ -176,6 +178,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   const plan = steps.map(step => ({...step,keys:database.prepare(`SELECT * FROM ${step.table} WHERE ${step.where}`).all(runId).map(raw => {
     if (step.table === "runs") readRun(raw);
     else if (step.table === "timeline_events") readTimeline(raw);
+    else if (step.table === "run_state_facts") assertRunStateFactOwner(run, runStateFactFromRow(raw));
     else if (step.table === "run_search") runSearchIndexFromRow(raw, run, false);
     else nativeOrdinaryRecordFromRow(step.table, raw, schemaVersion);
     for (const value of deletionArtifactValues(database, step.table, raw)) {
@@ -189,7 +192,7 @@ export function prepareNativeRunDeletion(database: DatabaseSync, run: Predecesso
   })}));
   const retainedDigests = new Set<string>(), referencesIn = deletionArtifactReferenceMatcher(candidates.values());
   for (const { name: table } of AUTHORITY_TABLE_REGISTRY) {
-    if (table === "deleted_runs" || table === "debug_events" || candidates.size === 0) continue;
+    if (table === "deleted_runs" || table === "debug_events" || table === "run_state_facts" || candidates.size === 0) continue;
     const step = steps.find(step => step.table === table);
     const removedKeys = new Set(step === undefined ? [] : [...cascade].flatMap(id => database.prepare(`SELECT ${step.key} AS deletion_key FROM ${step.table} WHERE ${step.where}`).all(id)
       .map(row => z.union([z.string(), z.number()]).parse(row.deletion_key))));

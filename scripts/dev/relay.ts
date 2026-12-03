@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, linkSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { createConnection, createServer, type Socket } from "node:net";
+import { existsSync, linkSync } from "node:fs";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -16,6 +16,7 @@ import { windowsProgramFilesRoots } from "../../src/models/config/secrets.js";
 import { publishWindowsPrivateFile } from "../../src/backend/storage/windows-private-path.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { RelayPublicFailure, relayFailureReason } from "./relay-backend.js";
+import { bindLauncherLock, closeServer, holdsLauncherBind, profileLauncherPort } from "./launcher-bind.js";
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const TokenSchema = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -46,66 +47,34 @@ function readBroker(directory: string) {
   catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
 }
 
-const LockRecordSchema = z.union([z.strictObject({ pid: z.number().int().positive(), identity: ProcessStartIdentitySchema }),
-  z.strictObject({ released: z.literal(true) })]);
-const LOCK_NAME = /^broker\.lock\.([1-9][0-9]{0,14})$/u;
-const LOCK_WAIT_MS = 5000;
+const LIVE_WAIT_MS = 5000;
 
 function sameOwner(pid: number, identity: z.infer<typeof ProcessStartIdentitySchema>): boolean {
   const observed = observeProcessIdentity(pid);
   return observed.state === "alive" && observed.identity.platform === identity.platform && observed.identity.startToken === identity.startToken;
 }
 
-function lockNumbers(directory: string): number[] {
-  return readdirSync(directory).flatMap(name => { const match = LOCK_NAME.exec(name); return match?.[1] === undefined ? [] : [Number(match[1])]; })
-    .sort((left, right) => left - right);
+function launcherLockPort(options: RelayLauncherOptions): number {
+  return options.lockPort ?? profileLauncherPort();
 }
 
-/**
- * Serializes every change to broker.json. The lock is the highest broker.lock.<n> record: whoever exclusively
- * publishes n + 1 after n is released or owned by a dead process holds it, so recovery needs no removal by name.
- */
-export function withBrokerLock<T>(directory: string, action: () => T): T {
-  statDirectory(directory, "launcher", 0o700);
-  const self = observeProcessIdentity(process.pid);
-  if (self.state !== "alive") throw new Error("relay-launcher-identity-unavailable");
-  const owner = Buffer.from(JSON.stringify(LockRecordSchema.parse({ pid: process.pid, identity: self.identity })));
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  let held: number | undefined;
-  while (held === undefined) {
-    const top = lockNumbers(directory).at(-1) ?? 0;
-    // Records change links and vanish under concurrent publish and cleanup, so they are read plainly inside the checked private directory.
-    let file: string | undefined;
-    try { file = top === 0 ? undefined : readFileSync(join(directory, `broker.lock.${top}`), "utf8"); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
-    let record: z.infer<typeof LockRecordSchema> | undefined;
-    try { record = file === undefined ? undefined : LockRecordSchema.parse(JSON.parse(file)); }
-    catch (error) { throw new Error("relay-launcher-control-invalid", { cause: error }); }
-    if (top === 0 || file !== undefined && (record === undefined || "released" in record || !sameOwner(record.pid, record.identity))) {
-      if (publishExclusive(directory, `broker.lock.${top + 1}`, owner)) {
-        // A stale reader can publish below the top after cleanup; only the top record holds the lock.
-        if (lockNumbers(directory).at(-1) === top + 1) held = top + 1;
-        else rmSync(join(directory, `broker.lock.${top + 1}`), { force: true });
-      }
-      continue;
+/** Opens the window of the launcher that holds the bind, waiting for it to publish its broker. */
+async function openLiveRelay(directory: string): Promise<void> {
+  const deadline = Date.now() + LIVE_WAIT_MS;
+  for (;;) {
+    const broker = readBroker(directory);
+    if (broker !== undefined && sameOwner(broker.value.pid, broker.value.identity)) {
+      const response = await requestBroker(directory, "open");
+      if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
+      return;
     }
-    if (Date.now() > deadline) throw new Error("relay-launcher-control-busy");
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    if (Date.now() > deadline) throw new Error("relay-launcher-not-ready");
+    await new Promise(resolve => { setTimeout(resolve, 50); });
   }
-  for (const number of lockNumbers(directory)) if (number < held) rmSync(join(directory, `broker.lock.${number}`), { force: true });
-  const next = held + 1;
-  const release = () => publishExclusive(directory, `broker.lock.${next}`, Buffer.from(JSON.stringify({ released: true })));
-  let result: T;
-  try { result = action(); }
-  catch (error) { release(); throw error; }
-  if (!release()) throw new Error("relay-launcher-control-changed");
-  return result;
 }
 
 function publishBroker(directory: string, bytes: Buffer): void {
-  withBrokerLock(directory, () => {
-    if (!publishExclusive(directory, "broker.json", bytes)) throw new Error("relay-launcher-publication-failed");
-  });
+  if (!publishExclusive(directory, "broker.json", bytes)) throw new Error("relay-launcher-publication-failed");
 }
 
 /** Publishes a complete private file under name, or returns false when the name already exists. */
@@ -134,11 +103,9 @@ function publishExclusive(directory: string, name: string, bytes: Buffer): boole
 }
 
 function removeBroker(directory: string, original: NonNullable<ReturnType<typeof readBroker>>): void {
-  withBrokerLock(directory, () => {
-    const current = readBroker(directory);
-    if (current === undefined || !sameDirectory(current.identity, original.identity) || !current.bytes.equals(original.bytes)) throw new Error("relay-launcher-control-changed");
-    removeExactPath(join(directory, "broker.json"), original.identity, false, "relay-launcher-control-changed");
-  });
+  const current = readBroker(directory);
+  if (current === undefined || !sameDirectory(current.identity, original.identity) || !current.bytes.equals(original.bytes)) throw new Error("relay-launcher-control-changed");
+  removeExactPath(join(directory, "broker.json"), original.identity, false, "relay-launcher-control-changed");
 }
 
 function readFrame(socket: Socket, receive: (value: unknown) => void): void {
@@ -170,35 +137,47 @@ export async function openRelayWindow(directory: string, port: number = rebuildR
 
 export interface RelayLauncherOptions {
   readonly directory?: string;
+  readonly lockPort?: number;
+  /** The profile bind this process already holds; the launcher owns and closes it from here. */
+  readonly bind?: Server;
+  /** The bundle folder whose backend this start runs; the shared dist/backend by default. */
+  readonly outdir?: string;
   readonly backendArguments?: readonly string[];
-  readonly prepare?: () => Promise<void>;
+  /** Runs while this start holds the profile bind, which it receives, before the backend starts. */
+  readonly prepare?: (bind: Server) => Promise<void>;
   readonly openWindow?: (directory: string) => Promise<void>;
   readonly signals?: EventEmitter;
   readonly write?: (message: string) => void;
   readonly writeError?: (message: string) => void;
 }
 
-/** Opens a live launcher's window; otherwise returns the stale broker snapshot it verified, if any. */
-async function reopenRelay(directory: string): Promise<{ opened: true } | { opened: false; stale?: NonNullable<ReturnType<typeof readBroker>> }> {
-  const prior = readBroker(directory);
-  if (prior === undefined) return { opened: false };
-  if (!sameOwner(prior.value.pid, prior.value.identity)) return { opened: false, stale: prior };
+/** Opens a live launcher's window; false, touching nothing, when no live launcher owns the broker. relay.cmd serializes it with startup. */
+async function reopenRelay(directory: string): Promise<boolean> {
+  const broker = readBroker(directory);
+  if (broker === undefined || !sameOwner(broker.value.pid, broker.value.identity)) return false;
   const response = await requestBroker(directory, "open");
   if (response.type !== "relay-window-opened") throw new Error("relay-window-not-ready");
-  return { opened: true };
+  return true;
 }
 
-/** relay.cmd runs this before any rebuild, so a live launcher's bundles are never rebuilt under it. */
+/** Reopen's answer when no live launcher owns the broker. */
 export const RELAY_NOT_RUNNING = 3;
 
 export async function startRelay(options: RelayLauncherOptions = {}): Promise<number> {
   const directory = options.directory ?? controlDirectory();
-  const reopened = await reopenRelay(directory);
-  if (reopened.opened) return 0;
-  if (reopened.stale !== undefined) removeBroker(directory, reopened.stale);
+  if (options.bind !== undefined && !holdsLauncherBind(options.bind, launcherLockPort(options))) throw new Error("relay-launcher-bind-unproved");
+  const lock = options.bind ?? await bindLauncherLock(launcherLockPort(options));
+  if (lock === undefined) { await openLiveRelay(directory); return 0; }
+  try { return await runLauncher(directory, options, lock); }
+  finally { await closeServer(lock); }
+}
+
+async function runLauncher(directory: string, options: RelayLauncherOptions, bind: Server): Promise<number> {
   if (!noSymlinkAncestry(dirname(directory), new Map())) createPrivateDirectory(dirname(directory), { recursive: true, mode: 0o700 });
   createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
   statDirectory(directory, "launcher", 0o700);
+  const stale = readBroker(directory);
+  if (stale !== undefined) removeBroker(directory, stale);
   const self = observeProcessIdentity(process.pid);
   if (self.state !== "alive") throw new Error("relay-launcher-identity-unavailable");
   const token = randomBytes(32).toString("hex");
@@ -269,8 +248,10 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
     signals.on("SIGINT", stop);
     signals.on("SIGTERM", stop);
     try {
-      await options.prepare?.();
-      child = spawn(process.execPath, options.backendArguments ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
+      // Runs only in the bind owner, never in a start that lost the bind.
+      await options.prepare?.(bind);
+      child = spawn(process.execPath, options.backendArguments
+        ?? (options.outdir === undefined ? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))] : [join(options.outdir, "relay-backend.js")]),
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "ignore", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = child;
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
@@ -368,8 +349,10 @@ export async function runRelayCommand(args: readonly string[] = process.argv.sli
     // relay.cmd passes its own arguments after reopen, so the probe accepts exactly what start accepts.
     const reopen = args[0] === "reopen";
     const command = reopen ? args.slice(1) : args;
-    if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
-    if (reopen) return (await reopenRelay(options.directory ?? controlDirectory())).opened ? 0 : RELAY_NOT_RUNNING;
+    if (command.length > 1 || command[0] !== undefined && !(reopen ? ["start"] : ["start", "serve", "stop"]).includes(command[0])) throw new Error("relay-invalid-command");
+    if (reopen) return await reopenRelay(options.directory ?? controlDirectory()) ? 0 : RELAY_NOT_RUNNING;
+    // npm run dashboard:prod serves without the Edge window: each start, including a second one, prints the address.
+    if (args[0] === "serve") return await startRelay({ openWindow: async () => { write(`Relay is serving http://127.0.0.1:${String(rebuildRuntimeIsolation.backendPort)}.`); }, ...options });
     if (args[0] !== "stop") return await startRelay(options);
     write("Relay is stopping; waiting for active work to drain.");
     const result = await stopRelay(options.directory);

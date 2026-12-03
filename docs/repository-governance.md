@@ -1,6 +1,6 @@
 # Repository governance
 
-The [Conventions](../AGENTS.md#conventions) own branch naming. The [root Git instructions](../AGENTS.md#git) own release policy.
+The [pull request instructions](../AGENTS.md#pr-instructions) own branch naming and release policy.
 
 ## Branch protection
 
@@ -18,14 +18,14 @@ force pushes and deletion; squash and rebase merging are disabled. Drafts cannot
 | `staging` | `staging` |
 | `main` | `production` |
 
-The [release instructions](../AGENTS.md#pr-and-release-flow) own production promotion and synchronization.
-Cursor Bugbot reviews pushes and only comments. The [PR flow](../AGENTS.md#pr-and-release-flow)
+The [release instructions](../AGENTS.md#pr-instructions) own production promotion and synchronization.
+Cursor Bugbot reviews pushes and only comments. The [PR flow](../AGENTS.md#pr-instructions)
 owns reviewer/coder responsibility, repairs and escalation. `needs-human` identifies work requiring
 the operator; red required checks prevent merging.
 
 ## Workflows and checks
 
-`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes.
+`Development` (`development.yml`) runs the `fast` plan in `checks.yml` on `task/**` pushes and the `feasibility` plan on `feasibility/**` pushes. Feasibility runs typecheck and the two architecture shards.
 `Pull request` (`pr.yml`) runs on pull requests into `development` and calls the same plan for
 fix, chore and Dependabot heads. `Full` (`full.yml`) calls the `full` plan. `Staging`
 (`staging.yml`) runs the `portable` plan on pull requests into `staging`. `Production`
@@ -35,10 +35,12 @@ on pushes to `main`. Pull request runs are titled with their pull request title.
 
 The fast plan selects lint, static (typecheck and build), privacy, three unit shards, two
 architecture shards and the integration shards `scripts/test/affected-tests.ts` selects (at most
-eight five-minute shards). Browser-facing Task changes also run smoke. Non-Task drafts keep plan,
-static, privacy and selected unit shards. Path filters may omit unit and architecture suites,
-including all suites for Markdown-only changes. The `development` result verifies successful
-selected shards, exactly skipped omitted work and all mandatory checks.
+eight five-minute shards). Task pushes run all four smoke lanes when changes match the dashboard,
+selected BFF routes and stream handling, or smoke tests, fixtures, helpers and build configuration.
+Full runs always select all four lanes. Non-Task drafts keep plan, static, privacy and selected unit
+shards. Path filters may omit unit and architecture suites, including all suites for Markdown-only
+changes. The `development` result verifies successful selected shards, exactly skipped omitted work
+and all mandatory checks.
 
 On each development pull request, the independent `PR metadata` job checks the head name, title
 and workflow allowlist. A Task body must also include `Closes #<issue>` on its own line. Metadata runs on open,
@@ -48,15 +50,15 @@ Non-Task PRs get the `development` result from fast checks on open, synchronizat
 ready for review. Edits and label changes rerun metadata alone.
 
 The scheduled or dispatched Full workflow runs `decide` only on `development`. It reads GitHub
-through `scripts/ci/full-run.ts` and starts the full checks only when the development head has no
-green full run and either no other run is queued or in progress or no full run started in the last
-six hours. A running full run keeps CI
-busy, so full runs never overlap; a failed head retries on the next idle tick. Otherwise nothing
-else runs. The full run, titled `Full run <sha>`, runs the
-`full` plan (every unit, architecture and integration shard, lint, static, privacy, perf, smoke
-and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`. Its `full`
-job folds those results and writes the SHA and verdict to the run summary. A green full run is
-that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
+through `scripts/ci/full-run.ts`. A passed or failed full run is final for that commit. A cancelled
+attempt remains eligible. For an eligible commit, full checks start when no other run is queued or
+in progress or when no full run started in the last six hours. A skipped decision succeeds and
+reports `Full run not started` in the run summary.
+
+A started run uses the `full` plan (every unit, architecture and integration shard, lint, static,
+privacy, perf, smoke and five macOS native shards), CodeQL and `npm audit --omit=dev --audit-level=high`.
+Its `full` job folds those results with the coverage result and writes the SHA and verdict to the run summary. A green full
+run is that job's success in a scheduled or dispatched `full.yml` run at exactly that commit.
 
 Staging and staging-to-main releases run the full portable check: three unit shards, two architecture shards, thirty
 integration shards, lint, static, privacy, perf and smoke. Ready Staging and Production pull
@@ -64,13 +66,12 @@ requests include perf and smoke even for Markdown-only changes. Both jobs instal
 build the dashboard and use tmpfs; smoke runs `npm run test:smoke`, perf runs `npm run test:perf`.
 Draft Staging and Production pull requests run lint, static, privacy and affected unit shards.
 Manual releases omit perf and smoke and select all routine and native suites.
-No workflow runs coverage; `npm run test:coverage` stays local with unchanged floors.
+Development full CI merges Ubuntu and macOS coverage artifacts and enforces the configured floors through `scripts/ci/full-coverage.ts`.
 
-Staging pull requests from `development` pass `full-proof` only when their head commit has a green
-full run. Task pull requests merge straight into `development`; unfinished work merges unwired (no
-nav entry or route until the feature's last task) and no flag framework exists. When the full run
-on `development` is red, nothing else merges into it until the failing task is reverted or fixed
-forward. A staging-to-main release passes `full-proof` only when the staging head, or one of its
+For a `development`-to-`staging` pull request, GitHub runs the portable plan and `full-proof`.
+`full-proof` passes only when the pull request's head commit has a green full run.
+
+Task pull requests merge into `development`. Unfinished features gain their navigation entry and route in their last task. A red development full run holds changes under `src/` until the failing task is reverted or fixed. Docs-only tickets and repairs for that run may land with green task CI and a PUSH verdict at the same SHA. A staging-to-main release passes `full-proof` only when the staging head, or one of its
 parents, has a green full run and carries exactly the staging head's tree. The main-to-staging
 sync passes without a full run because main moves only through the production gate.
 
@@ -78,7 +79,7 @@ Production retains its five macOS native shards on hotfix and manual releases, s
 integration proofs, and isolated single-worker serial and storage groups. Native integration
 first verifies full Chromium through `scripts/test/chromium-preflight.ts`; setup has no retries.
 CI takes Node from `.node-version`, caches npm and preserves test timeouts, RAM and time-scale
-budgets. The [check rules](../AGENTS.md#checks) own placement and release authorization.
+budgets. The [check rules](../AGENTS.md#testing-instructions) own placement and release authorization.
 CodeQL runs in the full run, on hotfix pull requests and on pushes to main; `npm audit
 --omit=dev --audit-level=high` runs in the full run and on main pull requests. CodeQL default
 setup must be off.
@@ -94,8 +95,7 @@ the shared plan and job results in their `development` gate. The fast kind skips
 Development PRs use separate per-PR concurrency groups for metadata and fast checks. Staging
 and Production use per-workflow, per-PR concurrency keys. New Task pushes supersede older pushes
 on the same branch.
-Development has no shared runner lane, so four ten-job runs fit the forty runner slots side by
-side. Staging admits its complete reusable call through the `ci-runners` FIFO; Production uses
+Development has no shared runner lane. Staging admits its complete reusable call through the `ci-runners` FIFO; Production uses
 `release-runners`. Each queues with `queue: max` and `cancel-in-progress: false`, holding proofs,
 perf, smoke and timing publication until the call finishes. Callees never reacquire admission.
 GitHub admits at most 100 pending calls and cancels extra arrivals on overflow.
@@ -117,10 +117,24 @@ Playwright caches are keyed by runner OS, architecture, browser set and lockfile
 image on macOS. Exact macOS hits skip installation; misses install browsers without partial-key
 restores. CI never uploads HR evidence.
 
+## Live staging verification
+
+After the `development`-to-`staging` pull request merges, the operator runs the live end-to-end
+pass on the isolated staging copy before opening the `staging`-to-`main` pull request. This is a
+manual release step outside GitHub Actions and required status checks.
+
+Refresh the copy with `npm run profile:staging`. To repeat the workbook library import, use
+`npm run profile:staging -- --source-person <production profile UUID>`. See the
+[staging copy setup](../scripts/profiles/README.md).
+
+Follow the run and evidence instructions in the
+[staging pass in the verify feature map](../.agents/skills/verify/features/README.md#staging-pass).
+Repair failures through pull requests into `development`. Keep production data unchanged.
+
 ## Privacy check
 
 `npm run privacy:check` scans Git's index, including staged new files; unstaged edits and untracked
-files are outside its input. The [check rules](../AGENTS.md#checks) own pre-publication validation.
+files are outside its input. The [security rules](../AGENTS.md#security-considerations) own pre-publication validation.
 CI checks the checked-out commit through its index. Findings contain only paths and rule names.
 
 Private documents belong in ignored `.local-private/`. The scanner rejects roster formats, PDFs,
@@ -131,7 +145,7 @@ recognizable embedded text. The check does not inspect image pixels. Document ex
 digest-pinned.
 
 `scripts/verify/privacy-synthetic.json` pins the paths and content digests of the two existing
-synthetic document fixtures, and names source paths containing schema examples, mock scenes or
+synthetic document fixtures, and names source paths containing schema examples or
 placeholder guidance. Its token digests identify existing synthetic IDs and redaction canaries from
 those examples and tests. Both a known
 token and a test or named source location are required; fixture directories are never exempt from
@@ -139,5 +153,4 @@ content checks. Two redaction-test credential canaries are pinned by exact token
 New values fail even in test text; changing an approved binary fixture also fails. Changes to this
 list require independent review of synthetic provenance; do not generate allowances from unreviewed findings.
 
-Pattern checks cannot establish that every name, email, image or document is synthetic. The root
-check rules therefore include content inspection.
+The [security rules](../AGENTS.md#security-considerations) also require inspecting staged prose and images.

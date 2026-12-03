@@ -8,16 +8,18 @@ import { ASSISTANT_EFFORT_SCALE_MIGRATION } from "./assistant-effort-migration.j
 import { FAILURE_NOTE_REMOVAL_MIGRATION } from "./failure-note-removal-migration.js";
 import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERSION, ASSISTANT_ATTACHMENT_LIMIT_STATEMENTS } from "./assistant-attachments.js";
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
-import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, changeLogTriggers } from "./authority-change-log.js";
+import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LINK_CAPTURE_SCHEMA_VERSION, WATCH_LINK_UPDATE_STATEMENTS, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
 import { DEBUG_EVENTS_MIGRATION } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
-import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-library-repository.js";
+import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-migrations.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { CapturedWorkbookWriteSourceSchema, RunWorkbookReferenceSchema, RunWorkbookAllRowsReferenceSchema, RunWorkbookNamedReferenceSchema, RunWorkbookNamedAllRowsReferenceSchema, RunWorkbookSelectedRowReferenceSchema } from "../../../models/dashboard/workbooks.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS, ASSISTANT_APPLIED_EDITS_TABLE } from "./assistant-applied-edits.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_SCHEMA_VERSION, ASSISTANT_CHAIN_STATEMENTS } from "./assistant-chains.js";
+import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSISTANT_RUN_WATCHES_STATEMENTS, ASSISTANT_RUN_WATCHES_TABLE } from "./assistant-run-watches.js";
+import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec } from "../../../models/config/authority.js";
 import {
   CURRENT_AUTHORITY_SCHEMA_VERSION,
@@ -54,6 +56,44 @@ export const ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION = 44;
 export const ASSISTANT_APPLIED_EDITS_SCHEMA_VERSION = 47;
 export const OCR_SEARCH_TERMS_BACKFILL_ID = "run-search-ocr-subject-terms:v1";
 export const OCR_SEARCH_TERMS_COLUMN_SQL = "ALTER TABLE run_search ADD COLUMN ocr_subject_terms TEXT";
+
+export const RUN_STATE_FACTS_TABLE_SQL = `CREATE TABLE run_state_facts (
+    cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+    kind TEXT GENERATED ALWAYS AS (json_extract(payload_json,'$.kind')) VIRTUAL NOT NULL
+      CHECK(kind IN ('admitted','claimed','step-started','step-finished')),
+    worker_id TEXT GENERATED ALWAYS AS (json_extract(payload_json,'$.workerId')) VIRTUAL,
+    CHECK((kind='claimed')=(worker_id IS NOT NULL))
+  ) STRICT`;
+export const RUN_STATE_FACTS_BACKFILL_SELECT = `WITH retained AS (
+      SELECT event.cursor,event.run_id,event.kind,json_extract(event.payload_json,'$.payload.event') AS fact
+      FROM timeline_events event JOIN runs run ON run.id=event.run_id
+      WHERE event.kind IN ('run.queued','run.claimed')
+        OR (event.kind IN ('span.started','span.ended') AND json_extract(event.payload_json,'$.payload.event.kind')='task')
+    )
+    SELECT cursor,run_id,CASE kind
+      WHEN 'run.queued' THEN json_object('kind','admitted','actorId',fact->>'$.actorId','title',fact->>'$.title','subtitle',fact->>'$.subtitle')
+      WHEN 'run.claimed' THEN json_object('kind','claimed','workerId',fact->>'$.workerId','attempt',fact->>'$.attempt','at',fact->>'$.ts')
+      WHEN 'span.started' THEN json_object('kind','step-started','attempt',fact->>'$.attempt','execution',fact->>'$.spanPath','at',fact->>'$.ts','name',fact->>'$.name')
+      ELSE json_object('kind','step-finished','attempt',fact->>'$.attempt','execution',fact->>'$.spanPath','at',fact->>'$.ts',
+        'outcome',fact->>'$.outcome','notRunReason',fact->>'$.notRunReason')
+    END AS payload_json FROM retained ORDER BY cursor`;
+export const RUN_SEARCH_ADMISSION_BACKFILL_SQL = `UPDATE run_search AS indexed
+  SET actor_source_json=(SELECT json_group_array(json(CASE value->>'$.kind'
+    WHEN 'queued' THEN json_object('kind','admission','runId',indexed.run_id,'actorId',value->>'$.event.payload.event.actorId')
+    ELSE value END)) FROM json_each(indexed.actor_source_json))
+  WHERE EXISTS (SELECT 1 FROM json_each(indexed.actor_source_json) WHERE value->>'$.kind'='queued')`;
+const RUN_STATE_FACTS_MIGRATION_STATEMENTS = [
+  RUN_STATE_FACTS_TABLE_SQL,
+  `INSERT INTO run_state_facts(cursor,run_id,payload_json) ${RUN_STATE_FACTS_BACKFILL_SELECT}`,
+  "CREATE INDEX run_state_facts_run_idx ON run_state_facts(run_id,cursor)",
+  "CREATE UNIQUE INDEX run_state_facts_admission_idx ON run_state_facts(run_id) WHERE kind='admitted'",
+  "CREATE INDEX run_state_facts_worker_idx ON run_state_facts(worker_id,cursor) WHERE kind='claimed'",
+  `CREATE TRIGGER run_state_facts_immutable BEFORE UPDATE ON run_state_facts
+    BEGIN SELECT RAISE(ABORT,'run-state-fact-immutable'); END`,
+  RUN_SEARCH_ADMISSION_BACKFILL_SQL,
+] as const;
 /** Migration 22 deletes every run approved before envelopes carried a build id, through the native run deletion. */
 export const PRE_BUILD_RUN_DELETION_ID = "pre-build-run-deletion:v1";
 /** Migration 24 drops durable worker custody; the pool holds it in memory. */
@@ -1237,6 +1277,17 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
     `CREATE INDEX attachments_conversation_idx ON ${LIST_INDEXES.attachments_conversation_idx.on}`,
     ...changeLogTriggers("assistant_attachments"),
   ] },
+  { version: ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, statements: [
+    ...ASSISTANT_RUN_WATCHES_STATEMENTS, ...changeLogTriggers(ASSISTANT_RUN_WATCHES_TABLE),
+    `SELECT '${ASSISTANT_RUN_WATCH_SEED_ID}'`,
+  ] },
+  { version: RUN_STATE_FACTS_SCHEMA_VERSION, statements: [
+    ...RUN_STATE_FACTS_MIGRATION_STATEMENTS,
+    ...changeLogTriggers("run_state_facts"),
+  ] },
+  { version: WATCH_LINK_CAPTURE_SCHEMA_VERSION, statements: WATCH_LINK_UPDATE_STATEMENTS },
+  // Existing rows are valid in the new format without rewriting their contents.
+  { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1260,6 +1311,8 @@ export function migrationTableNames(version: number): readonly (AuthorityTableNa
     && (version >= ASSISTANT_PHASE_ONE_SCHEMA_VERSION || !ASSISTANT_PHASE_ONE_TABLES.some(table => table === name))
     && (version >= ASSISTANT_APPLIED_EDITS_SCHEMA_VERSION || name !== ASSISTANT_APPLIED_EDITS_TABLE)
     && (version >= ASSISTANT_CHAIN_SCHEMA_VERSION || !ASSISTANT_CHAIN_TABLES.some(table => table === name))
+    && (version >= ASSISTANT_RUN_WATCHES_SCHEMA_VERSION || name !== ASSISTANT_RUN_WATCHES_TABLE)
+    && (version >= RUN_STATE_FACTS_SCHEMA_VERSION || name !== "run_state_facts")
     && (version >= 14 || name !== "exclusive_session_leases")
     && (version >= 17 || !name.startsWith("ocr_"))
     && (version >= 25 || name !== "workflow_workbook_selections")

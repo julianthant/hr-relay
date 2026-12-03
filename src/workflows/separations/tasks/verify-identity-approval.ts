@@ -3,7 +3,7 @@ import {
   SeparationsVerifyIdentityApproval,
   VerifyIdentityApprovalOutputSchema,
 } from "../../../models/workflows/separations/verify-identity-approval.js";
-import { verifyIdentityApproval } from "../../../rules/separations/identity-approval.js";
+import { verifyIdentityApproval } from "../../../rules/separations/index.js";
 
 /** The identity-authority check, executed. It re-uses the comparison node's stored evidenceDigest so approval and machine verification share one authority. */
 export const verifyIdentityApprovalTask = defineTask(SeparationsVerifyIdentityApproval, {

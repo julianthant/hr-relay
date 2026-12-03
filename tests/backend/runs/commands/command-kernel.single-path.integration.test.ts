@@ -24,6 +24,7 @@ import { NO_INTAKE_PROJECTIONS,UNWIRED_INTAKE_PARSER } from "../../../support/fi
 import { COMMAND_FIXTURES,HASH_B,NOW,UUID_2,UUID_4 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN,sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { boundProfileCredentials,createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 
 const ASSISTANT_PREFERENCE_PROFILE = "11111111-1111-4111-8111-111111111111";
 
@@ -138,7 +139,7 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
     applicationQuitAvailable: true,
     prepareAssistantModelPreference: async () => () => true,
     descriptors: {
-      resolve: (workflowId) => workflowId === "fixture-graph" ? fixtureDescriptor : undefined,
+      resolve: (workflowId) => [fixtureDescriptor, personLookupDescriptor].find(descriptor => descriptor.id === workflowId),
     },
     writeResolution: {
       recheck: seamFailure("recheck-write"),

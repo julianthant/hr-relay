@@ -18,6 +18,7 @@ const PRIVATE_SQLITE_ADAPTERS = [
   "src/backend/storage/sqlite/assistant-history.ts",
   "src/backend/storage/sqlite/assistant-model-preference.ts",
   "src/backend/storage/sqlite/assistant-proposals.ts",
+  "src/backend/storage/sqlite/assistant-run-watches.ts",
   "src/backend/storage/sqlite/authority-change-admission.ts",
   "src/backend/storage/sqlite/authority-connection.ts",
   "src/backend/storage/sqlite/authority-dashboard-snapshot.ts",
@@ -46,12 +47,15 @@ const PRIVATE_SQLITE_ADAPTERS = [
   "src/backend/storage/sqlite/run-record-row.ts",
   "src/backend/storage/sqlite/run-search-index.ts",
   "src/backend/storage/sqlite/run-settlement-row.ts",
+  "src/backend/storage/sqlite/run-state-facts.ts",
   "src/backend/storage/sqlite/run-summaries.ts",
   "src/backend/storage/sqlite/settings-activation.ts",
   "src/backend/storage/sqlite/settings-storage.ts",
   "src/backend/storage/sqlite/timeline-repository.ts",
   "src/backend/storage/sqlite/transaction-selection.ts",
   "src/backend/storage/sqlite/workbook-library-repository.ts",
+  "src/backend/storage/sqlite/workbook-migrations.ts",
+  "src/backend/storage/sqlite/workbook-storage-shared.ts",
   "src/backend/storage/sqlite/worker-slots.ts",
 ];
 const ADAPTER_PATH = "src/backend/storage/sqlite/authority-database.ts";
@@ -189,7 +193,7 @@ function publicSqliteLeaks(file: string): readonly string[] {
 describe("SQLite authority boundary", () => {
   it("binds dashboard log reads to the profile log files", () => {
     const source = (path: string) => readFileSync(join(REPO_ROOT, "src/backend", path), "utf8");
-    const detail = source("runs/queries/run-detail.ts");
+    const detail = source("runs/queries/run-detail/read-lane.ts");
     assert.match(detail, /const timeline = context\.logs\.timeline\(\)/u);
     assert.match(detail, /const logsPosition = timeline\.highWaterMark\(\);\s*resources\.update\(facts, logsPosition\)/u);
     assert.match(detail, /return \{ detail, logs, logsPosition, sections \}/u);

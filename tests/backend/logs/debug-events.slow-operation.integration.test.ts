@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "vitest";
-import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import type { DebugEvent } from "../../../src/models/events/timeline.js";
+import { WorkerControlRefusal } from "../../../src/models/run/worker-control.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../support/fixtures/preflight-seams.js";
 import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
@@ -71,6 +72,34 @@ describe("slow storage operations in the debug report", () => {
       context.database.withAuthorityTransaction(() => { clock.advanceMonotonic(51); });
       const events = slowOperationEvents(context.database);
       assert.equal(events.length, 1);
+      assertSlowOperation(events[0], "http");
+    } finally {
+      await context.account.close();
+      context.database.close();
+      await profile.close();
+    }
+  });
+
+  it("records no slow-operation event when a transaction unwinds on owner loss", async () => {
+    const profile = await createBoundProfileFixture();
+    const clock = manualClock(AT);
+    const context = composeSelectedProfileStorage({ machineAdmission: profile.machine, admission: profile.admission,
+      credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null }, clock });
+    try {
+      // The run-state fact owner check refuses a lost claim with this exact refusal.
+      const ownerLost = new WorkerControlRefusal("worker-execution-lost");
+      assert.throws(() => context.database.withAuthorityTransaction(() => {
+        clock.advanceMonotonic(51);
+        throw ownerLost;
+      }), (error: unknown) => error === ownerLost);
+      assert.equal(slowOperationEvents(context.database).length, 0);
+      const unrelated = new Error("synthetic slow failure");
+      assert.throws(() => context.database.withAuthorityTransaction(() => {
+        clock.advanceMonotonic(51);
+        throw unrelated;
+      }), (error: unknown) => error === unrelated);
+      const events = slowOperationEvents(context.database);
+      assert.equal(events.length, 1, "the same hook still reports a slow transaction that failed for any other reason");
       assertSlowOperation(events[0], "http");
     } finally {
       await context.account.close();

@@ -22,7 +22,7 @@ import { deletePreBuildRuns } from "./pre-build-run-deletion.js";
 import { assertWorkerCustodyConverted, convertWorkerCustody, execMigrationStatement } from "./worker-custody-migration.js";
 import { SearchStateColumnSchema, backfillRunSearchOcrSubjects } from "./run-search-index.js";
 import { readAppSettings, migrateSettingsRecords } from "./settings-storage.js";
-import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_CONVERSION_ID } from "./workbook-library-repository.js";
+import { assertPreMasterWorkbookHistory, migrateWorkbookPayloads, migrateWorkbookVersionNames, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_CONVERSION_ID, WORKBOOK_VERSION_NAMES_CONVERSION_ID } from "./workbook-migrations.js";
 import { FingerprintSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -30,6 +30,7 @@ import type { VerifiedBackup } from "./backup-service.js";
 import { ASSISTANT_EFFORT_SCALE_VERSION, migrateAssistantEffortScale } from "./assistant-effort-migration.js";
 import { FAILURE_NOTE_REMOVAL_CONVERSION_ID, migrateFailureNotes } from "./failure-note-removal-migration.js";
 import { ASSISTANT_GRANT_RETIREMENT_VERSION, assertAssistantHistoryRetirable } from "./assistant-grant-retirement.js";
+import { ASSISTANT_RUN_WATCH_SEED_ID, seedAssistantRunWatchObservations } from "./assistant-run-watches.js";
 import { byteAwareRow } from "./assistant-attachments.js";
 import { AUTHORITY_APPLICATION_ID, BUILD_ID_ENVELOPE_SCHEMA_VERSION, CURRENT_AUTHORITY_SCHEMA_VERSION, OCR_SEARCH_TERMS_BACKFILL_ID, SQLITE_MIGRATIONS, WORKER_CUSTODY_CONVERSION_ID, WORKER_CUSTODY_SCAN_ID, deriveAuthorityUpgradePlanDigest, isSupportedStoppedAuthoritySchemaVersion } from "./migrations.js";
 import { inspectionTableNames, readIntPragma, readMetaRow, optimizeAuthorityPlanner } from "./authority-connection.js";
@@ -155,6 +156,7 @@ export function applyAuthorityMigrationsAfter(database: DatabaseSync, version: n
       if (statement === `SELECT '${WORKBOOK_VERSION_NAMES_CONVERSION_ID}'`) migrateWorkbookVersionNames(database);
       if (statement === `SELECT '${OCR_SEARCH_TERMS_BACKFILL_ID}'`) backfillRunSearchOcrSubjects(database);
       if (statement === `SELECT '${WORKER_CUSTODY_SCAN_ID}'`) assertWorkerCustodyConverted(database);
+      if (statement === `SELECT '${ASSISTANT_RUN_WATCH_SEED_ID}'`) seedAssistantRunWatchObservations(database, input.now);
     }
   }
 }

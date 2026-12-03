@@ -7,7 +7,8 @@ import { fixtureDuoCeremonyGates } from "../../../support/helpers/duo-ceremony-f
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeWorkerRuntime } from "../../../../src/backend/app/composition/worker-compose.js";
-import { composeSelectedProfileStorage, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";

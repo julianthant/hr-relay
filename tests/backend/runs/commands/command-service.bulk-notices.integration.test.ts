@@ -1,5 +1,5 @@
 import { createCommandKernelTestWorld, type Harness } from "../../../support/helpers/backend/command-kernel-harness.js";
-import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
+import { createDashboardCommandService, type DashboardCommandServiceDeps } from "../../../../src/backend/runs/commands/command-service.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { deriveBulkChildCommandId } from "../../../../src/rules/commands/command-groups.js";
 import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint, type BulkRunCommandRequest } from "../../../../src/rules/commands/commands.js";
@@ -79,11 +79,12 @@ async function world(wrap?: RepositoryWrap): Promise<{ harness: Harness; inbox: 
   return { harness, inbox, path: profile.path };
 }
 
-function serviceFor(harness: Harness, inbox: NotificationInbox) {
+function serviceFor(harness: Harness, inbox: NotificationInbox, overrides: Partial<Pick<DashboardCommandServiceDeps, "projection" | "reportProjectionFailure">> = {}) {
   return createDashboardCommandService({
     kernel: harness.kernel,
-    projection: { ingestFromTimeline() {}, refreshRun() {} },
+    projection: { ingestAuthority() {}, refreshRun() {} },
     commandNotices: inbox,
+    ...overrides,
   });
 }
 
@@ -187,5 +188,43 @@ describe("bulk command notices", () => {
     if (vector.state !== "vector") return;
     assert.deepEqual(vector.results.map((result) => result.outcome), ["applied", "applied"]);
     assert.equal(inbox.list("local-operator").length, 0);
+  });
+
+  it("keeps committed Cancel outcomes and exact replay when the first Queue refresh fails", async () => {
+    const { harness, inbox, path } = await world();
+    const runIds = [startRun(harness, FIRST_EMPLOYEE_ID), startRun(harness, SECOND_EMPLOYEE_ID)];
+    const request = acceptedBulk(harness, runIds);
+    const queueError = new Error("injected Queue refresh failure");
+    const failures: unknown[] = [], refreshed: string[] = [];
+    const service = serviceFor(harness, inbox, {
+      projection: {
+        ingestAuthority() { assert.fail("Cancel refreshes its run"); },
+        refreshRun(runId) {
+          refreshed.push(runId);
+          if (runId === runIds[0]) throw queueError;
+        },
+      },
+      reportProjectionFailure: error => { failures.push(error); },
+    });
+    const commandIds = runIds.map(runId => deriveBulkChildCommandId(request.bulkCommandId, runId));
+    const outcomes = (replayed: boolean) => runIds.map((runId, index) => ({
+      outcome: "applied", runId, commandId: commandIds[index], replayed,
+      detail: replayed ? "cancel had already been recorded for this run under the same batch" : "cancel recorded",
+    }));
+    const vector = { state: "vector", bulkCommandId: request.bulkCommandId, type: "cancel", requestedCount: 2 };
+    assert.deepEqual(await service.executeBulk(request), { ...vector, results: outcomes(false) });
+    assert.deepEqual(await service.executeBulk(request), { ...vector, results: outcomes(true) });
+    assert.deepEqual(refreshed, runIds);
+    assert.deepEqual(failures, [queueError]);
+    assert.deepEqual(inbox.list("local-operator"), []);
+    for (const [index, runId] of runIds.entries()) {
+      const commandId = commandIds[index], target = request.targets[index];
+      assert.ok(commandId !== undefined && target !== undefined);
+      assert.deepEqual(commandJournal(path, commandId), { state: "succeeded", audits: 1 });
+      const run = harness.database.authority.runs.get(runId);
+      assert.equal(run?.version, target.expectedVersion + 1);
+      assert.ok(run?.lifecycle.state === "terminal");
+      assert.equal(run.lifecycle.outcome, "cancelled");
+    }
   });
 });

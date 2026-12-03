@@ -4,8 +4,10 @@ import { DESCRIPTORS, READABLE_WORKFLOW_MODULES, descriptorSetHash } from "../..
 import { stepProofDescriptorOf, stepProofModuleOf } from "../../registries/step-proof-modules.js";
 
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
+import type { LaneReadContext } from "../../../storage/sqlite/dashboard-read-host.js";
 
-import { defineRunDetailLaneRead, MissingLaneReceipt, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { buildRunDetail, type RunDetailQueryDeps } from "../../../runs/queries/run-detail.js";
+import { defineRunDetailLaneRead, MissingLaneReceipt } from "../../../runs/queries/run-detail/read-lane.js";
 import { gateNodeViewsOf, writeContractViewsOf, dataOriginViewsOf } from "./run-detail-descriptors.js";
 import { createItemAttemptHistoryQuery, createRunReadLaneReader } from "../../../runs/queries/item-attempt-history.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
@@ -17,13 +19,27 @@ import { PackageVersionSchema } from "./runtime-contracts.js";
 export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRoot" | "projection" | "trust" | "captures" | "canonical" | "runReader" | "workerMembers" | "operatorName"> & { database: AuthorityDatabase; timeline?: RunDetailQueryDeps["timeline"] }): RunDetailQueryDeps {
   const { stateRoot, projection, database, trust, captures, canonical, runReader } = input;
   const identity = database.getMeta();
+  const descriptors: RunDetailQueryDeps["descriptors"] = {
+    resolve: (workflowId) => {
+      const module = READABLE_WORKFLOW_MODULES.find((candidate) => candidate.descriptor.id === workflowId)
+        ?? stepProofModuleOf(workflowId);
+      if (module === undefined) return undefined;
+      const { descriptor } = module;
+      return {
+        ...descriptor,
+        gateNodes: gateNodeViewsOf(descriptor),
+        writeContracts: writeContractViewsOf(descriptor),
+        dataOrigins: dataOriginViewsOf(module),
+      };
+    },
+  };
   return {
     ...(input.workerMembers === undefined ? {} : { workerMembers: input.workerMembers }),
     ...(input.operatorName === undefined ? {} : { operatorName: input.operatorName }),
     ...(identity.installationId === undefined || identity.profileId === undefined ? {} : { authorityIdentity: { installationId: identity.installationId, profileId: identity.profileId } }),
     ...(canonical === undefined ? {} : { canonical }),
     ...(runReader === undefined ? {} : { runReader }),
-    ...(runReader === undefined ? {} : { itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader }) }),
+    ...(runReader === undefined ? {} : { itemAttemptHistory: createItemAttemptHistoryQuery({ database, reader: runReader, descriptors }) }),
     timeline: input.timeline ?? database.authority.timelineEvents,
     stateRoot,
     projection,
@@ -38,22 +54,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
 
       listGateResults: (runId) => database.authority.gateResults.listByRun(runId),
     },
-    descriptors: {
-
-      resolve: (workflowId) => {
-
-        const module = READABLE_WORKFLOW_MODULES.find((candidate) => candidate.descriptor.id === workflowId)
-          ?? stepProofModuleOf(workflowId);
-        if (module === undefined) return undefined;
-        const { descriptor } = module;
-        return {
-          ...descriptor,
-          gateNodes: gateNodeViewsOf(descriptor),
-          writeContracts: writeContractViewsOf(descriptor),
-          dataOrigins: dataOriginViewsOf(module),
-        };
-      },
-    },
+    descriptors,
 
     ...(trust === undefined ? {} : { trust }),
     // the initial capability and lazy section both verify this exact
@@ -65,13 +66,17 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps, "stateRo
 const resolveWorkflow = (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor;
 export const detailDescriptors = { resolve: (id: string) => resolveWorkflow(id) ?? stepProofDescriptorOf(id) };
 
-export const runDetailLane = defineRunDetailLaneRead(import.meta.url, ({ native, history, start, logs }, initialFacts) => {
+/** The lane pages timeline notes through its admitted log reader; the authority repository supplies the rest of the port. */
+function laneTimeline(events: RunDetailQueryDeps["timeline"], log: ReturnType<LaneReadContext["logs"]["timeline"]>) {
+  return { ...events, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot, revision: log.revision };
+}
+
+export const runDetailLane = defineRunDetailLaneRead(import.meta.url, buildRunDetail, ({ native, history, start, logs }, initialFacts) => {
   let facts = initialFacts;
   const { stateRoot } = start;
   const reader = createRunReadLaneReader(history);
   const { authority } = history;
-  const log = logs.timeline();
-  const timeline = { ...authority.timelineEvents, page: log.page, highWaterMark: log.highWaterMark, withReadSnapshot: log.withReadSnapshot };
+  const timeline = laneTimeline(authority.timelineEvents, logs.timeline());
   const projection = createOperatorProjection({
     stateRoot, clock: systemClock, timeline,
     appVersion: PackageVersionSchema.parse(JSON.parse(readFileSync(new URL("../../../../../package.json", import.meta.url), "utf8"))).version,
@@ -100,17 +105,17 @@ export const runDetailLane = defineRunDetailLaneRead(import.meta.url, ({ native,
     } },
   });
   projection.rebuildFromTimeline();
-  let revision = log.revision();
+  let revision = timeline.revision();
   return {
     deps,
     update(next, through) {
       facts = next;
-      const current = log.revision();
-      if (projection.position() > through || projection.health().state === "degraded" || revision.removals !== current.removals
-        || (projection.position() === through && revision.dataVersion !== current.dataVersion)) projection.rebuildFromTimeline();
-      else if (projection.position() < through) projection.ingestFromTimeline();
+      const current = timeline.revision();
+      if (projection.logPosition() > through || projection.logHealth().state === "degraded" || revision.removals !== current.removals
+        || (projection.logPosition() === through && revision.dataVersion !== current.dataVersion)) projection.rebuildFromTimeline();
+      else if (projection.logPosition() < through) projection.ingestFromTimeline();
       revision = current;
-      const health = projection.health();
+      const health = projection.logHealth();
       if (health.state === "degraded") throw new ProjectionDegradedError(health.lastError ?? "run read lane projection is degraded");
     },
   };

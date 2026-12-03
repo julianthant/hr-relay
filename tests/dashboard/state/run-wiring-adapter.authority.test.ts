@@ -16,7 +16,8 @@ import { failureDecision } from "../../../src/backend/runs/queries/run-detail/re
 import { hireReviewDecision, parkedWriteDecision } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import { gateDecisionFor } from "../../../src/models/trust/gate-decisions.js";
 import { SearchPersonMatchOutputSchema } from "../../../src/models/systems/ucpath/search-person-match.js";
-import { projectRunLogs, readRunLogs, useRunWiring, type RunWiringConfirm } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { CommandExecutor, type CommandOutcome } from "../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
 import type { PendingCommand } from "../../../src/dashboard/surfaces/shared/actions/actions.js";
@@ -34,7 +35,6 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { UcpathReadTransactionFindings } from "../../../src/models/systems/ucpath/read-transaction-findings.js";
 import { workbookReferenceChoice, workbookReferenceDetail } from "../../support/fixtures/workbook-reference-choice.js";
 import { workbookReferenceChoiceId } from "../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js";
-
 const RUN = "00000000-0000-4000-8000-000000000001";
 const GATE_NODE = "identity-approval";
 const NOTE = "00000000-0000-4000-8000-000000000003";
@@ -716,6 +716,19 @@ function parkedClient(selected: LogSelection, sent: DashboardCommandRequest[], o
 }
 
 describe("served parked-write Logs decisions", () => {
+  it("withholds execution callbacks for an unavailable workflow even with cached parked choices", async () => {
+    const current = selectionAt(3), sent: DashboardCommandRequest[] = [];
+    const selected = { ...current, row: { ...current.row, workflowUnavailable: true as const } };
+    const write = parkedAt();
+    const { client } = parkedClient(selected, sent, { write });
+    const h = await harness(client, () => assert.fail("an unavailable workflow cannot ask for confirmation"));
+    await h.render(selected);
+    assert.equal(h.state?.state, "loaded");
+    assert.equal(h.state?.onDecision, undefined);
+    assert.equal(h.state?.onUcpathDecision, undefined);
+    assert.deepEqual(sent, []);
+  });
+
   function findingsWrite() {
     const write = parkedAt();
     const recheck = write.actions.find(action => action.kind === "command" && action.command === "recheck-write");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
-import { notificationWireOf } from "../../../../src/models/dashboard/projection.js";
+import { notificationWireOf } from "../../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
@@ -27,7 +27,7 @@ async function scenario(options: Parameters<typeof seedPersonLookupPresentation>
     read: (id: string) => w.runReader.read(id),
     descriptor: () => personLookupDescriptor,
     receipt: (id: string) => w.authority.getReceipt(id),
-    presentation: w,
+    presentation: w.authority, runStateFacts: w.authority.runStateFacts,
     checkpoints: { listByAttempt: () => { throw new Error("result-title-must-not-read-subject-checkpoint"); } },
     command: () => undefined,
   } satisfies Parameters<typeof notificationDisplayContext>[1];

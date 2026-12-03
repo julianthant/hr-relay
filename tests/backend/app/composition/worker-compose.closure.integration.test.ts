@@ -14,7 +14,8 @@ import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source
 import { workflowProjections } from "../../../../src/workflow-kit/workflow.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import type { WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
-import { composeSelectedProfileStorage, RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import * as accounts from "../../../../src/backend/accounts/chatgpt-account-service.js";
 import * as workerLoop from "../../../../src/backend/runtime/workers/worker-loop.js";

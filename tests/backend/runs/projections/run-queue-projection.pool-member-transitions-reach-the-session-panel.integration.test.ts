@@ -4,6 +4,7 @@ import { createRunQueueProjectionTestWorld } from "../../../support/helpers/back
 import assert from "node:assert/strict";
 import { DAY, instantOffsetOf, workerMemberOf, declareProjectionWorker } from "../../../support/helpers/backend/dashboard-harness.js";
 import type { WorkerMemberView } from "../../../../src/backend/runtime/workers/worker-pool.js";
+import { registeredDescriptors } from "../../../support/helpers/registered-workflows.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -23,7 +24,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
 
   for (const phase of ["running", "starting", "idle", "waiting", "paused", "failed"] as const) {
     it(`serves the ${phase} member independently of the span fold`, async () => {
-      const w = await world();
+      const w = await world({ descriptors: registeredDescriptors });
       declareProjectionWorker(w.authority, workerId, 1);
       const runId = phase === "running" ? queuedEventOf(w, { seed: 51, lifecycle: { state: "running", workerId,
         claimedAt: startedAt, heartbeatAt: startedAt }, claimGeneration: 1, version: 2 }).runId : undefined;
@@ -42,7 +43,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   }
 
   it("serves a not-started card with the null-lifetime fence for a slot whose member has no process", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     declareProjectionWorker(w.authority, workerId, 1);
     const day = w.projection.buildDashboardDayWire(DAY);
     assert.equal(day.workerAuthority.state, "present");
@@ -54,7 +55,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   });
 
   it("serves no current run for a run another worker claimed", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     declareProjectionWorker(w.authority, workerId, 1);
     const event = queuedEventOf(w, { seed: 52, lifecycle: { state: "running", workerId: "person-lookup-worker-2", claimedAt: startedAt,
       heartbeatAt: startedAt }, claimGeneration: 1, version: 2 });
@@ -63,7 +64,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   });
 
   it("serves no member authority when the profile runtime has no pool", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     declareProjectionWorker(w.authority, workerId, 1);
     Reflect.deleteProperty(w.authority, "workerMembers");
     const day = w.projection.buildDashboardDayWire(DAY);
@@ -72,7 +73,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   });
 
   it("publishes each member version and slot directive move exactly once", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     assert.equal(w.projection.buildDashboardDayWire(DAY).workerCards.length, 0);
     declareProjectionWorker(w.authority, workerId, 1);
     w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId, state: "starting" }));
@@ -97,7 +98,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   });
 
   it("publishes a crash the pool settled, keeping the card while its spans are retained", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     declareProjectionWorker(w.authority, workerId, 1);
     w.authority.putWorkerMember(workerMemberOf(w.authority, { workerId }));
     w.writer.emit({
@@ -115,7 +116,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   });
 
   it("publishes a pool declaration the operator planned, which no span carries", async () => {
-    const w = await world();
+    const w = await world({ descriptors: registeredDescriptors });
     const plannedAt = instantOffsetOf(0, 2_000);
     w.authority.putWorkerPool({
       workflow: "person-lookup", desiredWorkers: 2, plannedBy: "local-operator",
@@ -131,7 +132,7 @@ describe("pool member transitions reach the Session Panel without a span", () =>
   });
 
   it("degrades loudly when member authority cannot be read instead of serving a stale card set", async () => {
-    const w = await world({ collectRebuilds: true });
+    const w = await world({ collectRebuilds: true, descriptors: registeredDescriptors });
     w.authority.workerMembers = () => {
       throw new Error("pool unreadable");
     };

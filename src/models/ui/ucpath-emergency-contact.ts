@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { MutationCapability } from "./driver.js";
 import { UcpathContactAddressFieldsSchema } from "../systems/ucpath/emergency-contacts.js";
-import type { UcpathContactSet, UcpathEmergencyContactInput, UcpathContactPlan } from "../systems/ucpath/emergency-contacts.js";
+import type { UcpathContactsWithOtherPhones, UcpathContactSet, UcpathEmergencyContactInput, UcpathContactPlan } from "../systems/ucpath/emergency-contacts.js";
 
 export const UcpathContactDisplayedNameSchema = z.literal("ucpath.emergency-contact.displayed-name").brand<"ObservationId">();
 export const UCPATH_CONTACT_DISPLAYED_NAME = UcpathContactDisplayedNameSchema.parse("ucpath.emergency-contact.displayed-name");
@@ -12,6 +12,7 @@ export class UcpathContactSaveError extends Error {
 
 export interface UcpathEmergencyContactDriver {
   readEmergencyContacts(input: Pick<UcpathEmergencyContactInput, "emplId" | "expectedName">): Promise<UcpathContactSet>;
+  readContactsWithOtherPhones(input: Pick<UcpathEmergencyContactInput, "emplId" | "expectedName">): Promise<UcpathContactsWithOtherPhones>;
   saveEmergencyContact(input: UcpathEmergencyContactInput & { plan: UcpathContactPlan }, capability: MutationCapability): Promise<UcpathContactSet>;
   stageEmergencyContact(input: UcpathEmergencyContactInput, plan: UcpathContactPlan): Promise<UcpathContactSet>;
 }

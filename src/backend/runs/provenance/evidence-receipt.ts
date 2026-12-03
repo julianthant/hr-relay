@@ -1,6 +1,5 @@
 import type { ConfirmationPublication } from "../../../models/events/confirmed-operation.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
-import { ONBOARDING_ROSTER_GATE_ID,OnboardingRosterChoiceSchema } from "../../../models/workflows/onboarding/roster.js";
 import { publicTransactionKeyDigest,retainedRunProtectedBindings,valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
 
@@ -44,6 +43,7 @@ type RunEvidenceReceipt,
 } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,type FailureRecord } from "../../../models/trust/failure.js";
 import {
+findGateDecision,
 findSnapshotApprovalDecision,
 gateDecisionArm,
 gateDecisionFor,
@@ -442,7 +442,6 @@ function deriveReceipt(
   }));
   const gateResults = (input.gateResults ?? []).map((row) => GateResultRecordSchema.parse(row));
   for (const row of gateResults) {
-
     if (row.runId !== envelope.runId) {
       throw new Error(
         `gate result for "${row.gateId}" belongs to run ${row.runId}, not to run ${envelope.runId}; `
@@ -450,15 +449,18 @@ function deriveReceipt(
       );
     }
   }
+  const nodes = descriptorRuntimeNodes(descriptor);
   const continuedGateResults = (input.continuedGateResults ?? []).map(row => GateResultRecordSchema.parse(row));
   for (const row of continuedGateResults) {
     const reference = envelope.continuation?.gates.find(reference => reference.nodeId === row.nodeId);
-    if (envelope.workflow !== "onboarding" || row.gateId !== ONBOARDING_ROSTER_GATE_ID || row.nodeId !== ONBOARDING_ROSTER_GATE_ID
+    const node = nodes.find(node => node.kind === "gate" && node.id === row.nodeId);
+    if (findGateDecision(envelope.workflow, row.gateId)?.resolution.source !== "workbook-reference"
+      || node?.kind !== "gate" || String(row.nodeId) !== String(row.gateId)
       || row.runId === envelope.runId || "source" in row || reference === undefined || reference.runId !== row.runId
       || reference.gateId !== row.gateId || reference.digest !== continuationEvidenceDigest(row)) {
       throw new Error("receipt-continued-gate-membership-invalid");
     }
-    schemaBoundValueSchema(OnboardingRosterChoiceSchema, deriveSchemaHash(OnboardingRosterChoiceSchema, "output")).parse(row.result);
+    schemaBoundValueSchema(node.result, deriveSchemaHash(node.result, "output")).parse(row.result);
   }
   const admittedGateResults = [...gateResults, ...continuedGateResults];
   const gateResultsByNode = new Map<string, GateResultRecord>();
@@ -481,8 +483,6 @@ function deriveReceipt(
       || snapshot.revision !== reference.data.revision || ocrSnapshotDigest(snapshot) !== reference.data.digest
       || snapshot.approvedBy !== row.resolvedBy || snapshot.approvedAt !== row.resolvedAt) throw new OcrReviewRefusedError();
   }
-
-
   const bindingInput = {
     ...(input.schemaReader === undefined ? {} : { schemaReader: input.schemaReader }),
     descriptor,
@@ -604,7 +604,6 @@ function deriveReceipt(
   );
 
   const terminalResultVerificationId = entryId("verification", "completion.terminal-result");
-  const nodes = descriptorRuntimeNodes(descriptor);
   const byNode = new Map<string, NodeEvidence>();
   for (const node of nodes) {
     const id = String(node.id);
@@ -1397,7 +1396,6 @@ export type EnsureReceiptOutcome = Readonly<{
   receipt: RunEvidenceReceipt;
 }>;
 
-
 export function ensureRunEvidenceReceipt(
   store: EvidenceReceiptStore,
   descriptor: AnyWorkflowDescriptor,
@@ -1414,6 +1412,7 @@ export function ensureRunEvidenceReceipt(
     ? undefined
     : RunEvidenceReceiptSchema.parse(existingRaw);
   const result = store.getResult(runId);
+  const citeDelegations = existing !== undefined || (lifecycle.outcome === "done" && run.envelope.continuation !== undefined);
   const composition = existing?.composition ?? LATEST_RECEIPT_COMPOSITION;
   const { receipt: derived } = deriveReceipt({
     ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
@@ -1427,7 +1426,7 @@ export function ensureRunEvidenceReceipt(
     writes: store.listWritesByRun(runId),
     gateResults: store.listGateResultsByRun(runId),
     continuedGateResults: store.listContinuedGateResultsByRun?.(runId),
-    ...(store.listDelegationsByRun === undefined ? {} : { delegations: store.listDelegationsByRun(runId, existing === undefined ? undefined : RunResultRecordSchema.parse(result)) }),
+    ...(store.listDelegationsByRun === undefined ? {} : { delegations: store.listDelegationsByRun(runId, citeDelegations ? RunResultRecordSchema.parse(result) : undefined) }),
     ...(store.authenticateSnapshotApproval === undefined ? {} : { authenticateSnapshotApproval: store.authenticateSnapshotApproval }),
   }, composition, existing);
   const stored = store.insertReceipt(derived);

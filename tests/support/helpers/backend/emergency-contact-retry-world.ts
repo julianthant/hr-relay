@@ -30,6 +30,7 @@ import { readEmergencyContactResultTask } from "../../../../src/workflows/emerge
 import { emergencyContactMemberWorkflow } from "../../../../src/workflows/emergency-contact-member/workflow.js";
 import fixture from "../../fixtures/ui/ucpath/emergency-contact.fixture.json" with { type: "json" };
 import type { BoundProfileStorageFixture } from "../admission-fixture.js";
+import { correctOcrField } from "../../fixtures/ocr/source-pages.js";
 import { registerBoundFixtureWorker, registerBoundProfile, unregisterBoundProfile } from "../synthetic-database-admission.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { createOcrReviewWorld, type OcrFixtureStartSteps } from "./ocr-review-world.js";
@@ -42,7 +43,7 @@ const facts = ["Example, Avery", "Example, Blake"].map((employeeName, index) => 
 const SqliteTableSchema = z.object({ name: z.string(), sql: z.string().nullable() });
 const SqliteColumnSchema = z.object({ name: z.string(), type: z.string() });
 
-type RetryOptions = Readonly<{ failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean }>;
+type RetryOptions = Readonly<{ failures?: number; /** OnBase session opens that fail while the template is built: the first saved person then waits on a failed filing. */ filingFailures?: number; failApprovedRecordOnce?: boolean; onFencedSave?: () => void; secondMemberAlreadyPresent?: boolean; rosterSheets?: "conflicting" }>;
 const MemberStageSeedSchema = z.strictObject({
   ticks: z.number(), approvedReadFailed: z.boolean(), failuresRemaining: z.number(), failAfterSave: z.boolean(),
   snapshotReads: z.number(), recordReads: z.number(), wall: z.string(), monotonic: z.number(), mintedIds: z.int().nonnegative(),
@@ -159,7 +160,24 @@ function adoptWorkers(database: AuthorityDatabase, path: string, clock: TestCloc
 }
 
 function templateKey(options: RetryOptions) {
-  return JSON.stringify({ failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true });
+  return JSON.stringify({ failures: options.failures ?? 1, filingFailures: options.filingFailures ?? 0, failApprovedRecordOnce: options.failApprovedRecordOnce === true, secondMemberAlreadyPresent: options.secondMemberAlreadyPresent === true, rosterSheets: options.rosterSheets });
+}
+
+type OcrFixture = Awaited<ReturnType<ReturnType<typeof createOcrReviewWorld>["fixture"]>>;
+
+function approveFixtureRecords(f: OcrFixture, supplyNamesInReview: boolean) {
+  for (const [index, fact] of facts.entries()) {
+    const command = f.command("correct-ocr-record", index + 1, index);
+    const payload = { ...command.payload, assertedEid: String(10800000 + index) };
+    if (supplyNamesInReview) {
+      assert.ok(payload.fields);
+      const extraction = { ...f.reading.extraction, record: payload.fields };
+      const named = { ...extraction, record: correctOcrField(extraction, "employee.name", fact.employeeName) };
+      payload.fields = correctOcrField(named, "contact.name", fact.correctedContactName);
+    }
+    assert.equal(f.canonical.kernel.execute({ ...command, payload }).state, "applied");
+  }
+  assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
 }
 
 export function createEmergencyContactRetryWorld() {
@@ -250,8 +268,10 @@ export function createEmergencyContactRetryWorld() {
     const live = pieces({ ...options, onFencedSave: undefined }, await onbaseFilingFixture());
     live.filing.next.unavailable = options.filingFailures ?? 0;
     const ids = sequentialIdFactory("b");
-    const f = await world.fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes, dryRun,
-      ...(startSteps === undefined ? {} : { startSteps }),
+    const f = await world.fixture({ ids, coordinator: true, member: live.member, approvedStore: live.accountingStore, documentBytes: live.filing.bytes,
+      dryRun, rosterSheets: options.rosterSheets,
+      // Omission cases supply identities at review while retaining the source-page evidence for Queue.
+      ...(startSteps === undefined ? { reviewedPages: facts } : { startSteps }),
       onHarness: harness => { live.clock.current = harness.authority.clock; },
       approvedReader: live.approvedReader, onSpan: event => live.hooks.onSpan?.(event),
       onTransactionSettled: run => {
@@ -260,13 +280,9 @@ export function createEmergencyContactRetryWorld() {
           || EmergencyContactMemberInputSchema.parse(run.input.parsed.value).record.assertedEid === "10800001")) {
           live.control.failAfterSave = false; throw new Error("fixture-local-failure-after-transaction-settlement");
         }
-    }, record: true, release: true, pageCount: 2, reviewedPages: facts, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
+    }, record: true, release: true, pageCount: 2, operatorEvidence: true, sessions: live.sessions, screenshotCapture: { capture: async context => { assert.equal(context.screenshot.state, "available"); } } });
     assert.equal(live.persistence.size, 0);
-    for (let index = 0; index < facts.length; index++) {
-      const command = f.command("correct-ocr-record", index + 1, index);
-      assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: String(10800000 + index) } }).state, "applied");
-    }
-    assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
+    approveFixtureRecords(f, startSteps !== undefined);
     if (startSteps !== undefined) return { ...f, live, mintedIds: ids.minted().length };
     if (options.secondMemberAlreadyPresent) {
       const review = f.database.authority.ocrReviews.latest(f.run.envelope.runId); assert.ok(review);

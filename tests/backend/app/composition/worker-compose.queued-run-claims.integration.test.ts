@@ -4,7 +4,7 @@ import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract
 import * as privateFiles from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 
 import * as credentialStores from "../../../../src/backend/storage/configuration/credential-store.js";
-import { RuntimeCustodyUncertainError } from "../../../../src/backend/app/composition/storage-compose.js";
+import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { createWorkerCompositionTestWorld } from "../../../support/helpers/backend/worker-composition-world.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";

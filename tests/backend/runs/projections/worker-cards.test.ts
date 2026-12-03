@@ -190,16 +190,16 @@ describe("sessions panel card data", () => {
     const terminal = RunRecordSchema.parse({ ...running, version: 3, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: "2026-08-20T16:09:00.000Z" } });
     const span = (spanPath: string, startedAt: string, outcome?: "done" | "failed" | "skipped" | "interrupted", attempt = 1) =>
       ({ attempt, spanPath, name: spanPath, startedAt, ...(outcome === undefined ? {} : { endedAt: startedAt, outcome }) });
-    const spans = [span(`${TRACE}/lookup#1`, "2026-08-20T16:01:00.000Z", "done"), span(`${TRACE}/verify#1`, "2026-08-20T16:02:00.000Z", "failed"),
+    const steps = [span(`${TRACE}/lookup#1`, "2026-08-20T16:01:00.000Z", "done"), span(`${TRACE}/verify#1`, "2026-08-20T16:02:00.000Z", "failed"),
       span(`${TRACE}/later#1`, "2026-08-20T16:03:00.000Z", "done", 2)];
     const taskIdOf = (nodeId: string) => nodeId === "verify" ? "crm/verify-record" : undefined;
-    assert.deepEqual(lastRunOf({ claim: { runId: RUN, attempt: 1 }, run: terminal, spans, taskIdOf }), { state: "present", runId: RUN, traceId: TRACE,
+    assert.deepEqual(lastRunOf({ claim: { runId: RUN, attempt: 1 }, run: terminal, steps, taskIdOf }), { state: "present", runId: RUN, traceId: TRACE,
       outcome: "cancelled", endedAt: "2026-08-20T16:09:00.000Z", step: { nodeId: "verify", taskId: "crm/verify-record", state: "failed", startedAt: "2026-08-20T16:02:00.000Z" } });
     const crashed = lastRunOf({ claim: { runId: RUN, attempt: 1 }, run: running, taskIdOf,
-      spans: [span(`${TRACE}/lookup#1`, "2026-08-20T16:01:00.000Z"), span(`${TRACE}/verify#1`, "2026-08-20T16:02:00.000Z", "interrupted")] });
+      steps: [span(`${TRACE}/lookup#1`, "2026-08-20T16:01:00.000Z"), span(`${TRACE}/verify#1`, "2026-08-20T16:02:00.000Z", "interrupted")] });
     assert.deepEqual(crashed, { state: "present", runId: RUN, traceId: TRACE, step: { nodeId: "lookup", state: "open", startedAt: "2026-08-20T16:01:00.000Z" } });
-    assert.deepEqual(lastRunOf({ claim: undefined, run: undefined, spans: undefined, taskIdOf }), { state: "unavailable", reason: "no-run-recorded" });
-    assert.deepEqual(lastRunOf({ claim: { runId: RUN, attempt: 1 }, run: undefined, spans, taskIdOf }), { state: "unavailable", reason: "run-unavailable" });
+    assert.deepEqual(lastRunOf({ claim: undefined, run: undefined, steps: [], taskIdOf }), { state: "unavailable", reason: "no-run-recorded" });
+    assert.deepEqual(lastRunOf({ claim: { runId: RUN, attempt: 1 }, run: undefined, steps, taskIdOf }), { state: "unavailable", reason: "run-unavailable" });
     assert.deepEqual(card({ lastRun: crashed }).lastRun, crashed);
   });
 

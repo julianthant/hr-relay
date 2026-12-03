@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
@@ -63,6 +63,8 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/sqlite/readonly-authority-snapshot.integration.test.ts",
   "tests/backend/app/composition/storage-compose.fixed-layout.integration.test.ts",
   "tests/backend/storage/maintenance/fixed-layout.test.ts",
+  "tests/scripts/profiles/copy-signin.integration.test.ts",
+  "tests/scripts/profiles/seed-copy.integration.test.ts",
 ];
 
 // Native browser process proofs run one at a time, without competing files.
@@ -73,12 +75,14 @@ export const SERIAL_FILES: readonly string[] = [
   "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts",
 ];
 
-// Upgrade backup and native-closure proofs run without competing storage files.
+// Storage proofs that share resources or need isolation run with one worker.
 export const SERIAL_STORAGE_FILES: readonly string[] = [
   "tests/backend/app/composition/dashboard/compose.startup-upgrade.integration.test.ts",
   "tests/backend/storage/maintenance/upgrade.machine-control-disposition.integration.test.ts",
   "tests/backend/storage/maintenance/profile-inventory.integration.test.ts",
   "tests/backend/storage/maintenance/evidence-schema-upgrade.integration.test.ts",
+  "tests/scripts/profiles/copy-signin.integration.test.ts",
+  "tests/scripts/profiles/seed-copy.integration.test.ts",
 ];
 
 // Native files that passed on Linux (ci-pipeline-07 report): Ubuntu shards run them too; the macOS native shards still run them.
@@ -188,7 +192,13 @@ export function durationsFromReports(reports: readonly unknown[]): Record<string
 
 if (isDirectExecution(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
-  if (command === "durations") {
+  if (command === "compact-report") {
+    const [file] = z.tuple([z.string().min(1)]).parse(args);
+    const timings = vitestReportSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    const temp = `${file}.tmp`;
+    writeFileSync(temp, JSON.stringify(timings) + "\n");
+    renameSync(temp, file);
+  } else if (command === "durations") {
     const dir = args[0] ?? ".";
     const reports = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(file => file.endsWith(".json"))
       .map(file => JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown);

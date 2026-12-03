@@ -84,7 +84,7 @@ async function packageMac(arch: MacArch): Promise<void> {
     await bundle({ entryPoints: [join(root, "electron", "main.ts")], outfile: join(shell, "main.mjs"), bundle: true,
       platform: "node", format: "esm", target: "node24", external: ["electron"] });
     copyTrackedRuntime(runtime);
-    await buildBackend(join(runtime, "dist", "backend"), undefined, undefined, runtime);
+    await buildBackend(join(runtime, "dist", "backend"), undefined, undefined, undefined, runtime);
     installNode(stage, node, arch);
     installRuntimeDependencies(runtime, arch);
     await buildApp({

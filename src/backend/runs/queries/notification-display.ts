@@ -1,15 +1,15 @@
 import type { RunExistence } from "../../../models/config/authority.js";
 import type { NotificationRecord } from "../../../models/notifications/notifications.js";
-import { NotificationDisplayContextSchema, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { NotificationDisplayContextSchema, type NotificationDisplayContext } from "../../../models/dashboard/notification-wire.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { resolveResultTitle, resolveSubjectTitle, type SubjectCheckpointSource } from "../projections/run-subject-title.js";
-import { assertRunTimelineCompatible, type RunTimelineEvidenceSource } from "./run-timeline-compatibility.js";
+import { assertRunStateTimelineCompatible, type RunTimelineEvidenceSource } from "./run-timeline-compatibility.js";
+import { runStatePresentation } from "../projections/run-state-presentation.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import type { TimelineRepository } from "../../../models/events/timeline.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
-import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
 import { serveRunProjection } from "../projections/served-run-projection.js";
@@ -19,7 +19,8 @@ type DisplayDependencies = {
   descriptor(workflowId: string): AnyWorkflowDescriptor | undefined;
   receipt(runId: string): RunEvidenceReceipt | undefined;
   checkpoints: { listByAttempt(workflowId: string, itemId: string, nodeId: string, attempt: number): readonly RunCheckpointRecord[] };
-  presentation: RunTimelineEvidenceSource;
+  presentation: RunTimelineEvidenceSource["authority"];
+  runStateFacts: Parameters<typeof runStatePresentation>[1];
   command: (id: string) => CommandRequest | undefined;
 };
 
@@ -71,12 +72,18 @@ function runDisplayContext(run: RunRecord, deps: DisplayDependencies): Notificat
 function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
   const { workflow, itemId } = run.envelope;
   const descriptor = deps.descriptor(workflow);
-  if (descriptor === undefined) return { state: "unavailable" };
+  if (descriptor === undefined) {
+    const subject = retainedRunProtectedBindings(run).length === 0 ? run.displayName : undefined;
+    return subject === undefined ? { state: "workflow-only", workflow: UNAVAILABLE_WORKFLOW_LABEL }
+      : { state: "available", workflow: UNAVAILABLE_WORKFLOW_LABEL, subject };
+  }
   const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;
+  let state: ReturnType<typeof runStatePresentation> | undefined;
+  const runState = () => state ??= runStatePresentation(run, deps.runStateFacts);
   if (descriptor.version !== run.envelope.descriptorVersion || descriptor.contractFingerprint !== run.envelope.contractFingerprint) {
     if (descriptor.timeline === undefined) return workflowOnly;
     try {
-      assertRunTimelineCompatible(run, descriptor.timeline, deps.presentation);
+      assertRunStateTimelineCompatible(run, descriptor.timeline, deps.presentation, runState().steps);
     } catch (error) {
       if (error instanceof LogIdentityRefusedError) return workflowOnly;
       throw error;
@@ -98,22 +105,8 @@ function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): Notif
         && row.contractFingerprint === run.envelope.contractFingerprint
         && (row.claimGeneration === undefined || row.claimGeneration <= run.claimGeneration))
       .at(-1),
-  } satisfies SubjectCheckpointSource) ?? queuedTitle(run, deps.presentation.timeline);
+  } satisfies SubjectCheckpointSource) ?? runState().admission?.title ?? undefined;
   return subject === undefined ? { state: "workflow-only", workflow: descriptor.label } : { state: "available", workflow: descriptor.label, subject };
-}
-
-/** The exact title the run was queued under, as the queue shows it; a pruned timeline no longer holds it. */
-function queuedTitle(run: RunRecord, timeline: TimelineRepository): string | undefined {
-  const { runId, workflow, itemId, attempt } = run.envelope;
-  const queued = readTimelineRecords(timeline, 0, runId).records.flatMap(record =>
-    record.payload.kind === "span" && record.payload.event.t === "run.queued" && record.payload.event.runId === runId ? [record.payload.event] : []);
-  if (queued.length > 1) throw new Error(`notification-display: run ${runId} has ${String(queued.length)} run.queued events`);
-  const event = queued[0];
-  if (event === undefined) return undefined;
-  if (event.workflow !== workflow || event.itemId !== itemId || event.attempt !== attempt) {
-    throw new Error(`notification-display: run.queued for run ${runId} names another workflow, item or attempt`);
-  }
-  return event.title;
 }
 
 function commandRunId(request: CommandRequest | undefined): string | undefined {

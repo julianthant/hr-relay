@@ -766,7 +766,7 @@ export function auditSoleRunnerInvocation(
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         const [specifier] = node.arguments;
         const module = importModule(node, path, staticSpecifier);
-        if (specifier === undefined || (staticSpecifier(specifier) === undefined)) {
+        if ((specifier === undefined || staticSpecifier(specifier) === undefined) && !(path === "scripts/dev/relay-start.ts" && /^pathToFileURL\(join\(generation, (?:"app", )?"relay\.js"\)\)\.href$/u.test(specifier?.getText(source) ?? ""))) { // a published generation's folder is named by its bytes
           unresolvedDynamicImports.push(node);
         } else if (module !== undefined) {
           for (const runner of RUNNERS) {

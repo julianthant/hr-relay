@@ -3,23 +3,16 @@ import { OcrReviewRevisionSchema, OcrApprovedSnapshotSchema, OcrReviewChangeSche
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
 import { StartPlanRequestSchema } from "./start-plan.js";
-import { ActionConfirmWireSchema, type ActionDescriptorWire } from "./actions.js";
-import { DecisionAnswerWireSchema, RunDecisionWireSchema, type RunDecisionWire } from "./run-decision.js";
+import { ActionConfirmWireSchema, ActionDescriptorWireSchema } from "./actions.js";
+import { DecisionAnswerWireSchema, RunDecisionWireSchema } from "./run-decision.js";
 import { FailureCorrectionSchema } from "../workflow/failure-correction.js";
-import { ParkedWriteCheckTargetSchema, ParkedWriteCheckResultSchema, OcrReviewCommandRequestSchema, GateCommandRequestSchema, CommandResultSchema, WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema } from "../../rules/commands/commands.js";
+import { OcrReviewCommandRequestSchema, GateCommandRequestSchema, CommandResultSchema, WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema } from "../../rules/commands/commands.js";
 import { WorkbookOperationReceiptSchema, WorkbookCellValuesSchema } from "./workbooks.js";
-import { UcpathFindingsDetailSchema } from "./ucpath-findings.js";
 import { FailureDisplaySchema, FailureRetryWireSchema } from "./failure-display.js";
-import { DeclaredActionIdentitySchema } from "../workflow/operation-action-identity.js";
 import { FailureResolutionCaptureSchema } from "../trust/failure-resolution.js";
-import { PublicTransactionKeyDigestSchema } from "../write-safety/protected-input.js";
-import { WriteParkCodeSchema } from "../../rules/write-safety/write-safety-primitives.js";
 import { z } from "zod";
-import { DataObservationOriginSchema } from "../events/data-observation-origin.js";
 import {
   ActorIdSchema,
-  ArtifactIdSchema,
-  BrowserSessionIdSchema,
   BrowserSystemIdSchema,
   DiagnosticBundleIdSchema,
   ElementIdSchema,
@@ -41,9 +34,7 @@ import {
   TraceIdSchema,
   WorkflowIdSchema,
   WriteBindingProofIdSchema,
-  WriteIntentIdSchema,
 } from "../../rules/identity/ids.js";
-import { UnscopedCommitReasonIdSchema } from "../write-safety/unscoped-commit.js";
 import { ContractFieldPathSchema } from "../task/task-contract.js";
 import { TimelineCategoryKeySchema } from "../workflow/presentation.js";
 import { RunEvidenceReceiptSchema } from "../trust/evidence.js";
@@ -53,8 +44,6 @@ import {
   SubjectEvidenceWireSchema,
   WriteStateSchema,
 } from "../trust/failure.js";
-import { ActionDescriptorWireSchema } from "./actions.js";
-import { ArtifactRefWireSchema } from "./artifacts.js";
 import {
   PanelKindSchema,
   RecordRevisionSchema,
@@ -63,195 +52,44 @@ import {
   wireResourceSchema,
 } from "./primitives.js";
 import { QueueStatusSchema } from "./projection.js";
-import { NoteFieldWireSchema, ObservedDataPointWireSchema, SpanNotRunReasonSchema } from "../events/types.js";
+import { CaptureListSchema, RunCaptureAvailabilityWireSchema } from "./run-detail/captures.js";
+import { IdentityGateDetailWireSchema } from "./run-detail/identity-gate.js";
+import { NotePageSchema, ObservedLogRowWireSchema } from "./run-detail/logs.js";
+import { ParkedWriteDetailWireSchema } from "./run-detail/parked-write.js";
+import { NativeRunEventWireSchema, TimelineWireSchema, TypedValueMarkSchema } from "./run-detail/timeline.js";
+import { refineDecisionActions } from "./run-detail/decision-actions.js";
 
-/** Every `action` option of a served decision names an action served beside it, so a decision never offers an unreachable control. */
-function refineDecisionActions(decision: RunDecisionWire | undefined, actions: readonly Pick<ActionDescriptorWire, "key">[], context: z.RefinementCtx, path: (string | number)[]): void {
-  if (decision === undefined) return;
-  const keys = new Set(actions.map(({ key }) => key));
-  const named = decision.options.flatMap(({ send }) => send.via === "action" ? [send.actionKey] : []);
-  if (named.some(key => !keys.has(key))) context.addIssue({ code: "custom", path, message: "a decision option must name an action served on the same section" });
-}
+export * from "./run-detail/captures.js";
+export * from "./run-detail/identity-gate.js";
+export * from "./run-detail/logs.js";
+export * from "./run-detail/parked-write.js";
+export {
+  NativeRunEventWireSchema,
+  TimelineEventWireSchema,
+  TimelineNotRunReasonSchema,
+  TimelineStepWireSchema,
+  timelineEventDuration,
+  usesTypedLine,
+  type NativeRunEventWire,
+  type TimelineDuration,
+  type TimelineStepWire,
+  type TimelineTypedValuesWire,
+  type TimelineUsesTypedWire,
+  type TypedValueMark,
+} from "./run-detail/timeline.js";
 
-export const RunIdentityWireSchema = z.strictObject({
+const RunIdentityWireSchema = z.strictObject({
   runId: RunIdSchema,
   parentRunId: RunIdSchema.optional(),
   retryOf: RunIdSchema.optional(),
   traceId: TraceIdSchema,
   workflowId: WorkflowIdSchema,
+  workflowUnavailable: z.literal(true).optional(),
   actorId: ActorIdSchema.optional(),
   title: z.string().min(1),
   status: QueueStatusSchema,
   attempt: z.number().int().positive(),
 });
-
-/** The closed `not-run` reasons a conditional node can record — the SAME vocabulary the durable result uses; the timeline never invents a third value. */
-export const TimelineNotRunReasonSchema = SpanNotRunReasonSchema;
-
-/** How long ONE step took, or why that is not a number: the executor's own span measurement for the SAME `(attempt, spanPath)` identity, never a wall-clock reconstruction. */
-export const TimelineDurationSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("present"), ms: z.number().int().nonnegative() }),
-  z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-]);
-export type TimelineDuration = z.infer<typeof TimelineDurationSchema>;
-
-/** Read a timeline event's duration FORWARD: `durationMs` is optional on the wire only so a record frozen into an archived run before the leaf existed still parses. */
-export function timelineEventDuration(
-  event: Readonly<{ durationMs?: TimelineDuration }>,
-): TimelineDuration {
-  return event.durationMs ?? {
-    state: "absent",
-    reason: "this record was frozen before per-step durations were served; no measurement was stored",
-  };
-}
-
-export const NativeRunEventWireSchema = z.strictObject({
-  eventId: z.uuid(),
-  order: PositiveIntSchema,
-  runId: RunIdSchema,
-  attempt: PositiveIntSchema,
-  traceId: TraceIdSchema,
-  spanPath: z.string().min(1).optional(),
-  nodeId: NodeIdSchema.optional(),
-}).refine(identity => identity.spanPath !== undefined || identity.nodeId !== undefined, {
-  message: "a native event must name its node or span",
-});
-export type NativeRunEventWire = z.infer<typeof NativeRunEventWireSchema>;
-
-export const TimelineEventWireSchema = z.strictObject({
-  native: NativeRunEventWireSchema.optional(),
-  categoryKey: TimelineCategoryKeySchema.optional(),
-  noteId: NoteIdSchema,
-  sequence: z.number().int().nonnegative(),
-  at: IsoInstantSchema,
-  label: z.string().min(1),
-    /* `skipped` is its own arm and is NOT a flavour of `cancelled`: a node whose `when` was false was never started by anyone. */
-  state: z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped"]),
-    /* WHY a `skipped` step did not run, carried through from the executor's span rather than re-derived; absence stays explicit, never borrowing a plausible reason. */
-  notRun: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-    z.strictObject({ state: z.literal("present"), reason: TimelineNotRunReasonSchema }),
-  ]),
-    /* This step's OWN measured duration; optional on the wire only for read-forward, and read through the helper so a reasoned absence stays reasoned. */
-  durationMs: TimelineDurationSchema.optional(),
-}).superRefine((event, context) => {
-  if (event.state !== "skipped" && event.notRun.state === "present") {
-    context.addIssue({
-      code: "custom",
-      path: ["notRun"],
-      message: `a ${event.state} timeline event cannot carry a not-run reason`,
-    });
-  }
-});
-/** `replayed` is its own arm, and it is NOT a flavour of `pending`: a replayed node emits NO spans by design, so the fold had nothing to measure. */
-const TimelineStepStateSchema = z.enum(["pending", "active", "done", "failed", "blocked", "cancelled", "skipped", "replayed"]);
-
-/** WHERE a replayed step's stored fact came from — the checkpoint row's own identity, never a derived one, with the claim generation absent for a row that names none. */
-export const TimelineReplaySourceSchema = z.strictObject({
-  attempt: z.number().int().positive(),
-  claimGeneration: z.number().int().positive().optional(),
-});
-
-/** One displayed substep, with the exact node IDs whose events belong to it. */
-export const TimelineStepMemberWireSchema = z.strictObject({
-  nodeId: NodeIdSchema.optional(),
-  additionalNodeIds: z.array(NodeIdSchema).min(1).optional(),
-  categoryKey: TimelineCategoryKeySchema.optional(),
-  label: z.string().min(1),
-  state: TimelineStepStateSchema,
-  /** Sum of this node's measured execution durations; absent when none measured. */
-  durationSec: z.number().int().nonnegative().optional(),
-  /** Present exactly when this member replayed; see the refinement. */
-  replayedFrom: TimelineReplaySourceSchema.optional(),
-    /* WHY a `skipped` member did not run, read off its span's own closed reason and never re-derived; it is what lets the strip draw an operator-asserted member distinctly. */
-  notRunReason: TimelineNotRunReasonSchema.optional(),
-}).superRefine((member, context) => {
-  if (member.state !== "skipped" && member.notRunReason !== undefined) {
-    context.addIssue({
-      code: "custom",
-      path: ["notRunReason"],
-      message: `a ${member.state} member cannot carry a not-run reason`,
-    });
-  }
-  if ((member.state === "replayed") !== (member.replayedFrom !== undefined)) {
-    context.addIssue({
-      code: "custom",
-      path: ["replayedFrom"],
-      message: `a replayed member names the checkpoint it replayed and nothing else may: state ${member.state}`,
-    });
-  }
-  if (member.state === "replayed" && member.durationSec !== undefined) {
-    // Replay has no measured duration; zero would claim instantaneous execution.
-    context.addIssue({
-      code: "custom",
-      path: ["durationSec"],
-      message: "a replayed member has no measurement; a replay emits no span to measure",
-    });
-  }
-});
-
-/** Where a value the run used instead of a reading came from: typed at start, or copied unedited from the Rerun's source run. */
-export const TypedValueMarkSchema = z.enum(["Typed by hand", "From the earlier run"]);
-export type TypedValueMark = z.infer<typeof TypedValueMarkSchema>;
-
-/** The values typed in place of a step's reading, each under the label it was typed with. */
-export const TimelineTypedValuesWireSchema = z.strictObject({
-  title: z.literal("Operator-entered values"),
-  reading: z.literal("Not run, typed by hand"),
-  fields: z.array(z.union([
-    z.strictObject({ key: z.string().min(1), label: z.string().min(1), value: z.string().min(1), mark: TypedValueMarkSchema }),
-    /** A value holding one of the run's protected inputs is named, never shown. */
-    z.strictObject({ key: z.string().min(1), label: z.string().min(1), withheld: z.literal(true), mark: TypedValueMarkSchema }),
-  ])),
-  /** The step's form actions the typed values stand for: done outside Relay, not read by hand. */
-  doneByHand: z.array(NodeIdSchema).min(1).optional(),
-});
-export type TimelineTypedValuesWire = z.infer<typeof TimelineTypedValuesWireSchema>;
-
-/** A step whose nodes read values typed for another step names them. */
-export const TimelineUsesTypedWireSchema = z.strictObject({
-  line: z.string().min(1),
-  labels: z.array(z.string().min(1)).min(1),
-}).superRefine((uses, context) => {
-  if (uses.line !== usesTypedLine(uses.labels)) {
-    context.addIssue({ code: "custom", path: ["line"], message: "the uses line names exactly its labels" });
-  }
-});
-export type TimelineUsesTypedWire = z.infer<typeof TimelineUsesTypedWireSchema>;
-
-export function usesTypedLine(labels: readonly string[]): string {
-  return `Uses values typed by hand: ${labels.join(", ")}`;
-}
-
-/** The CATEGORICAL timeline step: one segment per descriptor-declared category (or per node for a workflow that declares nothing), never one per raw execution. */
-export const TimelineStepWireSchema = z.strictObject({
-  system: z.union([BrowserSystemIdSchema, z.literal("local")]).optional(),
-  key: TimelineCategoryKeySchema.optional(),
-  label: z.string().min(1),
-  state: TimelineStepStateSchema,
-  /** Sum of measured member durations; absent when nothing was measured. */
-  durationSec: z.number().int().nonnegative().optional(),
-  /** Max executions of any one member node; present only when ≥ 2. */
-  executions: z.number().int().min(2).optional(),
-  members: z.array(TimelineStepMemberWireSchema).min(1),
-  /** Present when the run was started with this step's values typed. */
-  typedValues: TimelineTypedValuesWireSchema.optional(),
-  usesTyped: TimelineUsesTypedWireSchema.optional(),
-});
-export type TimelineStepWire = z.infer<typeof TimelineStepWireSchema>;
-
-export const TimelineWireSchema = z.strictObject({
-  events: z.array(TimelineEventWireSchema),
-    /* Categorical steps, optional on the wire ONLY so a record frozen before the field existed still parses; a live serve always carries it. */
-  steps: z.array(TimelineStepWireSchema).optional(),
-})
-  .superRefine((timeline, context) => {
-    const ids = timeline.events.map(({ noteId }) => noteId);
-    const sequences = timeline.events.map(({ sequence }) => sequence);
-    if (new Set(ids).size !== ids.length) context.addIssue({ code: "custom", path: ["events"], message: "timeline note ids must be unique" });
-    if (new Set(sequences).size !== sequences.length) context.addIssue({ code: "custom", path: ["events"], message: "timeline sequences must be unique" });
-    // Derived display labels may repeat; declared category uniqueness is factory-owned.
-  });
 
 /** The `resolved` arm carries the APPROVER: `resolvedBy` is REQUIRED and safe to require, because the arm is newly reachable and no stored record predates the field. */
 export const GateDecisionWireSchema = z.discriminatedUnion("state", [
@@ -277,24 +115,11 @@ export const OutcomeWireSchema = z.discriminatedUnion("state", [
     }
   }),
 ]);
-export const ContextSummaryWireSchema = z.strictObject({
+const ContextSummaryWireSchema = z.strictObject({
   dataFacts: z.number().int().nonnegative(),
   evidenceFacts: z.number().int().nonnegative(),
   attempts: z.number().int().positive(),
 });
-
-/** What the initial run read can truthfully say before the lazy capture list is requested. */
-export const RunCaptureAvailabilityWireSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("available"), artifactCount: z.number().int().positive() }),
-  z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
-  z.strictObject({
-    state: z.literal("error"),
-    code: ErrorCodeSchema,
-    message: z.string().min(1),
-    retryable: z.boolean(),
-  }),
-]);
-export type RunCaptureAvailabilityWire = z.infer<typeof RunCaptureAvailabilityWireSchema>;
 
 function sectionsCompatible(panelKind: z.infer<typeof PanelKindSchema>, sections: readonly z.infer<typeof RunDetailSectionSchema>[]): boolean {
   if (panelKind === "run" || panelKind === "member") return !sections.includes("review") && !sections.includes("people");
@@ -340,6 +165,8 @@ export const RunDetailWireSchema = z.strictObject({
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
     /* The run-level decision (member retry, paused, stalled, cancelling); run controls send the queue row's own descriptors. */
   decision: RunDecisionWireSchema.optional(),
+  settledSaveDecision: RunDecisionWireSchema.refine(decision =>
+    (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer?.evidence !== undefined).optional(),
   availableSections: z.array(RunDetailSectionSchema),
 }).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"
@@ -378,150 +205,7 @@ export const RunDetailWireSchema = z.strictObject({
   }
 });
 
-export const NoteWireSchema = z.strictObject({
-  native: NativeRunEventWireSchema.optional(),
-  noteId: NoteIdSchema,
-  runId: RunIdSchema,
-  sequence: z.number().int().nonnegative(),
-  at: IsoInstantSchema,
-  level: z.enum(["info", "warning", "error"]),
-  message: z.string().min(1),
-  fields: z.array(NoteFieldWireSchema).optional(),
-  operatorAction: z.strictObject({
-    kind: z.enum(["click", "fill", "read", "action", "screenshot"]),
-    value: z.string().optional(),
-    label: z.string().min(1),
-    registryLabel: z.literal(true).optional(),
-    sessionId: BrowserSessionIdSchema.optional(),
-    system: BrowserSystemIdSchema.optional(),
-    state: z.enum(["started", "completed", "failed", "not-run", "confirmed"]).optional(),
-    reason: z.enum(["condition-false", "dry-run", "cancelled", "callback-failed"]).optional(),
-  }).optional(),
-  screenshot: z.strictObject({ bundleId: DiagnosticBundleIdSchema, artifactId: ArtifactIdSchema, sessionId: BrowserSessionIdSchema }).optional(),
-});
-
-/** Notes and spans share one sequenced log; notes retain their own wire arm. */
-const LogRowBase = {
-  native: NativeRunEventWireSchema.optional(),
-  logId: NoteIdSchema,
-  sequence: z.number().int().nonnegative(),
-} as const;
-
-const LogProducerWireSchema = z.strictObject({
-  nodeId: NodeIdSchema,
-  step: z.string().min(1),
-  taskId: TaskIdSchema,
-  system: BrowserSystemIdSchema.optional(),
-});
-
-const LogSpanIdentityWireSchema = z.strictObject({
-  attempt: z.number().int().positive(),
-  traceId: TraceIdSchema,
-  spanPath: z.string().min(1),
-});
-
-export const ObservedLogRowWireSchema = z.strictObject({
-  kind: z.literal("observed"),
-  ...LogRowBase,
-  at: IsoInstantSchema,
-  ...LogSpanIdentityWireSchema.shape,
-  producer: LogProducerWireSchema,
-  points: z.array(ObservedDataPointWireSchema).min(1),
-  /* A field carries its observed value, or `unread` when the node's read failed before observing it. */
-  displayFields: z.array(z.union([
-    z.strictObject({ direction: z.enum(["read", "write"]), label: z.string().min(1), value: z.string().min(1),
-      causal: z.strictObject({ declaration: z.string().min(1), origin: DataObservationOriginSchema }).optional() }),
-    z.strictObject({ direction: z.literal("read"), label: z.string().min(1), unread: z.literal(true) }),
-  ])).optional(),
-});
-
-export const LogRowWireSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("note"),
-    ...LogRowBase,
-    note: NoteWireSchema,
-  }).superRefine((row, context) => {
-    if (row.logId !== row.note.noteId) {
-      context.addIssue({ code: "custom", path: ["logId"], message: "a note row's log id must be its existing note id" });
-    }
-    if (row.sequence !== row.note.sequence) {
-      context.addIssue({ code: "custom", path: ["sequence"], message: "a note row and its existing note must carry one sequence" });
-    }
-  }),
-  ObservedLogRowWireSchema,
-  z.strictObject({
-    kind: z.literal("transaction-fenced"),
-    ...LogRowBase,
-    at: IsoInstantSchema,
-    ...LogSpanIdentityWireSchema.shape,
-    producer: LogProducerWireSchema,
-  }),
-]);
-export type LogRowWire = z.infer<typeof LogRowWireSchema>;
-
-/** Immutable combined-log snapshot plus the next zero-based row offset. */
-export const LogPageCursorSchema = z.string()
-  .regex(/^lc:[0-9a-f]{64}:[1-9]\d*$/, "log cursor must be lc:<snapshot digest>:<positive offset>")
-  .brand<"LogPageCursor">();
-
-export const DryRunPreviewWireSchema = z.discriminatedUnion("state", [
-  z.strictObject({ state: z.literal("pending") }),
-  z.strictObject({ state: z.literal("unavailable"), reason: z.enum(["preview-authority-unavailable", "preview-not-completed", "preview-result-unreadable"]) }),
-  z.strictObject({ state: z.literal("available"), coverage: z.enum(["full", "partial"]), stages: z.array(z.strictObject({
-    id: NodeIdSchema, label: z.string().min(1), state: z.enum(["exercised", "unavailable", "skipped"]), detail: z.string().min(1),
-    submitNotClicked: z.literal(true).optional(),
-    sample: z.strictObject({ label: z.literal("dry-run sample"), value: z.string().min(1) }).optional(),
-  })) }),
-]);
-
-export const RunLogSearchQuerySchema = z.string().trim().min(1).max(256);
-export const RunLogSearchResponseSchema = z.strictObject({
-  runId: RunIdSchema,
-  indexedNoteIds: z.array(z.uuid()),
-  matchedNoteIds: z.array(z.uuid()),
-});
-export type RunLogSearchResponse = z.output<typeof RunLogSearchResponseSchema>;
-
-export const NotePageSchema = z.strictObject({
-  runId: RunIdSchema,
-  dryRunPreview: DryRunPreviewWireSchema.optional(),
-    /* The one combined page; optional only so a frozen archive written before observed-log rows existed remains readable, and `notes` stays as an exact compatibility mirror. */
-  rows: z.array(LogRowWireSchema).optional(),
-  notes: z.array(NoteWireSchema),
-  nextCursor: z.discriminatedUnion("state", [
-    // `ProjectionCursorSchema` is retained only for archived note pages written
-    // before immutable combined-log snapshots. Live queries emit `lc:`.
-    z.strictObject({ state: z.literal("present"), value: z.union([LogPageCursorSchema, ProjectionCursorSchema]) }),
-    z.strictObject({ state: z.literal("absent"), reason: z.literal("end-of-page") }),
-  ]),
-}).superRefine((page, context) => {
-  if (page.notes.some(({ runId }) => runId !== page.runId)) context.addIssue({ code: "custom", path: ["notes"], message: "note run identities must match page" });
-  const ids = page.notes.map(({ noteId }) => noteId);
-  if (new Set(ids).size !== ids.length) context.addIssue({ code: "custom", path: ["notes"], message: "note ids must be unique" });
-  if (page.rows !== undefined) {
-    const sequences = page.rows.map(({ sequence }) => sequence);
-    if (new Set(sequences).size !== sequences.length) context.addIssue({ code: "custom", path: ["rows"], message: "log row sequences must be unique" });
-    const rowNotes = page.rows.flatMap((row) => row.kind === "note" ? [row.note] : []);
-    const sameNotes = rowNotes.length === page.notes.length && rowNotes.every((note, index) => {
-      const mirrored = page.notes[index];
-      return mirrored !== undefined
-        && note.noteId === mirrored.noteId
-        && note.runId === mirrored.runId
-        && note.sequence === mirrored.sequence
-        && note.at === mirrored.at
-        && note.level === mirrored.level
-        && (note.native === undefined ? mirrored.native === undefined : mirrored.native !== undefined
-          && canonicalJsonStringify(note.native) === canonicalJsonStringify(mirrored.native))
-        && note.message === mirrored.message
-        && canonicalJsonStringify(note.operatorAction ?? null) === canonicalJsonStringify(mirrored.operatorAction ?? null);
-    });
-    if (!sameNotes) {
-      context.addIssue({ code: "custom", path: ["notes"], message: "notes must exactly mirror the note rows of this combined log page" });
-    }
-  }
-});
-
-export const ReviewRecordWireSchema = z.strictObject({
+const ReviewRecordWireSchema = z.strictObject({
   recordId: ReviewRecordIdSchema,
   runId: RunIdSchema,
   recordRevision: RecordRevisionSchema,
@@ -563,14 +247,14 @@ export const OcrCommandResultWireSchema = z.union([
   z.strictObject({ state: z.literal("recorded"), request: z.union([OcrReviewCommandRequestSchema, GateCommandRequestSchema]), result: CommandResultSchema }),
 ]);
 
-export const PeopleMemberWireSchema = z.strictObject({
+const PeopleMemberWireSchema = z.strictObject({
   runId: RunIdSchema,
   parentRunId: RunIdSchema,
   rowRevision: RowRevisionSchema,
   label: z.string().min(1),
   status: QueueStatusSchema,
 });
-export const PeoplePageSchema = z.strictObject({
+const PeoplePageSchema = z.strictObject({
   parentRunId: RunIdSchema,
   members: z.array(PeopleMemberWireSchema),
   total: z.number().int().nonnegative(),
@@ -694,7 +378,6 @@ export const ContextDataSectionSchema = z.strictObject({
     }
   });
 });
-export type ContextDataSectionWire = z.infer<typeof ContextDataSectionSchema>;
 
 /** The receipt section serves the WHOLE receipt rather than a pointer: redaction is at capture time, so every value already carries its own classification and transform. */
 const ReceiptSectionSchema = RunEvidenceReceiptSchema;
@@ -776,274 +459,6 @@ export const FailureDetailWireSchema = z.strictObject({
     });
   }
 });
-
-/** Provenance is a closed membership, not failure detail or actor data. */
-export const RunCaptureOriginWireSchema = z.strictObject({
-  operation: DeclaredActionIdentitySchema.optional(),
-  browserCapture: z.strictObject({ nodeId: NodeIdSchema, attempt: PositiveIntSchema, sessionId: BrowserSessionIdSchema,
-    boundary: z.enum(["step", "before-submit", "after-submit"]).optional() }).optional(),
-  capturedAt: IsoInstantSchema.optional(),
-  bundleId: DiagnosticBundleIdSchema,
-  originKind: z.enum(["failure", "unexpected-state", "subject-mismatch", "recovery-park", "operator-request"]),
-}).superRefine((origin, context) => {
-  if ((origin.operation === undefined && origin.browserCapture === undefined) !== (origin.capturedAt === undefined)) context.addIssue({ code: "custom", message: "an exact capture anchor requires its capture instant" });
-});
-export const RunCaptureArtifactWireSchema = z.strictObject({
-  artifact: ArtifactRefWireSchema,
-  origins: z.array(RunCaptureOriginWireSchema).min(1),
-}).superRefine((capture, context) => {
-  const seen = new Set<string>();
-  for (const [index, origin] of capture.origins.entries()) {
-    if (seen.has(origin.bundleId)) {
-      context.addIssue({ code: "custom", path: ["origins", index, "bundleId"],
-        message: "a capture requires one membership per verified bundle" });
-    }
-    seen.add(origin.bundleId);
-  }
-});
-export type RunCaptureArtifactWire = z.infer<typeof RunCaptureArtifactWireSchema>;
-
-export const CaptureListSchema = z.strictObject({
-  runId: RunIdSchema,
-  /** Every ref was verified before this response; later byte loss fails at the byte route. */
-  artifacts: z.array(RunCaptureArtifactWireSchema).min(1),
-}).superRefine((captures, context) => {
-  const seen = new Set<string>();
-  const origins = new Map<string, string>();
-  for (const [index, capture] of captures.artifacts.entries()) {
-    if (seen.has(capture.artifact.artifactId)) {
-      context.addIssue({ code: "custom", path: ["artifacts", index, "artifact", "artifactId"],
-        message: "a capture list requires one entry per artifact" });
-    }
-    seen.add(capture.artifact.artifactId);
-    for (const origin of capture.origins) {
-      const existing = origins.get(origin.bundleId);
-      if (existing !== undefined && existing !== origin.originKind) {
-        context.addIssue({ code: "custom", path: ["artifacts", index, "origins"],
-          message: "a verified bundle cannot have conflicting origin kinds" });
-      }
-      origins.set(origin.bundleId, origin.originKind);
-    }
-  }
-});
-
-/* ── the parked-write vocabulary, mirrored across the browser boundary ────── */
-
-/** The subject-binding evidence, RE-DECLARED here rather than imported, and pinned to the durable original by the wire-connectivity test. */
-
-export const ParkedWriteSubjectEvidenceSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("person"),
-    identifierKind: z.enum(["eid", "kuali-id", "email"]),
-    bindingDigest: FingerprintSchema,
-    displaySuffix: z.string().regex(/^[A-Za-z0-9*@._-]{2,32}$/),
-  }),
-  z.strictObject({
-    kind: z.literal("artifact"),
-    artifactId: ArtifactIdSchema,
-    bindingDigest: FingerprintSchema,
-  }),
-  z.strictObject({
-    kind: z.literal("catalog"),
-    catalogKey: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    bindingDigest: FingerprintSchema,
-  }),
-]);
-
-/** WHO the fenced write was bound to, in the only form a surface may see it; a binding proof carries both the expected and the observed subject evidence. */
-export const ParkedWriteSubjectWireSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("subject-match"),
-    proofId: WriteBindingProofIdSchema,
-    observedAt: IsoInstantSchema,
-    /** `expected` and `observed`, which the proof schema pins as identical. */
-    evidence: ParkedWriteSubjectEvidenceSchema,
-  }),
-  z.strictObject({
-    state: z.literal("unscoped"),
-    proofId: WriteBindingProofIdSchema,
-    observedAt: IsoInstantSchema,
-    reviewedReasonId: UnscopedCommitReasonIdSchema,
-  }),
-]);
-
-/* ── the completion proof contract (ref write-safety ) ───────────────────── */
-
-/** One leaf of the proof a confirmed-present resolution carries, addressed by the dot path it occupies; the server derives these from the commit contract's own schema. */
-export const ProofFieldWireSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("fixed"),
-    path: ContractFieldPathSchema, nullable: z.literal(true).optional(),
-    value: z.union([z.string(), z.number(), z.boolean()]),
-  }),
-  z.strictObject({
-    kind: z.literal("text"),
-    path: ContractFieldPathSchema, nullable: z.literal(true).optional(),
-    minLength: z.number().int().nonnegative().optional(),
-    maxLength: z.number().int().positive().optional(),
-    /** The regex SOURCE — a client cannot be handed a zod schema. */
-    pattern: z.string().min(1).optional(),
-    format: z.literal("iso-datetime").optional(),
-      /* The leaf carries a `.refine()`, which no wire can transport; the kernel's parse is the authority, not the surface's own green tick. */
-    serverOnlyRules: z.boolean(),
-  }),
-  z.strictObject({
-    kind: z.literal("choice"),
-    path: ContractFieldPathSchema, nullable: z.literal(true).optional(),
-    options: z.array(z.string().min(1)).min(1),
-  }),
-  z.strictObject({
-    kind: z.literal("integer"),
-    path: ContractFieldPathSchema, nullable: z.literal(true).optional(),
-    minimum: z.number().int().optional(),
-    maximum: z.number().int().optional(),
-  }),
-  z.strictObject({ kind: z.literal("boolean"), path: ContractFieldPathSchema }),
-]);
-export type ProofFieldWire = z.infer<typeof ProofFieldWireSchema>;
-
-/** Completion-proof metadata for parked-write evidence; rechecks obtain proof from the target system. */
-export const ProofContractWireSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    state: z.literal("served"),
-    /** The commit contract the proof belongs to, for the operator's record. */
-    commitTaskId: TaskIdSchema,
-      /* How this write WOULD have proved itself unattended; context the operator needs, because `save-verify` means a reload read-back is the only landing proof. */
-    completionKind: z.enum(["receipt", "save-verify", "upload-verify"]),
-    /** Schema identity of the completion proof. */
-    schemaHash: FingerprintSchema,
-    fields: z.array(ProofFieldWireSchema).min(1),
-  }),
-  z.strictObject({ state: z.literal("unavailable"), reason: z.string().min(1) }),
-]);
-export type ProofContractWire = z.infer<typeof ProofContractWireSchema>;
-
-/** The parked-write section: a `parked-write` run is the one lifecycle whose ordinary controls are REFUSED BY NAME, because a fenced write may already exist in a real HR system. */
-export const ParkedWriteDetailWireSchema = z.strictObject({
-  ucpathFindings: UcpathFindingsDetailSchema.optional(),
-  acceptsTransactionId: z.boolean(),
-  check: z.discriminatedUnion("state", [
-    z.strictObject({ state: z.literal("available"), target: ParkedWriteCheckTargetSchema }),
-    z.strictObject({ state: z.literal("unavailable"), code: z.literal("PARKED_CHECK_UNAVAILABLE") }),
-  ]).optional(),
-  lastCheck: ParkedWriteCheckResultSchema.optional(),
-  native: NativeRunEventWireSchema.optional(),
-  runId: RunIdSchema,
-  writeIntentId: WriteIntentIdSchema,
-  /** The exact intent generation a resolution must name to be accepted. */
-  generation: z.number().int().positive(),
-  /** The run attempt that fenced it — a later attempt is a different story. */
-  runAttempt: z.number().int().positive(),
-  system: BrowserSystemIdSchema,
-  taskId: TaskIdSchema,
-  /** The permanent key as a digest; the key itself never reaches a surface. */
-  idempotencyKeyDigest: PublicTransactionKeyDigestSchema,
-  fencedAt: IsoInstantSchema,
-  parkedAt: IsoInstantSchema,
-  parkedCode: WriteParkCodeSchema,
-  /** A repository-authored digest projection; authority retains the original park evidence. */
-  parkedMessage: z.string().min(1),
-  subject: ParkedWriteSubjectWireSchema,
-    /* What a confirmed-PRESENT resolution has to carry, derived from the commit contract this intent names; before it, a write that DID land could only be recorded as absent. */
-  proofContract: ProofContractWireSchema,
-    /* An interactive control exists only because the SERVER described it; both typed resolutions are always served for a parked run, because hiding either would pre-decide the operator's question. */
-  actions: z.array(ActionDescriptorWireSchema).min(1),
-  decision: RunDecisionWireSchema.optional(),
-}).superRefine((parked, context) => {
-  refineDecisionActions(parked.decision, parked.actions, context, ["decision"]);
-  if (parked.ucpathFindings !== undefined && (parked.system !== "ucpath" || parked.taskId !== "ucpath/create-termination")) {
-    context.addIssue({ code: "custom", path: ["ucpathFindings"], message: "UCPath findings belong to a parked termination submit" });
-  }
-  for (const target of [parked.check?.state === "available" ? parked.check.target : undefined, parked.lastCheck?.target]) {
-    if (target !== undefined && (target.runId !== parked.runId || target.writeIntentId !== parked.writeIntentId
-      || target.intentGeneration !== parked.generation || target.runAttempt !== parked.runAttempt
-      || parked.native === undefined || target.traceId !== parked.native.traceId || target.nodeId !== parked.native.nodeId
-      || target.runAttempt !== parked.native.attempt)) {
-      context.addIssue({ code: "custom", message: "a parked check must name this exact retained write and native occurrence" });
-    }
-  }
-  for (const action of parked.actions) {
-    if (action.kind === "command" && action.command === "check-parked-write"
-      && (parked.check?.state !== "available" || canonicalJsonStringify(action.checkTarget) !== canonicalJsonStringify(parked.check.target)
-        || action.expectedVersion !== parked.check.target.runVersion)) {
-      context.addIssue({ code: "custom", path: ["actions"], message: "held check action must name this exact available check" });
-    }
-  }
-  if (Date.parse(parked.parkedAt) < Date.parse(parked.fencedAt)) {
-    context.addIssue({
-      code: "custom",
-      path: ["parkedAt"],
-      message: "a write cannot park before it was fenced",
-    });
-  }
-  const targeted = parked.actions.filter((action) => action.kind === "command"
-    && action.writeTarget !== undefined
-    && action.writeTarget.writeIntentId === parked.writeIntentId
-    && action.writeTarget.intentGeneration === parked.generation);
-  if (targeted.length !== parked.actions.length) {
-    context.addIssue({
-      code: "custom",
-      path: ["actions"],
-      message: "every parked-write action must target this exact intent and generation",
-    });
-  }
-});
-
-/** The identity review: display text and opaque refs only; the evidence packet, digests and node ids stay server-side. */
-export const IdentityGateOptionWireSchema = z.strictObject({
-  /** Opaque; an `answer-identity-gate` command names the candidate by this ref. */
-  ref: z.uuid(),
-  displayName: z.string().min(1),
-  maskedEid: z.string().regex(/^••••\d{4}$/u),
-  /** Why this person is on the list, as a closed sentence. */
-  origin: z.string().min(1),
-});
-
-export const IdentityGateDetailWireSchema = z.strictObject({
-  runId: RunIdSchema,
-  /** Opaque; binds an answer to this gate's exact evidence. */
-  gateRef: z.uuid(),
-  label: z.string().min(1),
-  parkedAt: IsoInstantSchema,
-  /** The run version an answer must CAS against. */
-  expectedVersion: z.number().int().positive(),
-  /** The log position of the gate's opening, when the run recorded it. */
-  order: z.number().int().nonnegative().optional(),
-  /** Why Relay asks, as a closed sentence. */
-  reason: z.string().min(1),
-  /** The Request and UCPath table: display labels and display-safe values. */
-  comparisons: z.array(z.strictObject({ label: z.string().min(1), request: z.string().min(1), ucpath: z.string().min(1), agrees: z.boolean() })).min(1),
-  options: z.array(IdentityGateOptionWireSchema).min(1),
-    /* The SERVER decides how much ceremony the decision costs, so a surface cannot quietly turn a risky approval into one click. */
-  approvalShape: z.enum(["one-click", "choose-a-candidate"]),
-  /** Ref frontend-backend-integration: an interactive control exists only because the server said so. */
-  actions: z.array(ActionDescriptorWireSchema).min(1),
-  decision: RunDecisionWireSchema.optional(),
-  /** The fill row's lookup: a typed value starts this one-field rerun, which replaces the parked run; it never answers the gate. */
-  correction: z.strictObject({
-    inputField: z.string().min(1), label: z.string().min(1), placeholder: z.string().min(1), pattern: z.string().min(1),
-    expectedVersion: z.number().int().positive(), confirm: ActionConfirmWireSchema, request: StartPlanRequestSchema,
-  }).optional(),
-}).superRefine((gate, context) => {
-  refineDecisionActions(gate.decision, gate.actions, context, ["decision"]);
-  if (gate.approvalShape !== (gate.options.length > 1 ? "choose-a-candidate" : "one-click")) {
-    context.addIssue({ code: "custom", path: ["approvalShape"], message: "presentation must match the shown candidate count" });
-  }
-  if (new Set(gate.options.map(({ ref }) => ref)).size !== gate.options.length) {
-    context.addIssue({ code: "custom", path: ["options"], message: "gate options must be unique by ref" });
-  }
-  const targeted = gate.actions.filter((action) => action.kind === "command"
-    && action.command === "resolve-gate"
-    && action.expectedVersion === gate.expectedVersion);
-  if (targeted.length !== gate.actions.length) {
-    context.addIssue({
-      code: "custom",
-      path: ["actions"],
-      message: "every identity-gate action must be a resolve-gate at this exact run version",
-    });
-  }
-});
-export type IdentityGateDetailWire = z.infer<typeof IdentityGateDetailWireSchema>;
 
 export const WorkbookReferenceRowCandidateWireSchema = z.strictObject({
   sheetId: z.string().min(1), rowId: z.string().min(1), label: z.string().min(1),
@@ -1139,7 +554,6 @@ export const RunDetailSectionResponseSchema = z.discriminatedUnion("section", [
   z.strictObject({ section: z.literal("identity-gate"), payload: wireResourceSchema(IdentityGateDetailWireSchema) }),
 ]);
 
-export type ParkedWriteDetailWire = z.infer<typeof ParkedWriteDetailWireSchema>;
 export type FailureDetailWire = z.infer<typeof FailureDetailWireSchema>;
 export type RunDetailWire = z.infer<typeof RunDetailWireSchema>;
 export type RunDetailSectionResponse = z.infer<typeof RunDetailSectionResponseSchema>;

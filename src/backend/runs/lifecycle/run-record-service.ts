@@ -26,6 +26,7 @@ type RunLifecycleCommandOperationSchema,
 } from "../../../rules/commands/commands.js";
 import { deriveItemId,deriveTraceId,lifecycleCommandId,type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
+ActorIdSchema,
 CommandIdSchema,
 FingerprintSchema,
 NodeIdSchema,
@@ -74,7 +75,7 @@ CanonicalWorkerTransitionRequestSchema,
 CanonicalWriteResolutionTransitionRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
 import { runSettingsAvailable,selectNewRunIdentity,selectRunRuntime } from "../settings/run-settings.js";
-import { protectedSubjectDisplay } from "../start/protected-input.js";
+import { protectedSubjectDisplay, ProtectedSubjectDisplayRefusedError } from "../start/protected-input.js";
 import { assertRunRecoveryCommandScope,planDelegatedRetry,planRunRecovery } from "../start/recovery-plan.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
 import { admitDelegation } from "./delegation-admission.js";
@@ -133,10 +134,25 @@ export function runContinuationPort(service: RunRecordService): RunContinuationP
 export { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 
 export class RunLifecycleRefusedError extends Error {
-  constructor(readonly outcome: RunMutationOutcome | RunExistence) {
-    super(`run lifecycle ${outcome.state === "refused" ? outcome.refusal.reason : outcome.state}`);
+  constructor(readonly outcome: RunMutationOutcome | RunExistence, options?: ErrorOptions) {
+    super(`run lifecycle ${outcome.state === "refused" ? outcome.refusal.reason : outcome.state}`, options);
     this.name = "RunLifecycleRefusedError";
   }
+}
+
+/** The storage owner check's refusal as the typed lost refusal; storage still sees its own refusal as the cause. */
+export function ownerLostRefusal(error: unknown): unknown {
+  return error instanceof WorkerControlRefusal && error.message === "worker-execution-lost"
+    ? new RunLifecycleRefusedError(refused({ reason: "lost" }), { cause: error }) : error;
+}
+
+export function isOwnerLost(error: unknown): error is RunLifecycleRefusedError {
+  return error instanceof RunLifecycleRefusedError && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost";
+}
+
+/** After the owner check reports loss, the operation does nothing but cleanup: the same refusal goes on unchanged. */
+export function rethrowIfOwnerLost(error: unknown): void {
+  if (isOwnerLost(error)) throw error;
 }
 
 export function requireLifecycleApplied(outcome: RunMutationOutcome | RunExistence): RunRecord {
@@ -253,10 +269,7 @@ export class RunRecordService {
 
   assertCurrentExecution(input: unknown): void {
     try { this.dependencies.database.assertCurrentExecution(input); }
-    catch (error) {
-      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") throw new RunLifecycleRefusedError(refused({ reason: "lost" }));
-      throw error;
-    }
+    catch (error) { throw ownerLostRefusal(error); }
   }
 
   delegationRetryExecution(input: Readonly<{ runId: string; claim: RunClaimToken }>) {
@@ -370,6 +383,7 @@ export class RunRecordService {
       this.hooks?.afterCreateReservation?.();
       this.dependencies.admitQueuedRun?.(run);
       repositories.runs.enqueue(run);
+      this.recordAdmission(repositories, run, publication);
       this.recordJournal(repositories, journal.command, journalRun(run));
       this.dependencies.publishQueued(run, publication);
       return { state: "applied", run };
@@ -837,10 +851,7 @@ export class RunRecordService {
       return request.kind === "failure"
         ? this.terminalizeFailure({ commandId: request.commandId, terminal: request.terminal }, descriptor)
         : this.terminalizeSuccess({ commandId: request.commandId, terminal: request.terminal }, factoryAuthorization);
-    } catch (error) {
-      if (error instanceof WorkerControlRefusal && error.message === "worker-execution-lost") throw new RunLifecycleRefusedError(refused({ reason: "lost" }));
-      throw error;
-    }
+    } catch (error) { throw ownerLostRefusal(error); }
   }
 
   private terminalizeCancellation(request: z.infer<typeof CanonicalCancellationTerminalizeRequestSchema>): RunMutationOutcome {
@@ -1195,6 +1206,7 @@ export class RunRecordService {
     });
     this.dependencies.admitQueuedRun?.(next);
     repositories.runs.enqueue(next);
+    this.recordAdmission(repositories, next, publication);
     this.recordJournal(repositories, command, journalRun(next));
     const relatedRunChanges = delegation === undefined ? [] : this.activateDelegationRetry(
       repositories, delegation, run, next, now, attempt.kind === "recover" ? attempt.continuationOwner : undefined,
@@ -1455,6 +1467,15 @@ export class RunRecordService {
       throw new Error(`run lifecycle command ${commandId} has a mismatched audit`);
     }
     return { state: "replay", command: existing, result: audit.result };
+  }
+
+  private recordAdmission(repositories: AuthorityRepositories, run: RunRecord, publication: RunQueuedPublication | undefined): void {
+    if (publication === undefined) return;
+    const display = protectedSubjectDisplay(retainedRunProtectedBindings(run), () => publication);
+    if (publication.title !== display.title || publication.subtitle !== display.subtitle) throw new ProtectedSubjectDisplayRefusedError();
+    repositories.runStateFacts.admit(run.envelope.runId, {
+      kind: "admitted", actorId: ActorIdSchema.parse(publication.actorId), title: display.title, subtitle: display.subtitle ?? null,
+    });
   }
 
   private recordLifecycleEvent(repositories: AuthorityRepositories, operation: LifecycleOperation,
