@@ -113,7 +113,7 @@ export const NotificationProjectionSchema = z.strictObject({
   summary: NotificationRecordSchema.shape.summary,
   links: NotificationRecordSchema.shape.links,
 });
-export type NotificationProjection = z.infer<typeof NotificationProjectionSchema>;
+type NotificationProjection = z.infer<typeof NotificationProjectionSchema>;
 
 /** The identity two firings share when they are "the same trigger": domain separated and versioned, so a later identity change is a visible migration. */
 export function deriveNotificationDedupeFingerprint(input: unknown): string {
@@ -262,7 +262,7 @@ export const NotificationDeliverabilitySchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("deliverable") }),
   z.strictObject({ state: z.literal("suppressed-snoozed"), until: IsoInstantSchema }),
 ]);
-export type NotificationDeliverability = z.infer<typeof NotificationDeliverabilitySchema>;
+type NotificationDeliverability = z.infer<typeof NotificationDeliverabilitySchema>;
 
 /** Snooze suppresses DELIVERY and nothing else; read state is not consulted, and there is no arm that could return "do not record it". */
 export function notificationDeliverability(recordInput: unknown, nowInput: unknown): NotificationDeliverability {
@@ -276,13 +276,13 @@ export function notificationDeliverability(recordInput: unknown, nowInput: unkno
 }
 
 /** The gate or parked write this lifecycle holds. */
-export function lifecyclePark(lifecycle: RunLifecycle): NotificationPark | undefined {
+function lifecyclePark(lifecycle: RunLifecycle): NotificationPark | undefined {
   return lifecycle.state === "parked-gate" ? { trigger: "gate-waiting", id: lifecycle.gateId }
     : lifecycle.state === "parked-write" ? { trigger: "write-parked", id: lifecycle.writeIntentId } : undefined;
 }
 
 /** The gate or parked write a notice's latest publication names. */
-export function publicationPark(source: { event: unknown } | undefined): NotificationPark | undefined {
+function publicationPark(source: { event: unknown } | undefined): NotificationPark | undefined {
   const event = source === undefined ? undefined : NotificationTriggerEventSchema.parse(source.event);
   return event?.kind === "gate-opened" ? { trigger: "gate-waiting", id: event.gateId }
     : event?.kind === "write-parked" ? { trigger: "write-parked", id: event.writeIntentId } : undefined;
