@@ -55,6 +55,12 @@
         "src/workflow-kit/workflow-terminal.ts"
       ],
       "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/kit",
+      "interfaces": ["src/dashboard/kit/kit-page.tsx"],
+      "private": ["src/dashboard/kit/sections/**"],
+      "frozenImports": []
     }
   ],
   "frozenReexportFiles": [
