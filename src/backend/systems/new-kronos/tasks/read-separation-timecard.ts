@@ -18,8 +18,13 @@ export const readSeparationTimecardTask = defineTask(
         rangeStart: input.rangeStart,
         rangeEnd: input.rangeEnd,
       }).catch((error: unknown) => {
-        if (error instanceof Error && "code" in error && error.code === "timecard-unreadable") {
-          return ctx.fail(error.code, error.message, { cause: error });
+        if (error instanceof Error && "code" in error) {
+          if (error.code === "subject-mismatch") {
+            return ctx.fail(error.code, error.message, { subject: input.emplId, cause: error });
+          }
+          if (error.code === "timecard-unreadable") {
+            return ctx.fail(error.code, error.message, { cause: error });
+          }
         }
         throw error;
       });
