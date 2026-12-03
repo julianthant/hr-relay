@@ -10,7 +10,7 @@ import {
   SMART_HR_LIVE_EVIDENCE,
   SS_EMPLID_PORT_KEY,
   terminationVerification,
-} from "./smart-hr-template-ui-registry.js";
+} from "./smart-hr-verification.js";
 
 const SS_SEARCH_SCENARIO = "ui/ucpath-ss-smart-hr-search";
 const SS_SEARCH_BUTTON_PORT_KEY = "ssSmartHRTransactions.searchButton()";
