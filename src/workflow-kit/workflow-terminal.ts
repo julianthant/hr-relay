@@ -130,11 +130,13 @@ export function resolveTerminalDependencies(
   const { currentRun, expectedDependencies, purpose, allowChildPreviews = false, schemaReader } = request;
   const { expectedIds, additional, byNode } = indexTerminalEvidence(request);
   const outputs: Record<string, unknown> = {};
+  const scope = { descriptor, id, nodes, dependencySchemaHashes, omissionOfNode, stepOmissions,
+    currentRun, purpose, allowChildPreviews, schemaReader, expectedIds, outputs };
   const dependencies: TerminalDependencyRecord[] = [...expectedDependencies, ...dependencySpecFor(additional.map(entry => entry.nodeId), purpose)].map((expected) => {
     const entry = byNode.get(expected.nodeId);
     if (entry === undefined) throw new Error(`${purpose} dependency ${expected.nodeId} is missing`);
     if (entry.state === "gate-resolved") {
-      return resolveGateDependency(entry, outputs, id, nodes, dependencySchemaHashes, currentRun, purpose, schemaReader);
+      return resolveGateDependency(entry, scope);
     }
     const sourceParent = entry.state === "delegation-resolved" || entry.state === "child-resolved"
       ? entry.parentRunId === currentRun.envelope.runId
@@ -142,34 +144,30 @@ export function resolveTerminalDependencies(
         : currentRun.envelope.continuation?.sources.find(source => source.runId === entry.parentRunId)
       : undefined;
     if (entry.state === "delegation-resolved") {
-      return resolveDelegationDependency(entry, outputs, id, nodes, currentRun, purpose, allowChildPreviews, schemaReader, expectedIds, sourceParent);
+      return resolveDelegationDependency(entry, scope, sourceParent);
     }
     if (entry.state === "child-resolved") {
-      return resolveChildDependency(entry, outputs, id, nodes, purpose, schemaReader, sourceParent);
+      return resolveChildDependency(entry, scope, sourceParent);
     }
     if (entry.state === "asserted") {
-      return resolveAssertedDependency(entry, outputs, id, nodes, dependencySchemaHashes, omissionOfNode, currentRun, purpose, expected);
+      return resolveAssertedDependency(entry, scope, expected);
     }
     if (entry.state === "not-run") {
-      return resolveNotRunDependency(entry, outputs, stepOmissions, currentRun, purpose, expected);
+      return resolveNotRunDependency(entry, scope, expected);
     }
-    return resolveResolvedDependency(entry, outputs, descriptor, id, nodes, dependencySchemaHashes, currentRun, purpose, schemaReader);
+    return resolveResolvedDependency(entry, scope);
   });
   return Object.freeze({ outputs, dependencies });
 }
 
+type TerminalDependencyScope = Pick<TerminalDependencyContext, "descriptor" | "nodes" | "dependencySchemaHashes" | "omissionOfNode" | "stepOmissions">
+  & Pick<TerminalDependencyRequest, "currentRun" | "purpose" | "schemaReader">
+  & Readonly<{ id: string; allowChildPreviews: boolean; expectedIds: readonly NodeId[]; outputs: Record<string, unknown> }>;
+
 type TerminalSourceParent = Pick<WorkflowTerminalRun["envelope"], "runId" | "attempt"> | undefined;
 
-function resolveGateDependency(
-  entry: Extract<TerminalDependencyEvidence, { state: "gate-resolved" }>,
-  outputs: Record<string, unknown>,
-  id: string,
-  nodes: TerminalDependencyContext["nodes"],
-  dependencySchemaHashes: TerminalDependencyContext["dependencySchemaHashes"],
-  currentRun: WorkflowTerminalRun,
-  purpose: string,
-  schemaReader: EvidenceSchemaReader | undefined,
-): TerminalDependencyRecord {
+function resolveGateDependency(entry: Extract<TerminalDependencyEvidence, { state: "gate-resolved" }>,
+  { outputs, id, nodes, dependencySchemaHashes, currentRun, purpose, schemaReader }: TerminalDependencyScope): TerminalDependencyRecord {
   const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
   const gate = entry.gate;
   if (node.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? gate.result.schemaHash) !== dependencySchemaHashes.get(entry.nodeId)
@@ -182,18 +180,9 @@ function resolveGateDependency(
   return receipt;
 }
 
-function resolveDelegationDependency(
-  entry: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>,
-  outputs: Record<string, unknown>,
-  id: string,
-  nodes: TerminalDependencyContext["nodes"],
-  currentRun: WorkflowTerminalRun,
-  purpose: string,
-  allowChildPreviews: boolean,
-  schemaReader: EvidenceSchemaReader | undefined,
-  expectedIds: readonly NodeId[],
-  sourceParent: TerminalSourceParent,
-): TerminalDependencyRecord {
+function resolveDelegationDependency(entry: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" }>,
+  { outputs, id, nodes, currentRun, purpose, allowChildPreviews, schemaReader, expectedIds }: TerminalDependencyScope,
+  sourceParent: TerminalSourceParent): TerminalDependencyRecord {
   const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
   if (node.kind !== "child-run" || sourceParent === undefined || entry.edgeId !== node.edgeId
     || entry.invocationCommandId !== delegationInvocationCommandId({ runId: sourceParent.runId, attempt: sourceParent.attempt, nodeId: node.id, revision: entry.manifest.revision })
@@ -209,15 +198,9 @@ function resolveDelegationDependency(
   return terminalDelegationDependencyRecord(entry);
 }
 
-function resolveChildDependency(
-  entry: Extract<TerminalDependencyEvidence, { state: "child-resolved" }>,
-  outputs: Record<string, unknown>,
-  id: string,
-  nodes: TerminalDependencyContext["nodes"],
-  purpose: string,
-  schemaReader: EvidenceSchemaReader | undefined,
-  sourceParent: TerminalSourceParent,
-): TerminalDependencyRecord {
+function resolveChildDependency(entry: Extract<TerminalDependencyEvidence, { state: "child-resolved" }>,
+  { outputs, id, nodes, purpose, schemaReader }: TerminalDependencyScope,
+  sourceParent: TerminalSourceParent): TerminalDependencyRecord {
   const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
   if (node.kind !== "child-run" || node.await !== "terminal" || node.cardinality !== "one" || node.join !== "one") throw new Error("terminal-child-dependency-shape-mismatch");
   const child = entry.childRun;
@@ -237,17 +220,9 @@ function resolveChildDependency(
     ...(result.operationLineage === undefined ? {} : { operationLineage: result.operationLineage }) };
 }
 
-function resolveAssertedDependency(
-  entry: Extract<TerminalDependencyEvidence, { state: "asserted" }>,
-  outputs: Record<string, unknown>,
-  id: string,
-  nodes: TerminalDependencyContext["nodes"],
-  dependencySchemaHashes: TerminalDependencyContext["dependencySchemaHashes"],
-  omissionOfNode: TerminalDependencyContext["omissionOfNode"],
-  currentRun: WorkflowTerminalRun,
-  purpose: string,
-  expected: WorkflowTerminalResultExecution["dependencies"][number],
-): TerminalDependencyRecord {
+function resolveAssertedDependency(entry: Extract<TerminalDependencyEvidence, { state: "asserted" }>,
+  { outputs, id, nodes, dependencySchemaHashes, omissionOfNode, currentRun, purpose }: TerminalDependencyScope,
+  expected: WorkflowTerminalResultExecution["dependencies"][number]): TerminalDependencyRecord {
   if (expected.assertable !== true) {
     throw new Error(`${purpose} dependency ${entry.nodeId} is not producible by any step omission and cannot be asserted`);
   }
@@ -284,14 +259,9 @@ function resolveAssertedDependency(
   };
 }
 
-function resolveNotRunDependency(
-  entry: Extract<TerminalDependencyEvidence, { state: "not-run" }>,
-  outputs: Record<string, unknown>,
-  stepOmissions: TerminalDependencyContext["stepOmissions"],
-  currentRun: WorkflowTerminalRun,
-  purpose: string,
-  expected: WorkflowTerminalResultExecution["dependencies"][number],
-): TerminalDependencyRecord {
+function resolveNotRunDependency(entry: Extract<TerminalDependencyEvidence, { state: "not-run" }>,
+  { outputs, stepOmissions, currentRun, purpose }: TerminalDependencyScope,
+  expected: WorkflowTerminalResultExecution["dependencies"][number]): TerminalDependencyRecord {
   if (entry.reason === "operator-asserted") {
     throw new Error(
       `${purpose} dependency ${entry.nodeId} cannot be marked not-run as operator-asserted; `
@@ -322,17 +292,8 @@ function resolveNotRunDependency(
   return { state: "not-run", nodeId: entry.nodeId, reason: entry.reason };
 }
 
-function resolveResolvedDependency(
-  entry: Extract<TerminalDependencyEvidence, { state: "resolved" }>,
-  outputs: Record<string, unknown>,
-  descriptor: TerminalDependencyContext["descriptor"],
-  id: string,
-  nodes: TerminalDependencyContext["nodes"],
-  dependencySchemaHashes: TerminalDependencyContext["dependencySchemaHashes"],
-  currentRun: WorkflowTerminalRun,
-  purpose: string,
-  schemaReader: EvidenceSchemaReader | undefined,
-): TerminalDependencyRecord {
+function resolveResolvedDependency(entry: Extract<TerminalDependencyEvidence, { state: "resolved" }>,
+  { outputs, descriptor, id, nodes, dependencySchemaHashes, currentRun, purpose, schemaReader }: TerminalDependencyScope): TerminalDependencyRecord {
   const checkpoint = entry.checkpoint;
   if (checkpoint.nodeId !== entry.nodeId) {
     throw new Error(`${purpose} dependency ${entry.nodeId} carries checkpoint ${checkpoint.nodeId}`);
