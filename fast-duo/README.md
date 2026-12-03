@@ -50,8 +50,21 @@ activation refuses visibly; it does not confirm or retry enrollment.
 
 ## Development
 
-From `fast-duo/`, run `npm ci`, `npm test` and `npm run lint`. The repository CI
-`static` job runs these alongside the app's static checks. See
+From the repository root, install Relay's dependencies before running the
+extension tests. The Relay tests load root TypeScript modules that resolve
+dependencies such as Zod from the root install. The Fast Duo install provides
+the test loader and extension linter.
+
+```sh
+npm ci
+cd fast-duo
+npm ci
+npm test
+npm run lint
+```
+
+CI follows this install order. The `static` job runs the extension tests and
+the `lint` job runs the extension linter. See
 [VERIFICATION.md](VERIFICATION.md) for coverage and limits, and [DESIGN.md](DESIGN.md)
 for the retained enrollment interface. [LICENSE](LICENSE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) accompany each staged runtime.

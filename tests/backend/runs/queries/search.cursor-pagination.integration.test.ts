@@ -2,6 +2,7 @@ import { createBoundProfileFixture } from "../../../support/helpers/admission-fi
 import { measuredSearchService } from "../../../support/helpers/backend/cross-date-search-harness.js";
 import { createCrossDateSearchService } from "../../../../src/backend/runs/queries/search.js";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { insertMeasuredSearchRun } from "../../../support/helpers/backend/cross-date-search-harness.js";
@@ -20,6 +21,10 @@ function resolveMeasuredSearchDescriptor(workflowId: string) {
 }
 
 describe("cross-date search service", () => {
+  it("authenticates search cursors and snapshot tokens at one signature comparison", () => {
+    const source = readFileSync(new URL("../../../../src/backend/runs/queries/search.ts", import.meta.url), "utf8");
+    assert.equal([...source.matchAll(/\btimingSafeEqual\s*\(/gu)].length, 1);
+  });
 
   it("continues the stable order with an opaque cursor", async () => {
     const profile = await createBoundProfileFixture();
@@ -57,6 +62,15 @@ describe("cross-date search service", () => {
       if (firstPage.nextCursor.state !== "present") return;
       const cursorValue = firstPage.nextCursor.value;
 
+      assert.match(cursorValue, /^sc1\./u);
+      assert.throws(
+        () => search.search({ ...baseQuery, cursor: firstPage.snapshot.token.replace(/^ss1\./u, "sc1.") }),
+        /cursor signature belongs to a different BFF process or was modified/,
+      );
+      assert.throws(
+        () => search.searchSelected(baseQuery, cursorValue.replace(/^sc1\./u, "ss1.")),
+        /snapshot token signature belongs to a different BFF process or was modified/,
+      );
       assert.throws(
         () => search.search({ ...baseQuery, q: "person", cursor: cursorValue }),
         /cursor belongs to a different query/,

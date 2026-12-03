@@ -114,9 +114,9 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   The PUSH verdict carries forward only if the diff is unchanged except for conflict resolution in
   `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Post the range-diff
   summary on the issue and land on green task CI at the new head. Other changes require a new review.
-- When a PR changes behavior described in a `docs/reference/` page, a folder's `AGENTS.md`,
-  `README.md` or `DESIGN.md`, update that document in the same PR. Use the Read by task table to
-  find the relevant reference. Reviewers treat stale documentation as a FIX finding.
+- Update any `docs/reference/` page, folder `AGENTS.md`, `README.md` or `DESIGN.md` that describes
+  changed behavior in the same PR. Workers may edit that implicitly owned path without asking.
+  See Read by task for references. Stale documentation is a FIX finding.
 - Separate backend and UI lanes for one area; merge the backend first.
 - `main` is released production, `staging` is operator preview, and `development` integrates
   Tasks. Task, fix and chore branches reach `development` through a PR whose body says

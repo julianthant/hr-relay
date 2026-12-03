@@ -384,7 +384,7 @@ describe("CRM onboarding selector-backed driver", () => {
 
   it("maps employment and oath only from First Day and Date Signed", async () => {
     const page = fixturePage({
-      searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Completed", recordId: "exact" }] },
+      searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Completed", recordId: "exact" }], Person: [] },
       records: {
         exact: { eid: EID, firstName: "Person", lastName: "Fixture", firstDayOfService: "7/15/2026" },
       },
@@ -422,10 +422,10 @@ describe("CRM onboarding selector-backed driver", () => {
 
   it("finishes dates on the freshly verified selected form after a fuzzy nonmatch", async () => {
     const selected = { eid: EID, firstName: "Person", lastName: "Fixture", firstDayOfService: "7/15/2026" };
-    const page = fixturePage({ searches: { Fixture: [
-      { fullName: "Fixture, Person", rawStage: "Completed", recordId: "exact" },
-      { fullName: "Fixture, Person", rawStage: "Started", recordId: "wrong" },
-    ] }, records: { exact: selected,
+    const page = fixturePage({ searches: {
+      Fixture: [{ fullName: "Fixture, Person", rawStage: "Completed", recordId: "exact" }],
+      Person: [{ fullName: "Fixture, Person", rawStage: "Started", recordId: "wrong" }],
+    }, records: { exact: selected,
       wrong: { eid: OTHER_EID, firstName: "Person", lastName: "Fixture", firstDayOfService: "7/1/2026" } },
     });
     const goto = page.goto.bind(page);
@@ -464,6 +464,21 @@ describe("CRM onboarding selector-backed driver", () => {
     assert.equal(refused.output.state, "check-failed", "restoration drift remains a best-effort failure");
   });
 
+  it("reports no dates when separate name queries find distinct exact-EID forms", async () => {
+    const first = { fullName: "Fixture, Person", rawStage: "Completed", recordId: "first" };
+    const second = { ...first, recordId: "second" };
+    const record = { eid: EID, firstName: "Person", lastName: "Fixture", firstDayOfService: "7/15/2026" };
+    const page = fixturePage({
+      searches: { Fixture: [first], Person: [second] },
+      records: { first: record, second: record },
+    });
+    const result = await createCrmOnboardingDriver(() => undefined, page).readOnboardingDates({ eid: EID, name: "Fixture, Person" });
+    assert.equal(result.output.state, "no-confident-record");
+    assert.equal(result.output.employmentDate, null);
+    assert.equal(result.output.oathDate, null);
+    assert.equal(new URL(page.url()).searchParams.get("q"), "Person");
+  });
+
   it("reports failed date acquisition instead of converting selector drift into absence", async () => {
     const page = fixturePage({
       searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Completed", recordId: "bad", cellCount: 4 }] },
@@ -478,7 +493,7 @@ describe("CRM onboarding selector-backed driver", () => {
 
   it("allows a blank First Day only after exact identity, while malformed dates fail the check", async () => {
     const base = {
-      searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Completed", recordId: "exact" }] },
+      searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Completed", recordId: "exact" }], Person: [] },
       histories: {
         exact: [["6/1/2026 9:00 AM", "Fixture", "ProcessStageText", "Draft", "Offer Letter Sent"]] as const,
       },
@@ -499,7 +514,7 @@ describe("CRM onboarding selector-backed driver", () => {
 
   it("keeps actual record dates independent of empty history", async () => {
     const page = fixturePage({
-      searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Started", recordId: "exact" }] },
+      searches: { Fixture: [{ fullName: "Fixture, Person", rawStage: "Started", recordId: "exact" }], Person: [] },
       records: {
         exact: { eid: EID, firstName: "Person", lastName: "Fixture", firstDayOfService: "7/15/2026" },
       },
