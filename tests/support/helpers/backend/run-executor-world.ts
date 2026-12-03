@@ -39,7 +39,6 @@ import { recordBrowserAction } from "../../../../src/backend/systems/browser-sha
 
 interface ExecutorHarness<Profile extends BoundProfileStorageFixture> {
   readonly authority: AuthorityHarness<Profile>;
-  readonly authoritySetupMs: number;
   readonly sessions: SessionFactoryHarness;
   readonly manager: WorkerSessionManager;
   readonly scheduler: ManualScheduler;
@@ -68,12 +67,7 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
     existingProfile?: boolean;
     ids?: { readonly uuid: () => string };
   }> = {}): Promise<ExecutorHarness<Profile>> {
-    const authorityStarted = performance.now();
     const authority = await openAuthorityHarness(profileFixture, { existing: options.existingProfile === true });
-    const authoritySetupMs = Math.round(performance.now() - authorityStarted);
-    if (options.descriptor?.id === "emergency-contact" || options.descriptor?.id === "i9-check-start") {
-      process.stdout.write(`reference-proof ${options.descriptor.id} authority ${authoritySetupMs} ms\n`);
-    }
     authorityHarnesses.set(authority.database, authority);
     const sessions = options.sessions ?? happySessionHarness();
     const manager = await sessionManagerFor(sessions, authority.clock, undefined, undefined, duoCeremonyGatesOver(authority.database, authority.clock), options.screenshotCapture);
@@ -106,7 +100,7 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
       taskDeadlineMs: options.taskDeadlineMs ?? 60_000,
       log: recordingLogger().log,
     };
-    return { authority, authoritySetupMs, sessions, manager, scheduler, emitter, deps };
+    return { authority, sessions, manager, scheduler, emitter, deps };
   }
 
   function enqueueAndClaim(

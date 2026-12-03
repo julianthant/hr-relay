@@ -30,30 +30,19 @@ const ROSTER = { name: "Fall roster", sheet: "Hires", fields: ["eid", "fullName"
 const BADGES = { name: "Badge list", sheet: "Issued", fields: ["eid"], rows: [["10000001"]] };
 
 async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner = world) {
-  const fixtureStarted = performance.now();
-  const f = await owner.fixture(options);
-  const timing = { authority: f.harness.authoritySetupMs, fixture: Math.round(performance.now() - fixtureStarted), execution: [] as number[] };
-  process.stdout.write(`reference-proof i9-check-start fixture ${timing.fixture} ms\n`);
-  const execute = async () => {
-    const started = performance.now();
-    try { return await f.canonical.execute(f.run, new AbortController().signal); }
-    finally {
-      timing.execution.push(Math.round(performance.now() - started));
-      process.stdout.write(`reference-proof i9-check-start composed execution ${timing.execution.at(-1)} ms\n`);
-    }
-  };
-  const approvePdfs = async () => {
+  const f = await owner.fixture({ ...options, singlePdf: true });
+  const execute = () => f.canonical.execute(f.run, new AbortController().signal);
+  const approvePdf = async () => {
     await execute();
-    f.approveNext();
-    await execute();
-    f.approveNext();
+    const approved = f.database.authority.ocrReviews.latest(f.approveNext());
+    assert.equal(approved?.records.length, 4);
   };
   const checkPeople = async () => {
     const result = await execute();
     return result.run;
   };
   const runToEnd = async () => {
-    await approvePdfs();
+    await approvePdf();
     return checkPeople();
   };
   const people = () => f.database.authority.runs.listChildren(f.run.envelope.runId).filter(child => child.envelope.workflow === "i9-check");
@@ -81,7 +70,7 @@ async function fixture(options: Parameters<typeof world.fixture>[0] = {}, owner 
     assert.ok(gate.state === "open" && gate.decision !== undefined);
     return gate.decision.context;
   };
-  return { ...f, timing, execute, approvePdfs, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
+  return { ...f, execute, approvePdf, checkPeople, runToEnd, people, events, checkLines, nodeSpans, linesByPerson, savedResults, cardContext };
 }
 
 describe("I-9 Check reference spreadsheet check", () => {
@@ -90,7 +79,7 @@ describe("I-9 Check reference spreadsheet check", () => {
     let f: Awaited<ReturnType<typeof fixture>>;
     beforeAll(async () => {
       f = await fixture({}, owner);
-      await f.approvePdfs();
+      await f.approvePdf();
       assert.deepEqual(f.people(), []);
     });
     afterAll(owner.cleanup);
@@ -112,7 +101,7 @@ describe("I-9 Check reference spreadsheet check", () => {
     let f: Awaited<ReturnType<typeof fixture>>;
     beforeAll(async () => {
       f = await fixture({ checks: [ROSTER, BADGES] }, owner);
-      await f.approvePdfs();
+      await f.approvePdf();
       assert.deepEqual(f.people(), []);
     });
     afterAll(owner.cleanup);
@@ -187,7 +176,7 @@ describe("I-9 Check reference spreadsheet check", () => {
       }
       assert.deepEqual(f.fieldReads, []);
       const documents = f.database.authority.runs.listChildren(f.run.envelope.runId).filter(run => run.envelope.workflow === "ocr");
-      assert.equal(documents.length, 1, `one approved PDF supplies both people to the reference proof (timings in ms ${JSON.stringify(f.timing)})`);
+      assert.equal(documents.length, 1, "one approved PDF supplies both people to the reference proof");
     },
   );
 
