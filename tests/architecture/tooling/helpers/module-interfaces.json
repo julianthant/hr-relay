@@ -1,6 +1,24 @@
 {
   "modules": [
     {
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
+      ],
+      "private": [
+        "src/dashboard/surfaces/intake/manifest.tsx",
+        "src/dashboard/surfaces/intake/mapping.tsx",
+        "src/dashboard/surfaces/intake/outcome.tsx",
+        "src/dashboard/surfaces/intake/rerun.tsx",
+        "src/dashboard/surfaces/intake/source.tsx",
+        "src/dashboard/surfaces/intake/validation.tsx"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/rules/commands",
       "interfaces": [
         "src/rules/commands/commands.ts",
