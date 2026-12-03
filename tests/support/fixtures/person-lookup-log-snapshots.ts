@@ -1,6 +1,6 @@
 import { NativeRunEventWireSchema, NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { browserActionMessage } from "../../../src/models/events/types.js";
-import type { RunLogSnapshot } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import type { RunLogSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
 
 export type PersonLookupLogScenario = "success" | "multiple-matches" | "no-match" | "crm-off" | "failed";
 export const PERSON_LOOKUP_LOG_SCENARIOS: readonly PersonLookupLogScenario[] = ["success", "multiple-matches", "no-match", "crm-off", "failed"];

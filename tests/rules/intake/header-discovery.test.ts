@@ -1,15 +1,12 @@
 
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
-import { CANONICAL_FIELDS,CANONICAL_FIELD_IDS } from "../../../src/models/fields/registry.js";
 import {
 HEADER_PRESELECT_MARGIN,
-canonicalAliasIndex,
 rankHeaderRows,
 } from "../../../src/rules/intake/header-discovery.js";
 
 const NO_ALIASES: ReadonlySet<string> = new Set();
-const ALIASES = canonicalAliasIndex(CANONICAL_FIELD_IDS.map((id) => CANONICAL_FIELDS[id]));
 
 describe("ref data-intake-and-edit-data §3 header discovery", () => {
   it("finds a header beneath a preamble using structure alone", () => {
@@ -26,7 +23,7 @@ describe("ref data-intake-and-edit-data §3 header discovery", () => {
     assert.equal(blind.reason, "preselected");
 
     // Aliases may only raise confidence, never change the answer.
-    const informed = rankHeaderRows(rows, ALIASES);
+    const informed = rankHeaderRows(rows);
     assert.equal(informed.headerRowIndex, 2);
     assert.equal(informed.candidates[0].confidence >= blind.candidates[0].confidence, true);
     assert.equal(informed.candidates[0].signals.aliasHits > 0, true);
@@ -38,7 +35,7 @@ describe("ref data-intake-and-edit-data §3 header discovery", () => {
       ["Nimbus", "Halcyon", "Tessellate"],
       ["Vellum", "Obsidian", "Pinnacle"],
     ];
-    const discovery = rankHeaderRows(rows, ALIASES);
+    const discovery = rankHeaderRows(rows);
     // Novel headings must still produce candidates — the operator chooses.
     assert.equal(discovery.candidates.length >= 2, true);
     assert.equal(discovery.candidates.every((candidate) => candidate.cells.length === 3), true);
@@ -60,7 +57,7 @@ describe("ref data-intake-and-edit-data §3 header discovery", () => {
       ["Employee ID#", "Effective Date"],
       ["10456712", "07/01/2026"],
     ];
-    const discovery = rankHeaderRows(rows, ALIASES);
+    const discovery = rankHeaderRows(rows);
     assert.deepEqual(discovery.candidates.map((candidate) => candidate.rowIndex), [0]);
     assert.equal(discovery.headerRowIndex, 0);
   });
@@ -143,15 +140,15 @@ describe("ref data-intake-and-edit-data §3 header discovery", () => {
 
     // Recognizing `Name` and `EID` is exactly what the capped alias bonus is
     // for: it breaks the tie without ever being required.
-    const informed = rankHeaderRows(rows, ALIASES);
+    const informed = rankHeaderRows(rows);
     assert.equal(informed.headerRowIndex, 0);
     assert.equal(informed.candidates[0].signals.aliasHits, 3);
   });
 
   it("reports no rows for a blank sheet rather than inventing a candidate", () => {
-    assert.deepEqual(rankHeaderRows([], ALIASES), { headerRowIndex: null, candidates: [], reason: "no-rows" });
+    assert.deepEqual(rankHeaderRows([]), { headerRowIndex: null, candidates: [], reason: "no-rows" });
     assert.deepEqual(
-      rankHeaderRows([["", ""], ["  ", ""]], ALIASES),
+      rankHeaderRows([["", ""], ["  ", ""]]),
       { headerRowIndex: null, candidates: [], reason: "no-rows" },
     );
   });
