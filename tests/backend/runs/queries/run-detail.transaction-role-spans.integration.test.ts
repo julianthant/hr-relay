@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
-import { readRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
