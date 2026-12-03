@@ -4,6 +4,7 @@ import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
 import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
+import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import { UCPATH_SS_SMART_HR_SEARCH_READY, UCPATH_SS_SMART_HR_SEARCH_EID_INPUT,
   UCPATH_SS_SMART_HR_SEARCH_BUTTON, UcpathSsSmartHrSettlementDiagnosticSchema,
   UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
@@ -35,6 +36,7 @@ const NO_RESULTS_TEXT = "no matching values were found";
 const NO_RESULTS_MARKER = new RegExp(NO_RESULTS_TEXT, "iu");
 const TRANSACTION_ID = /^T\d{6,}$/u;
 const SCAN_BOUND_MS = 45_000;
+const SEARCH_CAP_REASON = "the SS Smart HR transaction search reached its 300-row cap";
 // Bound synchronous diagnostic DOM reads to avoid extending a distressed-page scan indefinitely.
 const SETTLEMENT_DIAGNOSTIC_BOUND_MS = 1_000;
 
@@ -203,6 +205,11 @@ export async function textOf(assertCurrent: () => void, locator: Locator): Promi
 
 type FindingBinding = Readonly<{ transactionId: string; emplId: Eid; displayedName: string; index: number }>;
 
+class FindingReadRefusal extends Error {
+  // Only the operator reason goes to Logs. The existing findings read uses the original message.
+  constructor(readonly operatorReason: string, message = operatorReason) { super(message); }
+}
+
 async function visibleText(assertCurrent: () => void, locator: Locator): Promise<string> {
   assertCurrent();
   if (await locator.count() !== 1 || !await locator.isVisible()) {
@@ -280,7 +287,10 @@ async function readFindingList(assertCurrent: () => void, page: Page, emplId: Ei
     const rowEid = EidSchema.parse(await readCell(UCPATH_SS_SMART_HR_RESULT_EID));
     const displayedName = await readCell(UCPATH_SS_SMART_HR_RESULT_NAME);
     if (!TRANSACTION_ID.test(transactionId) || rowEid !== emplId || displayedName.length === 0) {
-      throw new Error("the SS Smart HR result identity does not match the requested subject");
+      throw new FindingReadRefusal(
+        "the SS Smart HR result employee identity does not match the requested subject",
+        "the SS Smart HR result identity does not match the requested subject",
+      );
     }
     await readCell(UCPATH_SS_SMART_HR_RESULT_DRILL_IN);
     bindings.push({ transactionId, emplId: rowEid, displayedName, index });
@@ -295,7 +305,7 @@ async function readFindingList(assertCurrent: () => void, page: Page, emplId: Ei
     const emplId = await visibleText(assertCurrent, resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_EID, binding.index));
     const displayedName = await visibleText(assertCurrent, resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_NAME, binding.index));
     if (transactionId !== binding.transactionId || emplId !== binding.emplId || displayedName !== binding.displayedName) {
-      throw new Error("the SS Smart HR finding row mutated while binding its identity");
+      throw new FindingReadRefusal("the SS Smart HR finding row mutated while binding its identity");
     }
   }
   return { reported, bindings };
@@ -323,7 +333,7 @@ async function openFindingDetail(assertCurrent: () => void, page: Page, binding:
   const rowEid = await visibleText(assertCurrent, resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_EID, binding.index));
   const rowName = await visibleText(assertCurrent, resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_NAME, binding.index));
   if (rowId !== binding.transactionId || rowEid !== binding.emplId || rowName !== binding.displayedName) {
-    throw new Error("the SS Smart HR bound identity changed before clicking its drill-in");
+    throw new FindingReadRefusal("the SS Smart HR bound identity changed before clicking its drill-in");
   }
   const link = resolveUcpathFindingIndexedElement(page, UCPATH_SS_SMART_HR_RESULT_DRILL_IN, binding.index);
   await visibleText(assertCurrent, link);
@@ -337,7 +347,8 @@ async function openFindingDetail(assertCurrent: () => void, page: Page, binding:
   const transactionId = await visibleText(assertCurrent, receipt);
   const displayedName = await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_NAME));
   if (transactionId !== binding.transactionId || normalizedName(displayedName) !== normalizedName(binding.displayedName)) {
-    throw new Error(
+    throw new FindingReadRefusal(
+      "the SS Smart HR detail identity differs from its bound result row",
       "the SS Smart HR detail identity differs from its bound result row: "
       + `UCPath rendered transaction ${JSON.stringify(transactionId)} for bound transaction ${JSON.stringify(binding.transactionId)}; `
       + "refusing to read one transaction as another",
@@ -349,7 +360,7 @@ async function openFindingDetail(assertCurrent: () => void, page: Page, binding:
     async assertIdentity() {
       if (await visibleText(assertCurrent, receipt) !== transactionId
         || normalizedName(await visibleText(assertCurrent, resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_DETAIL_NAME))) !== normalizedName(binding.displayedName)) {
-        throw new Error("the SS Smart HR detail identity changed while reading");
+        throw new FindingReadRefusal("the SS Smart HR detail identity changed while reading");
       }
     },
   };
@@ -412,7 +423,7 @@ async function searchFindings(assertCurrent: () => void, page: Page, emplId: Eid
     || beforeSearch.noResultsCount !== 0
     || beforeSearch.receiptCount !== 0
   ) {
-    throw new Error(
+    throw new FindingReadRefusal(
       "the SS Smart HR page exposed settlement markers before the current search was submitted "
       + `(result rows: ${String(beforeSearch.resultRowCount)}, no-results markers: `
       + `${String(beforeSearch.noResultsCount)}, transaction-id controls: `
@@ -477,11 +488,11 @@ async function searchFindings(assertCurrent: () => void, page: Page, emplId: Eid
     autoDrilledReceipt,
   );
   if (afterSearch.resultRowCount > 0 && !afterSearch.resultRowVisible) {
-    throw new Error("the SS Smart HR search exposed result rows but none were visible");
+    throw new FindingReadRefusal("the SS Smart HR search exposed result rows but none were visible");
   }
   if (afterSearch.noResultsCount > 0) {
     if (afterSearch.noResultsCount !== 1 || !afterSearch.noResultsVisible) {
-      throw new Error(
+      throw new FindingReadRefusal(
         `the SS Smart HR search exposed ${String(afterSearch.noResultsCount)} no-results markers; `
         + "exactly one visible marker is required",
       );
@@ -489,7 +500,7 @@ async function searchFindings(assertCurrent: () => void, page: Page, emplId: Eid
   }
   if (afterSearch.receiptCount > 0) {
     if (afterSearch.receiptCount !== 1 || !afterSearch.receiptVisible) {
-      throw new Error(
+      throw new FindingReadRefusal(
         `the SS Smart HR auto-drilled detail exposed ${String(afterSearch.receiptCount)} `
         + "transaction-id controls; exactly one visible control is required",
       );
@@ -502,7 +513,7 @@ async function searchFindings(assertCurrent: () => void, page: Page, emplId: Eid
   ];
   const [state] = settledStates;
   if (state === undefined || settledStates.length !== 1) {
-    throw new Error(
+    throw new FindingReadRefusal(
       `the SS Smart HR search settled in ${String(settledStates.length)} states `
       + `(result rows: ${String(afterSearch.resultRowCount)}, no-results markers: `
       + `${String(afterSearch.noResultsCount)}, transaction-id controls: `
@@ -572,25 +583,35 @@ export async function readExactTransactionOnPage(
   assertCurrent: () => void,
   page: Page,
   input: UcpathExactTransactionInput,
-): Promise<UcpathExactTransactionResult | Readonly<{ state: "unreadable" }>> {
+): Promise<UcpathExactTransactionRead> {
   const { emplId, transactionNumber } = UcpathExactTransactionInput.parse(input);
+  const unreadable = (reason: string) => ({ state: "unreadable" as const, reason, diagnostic: NOT_INDETERMINATE_SETTLEMENT });
+  let pageFailureReason = "the SS Smart HR search could not settle";
   try {
     const search = await searchFindings(assertCurrent, page, emplId);
-    if (search.state === "unreadable") return { state: "unreadable" };
+    if (search.state === "unreadable") return search;
     if (search.state === "empty") return { state: "transaction-not-found" };
+    pageFailureReason = "the SS Smart HR result list could not be read";
     if (search.state === "single-detail") await returnToFindingList(assertCurrent, page);
     const { reported, bindings } = await readFindingList(assertCurrent, page, emplId);
     const match = bindings.find(row => row.transactionId === transactionNumber);
-    if (match === undefined) return { state: reported === 300 ? "unreadable" : "transaction-not-found" };
+    if (match === undefined) {
+      return reported === 300 ? unreadable(SEARCH_CAP_REASON) : { state: "transaction-not-found" };
+    }
+    pageFailureReason = "the SS Smart HR transaction detail could not be read";
     const detail = await openFindingDetail(assertCurrent, page, match);
     const { status, requested } = await readTransactionDisplay(assertCurrent, page);
     await detail.assertIdentity();
     const state = status === "Error" || status === "Pushed Back" ? "not-saved"
       : status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
-    return UcpathExactTransactionResult.parse({ state, status, savedDate: requested });
-  } catch {
+    const parsed = UcpathExactTransactionResult.safeParse({ state, status, savedDate: requested });
+    if (parsed.success) return parsed.data;
+    return unreadable(parsed.error.issues.some(issue => issue.path[0] === "status")
+      ? "the SS Smart HR transaction detail showed an unsupported approval status"
+      : "the SS Smart HR transaction detail showed an invalid Requested timestamp");
+  } catch (error) {
     assertCurrent();
-    return { state: "unreadable" };
+    return unreadable(error instanceof FindingReadRefusal ? error.operatorReason : pageFailureReason);
   }
 }
 
@@ -605,7 +626,7 @@ export async function scanTerminationTransactionsOnPage(
   if (findings.state === "unreadable") return UcpathTransactionScanSchema.parse(findings);
   if (findings.completeness.state !== "complete") {
     return UcpathTransactionScanSchema.parse({ state: "unreadable", emplId: input.emplId,
-      reason: "the SS Smart HR transaction search reached its 300-row cap",
+      reason: SEARCH_CAP_REASON,
       diagnostic: NOT_INDETERMINATE_SETTLEMENT, observedAt });
   }
   const rows = findings.rows.filter(row => input.transactionId === undefined || row.transactionId === input.transactionId)

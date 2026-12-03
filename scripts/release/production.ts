@@ -141,7 +141,7 @@ export function productionRelease(report: (message: string) => void) {
     }
     if (listener() !== undefined) throw new Error("The production dashboard still owns its HTTP listener.");
   };
-  const deploy = ({ tag, commit }: ProductionReleaseTarget) => {
+  const prepareCheckout = ({ tag, commit }: ProductionReleaseTarget) => {
     if (lock === undefined) throw new Error("Stopped dashboard custody is required before deployment.");
     lock.assertHeld();
     cleanCheckout();
@@ -179,19 +179,19 @@ export function productionRelease(report: (message: string) => void) {
       }
       await holdStoppedDashboard();
     },
-    deploy,
     lookupPerson: async () => {
       token = undefined;
       await signIn();
       await probeProductionPersonLookup(query);
       report("Production Person Lookup passed with zero write intents, write attempts, and confirmed operations.");
     },
-    async restartDashboard({ previous, ...target }: PublishedReleaseTarget, postSmokeLookup?: () => Promise<void>,
+    async deployAndRestartDashboard({ previous, ...target }: PublishedReleaseTarget, postSmokeLookup?: () => Promise<void>,
       checkLookupSubject?: (lock: RuntimeLifetimeLock, checkout: string) => Promise<TestDataCommandOutcome>) {
       let child: ChildProcess | undefined;
       let shutdown: Promise<void> | undefined;
       const stop = () => shutdown ??= stopSpawnedDashboard(child?.pid);
       try {
+        prepareCheckout(target);
         await probeProductionDashboard({
           checkout, origin, target, git, stop,
           ...(checkLookupSubject === undefined ? {} : { checkLookupSubject: () => {
@@ -240,7 +240,7 @@ export function productionRelease(report: (message: string) => void) {
           if (previous === undefined) {
             report(`${main} No previous release tag was found. The dashboard is stopped.`);
           } else {
-            deploy(previous);
+            prepareCheckout(previous);
             report(`${main} The production checkout is at ${previous.tag}. The dashboard is stopped.`);
           }
         } catch (rollbackError) {

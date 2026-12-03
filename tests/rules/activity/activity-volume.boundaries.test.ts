@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import type { ActivityVolumeGranularity } from "../../../src/models/dashboard/activity-volume.js";
+import type { ActivityVolumeGranularity } from "../../../src/models/dashboard/activity.js";
 import { buildActivityVolumeBoundarySkeleton } from "../../../src/rules/activity/activity-volume.js";
 
 function assertBoundaries(

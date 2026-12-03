@@ -197,9 +197,8 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/ui/i9-creation.ts` | Separate profile and remote-record targets, staged states, permanent keys and saved-effect proofs. `backend/systems/i9/driver/creation-operation.ts` owns their browser operations; the I-9 store binds their prepare, commit, probe and verification tasks. |
 | `src/rules/runs/run-timeline-owner.ts` | Recorded node ownership shared by Queue, Run Detail, Assistant Logs and committed live notes. |
 | `src/models/dashboard/queue-parent.ts` | Queue visibility classification shared by native summaries, projections and browser consumers. Queue surfaces carry one nullable parent fact; stored run shapes remain scheduling authority. |
-| `src/models/dashboard/activity.ts` and `activity-volume.ts` | Activity report and volume wire schemas. |
-| `src/rules/activity/` | `activity-volume.ts` builds reporting periods and buckets, `activity-time-zone.ts` validates reporting zones, and `activity-stats.ts` derives report statistics and display text. |
-| `src/models/dashboard/activity-population.ts` | Canonical Analytics population, selected browse, export and AP1 snapshot schemas. `activity-selection.ts` owns the nested AS1 report selection used by summary and XLSX exports. |
+| `src/models/dashboard/activity.ts` | Activity report, volume, AS1 report selection, and AP1 population, browse and export schemas. |
+| `src/rules/activity/` | `activity-volume.ts` owns the calendar limits and instant grammar used to build reporting periods and buckets. `activity-time-zone.ts` validates reporting zones. `activity-stats.ts` derives report statistics and display text. |
 | `src/models/workflows/person-lookup/result.ts` | Person Lookup terminal result schema shared by its definition, retained CRM proof and OCR outcome fold. |
 | `src/models/config/` | Settings grammar, isolation shape, and immutable configuration snapshots. `authority-schema-versions.ts` owns the authority application id and schema-version lists. `person-preferences.ts` owns the strict person appearance/shell values and neutral defaults; snapshot preference fingerprints are independent of execution config fingerprints. |
 | `src/models/config/dashboard-workflow-sources.ts` | Closed source policy for public, Assistant-only, and hidden dashboard workflows. Its startup parser checks source values against the workflow declarations. |
@@ -208,7 +207,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/workflow-kit/fingerprints.ts` | Pure, browser-safe workflow contract and task implementation fingerprints, and `WORKFLOW_KIT_VERSION`. `backend/runtime/build-id.ts` owns the worker-scoped app build id. |
 | `src/models/events/` | Timeline, stored confirmed-action, and confirmation-proof schemas. |
 | `src/models/dashboard/assistant-usage.ts` | Pure per-call and turn token accounting shared by assistant replies, account transport and numeric debug events. |
-| `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. `evidence-classification.ts` owns classification schemas and lookups and assembles rows from `evidence-classification/`. The shared rows use `ucpath-read-evidence.ts` for Person Org and Check in UCPath. |
+| `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. `evidence-classification.ts` owns classification schemas and lookups and is the sole importer of the frozen domain row lists in `evidence-classification/`. Shared builders live in `evidence-classification/support/` and use `ucpath-read-evidence.ts` for Person Org and Check in UCPath. |
 | `src/rules/identity/logical-item.ts` | Browser-safe logical-item derivation, shared with runtime identity minting through `identifiers.ts`. |
 | `src/rules/identity/stable-uuid.ts` | Browser-safe deterministic UUID derivation shared with the runtime `identifiers.ts` entry; native and browser callers use the same digest and UUID bits. |
 | `src/rules/runs/run-status.ts` | Shared run status and task/category state derivation for Queue, Logs, Activity and native summary filtering. |

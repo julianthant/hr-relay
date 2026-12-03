@@ -301,7 +301,7 @@ const REVIEWED_SYNTAX_SITES = new Map<string, readonly string[]>([
     'ClearRunHistoryResultSchema.parse(deps.runHistory?.clear(request) ?? { state: "refused", commandId: request.commandId, reason: "unavailable" })',
     'ClearRunHistoryResultSchema.parse(deps.runHistory?.check(request) ?? { state: "refused", commandId: request.commandId, reason: "unavailable" })',
   ]],
-  ["src/models/dashboard/activity-population.ts", ["key as keyof typeof reportIdentity"]],
+  ["src/models/dashboard/activity.ts", ["key as keyof typeof reportIdentity"]],
   // These vocabularies come from local constants or existing schema options.
   ["src/models/dashboard/assistant/attachments.ts", [
     "Object.keys(ASSISTANT_ATTACHMENT_TYPES) as [AssistantAttachmentMediaType, ...AssistantAttachmentMediaType[]]",

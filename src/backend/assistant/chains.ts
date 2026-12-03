@@ -358,9 +358,9 @@ export function createAssistantChains(ports: Readonly<{
           const claimed = session?.phase === "session" ? ports.readClaim(session.sessionClaimId)?.outcome : undefined;
           if (claimed?.state === "claimed" || claimed?.state === "unknown" || session !== undefined && claimed === undefined)
             throw new StepFailure(unknown, "The step outcome is unknown.");
-          const observed = prior.filter(id => { const { lifecycle } = run(id); return lifecycle.state !== "terminal" || lifecycle.outcome === "done"; });
+          const hasLiveOrDone = prior.some(id => { const { lifecycle } = run(id); return lifecycle.state !== "terminal" || lifecycle.outcome === "done"; });
           change("running", step, "running", { phase: "started" });
-          const started = observed.length > 0 ? observed : (await ports.session.start(attempt.acceptedTurn, {
+          const started = hasLiveOrDone || prior.length > operation.entries.length ? prior : (await ports.session.start(attempt.acceptedTurn, {
             workflowId: operation.workflow,
             entries: operation.entries.map(entry => local.references.expandArgument(expand(entry, local.references), ["P", "E", "X"])),
           }, "ask", signal, check, { id: step.id, claim: (claim, admit) => ports.atomic(() => {

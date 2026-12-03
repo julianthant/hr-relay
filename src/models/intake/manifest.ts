@@ -169,12 +169,15 @@ export const IntakePlanManifestSchema = z.strictObject({
     issue("totals.corrected disagrees with the recorded corrections", ["totals", "corrected"]);
   }
 
-  const rejectIds = new Set(manifest.rejectedRows.map((reject) => reject.rejectId));
-  if (rejectIds.size !== manifest.rejectedRows.length) issue("rejectedRows repeats a rejection id");
+  const sourceRowByRejectId = new Map(manifest.rejectedRows.map((reject) => [reject.rejectId, reject.sourceRow]));
+  if (sourceRowByRejectId.size !== manifest.rejectedRows.length) issue("rejectedRows repeats a rejection id");
   for (const row of rows) {
     for (const rejectId of row.currentRejectIds) {
-      if (!rejectIds.has(rejectId)) {
+      const rejectionSourceRow = sourceRowByRejectId.get(rejectId);
+      if (rejectionSourceRow === undefined) {
         issue(`source row ${String(row.sourceRow)} cites rejection ${rejectId}, which is not in the history`);
+      } else if (rejectionSourceRow !== row.sourceRow) {
+        issue(`source row ${String(row.sourceRow)} cites rejection ${rejectId}, which belongs to source row ${String(rejectionSourceRow)}`);
       }
     }
   }

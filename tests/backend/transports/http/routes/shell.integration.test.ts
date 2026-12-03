@@ -23,7 +23,7 @@ import { failureStatus } from "../../../../../src/backend/transports/http/routes
 import { registerShellRoutes } from "../../../../../src/backend/transports/http/routes/shell.js";
 import { CalendarWireSchema } from "../../../../../src/models/dashboard/calendar.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
-import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity-selection.js";
+import { ActivityReportSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";

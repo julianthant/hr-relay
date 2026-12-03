@@ -30,7 +30,6 @@ export const SubjectEvidenceSchema = z.discriminatedUnion("kind", [
     bindingDigest: FingerprintSchema,
   }),
 ]);
-export type SubjectEvidence = z.infer<typeof SubjectEvidenceSchema>;
 
 /** The one list of codes a parked write intent or attempt may carry. */
 export const WRITE_PARK_CODES = deepFreeze(["unknown", "ambiguous", "present-proof-invalid", "binding-invalid", "operator-required"] as const);
@@ -110,7 +109,6 @@ export const DryRunProbeObservationSchema = z.discriminatedUnion("state", [
     reason: z.enum(["policy-retries-and-recovery-only", "preview-only-sample"]),
   }),
 ]);
-export type DryRunProbeObservation = z.infer<typeof DryRunProbeObservationSchema>;
 
 export const TransactionDryRunPreviewSchema = z.strictObject({
   kind: z.literal("transaction-dry-run-preview"),
@@ -141,6 +139,4 @@ export const TransactionDryRunPreviewSchema = z.strictObject({
 });
 export type TransactionDryRunPreview = z.infer<typeof TransactionDryRunPreviewSchema>;
 
-export type ProbeVerdict<ProofSchema extends z.ZodType> = z.output<ReturnType<typeof probeVerdictSchema<ProofSchema>>>;
-export type NegativeSettlementPolicy = z.infer<typeof NegativeSettlementPolicySchema>;
 export type TransactionOutcome = z.infer<typeof TransactionOutcomeSchema>;

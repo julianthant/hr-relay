@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ActivityPopulationRangeSchema, ActivityPopulationSelectionSchema, ActivityPopulationSelectedRequestSchema, ActivityPopulationBrowseSchema } from "../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationRangeSchema, ActivityPopulationSelectionSchema, ActivityPopulationSelectedRequestSchema, ActivityPopulationBrowseSchema } from "../../../src/models/dashboard/activity.js";
 import { buildActivityVolumeBoundarySkeleton } from "../../../src/rules/activity/activity-volume.js";
 import { createActivityReportFixtures } from "../../support/helpers/dashboard/activity-report-fixtures.js";
 

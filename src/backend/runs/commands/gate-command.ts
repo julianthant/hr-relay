@@ -10,7 +10,7 @@ import { deriveGateResultCheckpointFingerprint as deriveGateFingerprint } from "
 import { evaluateNodeCondition } from "../../../models/workflow/node-condition.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import { localDatePart } from "../../../rules/time/clock.js";
+import { checkGatePark, settleGate } from "../../../rules/runs/gate-settlement.js";
 import { canonicalJsonStringify, type JsonValue, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
@@ -24,7 +24,6 @@ import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
 import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
-import { createHash } from "node:crypto";
 
 export function deriveGateResultCheckpointFingerprint(result: unknown): string {
   return deriveGateFingerprint(result);
@@ -38,26 +37,27 @@ export function executeResolveGate(
   source: "operator" | "workbook-reference",
 ): CommandApplication {
   const current = requireRun(repositories, request, request.target.runId);
-  if (current.version !== request.target.expectedVersion) {
+  const park = checkGatePark(current, request.target);
+  if (park.state === "stale-version") {
     conflict(
       request,
-      current.version,
-      `run ${request.target.runId} is at version ${String(current.version)}, not `
+      park.currentVersion,
+      `run ${request.target.runId} is at version ${String(park.currentVersion)}, not `
       + `${String(request.target.expectedVersion)}; refresh before resolving the gate`,
     );
   }
-  if (current.lifecycle.state !== "parked-gate") {
+  if (park.state === "not-parked") {
     reject(
       request,
       "invalid-state",
-      `run ${request.target.runId} is ${current.lifecycle.state}; only a parked-gate run has a gate to resolve`,
+      `run ${request.target.runId} is ${park.lifecycleState}; only a parked-gate run has a gate to resolve`,
     );
   }
-  if (current.lifecycle.gateId !== request.target.gateId) {
+  if (park.state === "wrong-gate") {
     reject(
       request,
       "invalid-state",
-      `run ${request.target.runId} is parked on gate ${current.lifecycle.gateId}, not ${request.target.gateId}`,
+      `run ${request.target.runId} is parked on gate ${park.gateId}, not ${request.target.gateId}`,
     );
   }
   const approvingOcr = current.envelope.workflow === "ocr" && String(request.target.gateId) === "approve-records";
@@ -131,41 +131,16 @@ export function executeResolveGate(
       sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) })) reject(request, "schema-mismatch", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
     repositories.ocrReviews.approve(snapshot);
   } else if (request.payload.ocrApproval !== undefined) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-  const result = { schemaHash: expectedSchemaHash, value: parsedValue.data };
-  const stored = repositories.gateResults.insert({
-    nodeId: node.id,
-    runId: request.target.runId,
-    gateId: request.target.gateId,
-    commandId: request.commandId,
-    expectedVersion: request.target.expectedVersion,
-    resolvedBy: request.requestedBy,
-    resolvedAt: now,
-    checkpointFingerprint: deriveGateResultCheckpointFingerprint(result),
-    result,
+  const resumed = settleGate(park, {
+    resolver: { commandId: request.commandId, resolvedBy: request.requestedBy },
+    result: { schemaHash: expectedSchemaHash, value: JsonValueSchema.parse(parsedValue.data) },
+    now,
+    pid: process.pid,
+  }, {
+    gateResults: repositories.gateResults,
+    timelineEvents: repositories.timelineEvents,
+    resume: (transition) => lifecycleRun(request, dependencies.lifecycle.transition(transition)),
   });
-  if (stored.state !== "inserted") {
-    throw new Error(
-      `gate ${request.target.gateId} on run ${request.target.runId} already holds a stored result `
-      + "while the run is still parked; the store is inconsistent",
-    );
-  }
-  repositories.timelineEvents.append({ schemaVersion: 1,
-    eventId: lifecycleCommandId("timeline-gate-resolved", request.commandId),
-    workflow: current.envelope.workflow, scope: { kind: "run", runId: current.envelope.runId },
-    occurredAt: now, recordedAt: now, retentionDate: localDatePart(new Date(now)), source: { kind: "native" },
-    payload: { kind: "span", event: { t: "gate.resolved", ts: now, pid: process.pid,
-      workflow: current.envelope.workflow, runId: current.envelope.runId, attempt: current.envelope.attempt,
-      traceId: current.envelope.traceId, spanPath: current.envelope.traceId, gate: request.target.gateId,
-      resolutionKey: "resolved", resultHash: createHash("sha256")
-        .update(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(request.payload.result)}`).digest("hex") } },
-  });
-  const resumed = dependencies.lifecycle.transition({
-    commandId: lifecycleCommandId("operator-gate", request.commandId),
-    lifecycle: { state: "queued" },
-    runId: request.target.runId,
-    expectedVersion: current.version,
-  });
-  lifecycleRun(request, resumed);
   const gateReference: TargetReference = {
     family: "gate",
     runId: request.target.runId,
@@ -174,7 +149,7 @@ export function executeResolveGate(
   return applied(request, [gateReference, runTarget(request.target.runId)], [{
     target: gateReference,
     before: current.version,
-    after: current.version + 1,
+    after: resumed.version,
   }]);
 }
 

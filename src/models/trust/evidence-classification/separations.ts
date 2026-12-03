@@ -1,7 +1,7 @@
-import { gateResult, OCR_FORM_PAGE, open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./shared.js";
+import { deepFreeze } from "../../../rules/validation/immutability.js";
+import { gateResult, open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
-const SEARCH = taskOutput("ucpath/search-person-org");
 const KRONOS_TIMECARD_INPUT = workflowInput("separations-kronos-timecard");
 const KRONOS_TIMECARD_RESULT = workflowResult("separations-kronos-timecard");
 const KRONOS_SEARCH = taskOutput("new-kronos/search-employee");
@@ -234,12 +234,7 @@ function approvedSubjectLeaves(scope: EvidenceValueScope, prefix: string): unkno
   ];
 }
 
-export const separationsReferenceRows: readonly unknown[] = [
-  ...person(workflowInput("separations-reference-check"), "emplId", "employeeName"),
-  ...person(workflowResult("separations-reference-check"), "emplId"),
-];
-
-export const separationsRows: readonly unknown[] = [
+export const separationsRows: readonly unknown[] = deepFreeze([
         /* These describe the READ, not about the person, so they are open. */
   ...person(KRONOS_TIMECARD_INPUT, "emplId", "expectedName"),
   ...open(KRONOS_TIMECARD_INPUT, "rangeStart", "rangeEnd", "searchTimeoutMs"),
@@ -479,14 +474,4 @@ export const separationsRows: readonly unknown[] = [
   ...terminationProofLeaves(writeProof("ucpath/create-termination"), ""),
   ...sweepProofLeaves(writeProof("ucpath/delete-pending-terminations"), ""),
   ...savedFinalizationLeaves(writeProof("kuali/save-separation-finalization"), ""),
-];
-
-export const separationsFixtureRows: readonly unknown[] = [
-  // Private Plan 1 form fixtures wrap their output in a namespace absent from active contracts.
-  ...[KUALI_SEPARATION, OCR_FORM_PAGE, SEARCH, KUALI_MATCH_FINALIZATION, KUALI_VERIFY_FINALIZATION].flatMap((scope) => [
-    ...person(scope, "fictional.employee"),
-    ...open(scope, "fictional.documentNumber", "fictional.lastDayWorked", "fictional.separationDate", "fictional.holidayPay", "fictional.department", "fictional.title", "fictional.reason", "fictional.effectiveDate", "fictional.template", "fictional.pending", "fictional.transaction", "fictional.finalPay", "fictional.mode", "fictional.review"),
-    { scope, path: "fictional.comments", classification: "direct-identifier", transform: "drop" },
-    { scope, path: "fictional.managerComments", classification: "direct-identifier", transform: "drop" },
-  ]),
-];
+]);
