@@ -7,10 +7,12 @@ import {
   ensureRunEvidenceReceipt,
   type EvidenceReceiptStore,
 } from "../../../../src/backend/runs/provenance/evidence-receipt.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
+import type { RunResultRecord } from "../../../../src/models/run/result.js";
 import type { RunEvidenceReceipt } from "../../../../src/models/trust/evidence.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { SeparationsKualiFinalizationCanonicalInput } from "../../../../src/workflows/separations/steps/kuali-finalization/step.js";
+import { HASH_B as CONFIG_FINGERPRINT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
   EXIT_RUN_ID,
   identityGateReceiptEvidence,
@@ -33,6 +35,15 @@ function assertWholeReceipt(receipt: RunEvidenceReceipt, expectedSha256: string)
   // Hash the canonical receipt so every field and the order of every lane are pinned.
   const digest = createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex");
   assert.equal(digest, expectedSha256, "canonical receipt bytes changed");
+}
+
+function withFixedConfig(run: RunRecord, result: RunResultRecord | undefined) {
+  assert.ok(result, "the settled fixture must have a result");
+  // The SQLite fixture hashes host paths into its config fingerprint.
+  return {
+    run: { ...run, envelope: { ...run.envelope, configFingerprint: CONFIG_FINGERPRINT } },
+    result: { ...result, configFingerprint: CONFIG_FINGERPRINT },
+  };
 }
 
 it("pins the whole receipt for a verified write", () => {
@@ -58,14 +69,16 @@ it("pins the whole receipt for an operator-approved gate", () => {
 it("pins the whole receipt for an operator-asserted node", async () => {
   const omissions = createStepOmissionTestWorld();
   try {
+    const { run, result, checkpoints } = await omissions.omittedStepFixture();
     const { receipt } = deriveRunEvidenceReceipt({
       descriptor: personLookupDescriptor,
-      ...await omissions.omittedStepFixture(),
+      ...withFixedConfig(run, result),
+      checkpoints,
     });
 
     const assertion = receipt.verification.find(row => row.obligation === `node.${omissions.ASSERTED_NODE}`);
     assert.equal(assertion?.verdict, "present");
-    assertWholeReceipt(receipt, "4de4ff99c2df87c934bae0ab36b8d5328fe21d2ae04d4fc11e879225c898a43a");
+    assertWholeReceipt(receipt, "262728d3b834b0ae06a503bab38dd86e8c57104f11ea6a83cafb6259b313fbfa");
   } finally {
     await omissions.cleanup();
   }
@@ -77,13 +90,13 @@ it("pins the whole receipt for checkpoint reuse across claims", async () => {
     const seeded = seedPersonLookupExitRun(database);
     const { receipt } = deriveRunEvidenceReceipt({
       descriptor: personLookupDescriptor,
-      ...seeded,
-      result: database.authority.runResults.get(EXIT_RUN_ID),
+      ...withFixedConfig(seeded.run, database.authority.runResults.get(EXIT_RUN_ID)),
+      checkpoints: seeded.checkpoints,
     });
 
     const reused = receipt.reuse.find(row => row.kind === "checkpoint");
     assert.equal(reused?.ageMs, 272_000);
-    assertWholeReceipt(receipt, "cb36861968d223e20d99e1c1d8b3eabc4b36dc5cbc28402ab3edce7284bad009");
+    assertWholeReceipt(receipt, "6da6c5ef0a4b8fedacaa805a7de5db80355cc67e3a39b713d80537214838002e");
   } finally {
     await closePersonLookupReceiptDatabase(database);
   }
@@ -98,14 +111,13 @@ it("pins the whole receipt for a terminal failure", async () => {
     assert.ok(failureId);
     const { receipt } = deriveRunEvidenceReceipt({
       descriptor: personLookupDescriptor,
-      run,
-      result: world.database.authority.runResults.get(run.envelope.runId),
+      ...withFixedConfig(run, world.database.authority.runResults.get(run.envelope.runId)),
       failure: world.database.authority.failures.get(failureId),
       checkpoints: [],
     });
 
     assert.deepEqual(receipt.failure, { state: "present", value: failureId });
-    assertWholeReceipt(receipt, "e65cf88b6f5ad08de948ec6645424d0cbc6ea02d16aaf78848153ca5fa7d4785");
+    assertWholeReceipt(receipt, "9758660a9d858870be0480b0c241b18395fe55d2bca58086055a9af6382f0d88");
   } finally {
     await world.dispose();
   }
