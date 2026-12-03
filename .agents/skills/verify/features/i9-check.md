@@ -20,7 +20,7 @@ A dry run executes every read, review gate and read-only child for real. It prev
 
 ## Entry and review
 
-Use the store-owning checkout and the runtime checks in [hr-manage](../../hr-manage/SKILL.md). Follow the login and evidence rules in [verify](../SKILL.md). Start no runtime or run before LIVE GO.
+Use the store-owning checkout and follow the runtime, login and evidence rules in [verify](../SKILL.md). Start no runtime or run before LIVE GO.
 
 Spreadsheets → import and select the reference workbook/version. Run → I-9 Check → attach the original PDFs → Confirm. One batch contains all attached PDFs. Confirm must show the exact PDFs, served reviewer/date, captured reference/version, `Dry run: On` and no planned results workbook.
 

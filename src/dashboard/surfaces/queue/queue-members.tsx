@@ -1,17 +1,17 @@
 import { Fragment, type ReactNode } from "react";
-import { ArrowRight, ChevronDown, ChevronUp, Pause } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronUp } from "lucide-react";
 import { BareButton, dsFocus, dsIcon, dsMotion, dsText } from "../../ds/ui.js";
 import { cn } from "../../lib/utils.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
-import { dsStatusOf, PROPOSED_STATUS } from "../shared/status/status-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
 import {
   canViewAllMembers, NO_MEMBERS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup,
   queueRowTitle, type OperationSurfaceWire, type QueueBatch, type QueueMemberLine, type QueueSurfaceWire,
 } from "./queue-model.js";
+import { linkedRunPresentation } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
 function MemberWell({
@@ -50,9 +50,7 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
   onSelectRun: (runId: string) => void;
 }) {
   const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
-  const status = dsStatusOf(view.status);
-  const spec = PROPOSED_STATUS[view.paused ? "queued" : status];
-  const Icon = view.paused ? Pause : spec.icon;
+  const Icon = view.icon;
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={line.kind === "record" && line.member.kind === "record" ? line.member.record.recordId : undefined}
     title={`${view.title} — ${view.statusAccessibleLabel.toLowerCase()}`}
@@ -61,7 +59,7 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
   >
     <td className="max-w-0 border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
-        <Icon aria-hidden className={cn(dsIcon.sm, "shrink-0", spec.iconClass, status === "running" && !view.paused && "animate-spin motion-reduce:animate-none")} />
+        <Icon aria-hidden className={view.iconClass} />
         <BareButton type="button" title={view.buttonTitle} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-fg)]", dsFocus)}
@@ -71,7 +69,7 @@ function MemberLine({ line, workflowLabel, selectedRunId, selected, onSelect, on
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone)}>
+    <td className={cn(dsText.meta, "w-px whitespace-nowrap border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-tight)] text-right", view.tone)}>
       <span aria-label={view.statusAccessibleLabel}>{view.statusLabel}</span>
       {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
     </td>
@@ -200,7 +198,7 @@ export function GroupMemberList({
                 onSelectRun={handlers.onSelect} />
               {(visible.linkedRuns.length > 0 || visible.surfaceKind === "operation" && (visible.memberRunIds.length > 0 || (visible.recordMembers?.members.length ?? 0) > 0)) && <tr><td colSpan={2}>
                 {visible.linkedRuns.length > 0 && <div className="flex flex-wrap gap-2 px-3 py-2">
-                  {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} link={link} onOpen={() => handlers.onOpenLinked?.(link)} />)}
+                  {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
                 </div>}
                 {visible.surfaceKind === "operation" && (visible.memberRunIds.length > 0 || (visible.recordMembers?.members.length ?? 0) > 0) && <GroupMemberList
                   surface={visible} itemKey={item.key} members={membersOf?.get(visible.runId) ?? NO_MEMBERS}
