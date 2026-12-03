@@ -67,7 +67,11 @@ function createExecutorWorld<Profile extends BoundProfileStorageFixture>(profile
     existingProfile?: boolean;
     ids?: { readonly uuid: () => string };
   }> = {}): Promise<ExecutorHarness<Profile>> {
+    const authorityStarted = performance.now();
     const authority = await openAuthorityHarness(profileFixture, { existing: options.existingProfile === true });
+    if (options.descriptor?.id === "emergency-contact" || options.descriptor?.id === "i9-check-start") {
+      process.stdout.write(`reference-proof ${options.descriptor.id} authority ${Math.round(performance.now() - authorityStarted)} ms\n`);
+    }
     authorityHarnesses.set(authority.database, authority);
     const sessions = options.sessions ?? happySessionHarness();
     const manager = await sessionManagerFor(sessions, authority.clock, undefined, undefined, duoCeremonyGatesOver(authority.database, authority.clock), options.screenshotCapture);

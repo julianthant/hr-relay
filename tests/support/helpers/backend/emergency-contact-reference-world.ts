@@ -26,6 +26,7 @@ export const EMERGENCY_CONTACT_PEOPLE = ["Example, Avery", "Example, Blake"].map
 export function createEmergencyContactReferenceWorld() {
   const world = createOcrReviewWorld();
   return { cleanup: world.cleanup, async fixture(options: Readonly<{ dryRun?: boolean; fileInOnbase?: boolean; checks?: NonNullable<Parameters<typeof world.fixture>[0]>["checks"] }> = {}) {
+    const fixtureStarted = performance.now();
     let ticks = Date.parse(fixture.page.observedAt);
     const now = () => new Date(++ticks).toISOString();
     const persistence = new Map<string, ReturnType<typeof createDeterministicContactPersistence>>();
@@ -69,13 +70,18 @@ export function createEmergencyContactReferenceWorld() {
       assert.equal(f.canonical.kernel.execute({ ...command, payload: { ...command.payload, assertedEid: person.emplId } }).state, "applied");
     }
     assert.equal(f.canonical.kernel.execute(f.approval()).state, "applied");
+    process.stdout.write(`reference-proof emergency-contact fixture-through-approval ${Math.round(performance.now() - fixtureStarted)} ms\n`);
     const signal = () => new AbortController().signal;
     const current = (run: RunRecord) => { const stored = f.database.authority.runs.get(run.envelope.runId); assert.ok(stored); return stored; };
     /** Each member run, by the Employee ID its record names. */
     const members = () => new Map(f.database.authority.runs.listChildren(f.parentRun.envelope.runId).filter(child => child.envelope.workflow === "emergency-contact-member")
       .map(child => [String(Reflect.get(Reflect.get(child.input.parsed.value as object, "record") as object, "assertedEid")), child]));
     const member = (emplId: string) => { const run = members().get(emplId); assert.ok(run, emplId); return current(run); };
-    const execute = async () => (await f.canonical.execute(f.parentRun, signal())).run;
+    const execute = async () => {
+      const started = performance.now();
+      try { return (await f.canonical.execute(f.parentRun, signal())).run; }
+      finally { process.stdout.write(`reference-proof emergency-contact member execution ${Math.round(performance.now() - started)} ms\n`); }
+    };
     const events = (run: RunRecord) => f.database.authority.timelineEvents.page({}).filter(event => event.scope.kind === "run" && event.scope.runId === run.envelope.runId);
     const checkLines = (run: RunRecord) => referenceCheckLines(events(run));
     const nodeSpans = (run: RunRecord, nodeId: string) => events(run).flatMap(event => event.payload.kind === "span" && event.payload.event.t === "span.ended"
