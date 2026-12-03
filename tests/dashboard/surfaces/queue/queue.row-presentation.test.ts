@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
+import { rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
@@ -30,12 +31,11 @@ function draw(surface: QueueSurfaceWire, actions: readonly ActionDescriptorWire[
 }
 
 /** The colour classes only: layout classes may move, a tone may not. */
-const tone = (node: Element | null | undefined): string => {
-  assert(node);
-  return [...node.classList].filter(name => /^(bg-|ring|border-\[color|border-transparent|text-ui-|text-\[color)/u.test(name)).sort().join(' ');
+const tone = (className: string | undefined): string => {
+  assert(className);
+  return className.split(' ').filter(name => /^(bg-|ring|border-\[color|border-transparent|text-ui-|text-\[color)/u.test(name)).sort().join(' ');
 };
 const classes = (list: string): string => list.split(' ').sort().join(' ');
-const subline = (host: Element) => host.querySelector(`[title="${live.value}"]`)?.parentElement;
 const badge = (host: Element) => host.querySelector('[data-queue-labels] [data-slot="badge"]');
 
 const MUTED = 'text-[color:var(--ds-fg-muted)]';
@@ -64,14 +64,27 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
     chip: statusPill('cancelled', 'text-[color:var(--ds-status-cancelled-fg)]') },
 ];
 
-for (const expected of ROWS) {
-  it(`pins the status chip and subline tone of a ${expected.name} row`, () => {
-    const host = draw(surfaceWith(expected.row));
-    assert.equal(badge(host)?.textContent, expected.label);
-    assert.equal(tone(badge(host)), classes(expected.chip));
-    assert.equal(tone(subline(host)), expected.subline);
-  });
-}
+const BADGES = ['waiting', 'failed', 'parked', 'running', 'cancelling', 'queued', 'queued', 'verifiedDone', 'doneWarnings', 'cancelled'];
+
+it('projects the lifecycle chip status and served subline', () => {
+  assert.deepEqual(ROWS.map(({ row }) => rowPresentation(surfaceWith(row)).badge.status), BADGES);
+  for (const expected of ROWS) {
+    const view = rowPresentation(surfaceWith(expected.row));
+    assert.deepEqual(view.subline, { text: live.value, tone: expected.subline }, expected.name);
+  }
+  assert.equal(rowPresentation(surfaceWith({ status: 'queued' })).badge.label, 'Starting');
+  assert.equal(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.label, undefined);
+  assert.deepEqual(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.pauseControl, paused);
+  assert.equal(rowPresentation(surfaceWith({ status: 'running', liveMessage: absent })).subline.text, undefined);
+});
+
+it('renders the lifecycle chip labels and tones through the shared status badge', () => {
+  for (const expected of ROWS) {
+    const chip = badge(draw(surfaceWith(expected.row)));
+    assert.equal(chip?.textContent, expected.label);
+    assert.equal(tone(chip?.getAttribute('class') ?? undefined), classes(expected.chip));
+  }
+});
 
 it('pins every pipeline step title and tone', () => {
   const steps = [
@@ -84,23 +97,38 @@ it('pins every pipeline step title and tone', () => {
     ['cancelled', 'bg-[var(--ds-status-cancelled-mark)]', {}, 'Step cancelled (cancelled)'],
   ] as const;
   // Paused holds the active segment still, so it carries only its table tone.
-  const host = draw(surfaceWith({ status: 'running', pauseControl: paused,
-    pipeline: steps.map(([state, , measured]) => ({ id: `step-${state}`, label: `Step ${state}`, state, ...measured })) }));
-  const segments = [...host.querySelectorAll('[data-queue-progress] > span')];
-  assert.deepEqual(segments.map(segment => segment.getAttribute('title')), steps.map(step => step[3]));
-  assert.deepEqual(segments.map(tone), steps.map(step => classes(step[1])));
+  const pipeline = steps.map(([state, , measured]) => ({ id: `step-${state}`, label: `Step ${state}`, state, ...measured }));
+  const view = rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline }));
+  assert.deepEqual(view.steps.map(step => step.title), steps.map(step => step[3]));
+  assert.deepEqual(view.steps.map(step => tone(step.tone)), steps.map(step => classes(step[1])));
+  assert.equal(view.steps.some(step => step.moving), false);
+  assert.deepEqual(rowPresentation(surfaceWith({ status: 'running', pipeline })).steps.filter(step => step.moving)
+    .map(step => step.id), ['step-active']);
 });
 
+const headerSurface = surfaceWith({ status: 'done', dryRun: true, resolvedInstances: [{ system: 'ucpath', instance: 'test' }],
+  warnings: { state: 'present', count: 2, first: 'Check the record' } });
+
 it('pins the four header chip tones', () => {
-  const host = draw(surfaceWith({ status: 'done', dryRun: true, resolvedInstances: [{ system: 'ucpath', instance: 'test' }],
-    warnings: { state: 'present', count: 2, first: 'Check the record' } }));
-  const chip = (text: string) => [...host.querySelectorAll('span')].find(node => node.textContent === text);
+  const view = rowPresentation(headerSurface);
   const quiet = 'border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]';
-  assert.equal(tone(chip('Person Lookup')), classes(`${quiet} text-[color:var(--ds-recess-fg-quiet)]`));
-  assert.equal(tone(chip('dry run')), classes(`${quiet} text-[color:var(--ds-rehearsal-fg)]`));
-  assert.equal(tone(chip('test')), classes('border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]'));
-  assert.equal(tone(host.querySelector('[title="Check the record"]')),
+  assert.equal(tone(view.chips.workflow), classes(`${quiet} text-[color:var(--ds-recess-fg-quiet)]`));
+  assert.equal(tone(view.chips.rehearsal?.className), classes(`${quiet} text-[color:var(--ds-rehearsal-fg)]`));
+  assert.equal(tone(view.chips.test?.className), classes('border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]'));
+  assert.equal(view.chips.warning?.title, 'Check the record');
+  assert.equal(view.chips.warning?.count, 2);
+  assert.equal(tone(view.chips.warning?.className),
     classes('border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)] text-[color:var(--ds-status-waiting-fg)]'));
+});
+
+it('renders the projected header chips on the row', () => {
+  const host = draw(headerSurface);
+  const chip = (text: string) => [...host.querySelectorAll('span')].find(node => node.textContent === text);
+  const view = rowPresentation(headerSurface);
+  assert.equal(chip('Person Lookup')?.className, view.chips.workflow);
+  assert.equal(chip('dry run')?.className, view.chips.rehearsal?.className);
+  assert.equal(chip('test')?.className, view.chips.test?.className);
+  assert.equal(host.querySelector('[title="Check the record"]')?.className, view.chips.warning?.className);
 });
 
 it('pins the explanation of each linked panel kind', () => {
@@ -110,16 +138,15 @@ it('pins the explanation of each linked panel kind', () => {
     group: 'Opening it lists the people it holds, attention first, and you can open any one of them from there.',
     member: 'Opening it walks the set — previous, next, and a checked mark so you keep your place in it.',
   };
-  const host = draw(surfaceWith({ status: 'running', linkedRuns: Object.keys(explanations).map((panelKind, index) => ({
+  const view = rowPresentation(surfaceWith({ status: 'running', linkedRuns: Object.keys(explanations).map((panelKind, index) => ({
     runId: `00000000-0000-4000-8000-00000000142${index}`, partitionDay: '2026-08-03', workflowId: base.workflowId, label: panelKind, panelKind, status: 'running' })) }));
-  assert.deepEqual([...host.querySelectorAll('[data-demo-row-link]')].map(link => link.getAttribute('title')),
+  assert.deepEqual(view.linkedRuns.map(link => link.title),
     Object.entries(explanations).map(([kind, text]) => `${kind} — this run delegated to it and is waiting on it. ${text}`));
 });
 
 it('withholds the parked note only while a withheld action is still served', () => {
-  const note = (key?: string) => draw(surfaceWith({ status: 'blocked' }), key === undefined ? []
-    : [{ kind: 'navigation', key, label: key, intent: 'neutral', placement: ['menu'], navigate: { kind: 'self' } }])
-    .querySelector('[data-queue-parked-note]')?.textContent;
+  const note = (key?: string) => rowPresentation(surfaceWith({ status: 'blocked' }), { actions: key === undefined ? []
+    : [{ key }] }).parkedNote;
   assert.equal(note(), PARKED_NOTE);
   for (const key of ['rerun', 'delete', 'cancel', 'cancel-tree']) assert.equal(note(key), undefined, key);
   for (const key of ['rename', 'bump', 'check-parked-write', 'recheck-write', 'fail-read-back', 'retry-failed-step']) assert.equal(note(key), PARKED_NOTE, key);
