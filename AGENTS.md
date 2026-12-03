@@ -70,10 +70,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   - Staging PRs from `development` and staging-to-main releases run the portable Ubuntu suites plus
     static, privacy, perf and smoke, and pass only on the green full run of the head's exact
     content. The main-to-staging sync needs no full run.
-  - A red full run on `development` blocks tickets that change files under `src/` until the
-    failing task is reverted or fixed forward. During the hold, tickets with no changes under
-    `src/` may merge with green task CI and a PUSH verdict for the exact head, and fix-forward
-    repairs of the red run may merge with green fast CI and a PUSH verdict for the exact head.
+  - A red full run on `development` blocks no ticket merge. Land with green task CI and any required
+    PUSH verdict valid for the head. File a fix-forward ticket for each failure and link it to the run.
   - Hotfix and manual release checks run the selected suites, including native proofs and
     CodeQL on hotfixes; ready pull requests also build the web bundle for perf and smoke, while
     manual releases skip those jobs. Only the operator starts full-release CI; agents never dispatch or
@@ -98,7 +96,7 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 | Chore | `chore/<area>-<change>`: tooling, tests or docs with no product change; from `origin/development`, one PR into `development` |
 | Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
 | Design | `design/<area>`: mock with real components for operator approval, never merged |
-| Worktree | `.worktrees/<feature>.<lane>` |
+| Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
 | PR title | `<Area>: <what the operator gets>` |
 | Spec | `.work/specs/<feature>.md` |
 | Evidence | `.work/evidence/<feature>/<lane>/`, deleted when the ticket merges |
@@ -107,9 +105,18 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   The production release tool checks out the verified release tag in the main checkout. Keep each
   ticket on one machine and move work between machines only as pushed branches. Commit to the
   ticket branch before handing it off.
+- Workers push their own `task/**` and `feasibility/**` branches without asking.
 - Fetch and merge `origin/development` immediately before the final Task push. Push your
   `task/**` branch and wait for green CI at its exact SHA before review. Open the Task PR after
   the reviewer clears that SHA. Remove the worktree and branch after the PR merges.
+- After merging `development`, use `git range-diff` on the reviewed and new ticket ranges against
+  their respective development bases. Check the resulting ticket diff, including merge resolution.
+  The PUSH verdict carries forward only if the diff is unchanged except for conflict resolution in
+  `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Post the range-diff
+  summary on the issue and land on green task CI at the new head. Other changes require a new review.
+- When a PR changes behavior described in a `docs/reference/` page, a folder's `AGENTS.md`,
+  `README.md` or `DESIGN.md`, update that document in the same PR. Use the Read by task table to
+  find the relevant reference. Reviewers treat stale documentation as a FIX finding.
 - Separate backend and UI lanes for one area; merge the backend first.
 - `main` is released production, `staging` is operator preview, and `development` integrates
   Tasks. Task, fix and chore branches reach `development` through a PR whose body says
@@ -120,6 +127,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   in [repository governance](docs/repository-governance.md).
 - Refer repairs requiring workflow/CI configuration edits, HR write-path changes, weakened guards
   or expanded scope to the operator.
+- File an audit addition that needs paths outside the ticket's ownership as a separate ticket
+  blocked by the original. The original lands as reviewed.
 - Deepening and move tickets may edit these implied owned paths without asking. List each implied
   path used in the PR body.
   - Register new files in guard enumerations such as `docs/guard-inventory.json`, the redaction
@@ -134,7 +143,7 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
     interface cap, stop and close the ticket as not planned.
 - Open the milestone's `development` to `staging` PR when its Features are merged and the exact
   `development` head has a green full run. If the head changes, require a green full run for the
-  new SHA. File a blocking Bug for a red full run and link its repair.
+  new SHA.
 - Release only on the operator's explicit go. Use the [release command](scripts/release/README.md)
   to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - Update the isolated staging and development copies on the operator's request with

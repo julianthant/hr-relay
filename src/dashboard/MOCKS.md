@@ -97,5 +97,5 @@ Julian approved the HUB-R4 composer over HUB-R3 on October 19, 2026 at 2:41 PM P
 22 stylesheets and two theme modules (131 paths). The inventory test and exact path fixture own
 that freeze. Removed presentation contracts are replaced with inclusion/exclusion, geometry, keyboard and interaction assertions.
 
-See [DESIGN.md](DESIGN.md) for composition rules and
+See [DESIGN.md](../../DESIGN.md) for composition rules and
 [the wiring contract](../../docs/reference/frontend-backend-integration.md) for producer acceptance.
