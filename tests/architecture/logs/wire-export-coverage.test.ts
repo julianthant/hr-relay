@@ -63,12 +63,14 @@ function wireExportCoverage(
   for (const { id, schema } of surfaces) locations.set(schema, { surface: id, path: "$" });
   for (const { id, schema } of surfaces) indexSurfaceSchemas(schema, id, "$", new Set(), locations);
 
-  // The Activity selection extends the report at its root, retaining each report field by identity.
+  // The Activity selection extends the report at its root and makes the same volume schema required.
   const activity = surfaces.find(({ id, schema }) => id === "wire/activity-report" && schema === ActivityReportSelectionSchema);
+  const { volume, ...reportFields } = ActivityReportWireSchema.shape;
   const selectedFields: Readonly<Record<string, z.core.$ZodType>> = ActivityReportSelectionSchema.shape;
   if (activity !== undefined && ActivityReportWireSchema._zod.def.catchall instanceof z.core.$ZodNever
     && ActivityReportSelectionSchema._zod.def.catchall instanceof z.core.$ZodNever
-    && Object.entries(ActivityReportWireSchema.shape).every(([key, field]) => field === selectedFields[key])) {
+    && volume.unwrap() === selectedFields.volume
+    && Object.entries(reportFields).every(([key, field]) => field === selectedFields[key])) {
     if (!locations.has(ActivityReportWireSchema)) locations.set(ActivityReportWireSchema, { surface: activity.id, path: "$" });
   }
 
@@ -120,4 +122,7 @@ it("covers the actual wire exports of every reviewed surface module", async () =
   assert.ok(coverage.has("src/models/dashboard/settings-editor.ts EditableSettingsLeafWireSchema"));
   const uncovered = [...coverage].filter(([, location]) => location === undefined).map(([name]) => name);
   assert.deepEqual(uncovered, [], `exported wire schemas without registered coverage:\n  ${uncovered.join("\n  ")}`);
+  assert.deepEqual(coverage.get("src/models/dashboard/activity.ts ActivityReportWireSchema"), {
+    surface: "wire/activity-report", path: "$",
+  });
 });
