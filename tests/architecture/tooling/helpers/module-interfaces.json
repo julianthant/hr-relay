@@ -47,6 +47,12 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/fields",
+      "interfaces": ["src/models/fields/registry.ts", "src/models/fields/field-match.ts"],
+      "private": ["src/models/fields/field-coercers.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
@@ -54,6 +60,12 @@
         "src/workflow-kit/workflow-projections.ts",
         "src/workflow-kit/workflow-terminal.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/kit",
+      "interfaces": ["src/dashboard/kit/kit-page.tsx"],
+      "private": ["src/dashboard/kit/sections/**"],
       "frozenImports": []
     }
   ],
