@@ -49,7 +49,7 @@ async function checkedShutdownBackup(admission: RuntimeAdmission, manifestPath: 
 }
 
 // `known` holds backups already checked in this same quit; an unchanged file identity lets them stand without another read.
-async function shutdownBackups(admission: RuntimeAdmission, clock: Clock, known: readonly CheckedShutdownBackup[] = []) {
+async function shutdownBackups(admission: RuntimeAdmission, known: readonly CheckedShutdownBackup[] = []) {
   const directory = join(admission.stateRoot, "backups", "authority");
   const checked: CheckedShutdownBackup[] = [];
   for (const name of readdirSync(directory).filter(name => ShutdownManifest.test(name))) {
@@ -59,33 +59,40 @@ async function shutdownBackups(admission: RuntimeAdmission, clock: Clock, known:
     const prior = known.find(value => value.manifestPath === join(directory, name) && canonicalJsonStringify(value.files) === canonicalJsonStringify(files));
     const proof = prior ?? await checkedShutdownBackup(admission, join(directory, name));
     assertFilesUnchanged(files);
-    if (name !== `${proof.manifest.backupFileName}.manifest.json` || Date.parse(proof.manifest.createdAt) > clock.nowMs()) throw new Error("shutdown-backup-retention-invalid");
+    if (name !== `${proof.manifest.backupFileName}.manifest.json`) throw new Error("shutdown-backup-retention-invalid");
     checked.push({ ...proof, files });
   }
-  return checked.sort((left, right) => newerFirst(left.manifest, right.manifest));
+  return checked.sort((left, right) => Date.parse(right.manifest.createdAt) - Date.parse(left.manifest.createdAt)
+    || right.manifest.authorityGeneration - left.manifest.authorityGeneration);
 }
 
-type BackupOrder = Pick<CheckedShutdownBackup["manifest"], "createdAt" | "authorityGeneration" | "backupFileName">;
-/** Negative when `left` is the newer backup; a frozen clock gives backups one creation time, so the generation decides. */
-function newerFirst(left: BackupOrder, right: BackupOrder): number {
-  return Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.authorityGeneration - left.authorityGeneration
-    || right.backupFileName.localeCompare(left.backupFileName);
+type BackupOrder = Pick<CheckedShutdownBackup["manifest"], "createdAt" | "authorityGeneration">;
+
+// A clock correction can make time and generation disagree. Retirement needs agreement and at least one strict advance.
+function isProvenNewer(candidate: BackupOrder, older: BackupOrder): boolean {
+  const time = Date.parse(candidate.createdAt) - Date.parse(older.createdAt);
+  const generation = candidate.authorityGeneration - older.authorityGeneration;
+  return time >= 0 && generation >= 0 && (time > 0 || generation > 0);
 }
 
-export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, clock: Clock, known: readonly CheckedShutdownBackup[] = []): Promise<void> {
+function hasThreeNewerBackups(checked: readonly CheckedShutdownBackup[], older: BackupOrder): boolean {
+  return checked.filter(value => isProvenNewer(value.manifest, older)).length >= 3;
+}
+
+export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _clock: Clock, known: readonly CheckedShutdownBackup[] = []): Promise<void> {
   const admission = requireRuntimeAdmission(input), directory = join(admission.stateRoot, "backups", "authority");
   admission.assertAuthorityBackupWrite(directory);
   const pending = retirementPaths(admission.stateRoot);
   if (pending.length !== 0) assertMaintenanceCustodyAvailable("backup-retirement");
   for (const path of pending) {
-    const current = await shutdownBackups(admission, clock, known);
+    const current = await shutdownBackups(admission, known);
     const file = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
     if (file === undefined) throw new Error("shutdown-backup-retirement-missing");
     const manifest = AuthorityBackupManifestSchema.parse(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(file.bytes)));
     const binding = admission.profileBinding;
     if (basename(path) !== `${manifest.backupFileName}.manifest.json${Retiring}` || manifest.installationId !== binding.installationId
       || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== AuthorityDatabase.sourceDatabaseIdentity(admission.authorityBackupExpectedSource())
-      || current.filter(value => newerFirst(value.manifest, manifest) < 0).length < 3) throw new Error("shutdown-backup-retirement-unproved");
+      || !hasThreeNewerBackups(current, manifest)) throw new Error("shutdown-backup-retirement-unproved");
     const backupPath = join(directory, manifest.backupFileName);
     if (manifest.logFiles !== undefined) {
       for (const name of LOG_DATABASE_NAMES) {
@@ -128,9 +135,13 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
   await resumeShutdownBackupRetirement(admission, clock);
   assertMaintenanceCustodyAvailable("backup-retirement");
   // The fresh backup is byte-checked again here: its files may have changed since the backup request verified them.
-  const checked = await shutdownBackups(admission, clock);
-  if (checked[0]?.manifestPath !== fresh.manifestPath || canonicalJsonStringify(checked[0].manifest) !== canonicalJsonStringify(fresh.manifest)) throw new Error("shutdown-backup-retention-unproved");
-  for (const previous of checked.slice(3)) {
+  const checked = await shutdownBackups(admission);
+  const verified = checked.find(value => value.manifestPath === fresh.manifestPath && value.backupPath === fresh.backupPath);
+  if (verified === undefined || canonicalJsonStringify(verified.manifest) !== canonicalJsonStringify(fresh.manifest)
+    || checked.some(value => value.manifest.authorityGeneration > fresh.manifest.authorityGeneration
+      && isProvenNewer(value.manifest, fresh.manifest))) throw new Error("shutdown-backup-retention-unproved");
+  for (const previous of checked) {
+    if (!isProvenNewer(verified.manifest, previous.manifest) || !hasThreeNewerBackups(checked, previous.manifest)) continue;
     const target = `${previous.manifestPath}${Retiring}`;
     if (existsSync(target)) throw new Error("shutdown-backup-retirement-busy");
     assertFilesUnchanged(previous.files);
