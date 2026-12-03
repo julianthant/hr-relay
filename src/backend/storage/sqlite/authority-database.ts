@@ -107,7 +107,8 @@ import { TimelineRecordError, createTimelineRepository, timelineEventFromRow } f
 import { openDashboardLogReader } from "./profile-local-databases.js";
 import { readDashboardLogPage } from "../events/timeline-reader.js";
 import { countActivityConfirmations, selectTransactions } from "./transaction-selection.js";
-import { createWorkbookLibraryRepository, hasOnlyInitialWorkbookType } from "./workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
+import { hasOnlyInitialWorkbookType } from "./workbook-migrations.js";
 import { DryRunScenarioResultSchema } from "../../../models/trust/dry-run-scenario-result.js";
 import { DryRunWriteSafetyCountsSchema } from "../../../models/trust/dry-run-scenario.js";
 import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
