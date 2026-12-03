@@ -161,7 +161,7 @@
     "src/dashboard/state/run-wiring-adapter.ts#useRunWiring": 425,
     "src/dashboard/state/spreadsheet-wiring-adapter.ts#createSpreadsheetWiringAdapter": 325,
     "src/dashboard/surfaces/assistant/assistant-controller-model.ts#createAssistantController": 325,
-    "src/dashboard/surfaces/queue/queue-row.tsx#QueueRow": 250,
+    "src/dashboard/surfaces/queue/queue-row.tsx#QueueRow": 244,
     "src/dashboard/surfaces/run-start/run-start.tsx#RunStartDialog": 571,
     "src/dashboard/surfaces/settings/editor/settings-editor-model.ts#useEditableSettings": 249,
     "src/dashboard/surfaces/settings/general/chatgpt-account-model.ts#createServedChatGptAccountPort": 258,

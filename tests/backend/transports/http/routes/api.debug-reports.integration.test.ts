@@ -32,6 +32,34 @@ it("links a dashboard report to a known run and leaves absent run identities unl
   } finally { await f.dispose(); }
 });
 
+it("records a debug report at 64 KiB and refuses one extra byte before JSON parsing", async () => {
+  const f = await resolutionFixture();
+  try {
+    const app = resolutionApp(f);
+    const reportId = randomUUID();
+    const json = JSON.stringify({ reportId, clientId: "browser", release: "test", route: "/", surface: "app",
+      code: "DASHBOARD_UNHANDLED_ERROR", message: "Synthetic failure" });
+    const body = json.padEnd(64 * 1024);
+    const request = new Request("http://localhost/api/v1/debug/errors", {
+      method: "POST", headers: { origin: "http://localhost", host: "localhost", "content-type": "application/json" }, body,
+    });
+    const accepted = await app.request(request);
+    assert.equal(accepted.status, 201);
+    assert.deepEqual(await accepted.json(), { state: "recorded", reportId });
+    assert.equal(request.body?.locked, false);
+
+    const refused = await app.request(new Request(request.url, {
+      method: "POST", headers: request.headers, body: body + "x",
+    }));
+    assert.equal(refused.status, 413);
+    assert.deepEqual(await refused.json(), {
+      state: "error", code: "DEBUG_REPORT_SIZE_LIMIT", message: "Dashboard error reports are limited to 64 KiB.", retryable: false,
+    });
+    assert.equal(f.db.authority.timelineEvents.debugPage({}).filter(row =>
+      row.payload.kind === "debug" && row.payload.event.correlationId === reportId).length, 1);
+  } finally { await f.dispose(); }
+});
+
 it("forwards the currently open run through the typed client's report path", async () => {
   const f = await resolutionFixture();
   try {
