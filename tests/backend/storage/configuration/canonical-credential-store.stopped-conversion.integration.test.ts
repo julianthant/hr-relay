@@ -24,6 +24,19 @@ import { writeStoppedProfileControlPredecessor } from "../../../support/fixtures
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
+const adaptedAdmissions = vi.hoisted(() => new WeakSet<RuntimeAdmission>());
+vi.mock("../../../../src/backend/storage/admission/admission-identity.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/storage/admission/admission-identity.js")>();
+  return {
+    ...actual,
+    requireRuntimeAdmission(value: RuntimeAdmission | undefined, publication?: Parameters<RuntimeAdmission["assertLive"]>[0]) {
+      if (value === undefined || !adaptedAdmissions.has(value)) return actual.requireRuntimeAdmission(value, publication);
+      value.assertLive(publication);
+      return value;
+    },
+  };
+});
+
 const encode = (value: unknown) => Buffer.from(canonicalJsonStringify(value));
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const unavailable = { code: "CREDENTIAL_UNAVAILABLE" };
@@ -82,12 +95,38 @@ async function legacyFixture() {
         const claim = control.profileInventory(f.profileId), admission = RuntimeAdmission.forStoppedControlInventory(claim);
         const source = admission.readStoppedControlCredentialInventorySource(claim);
         assert.equal(source.credentialFormat, "legacy");
-        const paths = credentialPaths(f.stateRoot, f.profileRoot, f.profileId);
+        const paths = credentialPaths(f.stateRoot, f.profileRoot, f.profileId), context = admission.readInstallationContext();
         const nativeKey = new FakeKeyringEntry("Relay", f.nativeKeyAccount);
+        const assertHeld = () => f.lifetime.assertHeld();
+        let owner = admission;
         return {
-          admission, claim, source, paths, nativeKey,
-          assertHeld: () => f.lifetime.assertHeld(),
-          prepare: (input: Parameters<typeof prepareStoppedCanonicalCredentials>[3] = records) => prepareStoppedCanonicalCredentials(admission, claim, source.conversionOperationId, input, []),
+          get admission() { return owner; },
+          claim, source, paths, nativeKey, assertHeld,
+          useSource(observed: ReturnType<RuntimeAdmission["readStoppedControlCredentialInventorySource"]>, current = false) {
+            const overrides = {
+              assertLive: assertHeld,
+              readStoppedControlCredentialInventorySource(request: typeof claim) {
+                assertHeld();
+                assert.equal(request, claim);
+                return observed;
+              },
+              ...(current ? {
+                readInstallationContext: () => context,
+                assertStoppedIncompleteProfileInventory: assertHeld,
+                assertStoppedStartupRecoveryDatabase: assertHeld,
+              } : {}),
+            } satisfies Partial<RuntimeAdmission>;
+            owner = new Proxy(admission, {
+              get(target, property) {
+                if (Object.hasOwn(overrides, property)) return Reflect.get(overrides, property);
+                const value: unknown = Reflect.get(target, property, target);
+                return typeof value === "function" ? value.bind(target) : value;
+              },
+            });
+            adaptedAdmissions.add(owner);
+          },
+          prepare: (input: Parameters<typeof prepareStoppedCanonicalCredentials>[3] = records) =>
+            prepareStoppedCanonicalCredentials(owner, claim, source.conversionOperationId, input, []),
           async close() {
             vi.restoreAllMocks();
             try { admission.release(); control.release(); }
@@ -114,10 +153,7 @@ function grantPlan(f: LegacyFixture, plan: CanonicalCredentialConversionPlan) {
     assert.equal(id, f.source.conversionOperationId);
     assert.equal(hash, plan.digest);
   };
-  vi.spyOn(f.admission, "assertLive").mockImplementation(f.assertHeld);
-  return vi.spyOn(f.admission, "readStoppedControlCredentialInventorySource").mockReturnValue({
-    ...f.source, assertCanonicalConversion: assertGrant, assertCanonicalPublication: assertGrant,
-  });
+  f.useSource({ ...f.source, assertCanonicalConversion: assertGrant, assertCanonicalPublication: assertGrant });
 }
 
 function planFrame(plan: CanonicalCredentialConversionPlan) {
@@ -206,7 +242,6 @@ it("refuses malformed, digest-mismatched and foreign conversion plans before rea
       head: { ...plan.operation.head, profileId: foreign, key: { ...plan.operation.head.key, profileId: foreign } } })]) {
       grantPlan(f, candidate);
       refused(f.paths, () => inspectStoppedCanonicalConversion(f.admission, f.claim, candidate), unavailable);
-      vi.restoreAllMocks();
     }
     assert.deepEqual(contents(f.paths), before);
   } finally { await f.close(); }
@@ -229,8 +264,7 @@ it.each([
   const f = await legacyFixture();
   try {
     // Keep the admitted witness while changing its physical source.
-    vi.spyOn(f.admission, "assertLive").mockImplementation(f.assertHeld);
-    vi.spyOn(f.admission, "readStoppedControlCredentialInventorySource").mockReturnValue({ ...f.source, revalidateSource: f.assertHeld });
+    f.useSource({ ...f.source, revalidateSource: f.assertHeld });
     change(f);
     refused(f.paths, f.prepare, unsupported);
   } finally { await f.close(); }
@@ -239,8 +273,7 @@ it.each([
 it("refuses to prepare while a credential operation is pending", async () => {
   const f = await legacyFixture();
   try {
-    vi.spyOn(f.admission, "assertLive").mockImplementation(f.assertHeld);
-    vi.spyOn(f.admission, "readStoppedControlCredentialInventorySource").mockReturnValue({ ...f.source, revalidateSource: f.assertHeld });
+    f.useSource({ ...f.source, revalidateSource: f.assertHeld });
     write(f.paths.operation, { synthetic: "pending" });
     refused(f.paths, f.prepare, pending);
   } finally { await f.close(); }
@@ -281,7 +314,7 @@ it("refuses to prepare or publish a legacy plan for a current canonical inventor
   const f = await legacyFixture();
   try {
     const plan = f.prepare();
-    vi.spyOn(f.admission, "readStoppedControlCredentialInventorySource").mockReturnValue({ ...f.source, credentialFormat: "canonical" });
+    f.useSource({ ...f.source, credentialFormat: "canonical" });
     refused(f.paths, f.prepare, unsupported);
     refused(f.paths, () => publishStoppedCanonicalCredentials(f.admission, f.claim, plan), unsupported);
   } finally { await f.close(); }
@@ -417,6 +450,14 @@ it.each(["pending operation", "missing head", "foreign head binding", "missing p
   },
 );
 
+it("refuses stopped restore capture when its head directory is missing", async () => {
+  const f = await stoppedProfileFixture();
+  try {
+    renameSync(dirname(f.paths.head), dirname(f.paths.head) + ".before");
+    refused(f.paths, f.capture, unavailable);
+  } finally { await f.close(); }
+});
+
 it.each(["missing", "different bytes", "different inode"] as const)(
   "refuses stopped restore capture and protected reads when the final head has %s",
   async change => {
@@ -454,14 +495,8 @@ function writeCanonicalFiles(f: LegacyFixture, plan: CanonicalCredentialConversi
 async function currentFixture() {
   const f = await legacyFixture();
   try {
-    const plan = f.prepare(), context = f.admission.readInstallationContext();
-    vi.spyOn(f.admission, "assertLive").mockImplementation(f.assertHeld);
-    vi.spyOn(f.admission, "readInstallationContext").mockReturnValue(context);
-    vi.spyOn(f.admission, "readStoppedControlCredentialInventorySource").mockReturnValue({
-      ...f.source, credentialFormat: "canonical", revalidateSource: f.assertHeld,
-    });
-    vi.spyOn(f.admission, "assertStoppedIncompleteProfileInventory").mockImplementation(f.assertHeld);
-    vi.spyOn(f.admission, "assertStoppedStartupRecoveryDatabase").mockImplementation(f.assertHeld);
+    const plan = f.prepare();
+    f.useSource({ ...f.source, credentialFormat: "canonical", revalidateSource: f.assertHeld }, true);
     writeCanonicalFiles(f, plan);
     return {
       ...f, plan, inspect: () => inspectStoppedCurrentCanonicalCredentials(f.admission, f.claim),
@@ -525,11 +560,7 @@ it.each(["chatgpt", "protected", "duo"] as const)("refuses incomplete capture wi
       ...(kind === "protected" ? { protected: { revision: 0, value: null } } : {}),
       ...(kind === "chatgpt" ? { chatgpt: { revision: 1, value: { synthetic: "account" } } } : {}),
     });
-    const context = f.admission.readInstallationContext();
-    vi.spyOn(f.admission, "assertLive").mockImplementation(f.assertHeld);
-    vi.spyOn(f.admission, "readInstallationContext").mockReturnValue(context);
-    vi.spyOn(f.admission, "assertStoppedIncompleteProfileInventory").mockImplementation(f.assertHeld);
-    vi.spyOn(f.admission, "assertStoppedStartupRecoveryDatabase").mockImplementation(f.assertHeld);
+    f.useSource({ ...f.source, credentialFormat: "canonical", revalidateSource: f.assertHeld }, true);
     writeCanonicalFiles(f, plan);
     if (kind === "duo") {
       const file = privateFiles.readPrivateFile(f.paths.duo, { label: "protected.json", maxBytes: 4096 });
