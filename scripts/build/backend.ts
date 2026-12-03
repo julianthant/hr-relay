@@ -69,7 +69,7 @@ const STAGING = /^[a-f0-9]{64}\.[a-f0-9-]{36}\.next$/u;
 const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 
 /**
- * One bundle per process and thread entry under app/, behind a compile-cache stub; packages stay in node_modules, so native modules and playwright load as before.
+ * Process and thread entries and their shared chunks live under app/, behind compile-cache stubs. Packages stay in node_modules.
  * A build is an immutable generation folder named by the hash of its bytes: it is written in a fresh staging folder, renamed to its name, and published
  * by replacing the `current` pointer file, which names the current and previous generations and is the single atomic switch. A published generation is never written or renamed again.
  * Returns the generation name. `starts` overrides the folder whose entries the bundle starts; its own generation by default.
@@ -88,7 +88,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
   const result = await build({
     absWorkingDir: ROOT,
     entryPoints: Object.entries(entries).map(([out, source]) => ({ in: source, out })),
-    outdir: bundles, bundle: true, platform: "node", target: "node26", format: "esm", packages: "external",
+    outdir: bundles, bundle: true, splitting: true, platform: "node", target: "node26", format: "esm", packages: "external",
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
     define: { RELAY_BACKEND_BUNDLE: "true" },
     banner: { js: `import { fileURLToPath as __relayFileURLToPath } from "node:url";\nconst RELAY_BUNDLE_ROOT = ${starts === undefined ? '__relayFileURLToPath(new URL("..", import.meta.url))' : JSON.stringify(starts)};` },

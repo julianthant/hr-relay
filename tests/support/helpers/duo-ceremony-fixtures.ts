@@ -13,8 +13,11 @@ import { FingerprintSchema, WorkerIdSchema } from "../../../src/rules/identity/i
 import type { BrowserSystemId, WorkerId } from "../../../src/rules/identity/ids.js";
 import { AuthorityDatabase, syntheticDatabasePath } from "./synthetic-database-admission.js";
 import { testWorkerPorts } from "../fixtures/run-lifecycle-fixtures.js";
-import { personLookupDescriptor } from "./registered-workflows.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { personLookupWorkflow } from "../../../src/workflows/person-lookup/workflow.js";
 import { closeFixtures } from "./duo-ceremony-cleanup.js";
+
+const personLookupDescriptor = compileWorkflow(personLookupWorkflow).descriptor;
 
 export const FIXTURE_DUO_CREDENTIAL_KEY = FingerprintSchema.parse("d0".repeat(32));
 
