@@ -27,9 +27,10 @@ afterEach(() => {
 
 function open(database: DatabaseSync, sync: WorkbookSyncDownload) {
   const transaction = <T>(work: () => T): T => {
-    database.exec('BEGIN IMMEDIATE');
-    try { const result = work(); database.exec('COMMIT'); return result; }
-    catch (error) { database.exec('ROLLBACK'); throw error; }
+    const nested = database.isTransaction;
+    database.exec(nested ? 'SAVEPOINT workbook_sync' : 'BEGIN IMMEDIATE');
+    try { const result = work(); database.exec(nested ? 'RELEASE workbook_sync' : 'COMMIT'); return result; }
+    catch (error) { database.exec(nested ? 'ROLLBACK TO workbook_sync; RELEASE workbook_sync' : 'ROLLBACK'); throw error; }
   };
   const repository = createWorkbookLibraryRepository({ database, read: transaction, mutate: work => transaction(() => work().result) });
   const clock = manualClock(new Date(at));

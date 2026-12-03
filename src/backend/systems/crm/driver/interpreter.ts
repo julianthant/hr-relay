@@ -508,7 +508,7 @@ async function readOnboardingDates(
       if (JSON.stringify(restoredRows) !== JSON.stringify(queryRows)) throw new Error("CRM date results changed before capture");
       assertCurrent();
       recordBrowserAction("read", "crm.onboarding.restored-results", JSON.stringify(restoredRows));
-      if (records.size > 0) break;
+      if (records.size > 1) break;
     }
     if (records.size !== 1) {
       assertCurrent();

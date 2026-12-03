@@ -6,6 +6,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { CommandRequest, CommandResult, BulkRunCommandOutcome, DashboardCommandRequest } from "../../../rules/commands/commands.js";
 import type { DashboardDayWire, QueueSurfaceWire } from "../../../models/dashboard/projection.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
+import { isQueueMember } from "../../../models/dashboard/queue-parent.js";
 import type { CommandReadbackVerification } from "./command-executor.js";
 import { lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 /** Turning a SERVED action descriptor into the ONE command envelope (ref frontend-backend-integration
@@ -70,6 +71,7 @@ export interface CommandContext {
   readonly parkedWrite?: ParkedWriteDetailWire | undefined;
   readonly childRetry?: RunDetailWire["childRetry"];
   readonly batchMemberRetry?: QueueSurfaceWire;
+  readonly queueMemberRetry?: QueueSurfaceWire | undefined;
   readonly transactionId?: string | undefined;
   readonly workbookWrite?: RunWorkbookWritesWire["operations"][number];
   readonly workbookAnswer?: Extract<CommandRequest, { type: "resolve-workbook-row" }>["payload"];
@@ -171,6 +173,13 @@ export function composeCommandRequest(
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The workbook row choice is unavailable." };
     }
     case "retry": {
+      const member = context.queueMemberRetry;
+      if (context.source === "queue" && action.key === "retry-member" && member?.runId === target.runId
+        && member.status === "failed" && isQueueMember(member) && member.workflowUnavailable !== true
+        && member.rowRevision === target.expectedVersion && action.expectedVersion === target.expectedVersion
+        && member.actions.some(served => canonicalJsonStringify(served) === canonicalJsonStringify(action))) {
+        return { state: "ready", request: { ...envelope, family: "run", type: "retry", target: { runId: target.runId, expectedVersion: target.expectedVersion } } };
+      }
       if (context.source === "run-detail" && context.childRetry?.kind === "command" && context.childRetry.command === "retry"
         && context.childRetry.key === "retry-child" && action.expectedVersion === target.expectedVersion
         && canonicalJsonStringify(action) === canonicalJsonStringify(context.childRetry)) {

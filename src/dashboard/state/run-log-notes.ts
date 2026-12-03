@@ -4,9 +4,15 @@ import type { LogEntry, LogScreenshot, LogStep } from "../surfaces/run-detail/lo
 import type { LogTimelineState } from "../surfaces/run-detail/logs/log-timeline-model.js";
 import { SYSTEM_NAME } from "../surfaces/shared/status/system-chip-model.js";
 
-export const TIMELINE_STATE: Record<RunDetailWire["timeline"]["events"][number]["state"], LogTimelineState> = {
+type TimelineEventState = RunDetailWire["timeline"]["events"][number]["state"];
+
+const TIMELINE_STATE: Record<TimelineEventState, LogTimelineState> = {
   pending: "pending", active: "active", done: "completed", failed: "failed", blocked: "waiting", cancelled: "cancelled", skipped: "skipped",
 };
+
+export function timelineState(state: TimelineEventState): LogTimelineState {
+  return TIMELINE_STATE[state];
+}
 
 export function systemName(system: string | undefined): string | undefined {
   return system === undefined || system === "local" || system === "workflow" ? undefined : new Map<string, string>(Object.entries(SYSTEM_NAME)).get(system) ?? system;
@@ -18,11 +24,15 @@ export function entryWithSystem(entry: LogEntry, system: string): LogEntry {
   return entry.kind === "decision" && entry.decision.screenshots !== undefined ? { ...entry, decision: { ...entry.decision, screenshots: named(entry.decision.screenshots) } } : entry;
 }
 
-export const WRITE_STATE_NOTE = {
+const WRITE_STATE_NOTE = {
   "not-attempted": "No changes were made.", prepared: "A change was prepared but not sent.",
   attempting: "The change may not have been sent.", committed: "The change was saved but not confirmed.",
   verified: "The change was saved and read back.", unknown: "The result is unknown. Check the system before continuing.",
 } as const;
+
+export function writeStateNote(state: keyof typeof WRITE_STATE_NOTE): string {
+  return WRITE_STATE_NOTE[state];
+}
 
 export const reasoned = (text: string, reason: string | undefined): string => {
   const why = reason === undefined ? undefined : operatorActionReason(reason);
@@ -84,7 +94,7 @@ export function heldSteps(held: RunDetailWire["heldBeforeStart"]): readonly LogS
 }
 
 /** The served cancelled ending closes the log; it is a run-level fact, never a node's timeline event. */
-export const RUN_CANCELLED_STEP_ID = "run-cancelled";
+const RUN_CANCELLED_STEP_ID = "run-cancelled";
 export function cancelledEnding(cancellation: RunDetailWire["cancellation"]): readonly LogStep[] {
   if (cancellation === undefined) return [];
   const time = formatTimeWithSeconds(cancellation.at);
@@ -92,7 +102,7 @@ export function cancelledEnding(cancellation: RunDetailWire["cancellation"]): re
 }
 
 /** The run-level decision (paused, stalled, cancelling) closes the log; a failed member's retry stays the header icon. */
-export const RUN_DECISION_STEP_ID = "run-decision";
+const RUN_DECISION_STEP_ID = "run-decision";
 export function runDecisionStep(decision: RunDetailWire["decision"], lastTime: string | undefined): readonly LogStep[] {
   if (decision === undefined || decision.type === "member-failed") return [];
   const time = lastTime ?? "—";

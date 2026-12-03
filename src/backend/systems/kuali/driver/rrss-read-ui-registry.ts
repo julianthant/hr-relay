@@ -21,16 +21,14 @@ import {
   KUALI_RRSS_TRANSACTION_NUMBER_FIELD,
   KUALI_SEPARATION_FORM_TYPE,
 } from "../../../../models/ui/kuali-separation-document.js";
-import { KUALI_RRSS_SPACE_ID } from "./rrss-identity-ui-registry.js";
-
-// Separate evidence manifests retain each surface's own verification timestamp.
-export const READ_FIXTURE_EVIDENCE = "tests/support/fixtures/ui/kuali/separation-document.fixture.json";
-
-export const READ_LIVE_EVIDENCE = "tests/support/fixtures/ui/kuali/separation-document.live.json";
+import {
+  KUALI_RRSS_SPACE_ID,
+  READ_FIXTURE_EVIDENCE,
+  READ_LIVE_EVIDENCE,
+  READ_VERIFIED_AT,
+} from "./rrss-registry-evidence.js";
 
 const READ_SURFACE_SCENARIO = "ui/kuali-separation-document-read-surface";
-
-export const READ_VERIFIED_AT = "2026-08-14";
 
 function readVerification(legacyKey: string) {
   return {

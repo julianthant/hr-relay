@@ -205,13 +205,14 @@ export function writeFlatArchiveCopies(root: string, source: FlatArchiveSource, 
   assertDestination();
   const files = flatArchiveFiles(source), copied = join(root, "files");
   if (lstatSync(copied, { throwIfNoEntry: false }) !== undefined) {
-    const existing = inventory(copied, "");
-    const directories = new Set([""]);
-    for (const entry of existing) for (let path = dirname(entry.file.path); path !== "."; path = dirname(path)) directories.add(path);
-    if (unpublishedDraftAbortMembership(copied).some(entry => entry.directory && !directories.has(entry.path))) throw new Error("flat-archive-copy-prefix-refused");
+    const existing = inventory(copied, "").map(({ file: { path, digest, size } }) => ({ path, digest, size }))
+      .sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
     const prefix = files.slice(0, existing.length);
-    if (canonicalJsonStringify(existing.map(entry => ({ path: entry.file.path, digest: entry.file.digest, size: entry.file.size })))
-      !== canonicalJsonStringify(prefix.map(entry => ({ path: entry.path, digest: entry.digest, size: entry.size })))) throw new Error("flat-archive-copy-prefix-refused");
+    if (canonicalJsonStringify(existing) !== canonicalJsonStringify(prefix.map(({ path, digest, size }) => ({ path, digest, size })))) throw new Error("flat-archive-copy-prefix-refused");
+    const directories = new Set([""]);
+    // Parent creation can finish before the next file is written.
+    for (const entry of files.slice(0, prefix.length + 1)) for (let path = dirname(entry.path); path !== "."; path = dirname(path)) directories.add(path);
+    if (unpublishedDraftAbortMembership(copied).some(entry => entry.directory && !directories.has(entry.path))) throw new Error("flat-archive-copy-prefix-refused");
   }
   for (const entry of files) {
     assertCurrent(); assertDestination();

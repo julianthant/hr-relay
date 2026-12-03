@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { posix } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, posix } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { developmentRatchetBase, DEVELOPMENT_REF, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const IMPORT_ROOTS = ["src", "scripts", "tests"];
 const REEXPORT_ROOTS = ["src/", "scripts/"];
 const MANIFEST_PATH = "tests/architecture/tooling/helpers/module-interfaces.json";
-const DEVELOPMENT = "refs/remotes/origin/development";
 const DESIGN_SYSTEM_BARREL = "src/dashboard/ds/ui.tsx";
 
 const manifestSchema = z.strictObject({
@@ -18,6 +18,7 @@ const manifestSchema = z.strictObject({
     folder: z.string(),
     interfaces: z.array(z.string()).min(1),
     private: z.array(z.string()).min(1),
+    privateImporters: z.array(z.string()).min(1).optional(),
     frozenImports: z.array(z.strictObject({ importer: z.string(), target: z.string() })),
   })),
   frozenReexportFiles: z.array(z.string()),
@@ -124,9 +125,9 @@ function auditSources(manifest: Manifest, sources: Sources): string[] {
       const target = resolveImport(importer, specifier, sources);
       if (target === undefined) continue;
       for (const module of privateOwners.get(target) ?? []) {
-        if (importer.startsWith(`${module.folder}/`)) continue;
+        if (module.privateImporters?.includes(importer) ?? importer.startsWith(`${module.folder}/`)) continue;
         const key = importKey(importer, target);
-        if (frozenImports.get(module)?.has(key)) used.add(key);
+        if (module.privateImporters === undefined && frozenImports.get(module)?.has(key)) used.add(key);
         else importViolations.add(`${importer}: imports private ${target}; import ${module.interfaces.join(" or ")} instead.`);
       }
     }
@@ -187,12 +188,12 @@ function git(args: string[]): string {
   return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
-function auditDevelopment(head: Manifest): string[] {
-  const commit = git(["rev-parse", "--verify", `${DEVELOPMENT}^{commit}`]).trim();
-  const paths = new Set(git(["ls-tree", "-r", "--name-only", commit, "--", ...IMPORT_ROOTS]).split("\n"));
-  const read = (path: string) => paths.has(path) ? git(["show", `${commit}:${path}`]) : undefined;
+function auditDevelopment(head: Manifest, readGit = git): string[] {
+  const commit = developmentRatchetBase(readGit);
+  const paths = new Set(readGit(["ls-tree", "-r", "--name-only", commit, "--", ...IMPORT_ROOTS]).split("\n"));
+  const read = (path: string) => paths.has(path) ? readGit(["show", `${commit}:${path}`]) : undefined;
   const base = paths.has(MANIFEST_PATH)
-    ? manifestSchema.parse(JSON.parse(git(["show", `${commit}:${MANIFEST_PATH}`])))
+    ? manifestSchema.parse(JSON.parse(readGit(["show", `${commit}:${MANIFEST_PATH}`])))
     : { modules: [], frozenReexportFiles: [] };
   return auditShrink(head, base, { has: path => paths.has(path), get: read });
 }
@@ -230,6 +231,36 @@ describe("module interface lock", () => {
       ...(target === "development" ? auditDevelopment(manifest) : []),
     ];
     assert.deepEqual(violations, [], violations.join("\n"));
+  });
+
+  it("keeps a task's frozen imports when development removes them after the task branches", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "relay-module-interfaces-"));
+    const readGit: typeof git = args => execFileSync("git", args, { cwd, encoding: "utf8" });
+    const manifestPath = join(cwd, MANIFEST_PATH);
+    const frozen = { importer: "src/outside.ts", target: "src/kit/helper.ts" };
+    const base: Manifest = { modules: [{ ...KIT, frozenImports: [frozen] }], frozenReexportFiles: [] };
+    const cleaned: Manifest = { ...base, modules: [KIT] };
+    const commit = (manifest: Manifest) => {
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      readGit(["add", MANIFEST_PATH]);
+      readGit(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Set frozen imports"]);
+    };
+    try {
+      readGit(["init", "-q", "-b", "development"]);
+      mkdirSync(dirname(manifestPath), { recursive: true });
+      commit(base);
+      commit(cleaned);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
+      readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
+      commit(base);
+      assert.deepEqual(auditShrink(base, cleaned, new Map()), [
+        "src/outside.ts -> src/kit/helper.ts: frozen import is not on development; the list can only shrink.",
+      ]);
+      assert.deepEqual(auditDevelopment(base, readGit), []);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it("rejects an outside import of a private file and admits the interface", () => {
@@ -270,6 +301,41 @@ describe("module interface lock", () => {
     ]);
     const frozen = { ...KIT, frozenImports: [{ importer: "tests/kit/helper.test.ts", target: "src/kit/helper.ts" }] };
     assert.deepEqual(fixture({ "tests/kit/helper.test.ts": mirrored }, frozen), []);
+  });
+
+  it("allows only the listed importer when private imports are restricted", () => {
+    const module = { ...KIT, privateImporters: ["src/kit/kit.ts"] };
+    const privateImport = fixtureText("outside-private").replace("./kit/helper.js", "./helper.js");
+    assert.deepEqual(fixture({ "src/kit/kit.ts": privateImport }, module), []);
+    assert.deepEqual(fixture({ "src/kit/kit.ts": privateImport, "src/kit/other.ts": privateImport }, module), [
+      "src/kit/other.ts: imports private src/kit/helper.ts; import src/kit/kit.ts instead.",
+    ]);
+  });
+
+  it.each([
+    "action-list-ui-registry",
+    "rrss-finalization-ui-registry",
+    "rrss-identity-ui-registry",
+    "rrss-read-ui-registry",
+  ])("allows only the Kuali UI registry to import %s", (fragment) => {
+    const folder = "src/backend/systems/kuali/driver";
+    const registry = `${folder}/ui-registry.ts`;
+    const target = `${folder}/${fragment}.ts`;
+    const sibling = `${folder}/interpreter.ts`;
+    const outside = "tests/outside.ts";
+    const manifest = manifestSchema.parse(JSON.parse(readFileSync(MANIFEST_PATH, "utf8")));
+    const module = manifest.modules.find((entry) => entry.folder === folder);
+    assert.ok(module, "the Kuali UI registry module must be registered");
+    const sources = new Map([
+      [target, "export const rows = {};"],
+      [registry, `import "./${fragment}.js";`],
+      [sibling, `import "./${fragment}.js";`],
+      [outside, `import "../${folder}/${fragment}.js";`],
+    ]);
+    assert.deepEqual(auditSources({ modules: [module], frozenReexportFiles: [] }, sources), [
+      `${sibling}: imports private ${target}; import ${registry} instead.`,
+      `${outside}: imports private ${target}; import ${registry} instead.`,
+    ]);
   });
 
   it("admits an exactly frozen outside import and rejects a stale one", () => {

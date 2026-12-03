@@ -11,26 +11,26 @@ capabilities do not imply that the corresponding product producer is mounted.
 
 ## Surface map
 
-All source paths in this table are relative to `src/dashboard/`.
+Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashboard/`.
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-app.tsx` `BootGate` | `state/use-bootstrap.ts` |
-| Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `workflow-rail.tsx` | Shared workflow catalog and current run counts |
+| Startup | `app/dashboard-app.tsx` uses `useStartupGate` | `state/use-bootstrap.ts` |
+| Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
-| Queue | `surfaces/queue/queue.tsx` | Day/preview model |
-| Logs | `surfaces/run-detail/log-panel.tsx`, `logs/log-sample.tsx` | Served ordered logs; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
+| Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors |
+| Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
 | OCR Records | `surfaces/run-detail/review/review.tsx` | Authenticated review revisions, edit/gate authority and source-page manifest; explicit previews supply local records |
 | Run and Rerun | `surfaces/run-start/run-launch.tsx` | Catalog and planner/client for served launches |
-| Notifications | `surfaces/notifications/notifications-popover.tsx`, opened from the workspace rail bell | App preview destinations with rail-local read state |
-| Sessions | `surfaces/sessions/session-panel.tsx`, `sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
+| Notifications | `surfaces/notifications/notifications-popover.tsx`, opened from the workspace rail bell | Served inbox, persisted read state and canonical destinations |
+| Sessions | `surfaces/sessions/session-panel.tsx`, `surfaces/sessions/sessions-view.tsx` | The served day through `createSessionPreviewPort`; the harness supplies `sessionsSampleHarness` |
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
-| ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` default memory preview port |
-| Spreadsheets | `surfaces/spreadsheets/spreadsheets.tsx` | Served library and versioned Save through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
+| Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, named versions and revision-bound mapping saves through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
-| Analytics | `surfaces/activity/activity.tsx`, `activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
-| Explorer | `surfaces/explorer/explorer.tsx`, `explorer-spec-view.tsx` | The served review spec, options and source drawer |
+| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
+| Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
 ## Startup and persistent shell
@@ -40,14 +40,14 @@ workflow navigation and Sessions mounted; an outer boundary also catches shell c
 Navigation clears the failed page state, and recovery replaces the failing URL.
 
 The outer app root applies theme and the 1024×720 CSS-pixel minimum canvas above Tooltip and Toast
-providers. Before bootstrap, `DashboardSkeleton` preserves the requested page's geometry. A failed
+providers. Before bootstrap, `StartupLoading` presents the startup state. A failed
 bootstrap shows The dashboard could not start and the client's error. Invalid view parameters
 show Invalid navigation link with Open dashboard. Missing destinations show Destination unavailable.
 
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
-The shell includes `StorageBanner` above the main content on dashboard and takeover views. It
+The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
 Sessions stays at the bottom across views. Its Settings gear opens the guarded Settings page.
@@ -66,7 +66,7 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. OCR, I-9 Lookup,
+Separations, Onboarding, Work-Study, Emergency Contact and I-9 Check are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup,
 OnBase and CRM Doc Download are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
@@ -75,8 +75,7 @@ rows rather than a second browser status authority.
 
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
-I-9 Check launches through its served PDF input and awaits operator acceptance. Its read-only graph
-does not support transaction dry runs; ordinary execution publishes local results and a tracker.
+I-9 Check launches through its served PDF input. Its graph has no transaction dry-run support. Ordinary execution publishes local results and a tracker.
 A catalog label is presentation; backend admission still requires registered capability.
 
 ## Search, dates, and navigation
@@ -94,14 +93,14 @@ browser time. A completed duration uses its terminal bound rather than advancing
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
-bounded `ViewRouteSchema` coordinates for filters, chosen workflow, mock run/Records, launcher
+bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
 Search typing replaces history; selection, pages, and stages push history. Native Back/Forward
 and breadcrumbs use the same owner.
 
 Private input values, document bytes, OCR edits, credentials, read state, pending commands, and
 workbook history remain outside URLs. They survive navigation within the mounted session, not
-reload. A reloaded URL cannot recreate a private draft or locally created run. Unknown run,
+reload. A reloaded URL cannot recreate a private draft. Unknown run,
 source, and sheet targets show explicit unavailable states.
 
 ## Queue
@@ -201,11 +200,7 @@ Linked Queue navigation rechecks the destination day, run detail and workflow id
 rows can open Logs and existing gate review without public catalog selection or a source-policy switch.
 Served OCR Records uses the authenticated review section and revision-bound command paths.
 
-The product's workflow preview mounts `WorkflowMockQueue` and local `MockRun` state. Retry opens
-Rerun with the exact source. Local deletion removes the selected runs and clears their Logs/Records
-selection, then reports acknowledgment. `useQueuePreview` also supplies session-local row actions
-for the day-backed presentation. These fictional transitions must become exact command settlement
-and authoritative readback when wired. No end-user Archive action or row context menu is mounted.
+Served Retry opens Rerun for the exact source. Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
 The served branch uses `useDashboardDay` only when the composition has served data sources.
 Loading has a Queue skeleton; invalid date, failed read, empty workflow catalog, and unavailable
@@ -224,15 +219,14 @@ When a live timeline is supplied and the workflow version or contract fingerprin
 Served Logs combines action notes, declared operator observations, fences and decisions in native ingestion order. Contiguous actions nest under their registered timeline group and system; helper completions do not create their own headings. Unknown field paths remain in Run data instead of becoming operator labels. Browser action labels come from exact frozen declarations; gestures labelled only by the UI registry stay in Run data and are not shown. Values appear only through declared fields and existing frozen classification; legacy unbound gesture values remain explicitly unavailable. Captures join exact bundle, artifact, node, attempt and physical session metadata while their labels stay operator text. Within each displayed step, identical declared field labels and values render once at their first observation time; different values stay separate. Run data retains all source observations, and repeated-field captures remain visible.
 
 Selecting a run opens Logs beside Queue. No selection shows No run open; a run missing from the
-loaded day shows Run unavailable. Explicit workflow previews mount `WorkflowMockLog`. The
-served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
+loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
-`LogPanel` receives a compact `RunHeaderContext`, ordered `LogStep[]`, timeline stages, status,
+`LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header repeats the selected row's status treatment and supplies the
 appropriate Review, Resolve, View failure, or Rerun shortcut. A shortcut clears obstructing search,
 opens the relevant body, and focuses the exact entry. Opening the decision is not approval.
-OCR Review opens Records through the route owner. The panel has no separate Data rail or Receipt tab.
+OCR Review opens Records through the route owner. The panel renders its tools and Records through the Logs header.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -281,15 +275,10 @@ Never retry an unknown submit automatically. Served failure wiring keeps write s
 and both permanence meanings visible while diagnosis can be disclosed. Missing evidence stays
 unavailable rather than looking like a successful receipt.
 
-The product currently uses local decision and workflow result producers. Backend run sections,
-command authority, diagnostics, and failure stores remain separate typed seams. Wiring preserves
-the existing components while supplying actual evidence and command results.
-
 ## Run and Rerun
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
-and current workflow. Served launches use canonical plan/client models. Workflow previews use
-`WorkflowMockRun` and `MockDraft`, then create local mock runs. Pending locks prevent duplicate
+and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and refusal/recovery stays visible inside the launcher.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
@@ -321,10 +310,7 @@ launches start with Dry run off and Headed browser mode. Workflow captures canno
 chooses other values. Interactive work has priority over Bulk background batches; this is not a
 promise of immediate execution or preemption. Options omit the policy/version footer. A workflow with no flags has no empty flag group.
 
-Workflow steps keep required form-fill/save/submit actions and required sign-in included. Reading steps can
-accept typed manual values. PDF plans show Read document with OCR as system label; its checkbox
-controls `ocrMode` (`extract` or `manual`), not removal of delegation or approval. Parent document
-type fixes the predefined fields. Standalone OCR is directly runnable with a form-type choice.
+Workflow steps keep required form actions and required sign-in included. Reading steps can accept declared manual values. The PDF plan binds extraction or manual review through `ocrMode` while retaining OCR delegation and approval. The parent document type determines the predefined fields.
 
 Manual values bind workflow, step, field, operator provenance, and accepted schema/revision.
 Missing required values and invalid page/identity bindings refuse. Manual assertions do not supply
@@ -353,7 +339,7 @@ the exact selected records; uncertain creation checks the original command witho
 [Data intake](data-intake-and-edit-data.md#44-durable-extracted-records) owns provenance, source bindings
 and authority details.
 
-The parent form type controls the fields. In the start preview, manual mode begins with blank predefined records.
+The parent form type controls the fields. Manual mode starts with blank predefined records.
 Every current OCR shape omits Notes. Employee IDs must match `^10\d{6}$`; invalid IDs, unknown
 records, and missing required fields block approval. A valid manually entered ID has no provenance
 warning, but manual provenance remains distinct from verified lookup evidence. I-9 page selections
@@ -367,7 +353,7 @@ focus remains in Records; typing fields keep native undo. Approval cannot be und
 
 Roster and document-type choices share one row. Direct document choices exclude Verify. Field
 matching must use canonical spreadsheet bindings; no match or multiple matches remains explicit.
-Backend Person Lookup/matching and roster updates are separate wiring requirements. The served
+OCR lookup and roster matching are described in [Data intake](data-intake-and-edit-data.md#45-roster-matching-and-contact-advice). The served
 Records toggle uses the native record count. Fields and selection save through revision-bound OCR
 commands; approval resolves the native gate with an immutable selected-record snapshot. Pending
 edits block approval. Stale, busy, retained-contract and approved authority cannot edit. An uncertain
@@ -395,9 +381,7 @@ same workflow, person and failure text, with its repeating notice; every other e
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
 the shared toast; the bell opens the inbox.
 
-Durable delivery, read state, and full cross-day search still need producer replacement. The typed
-notification snapshot/status/target queries and command families exist, but the mounted inbox does
-not use them as its default producer.
+The mounted inbox reads the canonical notification snapshot and resolves targets through the typed client. Read state is persisted by the notification command owner. The search adapter reads cross-date results.
 
 ## Sessions and workers
 
@@ -417,14 +401,12 @@ until settlement; one hidden status line in the panel announces them, and neithe
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
 
 Add workers selects workflow and count with increment/decrement controls. The count is bounded
-from 1 to 20 in this preview. The dialog and strip are presentation, not evidence of backend pool
-admission. Backend pool, worker lease, patch cursor, browser session, and ownership/generation are
-different identities and must remain distinct when wired.
+from 1 to 20 in the dialog. The served command admits the requested pool membership and returns the exact worker-operation results.
 
 Idle workers with at least one browser and every browser ready have a white five-minute countdown
 ring. Due refresh targets the owned physical browser sessions. Activity, unavailability, removal,
 or unmount cancels eligibility. Only a matching acknowledgment rearms the timer; refused or
-uncertain requests do not automatically resubmit. The current refresh port is a mock.
+uncertain requests do not automatically resubmit.
 
 Browser requirements describe stable declared slots independently of observed open sessions.
 An unopened requirement has no session ID, age, or health. Cards label it “Not opened” (“Opening”
@@ -432,18 +414,14 @@ while the worker starts), reserving “Unavailable” for observed sessions with
 An observed login in progress also shows “Opening”; a leased callback shows “In use”. A proved
 closed session shows “Closed” in its required slot without becoming an open browser or refresh target.
 An operator or shutdown stop shows “Stopped” after restart; a recorded crash remains “Failed”.
-Do not derive an empty requirement set from an empty open-session list. Actual worker-service wiring replaces both producer and port.
+Declared requirements stay visible when the open-session list is empty.
 
 ## Assistant
 
 The served assistant starts closed and opens through its launcher; the mock harness opens it through
 the `assistantOpen` URL switch.
 
-The HUB shell is the single mounted assistant. Product chats retain C1 controller state per chat and
-send through the typed assistant client. Account, selected-profile and authority changes invalidate
-pending replies and proposals; switching chats cancels a pending reply while preserving each draft and
-transcript. Answers retain source quotations and revisions. Proposals show their subject, fingerprints,
-expiry, effects and stop point.
+The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
 Send `/assistant-model` to read the selected profile's served model and effort. Send
 `/assistant-model SLUG EFFORT` to choose them through the normal operator command. The command uses
@@ -456,23 +434,11 @@ that gets no reply shows the normal failure.
 
 Both setup commands are text-only. Recognized setup forms refuse attachments before file reading,
 registration or sending. A served `CHATGPT_USAGE_UNAVAILABLE` account resource (unreadable usage meter) counts as signed in.
-Confirm still requires the signed-in account and the issued-action and currentness checks.
-Superseded requests cannot publish into another conversation.
+Action admission checks the signed-in account and the current profile.
 
-The panel has no Files view. Attached spreadsheets (`.xlsx`, `.csv`) never reach the model as content;
-the model sees only worksheet positions and counts, and they enter the Spreadsheets library through the
-Spreadsheets page or a confirmed assistant card (import, new version, type, SharePoint link or download,
-rename, named versions). An attached PDF can start a served workflow whose input is one OCR document
-(Emergency Contact), through a confirmed card only. Sent attachments show as name-only pills on the
-operator message. The model,
-effort, approval and voice controls remain unavailable. The served model and effort labels come from
-the selected person’s preference; setup changes use the existing composer command. The assistant has no mock conversation or sample-workflow path; the mock harness renders the served panel. Chat titles, selected chat, text drafts and displayed replies survive refresh in the current browser
-tab’s session storage, scoped only after the server verifies the selected person. Another person’s
-key is never adopted. Saved text confers no command or model authority: restored pending requests
-remain unknown, and review proposals expire. File bodies and
-executable action identities are not saved. Storage failures remain visible without erasing data.
-Deleting a chat retires its controller before removing history. Pending decisions become unknown;
-their late success or failure cannot write history, revive the chat or replay the action.
+Chat titles, drafts and settled replies use the profile-scoped history service. Imported browser transcripts display historical text and carry no executable authority. Attached spreadsheets use the typed attachment route and expose structure to the model without sending cell values. Supported spreadsheet actions include import, updating named versions and download. An attached PDF can prepare a supported document workflow proposal for typed confirmation.
+
+The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
 
 The operator writes free text. When a served Queue run is selected, the assistant receives it as an opaque run reference and can read it with the read tools. Answers show real names and IDs in place of references; the model never receives them.
 
@@ -498,11 +464,8 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-Every assistant mutation requires an explicit Confirm. Settings grants enable proposals and never authorize automatic changes. Retired permission modes cannot be selected or granted; their terminal history stays inert. A grant alone does not verify
-account capability. Browser dimensions use the canonical `display.screenWidth` and `display.screenHeight` editor leaves, including
-draft validation, autosave, uncertainty and readback. Explicit mock previews keep their local controls.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates, with Delete account last. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates, with Delete account last. The assistant permission row and its search destination are absent; Relay always requires explicit confirmation for its actions. Appearance has a Light/Dark toggle and an Animations switch with no row descriptions or person names. A preference shows its new value at once; a failed save is a short toast.
 Delete account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
 atomically compares them with the authenticated selection before logout, detach or erasure, including
@@ -511,9 +474,7 @@ dispatches once and disables deletion. Only the delete endpoint's final signed-o
 the profile. Refused, nonfinal and lost replies stay visible and locked across Settings navigation,
 without automatic retry or an erasure claim. A missing served profile keeps the control unavailable.
 
-Shared date controls display `MM/DD/YYYY` and preserve partial input during unrelated renders.
-Provider budget/model and API-key controls are absent. Browser viewport is developer configuration,
-not an end-user field.
+Shared date controls display `MM/DD/YYYY` and preserve partial input during unrelated renders. The display settings edit `display.screenWidth` and `display.screenHeight`.
 
 `ChatGptAccountContext` provides `ChatGptAccountPort`; its default is a memory preview. Continue
 with ChatGPT invokes `signIn` directly with plan use requested. There is no intermediate dashboard
@@ -589,14 +550,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets shows the served workbook library, workflow outputs and spreadsheet types. Create type
-and Edit provide named columns, required-field choices and imported header suggestions. Names must
-be nonempty and unique, with at least one column. Renaming retains each field's stable ID. Types
-already used in workbook history retain their field membership and key so journal replay stays valid;
-column labels and required-field choices remain editable.
-Opening a saved workbook mounts `SpreadsheetEditor`. List and open reads use a loading status; read failures show Spreadsheet unavailable.
-New and imported workbooks remain drafts until Save. Save sends the opened version and confirms only matching readback.
-Conflicts and uncertain saves retain the draft. Unsaved workbook drafts share Settings exit guards.
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters, pinning and named versions. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep
@@ -633,17 +587,7 @@ and exact snapshot readback; an uncertain result is checked without repeating th
 Canonical value checks use the intake field coercers and schemas without rewriting stored values.
 Roster-only fields remain tracker text; workflow-specific transaction rules belong to execution admission.
 
-The editor provides sheet/column selection, row/cell search, sorting, insertion, typed editing,
-Undo/Redo, mapping edits, and Excel workbook or current-sheet CSV export. Rendering is bounded to
-50 rows and 20 columns, but search covers the full sheet. History keeps 50 versions. Stable-field
-read/write helpers preserve headers, formatting, and row identity; invalid patches refuse atomically.
-Busy states disable conflicting controls, cancellation is explicit, and file errors remain visible.
-Row and column insertion availability uses workbook-wide populated and grid limits, including each
-new column's nonempty header. Blank rows consume grid positions without consuming populated cells.
-
-Durable library storage, OCR roster matching, Person Lookup fallback, and workflow roster updates
-remain producer/authority wiring. A locally exported copy is not proof of a workflow write. A roster
-update needs the workflow's confirmed outcome and required approval, with unknown outcomes reconciled.
+Import previews a local file before adding it to the library. The served workbook actions include cloning, named versions, download and SharePoint Sync. Action receipts and exact readback drive settlement. Column-save failures keep the draft available for retry or explicit discard.
 
 ## Intake workspace
 
@@ -688,26 +632,16 @@ pending until the download settles and reports refusal without starting another 
 
 Every registered workflow's Explorer timeline is generated from its definition. A timeline group with operator fields is one step: its description and the fields' fictional examples. Other groups show one step per node with its label, purpose (or the group description) and structure. The renderer validates the graph before projecting. No run values are inferred.
 
-Explorer mounts in Settings and describes itself as fictional preview data. Its workflow picker
-uses stable fixture IDs and the shared catalog. Local scenario/choice controls alter the preview's
-branches, stopped-after boundary, fields, and source disclosures. Unknown selections show Workflow unavailable.
+Explorer mounts in Settings and reads the current registered definition through the dashboard client. The workflow picker opens main workflows and can resolve a child selection to its owning main workflow.
 
-`ExplorerTimeline` shows the ordered step list with node/operation identity, system, required/optional
-choices, inputs/outputs, notes, and source views. Stable node, operation, field, and source IDs survive
-disclosure and navigation. Conditions compare string, boolean, and null values exactly. Missing or
-withheld values are named rather than guessed. Long source IDs/paths remain readable without relying
-on clipped chips.
-
-Current fixtures are not compiler authority or executable registration. Served wiring generates the
-timeline from each registered backend definition and preserves existing components. Explorer exposes only its generated read-only query; no edit, override, validation or source-authoring command exists. Explorer editor records and their command/audit history are removed by the forward storage migration.
+The served review spec renders options, steps, field disclosures and source details. Loading and unavailable definitions have their own states. After a refused refresh, a previously loaded definition can remain visible with an unavailable notice. The Explorer route is read-only.
 
 ## Removed routes and specimen
 
 Archive has no mounted page, Queue action, search entry, notification shortcut, or version-bump UI.
 The dashboard has no row context menus or mobile capture.
 A legacy Archive URL shows Archive page removed and a guarded Return to dashboard. Existing stored
-run data is not deleted by that notice. `surfaces/archive/archive-model.ts` remains a model; backend
-archival, historical evidence, and upgrade/migration authority remain separate from product navigation.
+run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
 Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
 
@@ -719,9 +653,9 @@ feature imports or registered workflow IDs as specimen values. It is not an oper
 
 The mounted component set and the approved mock define presentation. Wiring changes producers,
 view-model inputs, ports, hooks, and callbacks while keeping the rendered mock case identical.
-[The wiring contract](frontend-backend-integration.md#current-frontend-mock-wiring-checklist) names each
+[The wiring contract](frontend-backend-integration.md#current-frontend-wiring-checklist) names each
 surface's required identity, persistence, transitions, and acceptance checks. Shared
-[design rules](../../src/dashboard/DESIGN.md) and [mock scene runner](../../src/dashboard/MOCKS.md)
+[design rules](../../DESIGN.md) and [mock scene runner](../../src/dashboard/MOCKS.md)
 own composition and visual checks.
 
 Command results remain `applied`, `already-applied`, `confirmation-required`, `conflict`, or `rejected`
@@ -744,14 +678,15 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   references; SSNs, email addresses, phone numbers and runs of 10 or more digits become fixed `[redacted …]` markers
   that no tool resolves; typed `[[`/`]]` brackets are neutralized. Names and dates pass as typed (operator decision D1).
 - The developer prompt states the untrusted-data, reference and confirm-only rules and lists the served workflows.
-- Every model call offers every plugin tool from `src/backend/assistant/plugins/` in one strict `relay` namespace.
-  A response carries at most one call; an unknown tool or malformed arguments end the turn as a typed refusal.
+- Model calls offer the plugin tools from `src/backend/assistant/plugins/` in one strict `relay` namespace.
+  A Separations tracker cross-check binds to the named library workbook and offers only `start_session`.
+  A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
 - At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
-Read tools wrap the dashboard's own query owners (`app/composition/dashboard/assistant.ts`): cross-date search
+Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant.ts`): cross-date search
 (`find_runs`, `find_people`), run detail (`read_run`, `read_run_logs`), notifications, the workbook library catalog,
 ordinary settings and the generated workflow facts (`describe_workflow`). Each tool declares the origin of every
 free-text output leaf; the redaction audit registers each output as a `process-egress` surface, where only
@@ -761,23 +696,19 @@ and types, and cell values reach the model only as references or not at all.
 References live in memory per conversation and profile epoch. A table created after a restart or owner change has a
 strictly later generation, so an old token returns "reference expired" instead of naming a different record.
 
-Every inference passes the service's currentness check to `inferAssistant`; the account runs it after each credential
-await, immediately before the Responses POST and on every streamed chunk, and closes the operation on every exit.
-Verification expiry, model policy, profile runtime and account authority changes therefore stop the next POST.
-The served assistant is conversation only; the panel has no Confirm card and no button except Stop on a session chip. Proposal tools (`src/backend/assistant/typed-proposals.ts`) put the plan in the reply as sentences and bullets ending "Reply yes to file it, or tell me what to change." (or "Reply yes to save all N, or tell me which to skip or change.") and end the turn:
-- `propose_workflow_start`: 1–20 entries in the workflow's Input Run grammar, or a run reference to reuse that run's input. Each row gets its own fresh plan; a dry run when supported names the step it stops before ("Stops before the commit: …"), a live read is used when the workflow has no transaction node.
-- `propose_rerun`: the run's own input with all of its steps.
-- `propose_run_action`: pause, resume or cancel one run through the existing run command.
+Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-Relay runs an open proposal only on a short explicit operator yes ("yes", "yes file it", "approve", "go ahead", "do it", ignoring case, spacing and `. , !`); anything else goes to the model, which cannot approve. On a yes each row is claimed once in `assistant_proposal_rows`, its fresh plan must still match the reviewed inputs, config and workbooks or the row refuses before any claim, and an unproved outcome is UNKNOWN and never retried. The reply's `answered` part records the yes.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
-`start_session` starts a transaction-free read-only workflow without a yes, under a durable session claim; its chip shows the run in Queue and Logs and offers Stop, which sends the run's cancel. The command kernel's effect hook refuses any assistant command outside its claimed proposal row or session claim. Proposal and decision rows from before the upgrade read as inert captions. The launcher's needs-you badge adds open proposals, served as `needsYou` with the chat list.
+`start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
+dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
+command. A Separations tracker cross-check reads up to 200 rows from the saved workbook version and starts up to 20
+UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
+lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
+cancellation for active checks, skips later checks and returns the results already available. The command effect hook
+checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
-`scripts/build/generate-assistant-knowledge.ts` writes, and with `--check` verifies, the hash-pinned
-`src/backend/assistant/plugins/workflows/facts.json` from the served workflow definitions. Boot compares it byte
-for byte with facts rebuilt from the running definitions and refuses with `ASSISTANT_CONTEXT_UNAVAILABLE` on a
-mismatch. The facts digest, registered route handoffs, command schema and static served workflow policy feed the
-command manifest identity.
+`scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
 
 Model choice is separate from command permission and the OCR model. Each turn uses the selected
 person's saved model and effort and refuses with `ASSISTANT_MODEL_CHANGED` if either changes mid-turn. Subject actions,

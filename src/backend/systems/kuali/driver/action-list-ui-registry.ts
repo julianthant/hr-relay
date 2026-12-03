@@ -8,7 +8,7 @@ import {
   KUALI_ACTION_LIST_SEARCH_GO_BUTTON,
   KUALI_ACTION_LIST_SEARCH_INPUT,
 } from "../../../../models/ui/kuali-action-list.js";
-import { KUALI_RRSS_SPACE_ID } from "./rrss-identity-ui-registry.js";
+import { KUALI_RRSS_SPACE_ID } from "./rrss-registry-evidence.js";
 
 const ACTION_LIST_VERIFIED_AT = "2026-08-20";
 
