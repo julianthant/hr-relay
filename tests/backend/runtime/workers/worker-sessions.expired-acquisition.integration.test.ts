@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { SessionAcquisitionTimeoutError } from "../../../../src/backend/runtime/workers/worker-sessions.js";
+import { SessionAcquisitionTimeoutError, type WorkerSessionEvent } from "../../../../src/backend/runtime/workers/worker-sessions.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createWorkerSessionManagerTestWorld } from "../../../support/helpers/backend/worker-session-manager-world.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
@@ -12,11 +12,13 @@ it("proves closure of an expired login before opening a browser for the next lea
   const finishLogin = Promise.withResolvers<void>();
   const clock = manualClock(new Date("2026-08-02T18:00:00.000Z"));
   const scheduler = new ManualScheduler(clock);
-  const events: string[] = [];
+  const events: WorkerSessionEvent[] = [];
+  const trace: string[] = [];
+  const closeProofs = () => events.filter(event => event.type === "browser-session:close" && event.reason === "poisoned").length;
   const manager = await world.manager({ ...harness, factory: {
     ...harness.factory,
     async open(input) {
-      events.push(input.acceptDownloads ? `open with downloads after ${harness.closes()} close proofs` : "open without downloads");
+      trace.push(input.acceptDownloads ? `open with downloads (close proofs: ${closeProofs()})` : "open without downloads");
       const resource = await harness.factory.open(input);
       if (input.acceptDownloads) return resource;
       return { ...resource, authentication: {
@@ -27,7 +29,7 @@ it("proves closure of an expired login before opening a browser for the next lea
         },
       } };
     },
-  } }, [], { clock, scheduler });
+  } }, events, { clock, scheduler });
   const need = { system: "ucpath", access: "read", session: "reuse-worker" } as const;
   const signal = new AbortController().signal;
   const expired = assert.rejects(
@@ -43,13 +45,13 @@ it("proves closure of an expired login before opening a browser for the next lea
     await expired;
 
     const next = manager.withDriver({ ...need, acceptDownloads: true }, "prod", signal, async () => {
-      events.push(`next lease after ${harness.closes()} close proofs`);
+      trace.push(`next lease (close proofs: ${closeProofs()})`);
     });
     setImmediate(() => finishLogin.resolve());
     await next;
 
-    assert.deepEqual(events, [
-      "open without downloads", "open with downloads after 1 close proofs", "next lease after 1 close proofs",
+    assert.deepEqual(trace, [
+      "open without downloads", "open with downloads (close proofs: 1)", "next lease (close proofs: 1)",
     ]);
   } finally {
     finishLogin.resolve();
