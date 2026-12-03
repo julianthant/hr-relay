@@ -2,7 +2,7 @@
 import { CANONICAL_FIELDS } from "../../../../src/models/fields/registry.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { ItemIdSchema } from "../../../../src/rules/identity/ids.js";
-import { canonicalAliasIndex, rankHeaderRows } from "../../../../src/rules/intake/header-discovery.js";
+import { rankHeaderRows } from "../../../../src/rules/intake/header-discovery.js";
 import {
   ColumnBindingSchema,
   detectColumns,
@@ -52,7 +52,7 @@ const SAMPLES_BY_INDEX = HEADER_CELLS.map((_header, index) =>
 
 const COLUMNS = detectColumns([...HEADER_CELLS], SAMPLES_BY_INDEX);
 const LAYOUT_FINGERPRINT = headerFingerprint(COLUMNS);
-const DISCOVERY = rankHeaderRows(SHEET_ROWS, canonicalAliasIndex(Object.values(CANONICAL_FIELDS)));
+const DISCOVERY = rankHeaderRows(SHEET_ROWS);
 
 const EID_COLUMN = COLUMNS[0];
 const NAME_COLUMN = COLUMNS[1];
