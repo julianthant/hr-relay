@@ -235,7 +235,7 @@ function resolveAssertedDependency(entry: Extract<TerminalDependencyEvidence, { 
       + `but its declared omittable step is "${declaredStep ?? "(none)"}"`,
     );
   }
-  if (!(currentRun.envelope.stepOmissions ?? []).some((omission) => omission.step === entry.step)) {
+  if (!currentRun.envelope.stepOmissions?.some((omission) => omission.workflow === undefined && omission.step === entry.step)) {
     throw new Error(`${purpose} dependency ${entry.nodeId} is asserted for step "${entry.step}", which this run did not omit`);
   }
   const assertedNode = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);

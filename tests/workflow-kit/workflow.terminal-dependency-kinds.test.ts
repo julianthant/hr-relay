@@ -308,6 +308,15 @@ describe("asserted dependency", () => {
       {}, runWith({ stepOmissions: [SKIPPING] }));
   });
 
+  it("requires a local omission when a child omits the same step", () => {
+    const childTyping = { ...TYPING, workflow: FixtureChildWorkflow.id };
+    refuses("terminal dependency typed is asserted for step \"typing\", which this run did not omit",
+      {}, runWith({ stepOmissions: [childTyping, SKIPPING] }));
+
+    const localRun = runWith({ stepOmissions: [childTyping, TYPING, SKIPPING] });
+    assert.equal(build({}, localRun).dependencies.find(({ nodeId }) => nodeId === "typed")?.state, "asserted");
+  });
+
   it("refuses an output under another schema", () => {
     refuses(`terminal dependency typed asserted output schema ${HASH_B} does not match ${OUTPUT_HASH}`,
       { typed: { ...asserted, output: { ...output, schemaHash: HASH_B } } });
