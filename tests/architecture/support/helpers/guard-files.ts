@@ -3,6 +3,14 @@ import { existsSync, readdirSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
 
 export const REPO_ROOT = process.cwd();
+export const DEVELOPMENT_REF = "refs/remotes/origin/development";
+
+export function developmentRatchetBase(readGit: (args: string[]) => string | Buffer): string {
+  const branch = readGit(["rev-parse", "--symbolic-full-name", "HEAD"]).toString().trim();
+  return readGit(branch === "refs/heads/development"
+    ? ["rev-parse", "--verify", "HEAD^1"]
+    : ["merge-base", "HEAD", DEVELOPMENT_REF]).toString().trim();
+}
 
 export const LEGACY_PATH_PREFIX = "legacy:";
 
