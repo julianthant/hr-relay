@@ -315,7 +315,7 @@ const UCPATH_TRANSACTION_DISPLAY = {
   } as const,
 } satisfies WorkflowGroupOptions;
 
-export const PENDING_SET_NODE = "pending-set";
+const PENDING_SET_NODE = "pending-set";
 export const SWEEP_NODE = "clear-pending";
 export const TERMINATION_NODE = "file-termination";
 export const RECEIPT_NODE = "receipt";
@@ -323,12 +323,12 @@ export const RECEIPT_NODE = "receipt";
 const pendingTerminationEntries = defineStepEntries(PENDING_TERMINATION_STEP);
 const ucpathTransactionEntries = defineStepEntries(UCPATH_TRANSACTION_STEP);
 
-export const pendingSetNode = pendingTerminationEntries.task(PENDING_SET_NODE, UcpathReadPendingTerminationSet, {
+const pendingSetNode = pendingTerminationEntries.task(PENDING_SET_NODE, UcpathReadPendingTerminationSet, {
   label: "Read Exact Pending Set",
   replay: "checkpoint",
 });
 
-export const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE, {
+const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE, {
   label: "Clear Pending Terminations",
   prepare: UcpathStagePendingTerminationSweep,
   commit: UcpathDeletePendingTerminations,
@@ -337,7 +337,7 @@ export const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE
   probeToFenceMaxMs: 90_000,
 });
 
-export const fileTerminationNode = ucpathTransactionEntries.transaction(TERMINATION_NODE, {
+const fileTerminationNode = ucpathTransactionEntries.transaction(TERMINATION_NODE, {
   label: "File Termination",
   prepare: UcpathStageTermination,
   commit: UcpathCreateTermination,
@@ -412,8 +412,8 @@ const TerminationInputShape = {
   lastDateWorked: UcpathUsDateSchema,
   initiatorComments: z.string().min(1),
 } as const;
-export const SeparationsUcpathTerminationInput = z.strictObject(TerminationInputShape);
-export const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
+const SeparationsUcpathTerminationInput = z.strictObject(TerminationInputShape);
+const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
   SeparationsUcpathTerminationInput,
   z.strictObject(TerminationInputShape),
   [
