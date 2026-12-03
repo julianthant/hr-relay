@@ -10,11 +10,10 @@ import {
 import { LedgerEntryPayloadSchema, WriteCommittedSpanOutboxPayloadSchema } from "../../../rules/runs/ledger.js";
 import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
 import { SchemaBoundCanonicalValueSchema } from "../../../models/validation/schema-bound-value.js";
+import { OperatorAbsenceResolutionSchema, WriteRetrySettlementSchema } from "../../../rules/write-safety/negative-settlement.js";
 import {
-  OperatorAbsenceResolutionSchema,
   TransactionOutcomeSchema,
   WriteAuthorityReasonSchema,
-  WriteRetrySettlementSchema,
   WriteAttemptRecordSchema,
   WriteIntentRecordSchema,
   ParkedWriteResolutionBindingSchema,

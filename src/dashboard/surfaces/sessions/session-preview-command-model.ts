@@ -2,7 +2,8 @@ import type { DashboardClient } from '../../client/index.js';
 import { attemptUnresolved, commandAttemptView } from '../../app/commands/command-outcome.js';
 import type { DashboardDayState } from '../../state/use-dashboard-day.js';
 import type { DashboardDayWire } from '../../../models/dashboard/projection.js';
-import { CommandRequestSchema, CommandResultSchema, type CommandRequest, type DashboardCommandRequest } from '../../../rules/commands/commands.js';
+import { CommandResultSchema, type CommandRequest, type DashboardCommandRequest } from '../../../rules/commands/commands.js';
+import { parseCommand } from '../../../rules/commands/parse-command.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import { CommandExecutor, type CommandExecutionScope, type CommandExecutionOptions, type CommandOutcome } from '../../app/commands/command-executor.js';
 import { createErrorCatalogFailure, formatErrorCatalogFailure, type ErrorCatalogCode } from '../../../models/failures/error-catalog.js';
@@ -158,7 +159,7 @@ export function createSessionPreviewPort(current: () => Readonly<{ binding?: Ses
       attempts.set(request.id, attempt);
       const dispatch = async (raw: unknown) => {
         if (!valid(attempt, binding)) throw new Error("SESSION_AUTHORITY_REPLACED");
-        const command = CommandRequestSchema.parse(raw);
+        const command = parseCommand(raw);
         attempt.commands.push(command);
         return binding.executor.execute(command, options(attempt, binding));
       };
