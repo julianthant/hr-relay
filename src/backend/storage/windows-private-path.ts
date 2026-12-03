@@ -113,7 +113,7 @@ function nativeAsync(invoke: (callback: (error: unknown, result: unknown) => voi
 
 function nativeSucceeded(result: unknown): boolean { return typeof result === "number" && result !== 0; }
 
-function loadNative() {
+function loadWindowsKernel() {
   requireFact(process.platform === "win32" && ["x64", "arm64"].includes(process.arch), "unsupported-platform");
   const loaded: unknown = createRequire(import.meta.url)("koffi");
   requireFact(isNativeKoffi(loaded), "native-version-or-interface-mismatch");
@@ -122,7 +122,11 @@ function loadNative() {
   for (const path of ["C:\\", "C:\\Windows", system]) {
     requireFact(!lstatSync(path).isSymbolicLink() && realpathSync.native(path).toLowerCase() === path.toLowerCase(), "system-library-path-unproved");
   }
-  const kernel = koffi.load(win32.join(system, "kernel32.dll"));
+  return { koffi, kernel: koffi.load(win32.join(system, "kernel32.dll")), system };
+}
+
+function loadNative() {
+  const { koffi, kernel, system } = loadWindowsKernel();
   const advapi = koffi.load(win32.join(system, "advapi32.dll"));
   const create = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
   const close = kernel.func("int __stdcall CloseHandle(void *)");
@@ -328,6 +332,27 @@ export function assertWindowsPrivateParent(path: string): void {
 export function createWindowsPrivateDirectory(path: string): void { bridge().createDirectory(path); }
 export function flushWindowsPath(path: string): void { bridge().flush(path); }
 export function assertWindowsNoReparse(path: string): void { bridge().rejectReparse(path); }
+
+function loadWindowsFileLock() {
+  const { koffi, kernel, system } = loadWindowsKernel();
+  const fileHandle = koffi.load(win32.join(system, "ucrtbase.dll")).func("intptr_t _get_osfhandle(int fd)");
+  const lock = kernel.func("int __stdcall LockFileEx(intptr_t file, uint32 flags, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
+  const unlock = kernel.func("int __stdcall UnlockFileEx(intptr_t file, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
+  const exclusive = 2;
+  return (fd: number, offset: number): (() => void) => {
+    const handle: unknown = fileHandle(fd);
+    requireFact((typeof handle === "bigint" && handle > 0n) || (typeof handle === "number" && handle > 0), "native-lock-handle-invalid");
+    const overlapped = Buffer.alloc(32);
+    overlapped.writeUInt32LE(offset, 16);
+    requireFact(lock(handle, exclusive, 0, 1, 0, overlapped) !== 0, "native-file-lock-failed");
+    return () => { requireFact(unlock(handle, 0, 1, 0, overlapped) !== 0, "native-file-unlock-failed"); };
+  };
+}
+
+let windowsFileLock: ReturnType<typeof loadWindowsFileLock> | undefined;
+export function lockWindowsFileDescriptor(fd: number, offset: number): () => void {
+  return (windowsFileLock ??= loadWindowsFileLock())(fd, offset);
+}
 
 // Each witness holds its slot through native close and uses at most one Koffi async call at a time.
 const WINDOWS_WITNESS_CONCURRENCY = 8;
