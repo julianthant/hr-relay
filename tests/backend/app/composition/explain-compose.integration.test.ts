@@ -19,6 +19,7 @@ import { z } from "zod";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { DatabaseSync } from "node:sqlite";
 import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
+import { serializeErrorCauses } from "../../../../src/models/failures/error-origins.js";
 import { failureDebugDetails } from "../../../../src/backend/runtime/execution/run-failure.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { randomUUID } from "node:crypto";
@@ -471,8 +472,10 @@ describe("explain run", () => {
 
   it("reads stopped boot faults without a database and refuses unsafe or incomplete spool bytes", () => {
     const root = mkdtempSync(join(realpathSync(tmpdir()), "hrauto-explain-boot-")); roots.push(root);
-    appendEmergencyFault({ stateRoot: root, build: "fixture", code: "DATABASE_UNAVAILABLE", error: new Error("Bearer SECRET"), now: new Date("2026-08-04T00:11:13.500Z"),
-      area: "worker-startup", reason: "database-unavailable" });
+    const [cause] = serializeErrorCauses(new Error("Bearer SECRET"));
+    assert.ok(cause);
+    appendEmergencyFault({ stateRoot: root, build: "fixture", code: "DATABASE_UNAVAILABLE", now: new Date("2026-08-04T00:11:13.500Z"),
+      area: "worker-startup", reason: "database-unavailable", cause });
     const path = join(root, "logs", "boot.jsonl"); const before = readFileSync(path);
     const output = composeExplainRuntime({ admission: RuntimeAdmission.syntheticFixture(join(root, "state.db")), isolation: rebuildRuntimeIsolation,
       args: ["diagnostics", "--boot", "--json"] });
