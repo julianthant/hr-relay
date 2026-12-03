@@ -398,11 +398,10 @@ function authenticateBatchReferenceChoice(repositories: AuthorityRepositories, r
     || command?.family !== "run" || command.type !== "resolve-workbook-reference-row"
     || command.target.runId !== gate.runId || command.target.gateId !== gate.gateId || command.target.expectedVersion !== gate.expectedVersion
     || command.requestedBy !== gate.resolvedBy || audit?.result.state !== "applied" || audit.completedAt !== gate.resolvedAt
-    || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
     || event === undefined || event.gate !== gate.gateId || event.ts !== gate.resolvedAt
-    || event.resultHash !== sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(gate.result)}`) || recorded === undefined) {
-    throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  }
+    || event.resultHash !== sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(gate.result)}`) || recorded === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  if (audit.result.commandId !== gate.commandId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   return { native: referenceNative(run, recorded) };
 }
 
@@ -456,8 +455,9 @@ function batchReferenceSelections(repositories: AuthorityRepositories, run: RunR
       || (command.payload.referenceDigest === undefined) !== (data.sources.length === 1)
       || (command.payload.workbookVersion ?? (data.sources.length === 1 ? source.value.snapshot.version : undefined)) !== source.value.snapshot.version
       || command.payload.sheetId !== event.sheetId || command.payload.rowId !== event.rowId
-      || audit?.result.state !== "applied" || audit.completedAt !== event.at || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
+      || audit?.result.state !== "applied" || audit.completedAt !== event.at || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
       || candidate === undefined || selections.has(event.key)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    if (audit.result.commandId !== event.commandId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
     selections.set(event.key, { candidate, record });
   }
   return selections;
