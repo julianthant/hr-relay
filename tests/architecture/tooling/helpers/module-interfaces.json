@@ -1,6 +1,12 @@
 {
   "modules": [
     {
+      "folder": "src/dashboard/kit",
+      "interfaces": ["src/dashboard/kit/kit-page.tsx"],
+      "private": ["src/dashboard/kit/sections/**"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/assistant.ts"],
       "private": ["src/models/dashboard/assistant/*.ts"],
