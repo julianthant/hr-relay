@@ -1,8 +1,8 @@
 import { default as assert } from "node:assert/strict";
-import { closeSync, fstatSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import nativeFs, { closeSync, fstatSync, lstatSync, readFileSync, readdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, it, vi } from "vitest";
-import * as identities from "../../../../src/backend/storage/file-identity.js";
 import { exportTransactions, parseTransactionExportArgs } from "../../../../src/backend/storage/maintenance/transaction-export.js";
 import { fixtureUuid } from "../../../support/fixtures/ledger-projection-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -45,31 +45,68 @@ afterEach(_afterEachFixture0);
     assert.throws(() => exportTransactions(w.history, { ...range, output: link }), /EEXIST/u);
     assert.equal(lstatSync(link).isSymbolicLink(), true); assert.equal(readFileSync(output, "utf8"), "other-owner");
   });
-  it("closes the output descriptor when its first identity observation fails", async () => {
+  it("refuses a dangling symlink created while the report is being flushed", async () => {
+    const w = await historyWorld();
+    cleanup.push(async () => await w.dispose());
+    const output = join(w.root, "claimed.json");
+    const target = join(w.root, "missing.json");
+    const snapshot = w.history.query(range);
+    const history = { ...w.history, query: () => snapshot };
+    const flush = nativeFs.fsyncSync;
+    const sync = vi.spyOn(nativeFs, "fsyncSync").mockImplementationOnce(fd => {
+      flush(fd);
+      symlinkSync(target, output);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => exportTransactions(history, { ...range, output }), { code: "EEXIST" });
+    } finally {
+      sync.mockRestore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(readlinkSync(output), target);
+    assert.equal(lstatSync(target, { throwIfNoEntry: false }), undefined);
+  });
+  it("keeps the destination free during an interrupted write and allows retry", async () => {
     const w = await historyWorld();
     cleanup.push(async () => await w.dispose());
     const output = join(w.root, "failed.json");
     const snapshot = w.history.query(range);
     const history = { ...w.history, query: () => snapshot };
+    const entries = readdirSync(w.root).toSorted();
+    const write = nativeFs.writeFileSync;
     let opened: number | undefined;
-    const status = vi.spyOn(identities, "descriptorStatus").mockImplementationOnce(fd => {
+    let visibleDuringWrite = false;
+    const writer = vi.spyOn(nativeFs, "writeFileSync").mockImplementationOnce(fd => {
+      assert.ok(typeof fd === "number");
       opened = fd;
-      assert.equal(fstatSync(fd).ino, lstatSync(output).ino);
-      throw new Error("injected-export-observation-failure");
+      write(fd, '{"version":');
+      visibleDuringWrite = lstatSync(output, { throwIfNoEntry: false }) !== undefined;
+      throw new Error("injected-export-write-failure");
     });
+    syncBuiltinESMExports();
     try {
-      assert.throws(() => exportTransactions(history, { ...range, output }), /injected-export-observation-failure/u);
+      assert.throws(() => exportTransactions(history, { ...range, output }), /injected-export-write-failure/u);
       const descriptor = opened;
       assert.ok(descriptor !== undefined);
       assert.throws(() => fstatSync(descriptor), { code: "EBADF" });
-      assert.equal(lstatSync(output).size, 0);
+      opened = undefined;
+      assert.equal(visibleDuringWrite, false);
+      assert.equal(lstatSync(output, { throwIfNoEntry: false }), undefined);
+      assert.deepEqual(readdirSync(w.root).toSorted(), entries);
     } finally {
-      status.mockRestore();
+      writer.mockRestore();
+      syncBuiltinESMExports();
       if (opened !== undefined) {
         try { closeSync(opened); }
         catch (error) { assert.ok(error instanceof Error && "code" in error && error.code === "EBADF"); }
       }
     }
+    const retried = exportTransactions(history, { ...range, output });
+    assert.equal(retried.output, output);
+    assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), {
+      version: 1, selection: snapshot.range, rows: [], sourceDigest: retried.sourceDigest,
+    });
   });
 });
 }
