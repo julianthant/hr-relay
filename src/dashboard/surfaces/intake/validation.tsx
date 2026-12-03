@@ -211,7 +211,7 @@ function RejectedRowsTable({
                     <span className="flex flex-col">
                       <span className={cn(dsText.body, "text-[color:var(--ds-fg)]")}>{"field" in reject ? reject.field : "—"}</span>
                       {"column" in reject && <span className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>“{reject.column.header}”</span>}
-                      {raw !== undefined && <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{`raw: ${raw || "(empty)"}`}</span>}
+                      {raw !== undefined && <span className={cn(dsText.meta, dsText.nums, "text-[color:var(--ds-fg-faint)]")}>{raw}</span>}
                     </span>
                   </TD>
                   <TD className="max-w-[420px]">
