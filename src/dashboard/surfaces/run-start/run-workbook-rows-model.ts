@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DashboardClient } from "../../client/index.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { DashboardClientError, schemaError } from "../../client/errors.js";
@@ -142,14 +142,23 @@ export function useWorkbookVersionSources(client: Pick<DashboardClient, "workboo
 export type CheckVersionSheets = Readonly<{ state: "loading" | "ready" | "error"; sheets: readonly Readonly<{ sheetId: string; sheetName: string }>[] }>;
 export const checkVersionKey = (libraryId: string, versionId: string): string => JSON.stringify([libraryId, versionId]);
 
-/** The worksheets of each named version the check picked that map its key field; a version is read once while the dialog holds the same client. */
+/** The worksheets that map the check's key field, cached per named version until a failed read is retried. */
 export function useCheckVersionSheets(client: Pick<DashboardClient, "workbookLibraryVersion">, authority: object,
-  wanted: readonly Readonly<{ libraryId: string; versionId: string }>[], keyFieldId: string | undefined): Readonly<Record<string, CheckVersionSheets>> {
+  wanted: readonly Readonly<{ libraryId: string; versionId: string }>[], keyFieldId: string | undefined) {
   const token = useMemo(() => ({ client, authority, keyFieldId }), [client, authority, keyFieldId]);
   const latest = useRef(token); latest.current = token;
   const [store, setStore] = useState<{ token: object; byKey: Readonly<Record<string, CheckVersionSheets>> }>();
   const wantedKey = JSON.stringify(wanted.map(entry => [entry.libraryId, entry.versionId]));
   const known = store?.token === token ? store.byKey : undefined;
+  const retry = useCallback((libraryId: string, versionId: string) => {
+    const key = checkVersionKey(libraryId, versionId);
+    setStore(previous => {
+      if (previous?.token !== token || previous.byKey[key]?.state !== "error") return previous;
+      const byKey = { ...previous.byKey };
+      delete byKey[key];
+      return { token, byKey };
+    });
+  }, [token]);
   useEffect(() => {
     if (keyFieldId === undefined) return;
     const todo = (JSON.parse(wantedKey) as [string, string][]).filter(([libraryId, versionId]) => known?.[checkVersionKey(libraryId, versionId)] === undefined);
@@ -167,5 +176,5 @@ export function useCheckVersionSheets(client: Pick<DashboardClient, "workbookLib
       }).catch(() => patch({ [checkVersionKey(libraryId, versionId)]: { state: "error", sheets: [] } }));
     }
   }, [client, token, wantedKey, known, keyFieldId]);
-  return known ?? {};
+  return { byKey: known, retry };
 }

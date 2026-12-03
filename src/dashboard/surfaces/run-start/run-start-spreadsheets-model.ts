@@ -48,14 +48,15 @@ export function useRunStartSpreadsheets(
     const pick = checkPicks[entry.libraryId];
     return pick === undefined || pick.versionId === entry.currentVersionId ? [] : [{ libraryId: entry.libraryId, versionId: pick.versionId }];
   }), [checkLibraries, checkPicks]);
-  const checkVersionSheets = useCheckVersionSheets(client, commandBinding?.authority.epoch ?? client, historicalChecks, workbookCheck?.keyFieldId);
+  const { byKey: checkVersionSheets, retry: retryCheckVersion } = useCheckVersionSheets(client, commandBinding?.authority.epoch ?? client, historicalChecks, workbookCheck?.keyFieldId);
   const checkSheets = useMemo((): readonly CheckSheet[] => checkLibraries.map(entry => {
     const pick = checkPicks[entry.libraryId];
     const versionId = pick?.versionId ?? entry.currentVersionId;
-    const loaded = versionId === entry.currentVersionId ? { state: "ready" as const, sheets: entry.currentSheets } : checkVersionSheets[checkVersionKey(entry.libraryId, versionId)] ?? { state: "loading" as const, sheets: [] };
+    const loaded = versionId === entry.currentVersionId ? { state: "ready" as const, sheets: entry.currentSheets } : checkVersionSheets?.[checkVersionKey(entry.libraryId, versionId)] ?? { state: "loading" as const, sheets: [] };
     return { libraryId: entry.libraryId, name: entry.name, pinned: entry.pinned, versions: entry.versions, versionId, versionName: entry.versions.find(version => version.id === versionId)?.name ?? "",
-      worksheets: loaded.sheets, worksheetsState: loaded.state, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }) };
-  }), [checkLibraries, checkPicks, checkVersionSheets]);
+      worksheets: loaded.sheets, worksheetsState: loaded.state, ...(pick === undefined ? {} : { pickedSheetIds: pick.sheetIds }),
+      ...(loaded.state === "error" ? { onRetry: () => retryCheckVersion(entry.libraryId, versionId) } : {}) };
+  }), [checkLibraries, checkPicks, checkVersionSheets, retryCheckVersion]);
   /** The picks that can be sent: named version read, at least one of its worksheets chosen. */
   const pickedChecks = checkSheets.filter(sheet => sheet.pickedSheetIds !== undefined && sheet.worksheetsState === "ready"
     && sheet.worksheets.some(worksheet => sheet.pickedSheetIds?.includes(worksheet.sheetId)));

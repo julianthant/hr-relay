@@ -579,13 +579,13 @@ export function createProfileOnboardingDuoProvider(options: OnboardingDuoProvide
     const attempt = active !== undefined && sameOwner(session.owner, active.attempt) ? active : undefined;
     // shortcut: same 10-minute sign-up attempt window as profile-onboarding start, including when the portal opens before a method starts
     const deadline = attempt === undefined ? options.clock.nowMs() + 600_000 : Date.parse(attempt.attempt.expiresAt);
-    while (options.clock.nowMs() < deadline) {
+    for (;;) {
       browserCurrent(session);
-      if (duoSignInHost(page.url())) return;
+      if (session.portal !== page || page.isClosed() || duoSignInHost(page.url())) return;
       const remaining = deadline - options.clock.nowMs();
+      if (remaining <= 0) break;
       await new Promise(resolve => setTimeout(resolve, Math.min(20, Math.max(1, remaining))));
     }
-    if (duoSignInHost(page.url())) return;
     const cause = new Error("sign-in wait");
     cause.name = "TimeoutError";
     throw new Error("UCSD_SSO_SUBMIT_TIMEOUT", { cause });
@@ -718,7 +718,7 @@ export function createProfileOnboardingDuoProvider(options: OnboardingDuoProvide
     }
     browserCurrent(session);
     const page = session.portal;
-    if (!page || page.isClosed()) throw new ProfileOnboardingDuoProviderError("refused", "scope");
+    if (session.portalOpening !== opening || !page || page.isClosed()) throw new ProfileOnboardingDuoProviderError("refused", "scope");
     const url = new URL(page.url());
     if (!trustedPortalUrl(url.href)) throw new ProfileOnboardingDuoProviderError("refused", "scope");
     await focusPage(session, page);
