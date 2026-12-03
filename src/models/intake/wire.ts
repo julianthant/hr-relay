@@ -41,7 +41,6 @@ export const IntakeValidationWireSchema = z.discriminatedUnion("state", [
     excluded: z.array(PositiveIntSchema),
   }),
 ]);
-export type IntakeValidationWire = z.infer<typeof IntakeValidationWireSchema>;
 
 /** "This exact file has run before": the prior manifest is found by the session's own source digest, so the `source-artifact` axis is equal by construction and `diff` reports only the other axes. */
 export const IntakeRerunWireSchema = z.strictObject({
@@ -50,7 +49,6 @@ export const IntakeRerunWireSchema = z.strictObject({
   totals: IntakeManifestTotalsSchema,
   diff: RerunDiffSchema,
 });
-export type IntakeRerunWire = z.infer<typeof IntakeRerunWireSchema>;
 
 /** The immutable terminal manifest an operator may inspect; before enqueue only the reservation exists, so the surface cannot claim a manifest has been written. */
 export const IntakeManifestWireSchema = IntakeManifestTerminalProjectionSchema;
