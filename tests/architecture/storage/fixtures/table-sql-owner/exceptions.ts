@@ -70,13 +70,12 @@ export const EXTRA_SQL = {
   [`${SQLITE}authority-database.ts`]: {
     reason: "Hosts existing cross-table authority repositories, atomic lifecycle transitions, and peer admission.",
     tables: {
-      artifacts: 2, auth_leases: 7, authority_changes: 15, command_audits: 10, commands: 26, database_states: 7,
-      database_upgrades: 2, debug_events: 1, delegation_dependencies: 4, deleted_runs: 8, diagnostic_files: 6,
-      diagnostic_snapshots: 8, dryrun_results: 2, exclusive_session_leases: 1, gate_results: 2,
-      history_command_order: 1, notifications: 5, run_batches: 4, run_checkpoints: 9, run_delegations: 2,
-      run_failures: 6, run_receipts: 5, run_references: 3, run_requests: 2, run_results: 8, run_search: 1,
-      run_state_facts: 1, runs: 45, settings_snapshots: 4, timeline_events: 7, worker_pools: 3, write_attempts: 6,
-      write_intents: 13,
+      artifacts: 2, auth_leases: 5, authority_changes: 15, command_audits: 10, commands: 26, database_states: 7,
+      database_upgrades: 2, debug_events: 1, delegation_dependencies: 4, deleted_runs: 8, diagnostic_files: 1,
+      diagnostic_snapshots: 3, dryrun_results: 2, exclusive_session_leases: 1, gate_results: 2,
+      history_command_order: 1, run_checkpoints: 9, run_delegations: 2, run_failures: 6, run_receipts: 5,
+      run_references: 3, run_results: 8, run_search: 1, run_state_facts: 1, runs: 45, settings_snapshots: 4,
+      timeline_events: 7, write_attempts: 6, write_intents: 13,
     },
     dynamic: "76b53a307b45c476e9fa3d000d097914b03931c5908d0c1766b524bed9e4f786",
   },
@@ -87,6 +86,30 @@ export const EXTRA_SQL = {
       timeline_events: 1, write_intents: 1,
     },
     dynamic: "32b33a293ef785ec4b21c8279083679a414e093267425cbdc849644ac5f58fa6",
+  },
+  [`${SQLITE}authority-repositories/diagnostic-bundles.ts`]: {
+    reason: "Stores diagnostic bundles and manages their file membership and retention.",
+    tables: { diagnostic_files: 5, diagnostic_snapshots: 5 },
+  },
+  [`${SQLITE}authority-repositories/duo-ceremony-leases.ts`]: {
+    reason: "Reads and persists Duo ceremony leases and their settlement state.",
+    tables: { auth_leases: 2 },
+  },
+  [`${SQLITE}authority-repositories/notifications.ts`]: {
+    reason: "Enqueues and reads notifications within the actor and deduplication boundaries.",
+    tables: { notifications: 5 },
+  },
+  [`${SQLITE}authority-repositories/run-sessions.ts`]: {
+    reason: "Persists and reads run-session batches for their workflow.",
+    tables: { run_batches: 4 },
+  },
+  [`${SQLITE}authority-repositories/start-plans.ts`]: {
+    reason: "Persists start plans and reads them back for request replay.",
+    tables: { run_requests: 2 },
+  },
+  [`${SQLITE}authority-repositories/worker-pools.ts`]: {
+    reason: "Persists and lists worker pool configuration by workflow.",
+    tables: { worker_pools: 3 },
   },
   [`${SQLITE}authority-run-evidence.ts`]: {
     reason: "Authenticates retained run evidence against commands, checkpoints, and durable write receipts.",
