@@ -895,16 +895,17 @@ describe("control-command-single-path", () => {
   it("keeps the command journal, audit, and start-plan consumption on exactly one executing path", () => {
     const allowed = new Set([KERNEL_PATH, "src/backend/storage/sqlite/authority-database.ts"]);
     const tokens = ["commandAudits", ".commands.insert(", "startPlans.consume("];
-    const reviewedAuthorityCalls = new Map<string, Readonly<Record<string, number>>>([
+    const storageAuthorityReads = new Map<string, Readonly<Record<string, number>>>([
       ["src/backend/storage/sqlite/authority-repositories.ts", { "commandAudits: CommandAuditRepository;": 1 }],
-      ["src/backend/storage/sqlite/authority-run-evidence.ts", {
-        '"commandAudits">': 1, "commandAudits.get(recheck.auditId)": 1, "commandAudits: {get(id:string)": 1,
-      }],
+      ["src/backend/storage/sqlite/authority-run-evidence.ts", { '"commandAudits">': 1,
+        "commandAudits.get(recheck.auditId)": 1, "commandAudits: {get(id:string)": 1 }],
       ["src/backend/assistant/save-decision-evidence.ts", { '"commandAudits" | "runCheckpoints"': 1,
         "repositories.commandAudits.parkedWriteSelections(intent.runId, intent.currentAttemptId)": 1 }],
       ["src/backend/runs/decisions/decision-answer.ts", {
         "commands, commandAudits }: Readonly<{": 1, 'commandAudits: Pick<AuthorityRepositories["commandAudits"], "get">;': 1,
         "commandAudits.get(resolution.auditId)": 1 }],
+    ]);
+    const movedAuthorityCalls = new Map<string, Readonly<Record<string, number>>>([
       [REPLAY_PATH, { "commandAudits.findByCommand(": 2, "startPlans.consume(": 1 }],
       [SETTINGS_COMMAND_PATH, { ".commands.insert(": 1, "commandAudits.insert(": 1 }],
       ["src/backend/runs/commands/start-command.ts", { "startPlans.consume(": 1 }],
@@ -917,8 +918,7 @@ describe("control-command-single-path", () => {
       ["src/backend/runs/recovery/span-root-repair.ts", 1],
       ["src/models/events/confirmed-operation.ts", 1],
     ]);
-    const violations: string[] = [];
-    const executorImports: string[] = [];
+    const violations: string[] = [], executorImports: string[] = [];
     let kernelDefinitions = 0;
     const commandSources = readCommandScopeSources();
     for (const file of walkFiles(join(REPO_ROOT, "src"), { extensions: [".ts", ".tsx"] })) {
@@ -930,7 +930,7 @@ describe("control-command-single-path", () => {
       if (path !== KERNEL_PATH && path !== WORKER_COMMANDS_PATH && path !== "src/backend/storage/sqlite/command-record-row.ts"
         && /\bwithCanonicalRunCommandScope\b/u.test(raw)) violations.push(`${path} references private synchronous run command custody outside the kernel`);
       if (allowed.has(path)) continue;
-      for (const [call, count] of Object.entries(reviewedAuthorityCalls.get(path) ?? {})) {
+      for (const [call, count] of Object.entries(storageAuthorityReads.get(path) ?? movedAuthorityCalls.get(path) ?? {})) {
         if (content.split(call).length - 1 !== count) violations.push(`${path} changed its command authority calls to ${call}`);
         content = content.replaceAll(call, "");
       }
