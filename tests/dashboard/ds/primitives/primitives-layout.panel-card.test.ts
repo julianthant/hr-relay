@@ -13,7 +13,7 @@ import {
   PanelFooter,
   PanelHeader,
   PanelToolbar,
-} from "../../../../src/dashboard/ds/primitives/primitives-layout.js";
+} from "../../../../src/dashboard/ds/primitives/primitives-panel.js";
 
 /** The first element of the markup: tag, class list (order-free) and the remaining attributes. */
 function root(node: ReactNode) {

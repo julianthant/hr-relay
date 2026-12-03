@@ -11,7 +11,7 @@ buildTerminationComments,
 computeSeparationDate,
 computeTimecardWindow,
 joinSeparationComments,
-planSeparation,
+planSeparationDates,
 reconcileSeparationDates,
 } from "../../../src/rules/separations/separation-dates.js";
 import {
@@ -33,8 +33,8 @@ const blank = (reason: string): KualiDateField => ({ state: "absent", reason });
 // Noon Pacific on 2026-08-14 is safely inside one calendar day.
 const OBSERVED_AT = "2026-08-14T19:00:00.000Z";
 
-function plan(overrides: Partial<Parameters<typeof planSeparation>[0]> = {}) {
-  return planSeparation({
+function plan(overrides: Partial<Parameters<typeof planSeparationDates>[0]> = {}) {
+  return planSeparationDates({
     documentNumber: "4510",
     employeeName: { state: "present", value: "Exampleperson, Timecard" },
     lastDayWorked: date("06/12/2026"),
@@ -123,7 +123,7 @@ describe("separation dates — the calendar primitives", () => {
   });
 });
 
-describe("separation dates — planSeparation (pre-timecard)", () => {
+describe("separation dates — planSeparationDates (pre-timecard)", () => {
   it("plans the window and carries the form's two dates verbatim", () => {
     const resolution = plan({
       lastDayWorked: date("06/12/2026"),
