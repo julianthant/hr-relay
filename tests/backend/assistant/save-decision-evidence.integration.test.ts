@@ -10,13 +10,13 @@ import { RunResultRecordSchema, deriveRunResultDigest, deriveTerminalDependencyD
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { UcpathCheckInput, UcpathCheckResult } from "../../../src/models/workflows/ucpath-check/input.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { separationsWorkflow } from "../../../src/workflows/separations/workflow.js";
 import { ucpathCheckWorkflow } from "../../../src/workflows/ucpath-check/workflow.js";
 import { seedSeparationsRunAuthority } from "../../support/fixtures/integration/separations-run-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { openBoundDatabaseFixture } from "../../support/helpers/admission-fixture.js";
 import { AssistantTransportRequestSchema, clientDoor, withServedAssistant } from "../../support/helpers/backend/served-assistant.js";
 import { completedResponseStream } from "../../support/helpers/chatgpt-response-stream.js";
+import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { COMPOSITION_EID, COMPOSITION_RECEIPT } from "../../support/helpers/separations-composition-fixtures.js";
 import { parkedSaveFixture, retainSelection, seedParkedSave, seedTerminationDependencies } from "./scenarios/save-decision-authority.js";
 
@@ -29,7 +29,7 @@ it("binds only a unique authenticated operator selection on the parked attempt",
     const config = { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint };
     const parked = parkedSaveFixture(at, { config }), { run, intent } = parked;
     seedParkedSave(database, path, parked);
-    const read = () => database.withAuthorityReadSnapshot(() => readSaveDecisionBinding(authority, run, separationsWorkflow));
+    const read = () => database.withAuthorityReadSnapshot(() => readSaveDecisionBinding(authority, run, separationsDescriptor));
     assert.equal(read(), "unbound");
     retainSelection(authority, run, intent, "T9000001", { writeAttemptId: randomUUID() });
     retainSelection(authority, run, intent, "T9000002", { source: "dashboard" });
@@ -50,19 +50,20 @@ it("binds only a unique authenticated operator selection on the parked attempt",
 
     const otherTask = parkedSaveFixture(at, { taskId: "ucpath/delete-pending-terminations", config });
     seedParkedSave(database, path, otherTask);
-    assert.equal(readSaveDecisionBinding(authority, otherTask.run, separationsWorkflow), "ineligible");
+    assert.equal(readSaveDecisionBinding(authority, otherTask.run, separationsDescriptor), "ineligible");
   } finally {
     await fixture.close();
   }
 });
 
 function finishedCheck(parked: RunRecord, at: string) {
+  const { descriptor } = registeredModule(ucpathCheckWorkflow);
   const input = UcpathCheckInput.parse({ checkKind: "transaction", emplId: COMPOSITION_EID, transactionNumber: COMPOSITION_RECEIPT });
   const result = { schemaHash: deriveSchemaHash(UcpathCheckResult, "output"),
     value: UcpathCheckResult.parse({ state: "saved", status: "Pending", savedDate: "10/12/26 9:12:34.123456AM" }) };
   const runId = randomUUID();
   const envelope = { ...parked.envelope, runId, itemId: randomUUID(), traceId: `uc-100000-${runId.slice(0, 4)}`,
-    workflow: ucpathCheckWorkflow.id, descriptorVersion: ucpathCheckWorkflow.version, contractFingerprint: ucpathCheckWorkflow.contractFingerprint,
+    workflow: descriptor.id, descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
     resolvedInstance: { ucpath: "prod" }, enqueuedAt: at };
   const proof = RunResultRecordSchema.parse({ runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt,
     descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, configFingerprint: envelope.configFingerprint,

@@ -12,7 +12,7 @@ import { WriteAttemptRecordSchema, WriteIntentRecordSchema, deriveIdempotencyKey
   deriveWriteAuthorityReason, deriveWriteBindingProofDigest, type WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
-import { separationsWorkflow } from "../../../../src/workflows/separations/workflow.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { CURRENT_SEPARATIONS_RESULT, seedSeparationsRunAuthority } from "../../../support/fixtures/integration/separations-run-fixtures.js";
 import { SUBJECT_PROOF } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { COMPOSITION_SCOPE_OUTPUTS, SWEEP_NODE, TERMINATION_IDEMPOTENCY_KEY, TERMINATION_NODE,
@@ -65,7 +65,7 @@ export function seedParkedSave(database: AuthorityDatabase, path: string, fixtur
 export function seedTerminationDependencies(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord,
   sweep: "matching" | "mismatching" | "omitted") {
   const { envelope, claimGeneration } = run;
-  for (const node of descriptorRuntimeNodes(separationsWorkflow)) {
+  for (const node of descriptorRuntimeNodes(separationsDescriptor)) {
     const id = String(node.id);
     const base = { workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: id, attempt: envelope.attempt,
       claimGeneration, runId: envelope.runId, descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,

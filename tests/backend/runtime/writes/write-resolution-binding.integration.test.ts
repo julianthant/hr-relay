@@ -67,7 +67,7 @@ writeFixtureSaveDescriptorAfterUnrelatedEdit,
 import { openBoundDatabaseFixture, createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { COMPOSITION_EID, COMPOSITION_EFFECTIVE_DATE, TERMINATION_NODE, compositionNode } from "../../../support/helpers/separations-composition-fixtures.js";
 import { UcpathTerminationTargetSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
-import { separationsWorkflow } from "../../../../src/workflows/separations/workflow.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { parkedSaveFixture, seedTerminationDependencies } from "../../assistant/scenarios/save-decision-authority.js";
 
 const profileFixtures = createProfileFixtureSet();
@@ -122,7 +122,7 @@ it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination
   const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
   assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
   seedTerminationDependencies(authority, run, sweep);
-  const rebuild = () => rebuildCommitInput(authority, separationsWorkflow, compositionNode(TERMINATION_NODE), run, intent, "recheck");
+  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), run, intent, "recheck");
   if (sweep === "mismatching") {
     assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
   } else {
