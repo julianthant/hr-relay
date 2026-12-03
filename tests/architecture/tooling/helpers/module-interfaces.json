@@ -1,15 +1,21 @@
 {
   "modules": [
     {
-      "folder": "src/backend/systems/ucpath/driver",
-      "interfaces": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
-      "private": [
-        "src/backend/systems/ucpath/driver/person-org-ui-registry.ts",
-        "src/backend/systems/ucpath/driver/smart-hr-receipt-ui-registry.ts",
-        "src/backend/systems/ucpath/driver/smart-hr-search-ui-registry.ts",
-        "src/backend/systems/ucpath/driver/smart-hr-template-ui-registry.ts"
+      "folder": "src/dashboard/surfaces/intake",
+      "interfaces": [
+        "src/dashboard/surfaces/intake/intake.tsx",
+        "src/dashboard/surfaces/intake/intake-model.ts",
+        "src/dashboard/surfaces/intake/intake-command-model.ts",
+        "src/dashboard/surfaces/intake/intake-client.ts"
       ],
-      "privateImporters": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
+      "private": [
+        "src/dashboard/surfaces/intake/manifest.tsx",
+        "src/dashboard/surfaces/intake/mapping.tsx",
+        "src/dashboard/surfaces/intake/outcome.tsx",
+        "src/dashboard/surfaces/intake/rerun.tsx",
+        "src/dashboard/surfaces/intake/source.tsx",
+        "src/dashboard/surfaces/intake/validation.tsx"
+      ],
       "frozenImports": []
     },
     {
@@ -37,6 +43,18 @@
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/assistant.ts"],
       "private": ["src/models/dashboard/assistant/*.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
+      "private": [
+        "src/backend/systems/ucpath/driver/person-org-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-receipt-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-search-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-template-ui-registry.ts"
+      ],
+      "privateImporters": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
       "frozenImports": []
     },
     {

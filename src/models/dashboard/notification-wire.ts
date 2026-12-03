@@ -121,7 +121,7 @@ export const NotificationDisplayContextSchema = z.discriminatedUnion("state", [
 ]);
 export type NotificationDisplayContext = z.infer<typeof NotificationDisplayContextSchema>;
 
-export const NotificationSourceEventWireSchema = z.discriminatedUnion("state", [
+const NotificationSourceEventWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("available"), kind: z.enum(NotificationTriggerEventSchema.options.map(option => option.shape.kind.value) as [string, ...string[]]) }),
   z.strictObject({ state: z.literal("unavailable") }),
 ]);
