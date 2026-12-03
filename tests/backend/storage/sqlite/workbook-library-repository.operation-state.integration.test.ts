@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { configureWritableConnection } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { createWorkbookLibraryRepository, type WorkbookOperationState } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import type { WorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library.js";
 import { WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { WorkbookLibraryError } from "../../../../src/backend/workbooks/workbook-library-error.js";
@@ -35,7 +36,7 @@ afterEach(() => { databases.splice(0).forEach(database => database.close()); });
 
 interface Opened {
   database: DatabaseSync;
-  repository: ReturnType<typeof createWorkbookLibraryRepository>;
+  repository: WorkbookLibrary;
   service: ReturnType<typeof createWorkbookLibraryService>;
   id: string;
   operation?: WorkbookOperation;
