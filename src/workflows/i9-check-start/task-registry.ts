@@ -1,6 +1,7 @@
 import { defineWorkflowStore } from "../../workflow-kit/task-registry.js";
 import { readI9CheckPeopleTask } from "./tasks/read-people.js";
-import { readI9CheckReferenceConflictsTask, readI9CheckRequestsTask } from "./tasks/read-requests.js";
+import { readI9CheckReferenceConflictsTask } from "./tasks/read-reference-conflicts.js";
+import { readI9CheckRequestsTask } from "./tasks/read-requests.js";
 import { readI9CheckRowsTask } from "./tasks/read-rows.js";
 import { readI9CheckPublicationTask } from "./tasks/read-publication.js";
 
