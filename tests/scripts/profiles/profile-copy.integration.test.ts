@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,12 +56,12 @@ it("imports the newest production workbook library into the independently signed
   expect(imported.history.runs).toBe(1);
   expect((await importProfileLibrary(options, lock)).unchanged).toBe(2);
 
-  for (const [name, table] of [["timeline", "timeline_events"], ["dashboard", "debug_events"]] as const) {
-    using mirror = new DatabaseSync(join(destination.stateRoot, `${name}.db`), { readOnly: true });
-    using local = new DatabaseSync(destination.path, { readOnly: true });
-    const query = `SELECT cursor,id,payload_json FROM ${table} ORDER BY cursor`;
-    expect(mirror.prepare(query).all()).toEqual(local.prepare(query).all());
-  }
+  using mirror = new DatabaseSync(join(destination.stateRoot, "timeline.db"), { readOnly: true });
+  using archive = new DatabaseSync(join(destination.stateRoot, "files", "imported-history.sqlite"), { readOnly: true });
+  using diagnostics = new DatabaseSync(join(destination.stateRoot, "dashboard.db"), { readOnly: true });
+  const logRows = "SELECT cursor,id,payload_json FROM timeline_events ORDER BY cursor";
+  expect(mirror.prepare(logRows).all()).toEqual(archive.prepare(logRows).all());
+  expect(diagnostics.prepare("SELECT id FROM debug_events").all()).toEqual([]);
   const companion = backup.manifestPath.replace(/\.manifest\.json$/u, ".timeline.db");
   const original = readFileSync(companion);
   writeFileSync(companion, "tampered log backup");
@@ -92,6 +92,26 @@ it("imports the newest production workbook library into the independently signed
   } finally { machine.release(); }
   expect(source.database.getMeta().authorityGeneration).toBe(generation);
   expect(binding.installationId).not.toBe(source.admission.profileBinding.installationId);
+});
+
+it.each(["timeline", "dashboard"])("refuses to refresh a copy whose %s sidecar is missing", async name => {
+  const source = await openCurrentWorld();
+  const targetWorkspace = workspace();
+  const destination = await createBoundProfileFixture({ workspace: targetWorkspace });
+  cleanups.push(() => destination.close());
+  await takeBackup(source);
+  await destination.closeController();
+  const lock = await acquireRuntimeLifetimeLock(0);
+  cleanups.push(() => lock.close());
+  const options = { sourceWorkspace: source.workspace, targetWorkspace, sourceProfile: source.admission.profileBinding.profileId };
+  await importProfileLibrary(options, lock);
+  const historyPath = join(destination.stateRoot, "files", "imported-history.sqlite");
+  const previousHistory = readFileSync(historyPath);
+  const sidecar = join(destination.stateRoot, `${name}.db`);
+  rmSync(sidecar);
+  await expect(importProfileLibrary(options, lock)).rejects.toThrow("log-database-file-unsafe");
+  expect(existsSync(sidecar)).toBe(false);
+  expect(readFileSync(historyPath)).toEqual(previousHistory);
 });
 
 it("imports into a signed-in staging copy whose key exists only under the staging account", async () => {
