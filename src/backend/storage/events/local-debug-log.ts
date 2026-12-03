@@ -33,11 +33,11 @@ function loadFlock(): (fd: number) => boolean {
 }
 
 let flock: ReturnType<typeof loadFlock> | undefined;
-function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, file: FileStatus) => T): T | undefined {
+function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, file: FileStatus) => T): T | "not-current" {
   let fd: number;
   try { fd = openSync(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600); }
   catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "not-current";
     throw error;
   }
   let unlock: (() => void) | undefined;
@@ -48,7 +48,7 @@ function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, fil
     const file = descriptorStatus(fd), named = fileStatus(path, true);
     if (named !== undefined && !named.isFile()) throw new Error("boot-log-path-unsafe");
     // A descriptor opened before retirement may now refer to an archived or unlinked spool.
-    if (!sameFile(file, named)) return undefined;
+    if (!sameFile(file, named)) return "not-current";
     return use(fd, file);
   } finally {
     try { unlock?.(); } finally { closeSync(fd); }
@@ -122,7 +122,7 @@ export function appendLocalDebug(input: { stateRoot: string; build: string; now:
       if (rotated) fsyncPath(directory);
       return true;
     });
-    if (appended) break;
+    if (appended === true) break;
   }
   mirrorDebugEvent({ ...record, event });
 }
@@ -219,7 +219,7 @@ function captureLocalDebugLog(stateRoot: string) {
       if (path === current && privateFileNumber(file.size) === 0) return undefined;
       return { path, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
     });
-    return captured === undefined ? [] : [captured];
+    return captured === undefined || captured === "not-current" ? [] : [captured];
   });
   const records = files.flatMap(file => parseLocalDebugLog(file.content));
   const remove = () => {
