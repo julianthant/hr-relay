@@ -9,7 +9,7 @@ import {
 } from "./identity-evidence.js";
 import type { IdentityEvidencePacket } from "./identity-evidence.js";
 
-export const IdentityApprovalChoiceSchema = z.enum([
+const IdentityApprovalChoiceSchema = z.enum([
   /** The EID the run checked — the document's own, or the one it was given. */
   "checked",
   /** The EID the document's NAME resolves to, when that is a different person. */
@@ -17,7 +17,7 @@ export const IdentityApprovalChoiceSchema = z.enum([
   /** Another EID the packet SHOWED. */
   "manual",
 ]);
-export type IdentityApprovalChoice = z.infer<typeof IdentityApprovalChoiceSchema>;
+type IdentityApprovalChoice = z.infer<typeof IdentityApprovalChoiceSchema>;
 
 export const IdentityApprovalResultSchema = z.discriminatedUnion("decision", [
   z.strictObject({
@@ -45,10 +45,9 @@ export const ApprovedIdentitySubjectSchema = z.strictObject({
   nameTier: z.enum(["same", "similar", "different"]),
   approvalShape: IdentityApprovalShapeSchema,
 });
-export type ApprovedIdentitySubject = z.infer<typeof ApprovedIdentitySubjectSchema>;
 
 /** Machine evidence is a different authority from an operator's choice. */
-export const VerifiedIdentitySubjectSchema = z.strictObject({
+const VerifiedIdentitySubjectSchema = z.strictObject({
   authority: z.literal("machine-verification"),
   source: z.enum(["document-eid", "canonical-eid"]),
   emplId: EidSchema,
@@ -70,10 +69,9 @@ export const IDENTITY_APPROVAL_REFUSAL_CODES = [
   "identity-approval-required",
   "identity-supplied-eid-unproved",
 ] as const;
-export const IdentityApprovalRefusalCodeSchema = z.enum(IDENTITY_APPROVAL_REFUSAL_CODES);
-export type IdentityApprovalRefusalCode = z.infer<typeof IdentityApprovalRefusalCodeSchema>;
+const IdentityApprovalRefusalCodeSchema = z.enum(IDENTITY_APPROVAL_REFUSAL_CODES);
 
-export const IdentityApprovalVerificationSchema = z.discriminatedUnion("state", [
+const IdentityApprovalVerificationSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("verified"), subject: VerifiedIdentitySubjectSchema }),
   z.strictObject({ state: z.literal("approved"), subject: ApprovedIdentitySubjectSchema }),
   z.strictObject({
@@ -82,7 +80,7 @@ export const IdentityApprovalVerificationSchema = z.discriminatedUnion("state", 
     reason: z.string().min(1),
   }),
 ]);
-export type IdentityApprovalVerification = z.infer<typeof IdentityApprovalVerificationSchema>;
+type IdentityApprovalVerification = z.infer<typeof IdentityApprovalVerificationSchema>;
 
 function choiceFor(packet: IdentityEvidencePacket, eid: string): IdentityApprovalChoice | undefined {
   if (eid === packet.emplId) return "checked";
