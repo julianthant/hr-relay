@@ -1,5 +1,5 @@
 import { AssistantActivityWireSchema, AssistantHistoryOperationSchema, AssistantHistoryWireSchema, AssistantM1ConversationWireSchema, AssistantM1RequestSchema, AssistantM1RespondEnvelopeSchema, AssistantTurnOperationSchema } from "../../../../src/models/dashboard/assistant.js";
-import { ASSISTANT_PLUGIN_MODULES, assistantToolEgress } from "./assistant-tool-egress.js";
+import { ASSISTANT_PLUGIN_MODULES, assistantToolEgress, EGRESS_DECISION_LEAVES } from "./assistant-tool-egress.js";
 import { runPanelLeafOrigins } from "./run-panel-leaf-origins.js";
 import { ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema,
   ActivityPopulationExportSchema, ActivityReportSelectionSchema } from "../../../../src/models/dashboard/activity.js";
@@ -130,13 +130,6 @@ const ORIGIN_RULE_BY_EGRESS: Readonly<
   },
 });
 
-/** The only leaves admitted past a refused egress rule, each by a named operator decision; they still need a written exception. */
-export const EGRESS_DECISION_LEAVES: ReadonlyMap<string, Readonly<{ egress: SurfaceEgress; origin: LeafOrigin }>> = new Map([
-  // D1 (11-06): the masked operator-authored assistant user message goes to ChatGPT.
-  ["egress/assistant-user-message|content", { egress: "process-egress", origin: "operator-authored" }],
-  // D3 (11-06): a stored answer's model text, with its references, is replayed to ChatGPT in later turns of the same chat.
-  ["egress/assistant-replay|answer", { egress: "process-egress", origin: "external-text" }],
-]);
 export function originRule(
   egress: SurfaceEgress,
   origin: LeafOrigin,
@@ -354,8 +347,10 @@ export function auditSurfaceOrigins(
 
   const reached = new Set<string>();
   for (const surface of surfaces) {
-    for (const leaf of decidableLeaves(surface.schema)) {
+    for (const leaf of surfaceLeaves(surface.schema)) {
       const key = `${surface.id}|${leaf.path}`;
+      const decision = EGRESS_DECISION_LEAVES.get(key);
+      if (leaf.kind !== "free-text" && leaf.kind !== "open-json" && decision === undefined) continue;
       reached.add(key);
       const entry = declared.get(key);
       if (entry === undefined) {
@@ -367,7 +362,6 @@ export function auditSurfaceOrigins(
         );
         continue;
       }
-      const decision = EGRESS_DECISION_LEAVES.get(key);
       const rule = decision !== undefined && decision.egress === surface.egress && decision.origin === entry.origin ? "exception" : originRule(surface.egress, entry.origin);
       if (rule === "refused") {
         violations.push(
@@ -2021,7 +2015,7 @@ export const SURFACE_MODULE_DISPOSITIONS: readonly SurfaceModuleDisposition[] = 
     { module: "src/models/profiles/public-profile.ts", state: "audited", reason: "Signup completion serves its existing local startup report and exact profile epoch only on loopback; detector summaries may name local storage basenames, never credentials or remote diagnostics." },
     { module: "src/models/dashboard/assistant.ts", state: "audited", reason: "Operator request and response stay on loopback: authored questions, reference-substituted answer text, confirmation proposals built from served plans, and the served chat history with its titles, drafts and display rows. Inference transport is a separate account boundary." },
     { module: "src/backend/assistant/service.ts", state: "audited", reason: "The process-egress leaves of the agent loop: the masked user message it sends to ChatGPT (decision D1) and the replayed answers and fixed captions of earlier turns (decision D3)." },
-    ...ASSISTANT_PLUGIN_MODULES.map(module => ({ module, state: "audited" as const, reason: "Assistant tool outputs sent to ChatGPT; every free-text leaf is declared by the tool's privacy list and only repository-authored or declared-redacted origins pass." })),
+    ...ASSISTANT_PLUGIN_MODULES.map(module => ({ module, state: "audited" as const, reason: "Assistant tool outputs sent to ChatGPT carry declared origins and require a written decision for each captured HR leaf." })),
     { module: "src/models/dashboard/chatgpt-account.ts", state: "audited", reason: "Local account identity and registered fixed failures only; OAuth start URL contains public PKCE, state and nonce, never tokens or verifier." },
     { module: "src/models/dashboard/assistant-usage.ts", state: "no-surface", reason: "Numeric token counts and closed unavailable reasons only; the assistant wire and debug event audit them where they ride." },
     { module: "src/models/dashboard/dashboard-frontend-owner.ts", state: "no-surface", reason: "Declares a closed launch nonce and probe pathname; no wire or durable free-text schema." },

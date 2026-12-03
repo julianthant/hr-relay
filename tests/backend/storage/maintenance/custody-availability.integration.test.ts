@@ -28,7 +28,7 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { runSecureEnvironmentBootstrap } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
-import { composeStorageCommand } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeStorageCommand } from "../../../../src/backend/transports/cli/storage-command.js";
 import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { AutomaticPersonRepairRefusedError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";

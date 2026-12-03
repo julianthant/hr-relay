@@ -211,7 +211,10 @@ const NameSchema = z.string().refine(value => value.trim().length > 0);
 export const WorkbookLibraryTagsSchema = z.array(z.string().min(1).max(40).refine(tag => tag.trim() === tag, { message: "tags are trimmed" })).max(20)
   .refine(tags => new Set(tags.map(tag => tag.toLowerCase())).size === tags.length, { message: "tags must be unique" });
 export const WorkbookCloneRequestSchema = z.strictObject({ name: NameSchema, tags: WorkbookLibraryTagsSchema.optional() });
-export const WorkbookLocalImportRequestSchema = WorkbookImportRequestSchema.safeExtend({ tags: WorkbookLibraryTagsSchema.optional() });
+export const WorkbookLocalImportRequestSchema = WorkbookImportRequestSchema.safeExtend({
+  importId: z.uuid().optional(), tags: WorkbookLibraryTagsSchema.optional(),
+});
+export const workbookLocalImportLibraryId = (importId: string) => `local-import:${importId}`;
 export const WorkbookSharePointImportRequestSchema = z.strictObject({ source: z.literal('sharepoint'),
   url: WorkbookLinkSchema.shape.url, name: NameSchema, tags: WorkbookLibraryTagsSchema.optional() });
 export const WorkbookLibraryImportRequestSchema = z.union([WorkbookLocalImportRequestSchema, WorkbookSharePointImportRequestSchema]);

@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import {
   DASHBOARD_LAUNCH_NONCE_ENV,
@@ -18,6 +19,13 @@ import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profi
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const STARTUP_PROGRESS_MS = 30_000;
+const VitePackageSchema = z.object({ bin: z.object({ vite: z.string().min(1) }) });
+
+function viteLaunchArgs(): readonly string[] {
+  const viteRoot = join(repositoryRoot, "node_modules", "vite");
+  const { bin } = VitePackageSchema.parse(JSON.parse(readFileSync(join(viteRoot, "package.json"), "utf8")));
+  return [join(viteRoot, bin.vite), "--config", "vite.dashboard.config.ts"];
+}
 
 interface Managed {
   readonly name: string;
@@ -53,6 +61,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
     writeError('[dashboard] Start npm run backend first and wait for "listening".\n');
     return Promise.resolve(1);
   }
+  const webArgs = mode === "backend" ? undefined : viteLaunchArgs();
   const childEnvironment = { ...process.env, [RUNTIME_PROFILE_ENV]: profile, [DASHBOARD_LAUNCH_NONCE_ENV]: launchNonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1",
     ...(copySignin === undefined ? {} : { DEBUG: undefined, PWDEBUG: undefined, NODE_DEBUG: undefined }) };
   const signals = options.signals ?? process;
@@ -132,10 +141,9 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
   signals.on("SIGINT", onInterrupt);
   signals.on("SIGTERM", onTerminate);
 
-  const launchWeb = () => launch("web", [fileURLToPath(new URL("../../node_modules/vite/bin/vite.js", import.meta.url)), "--config", "vite.dashboard.config.ts"]);
-  if (mode === "web") {
+  if (mode === "web" && webArgs !== undefined) {
     ready = true;
-    launchWeb();
+    launch("web", webArgs);
     return done;
   }
   const backend = launch("bff", [...workerExecArgv(["--conditions=development"]),
@@ -161,7 +169,7 @@ export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise
       || !("type" in message) || message.type !== "hrauto-dashboard-ready") return;
     ready = true;
     stopProgress();
-    if (mode === "dashboard") { launchWeb(); copySignin?.ready(launchNonce); }
+    if (webArgs !== undefined) { launch("web", webArgs); copySignin?.ready(launchNonce); }
     else {
       try {
         mkdirSync(dirname(frontendOwnerFile), { recursive: true });

@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it, vi } from "vitest";
-import { appendProfileSelectionChange, importLocalDebugLog, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
+import { appendLocalDebug, appendProfileSelectionChange, importLocalDebugLog, importLocalDebugLogViaWriter, ProfileSessionLogUnavailableError, readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { ProfileSelectionChangeSchema } from "../../../../src/models/profiles/profile.js";
 import { debugTimelineFixture as fixture } from "../../../support/helpers/backend/debug-timeline-fixture.js";
 const AT = new Date("2026-10-10T12:00:00.000Z");
@@ -53,4 +53,73 @@ it("keeps closed, value-free profile transition evidence when the local spool tr
     assert.equal(records.length, 2);
     assert.equal(existsSync(join(root, "logs/boot.jsonl")), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("keeps a fault appended during boot import available for the next import", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-handoff-"));
+  const appendFault = (area: string) => appendLocalDebug({ stateRoot: root, build: "test", now: AT,
+    event: { category: "boot", phase: "failed", area, pinned: false } });
+  try {
+    appendFault("original");
+    const { records, repository } = fixture();
+    assert.equal(await importLocalDebugLogViaWriter(root, async record => {
+      appendFault("concurrent");
+      return repository.append(record).state;
+    }), 1);
+    assert.equal(records.length, 1);
+
+    const pending = readLocalDebugLog(root);
+    assert.equal(pending.state, "present");
+    assert.ok(pending.records.some(record => record.payload.event.area === "concurrent"));
+    importLocalDebugLog(root, repository);
+    assert.deepEqual(records.map(record => record.payload.kind === "debug" && record.payload.event.area), ["original", "concurrent"]);
+    assert.equal(readLocalDebugLog(root).state, "absent");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("replays original event identities after the boot writer commits only part of an import", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-replay-"));
+  try {
+    for (const area of ["first", "second"]) appendLocalDebug({ stateRoot: root, build: "test", now: AT,
+      event: { category: "boot", phase: "failed", area, pinned: false } });
+    const initial = readLocalDebugLog(root);
+    assert.equal(initial.state, "present");
+    const { records, repository } = fixture();
+    const interruption = new Error("writer interrupted");
+    await assert.rejects(importLocalDebugLogViaWriter(root, async record => {
+      if (record.eventId === initial.records[1]?.eventId) throw interruption;
+      return repository.append(record).state;
+    }), error => error === interruption);
+    assert.deepEqual(readLocalDebugLog(root), initial);
+    assert.deepEqual(records.map(record => record.eventId), initial.records.slice(0, 1).map(record => record.eventId));
+    assert.equal(await importLocalDebugLogViaWriter(root, async record => repository.append(record).state), 2);
+    assert.deepEqual(records.map(record => record.eventId), initial.records.map(record => record.eventId));
+    assert.equal(readLocalDebugLog(root).state, "absent");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it("reopens the active spool when import retires an already opened append target", () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-boot-retire-"));
+  const path = join(root, "logs", "boot.jsonl");
+  const appendFault = (area: string) => appendLocalDebug({ stateRoot: root, build: "test", now: AT,
+    event: { category: "boot", phase: "failed", area, pinned: false } });
+  const { records, repository } = fixture();
+  appendFault("original");
+  const open = fs.openSync;
+  const spy = vi.spyOn(fs, "openSync").mockImplementation((name, flags, mode) => {
+    const fd = open(name, flags, mode);
+    if (name === path && typeof flags === "number" && (flags & fs.constants.O_APPEND) !== 0) {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+      try { assert.equal(importLocalDebugLog(root, repository), 1); }
+      catch (error) { fs.closeSync(fd); throw error; }
+    }
+    return fd;
+  });
+  syncBuiltinESMExports();
+  try {
+    appendFault("concurrent");
+    assert.equal(importLocalDebugLog(root, repository), 1);
+    assert.deepEqual(records.map(record => record.payload.kind === "debug" && record.payload.event.area), ["original", "concurrent"]);
+  } finally { spy.mockRestore(); syncBuiltinESMExports(); rmSync(root, { recursive: true, force: true }); }
 });
