@@ -27,7 +27,11 @@ async function upgrade(workspace: string) {
   } finally { await lifetime.close(); }
 }
 
-it("resumes a cold upgrade interrupted after staging browser roots and before advancing the receipt", async () => {
+it.each([
+  ["resumes a cold upgrade interrupted after staging browser roots and before advancing the receipt", "intact"],
+  ["recreates an absent browser stage from the bound plan", "absent"],
+  ["refuses altered bytes at the bound browser stage", "altered"],
+] as const)("%s", async (_description, stageState) => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-interrupted-stage-")));
   try {
     const lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -61,9 +65,20 @@ it("resumes a cold upgrade interrupted after staging browser roots and before ad
     const receipt = read(intent), operationId = z.uuid().parse(receipt.operationId);
     assert.equal(receipt.phase, "preparing");
     assert.equal(existsSync(browsers), false);
-    const stage = join(archives, `${operationId}.browser.stage`), stagedBytes = readFileSync(stage);
+    const stage = join(archives, `${operationId}.browser.stage`), stagedBytes = readFileSync(stage), stageInode = fs.lstatSync(stage).ino;
+    if (stageState === "altered") {
+      const altered = Buffer.concat([stagedBytes, Buffer.from(" ")]);
+      writeFileSync(stage, altered);
+      await assert.rejects(upgrade(workspace), { message: "runtime-control: profile-control-upgrade-browser-stage-changed" });
+      assert.deepEqual(readFileSync(stage), altered);
+      assert.deepEqual(read(intent), receipt);
+      assert.equal(existsSync(browsers), false);
+      return;
+    }
+    if (stageState === "absent") fs.unlinkSync(stage);
     assert.deepEqual(await upgrade(workspace), { state: "upgraded", runtimeAccess: "unchanged", profileCount: 0, receiptId: operationId });
     assert.deepEqual(readFileSync(browsers), stagedBytes);
+    if (stageState === "intact") assert.equal(fs.lstatSync(browsers).ino, stageInode);
     assert.equal(existsSync(stage), false);
     assert.equal(existsSync(intent), false);
     assert.equal(read(join(archives, `${operationId}.receipt.json`)).operationId, operationId);
