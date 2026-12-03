@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { it, onTestFinished, vi } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { isOfflineMaintenanceOperationActive, type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { isOfflineMaintenanceOperationActive } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../src/backend/storage/source-closure.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -23,7 +23,7 @@ it("keeps the restore descriptor and stopped custody when source verification an
   const closeError = new Error("injected restore manifest close failure");
   const open = fs.openSync, stat = fs.fstatSync, close = fs.closeSync;
   let descriptor: number | undefined;
-  let operation: OfflineMaintenanceOperation | undefined;
+  let releaseMaintenance = () => {};
   onTestFinished(async () => {
     vi.restoreAllMocks();
     syncBuiltinESMExports();
@@ -34,7 +34,7 @@ it("keeps the restore descriptor and stopped custody when source verification an
       if (!(error instanceof AuthoritySourceClosureUnprovedError)) throw error;
       recovery.retain(error);
     }
-    await recovery.prove(async () => { operation?.release(); });
+    await recovery.prove(async () => { releaseMaintenance(); });
     await profile.close();
   });
   const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "restore-close-failure" },
@@ -52,7 +52,8 @@ it("keeps the restore descriptor and stopped custody when source verification an
     authorityPath: path, suspectDirectory: join(stateRoot, "backups", "suspects"), busyTimeoutMs: 250,
     processLockRoot: join(workspace, rebuildRuntimeIsolation.processLockRoot),
   }, async () => undefined, clock, undefined, credentials);
-  operation = admission.acquireOfflineMaintenance();
+  const operation = admission.acquireOfflineMaintenance();
+  releaseMaintenance = () => { operation.release(); };
   const mutationLock = join(workspace, ".tracker", "control", ".installation-mutation.lock");
   vi.spyOn(fs, "openSync").mockImplementation((target, flags, mode) => {
     const opened = open(target, flags, mode);
