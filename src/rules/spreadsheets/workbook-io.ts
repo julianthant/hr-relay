@@ -6,6 +6,7 @@ import { cellText } from './cell-text.js';
 export { cellText };
 import { defaultCellFont, fillBackground, fromLibraryFill, hasUnsupportedMetadata, spreadsheetValueInput, toLibraryFill } from './workbook-color.js';
 import { MAX_WORKBOOK_GRID_CELLS, MAX_WORKBOOK_POPULATED_CELLS, populatedSpreadsheetValue, workbookSizeIssue } from './workbook-size.js';
+export { spreadsheetColor } from './workbook-color.js';
 export type SheetCell = Readonly<{ value: string | number | boolean | Date | null; fill?: LibraryWorkbook['sheets'][number]['rows'][number]['cells'][number]['fill']; background?: string; numFmt?: string; richText?: LibraryWorkbook['sheets'][number]['rows'][number]['cells'][number]['richText']; hyperlink?: string; tooltip?: string }>;
 export type SheetRow = Readonly<{ id: string; sourceRow?: number; cells: readonly SheetCell[] }>;
 export type EditableSheet = Readonly<{ id: string; name: string; rows: readonly SheetRow[]; width: number; hidden: readonly number[]; headerRow?: number; sourceHeaderRow?: number; columnBindings?: ReadonlyArray<NonNullable<LibraryWorkbook['sheets'][number]['columnBindings']>[number]> }>;
