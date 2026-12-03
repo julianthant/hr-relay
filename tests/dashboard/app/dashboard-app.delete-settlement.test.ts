@@ -86,6 +86,7 @@ it.each([
   await act(async () => root?.render(createElement(DashboardClientProvider, {
     client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }),
   })));
+  await act(async () => vi.dynamicImportSettled());
 
   const trigger = await vi.waitFor(() => button(rowFor(target.runId), action));
   await act(async () => trigger.click());
