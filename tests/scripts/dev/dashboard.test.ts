@@ -12,7 +12,7 @@ vi.mock("node:fs", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
-    readFileSync(path: Parameters<typeof actual.readFileSync>[0], options?: Parameters<typeof actual.readFileSync>[1]) {
+    readFileSync(path: Parameters<typeof actual.readFileSync>[0], options: Parameters<typeof actual.readFileSync>[1] = {}) {
       if (path === join(viteRoot, "package.json")) {
         return JSON.stringify({ name: "vite", bin: { vite: "relocated/cli.js" } });
       }
