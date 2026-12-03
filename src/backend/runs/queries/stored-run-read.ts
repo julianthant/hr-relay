@@ -1,4 +1,5 @@
-import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL, type NotificationDisplayContext } from "../../../models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_ID, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import type { NotificationDisplayContext } from "../../../models/dashboard/notification-wire.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ObservedDataPointWire } from "../../../models/events/types.js";
 import type { RunRecord } from "../../../models/run/record.js";

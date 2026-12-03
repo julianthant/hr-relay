@@ -4,7 +4,7 @@ import { createDashboardStreamHub, type DashboardStreamHub } from "../../../../.
 import { BackfillGapObservationSchema } from "../../../../../src/backend/runs/notifications/backfill-gap.js";
 import { createNotificationInbox, type NotificationPublication } from "../../../../../src/backend/runs/notifications/inbox.js";
 import { NotificationPublicationWireSchema, type DashboardStreamEnvelope } from "../../../../../src/models/dashboard/subscription.js";
-import { notificationWireOf, notificationSourceEventOf } from "../../../../../src/models/dashboard/projection.js";
+import { notificationWireOf, notificationSourceEventOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { sequentialIdFactory } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { DAY, makeWorld, queuedEventOf, type DashboardWorld } from "../../../../support/helpers/backend/dashboard-harness.js";

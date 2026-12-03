@@ -9,7 +9,7 @@ import type { ActivityReportWire } from "../../../models/dashboard/activity.js";
 import type { ActivityPopulationRun } from "../../../models/dashboard/activity-population.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { buildActivityReportChunks, type ActivityReportRow } from "./activity-analytics.js";
-import { createActivityDatePartReader } from "../../../models/dashboard/activity-volume.js";
+import { createActivityDatePartReader } from "../../../rules/activity/activity-volume.js";
 import type { NodeId } from "../../../rules/identity/ids.js";
 import { readActivityDurations, type ActivityTimingSource } from "./activity-timing.js";
 import { dashboardReadSlice } from "../../storage/sqlite/dashboard-read-slice.js";

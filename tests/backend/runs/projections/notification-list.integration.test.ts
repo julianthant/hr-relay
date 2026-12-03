@@ -7,7 +7,7 @@ import { instantOffsetOf, uuidOf, type DashboardWorld } from "../../../support/h
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { notificationListProjection } from "../../../../src/backend/runs/projections/notification-list.js";
 import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
-import { NotificationWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../../src/models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, projectNotificationTrigger } from "../../../../src/rules/notifications/notification-triggers.js";
 

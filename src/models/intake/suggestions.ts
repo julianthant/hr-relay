@@ -6,7 +6,8 @@ import {
   WorkflowIdSchema,
   type IntakeTargetFieldId,
 } from "../../rules/identity/ids.js";
-import { CANONICAL_FIELDS, normalizeHeader } from "../fields/registry.js";
+import { CANONICAL_FIELDS } from "../fields/registry.js";
+import { normalizeHeader } from "../fields/header.js";
 import { isCellCoercionError, type CellLocation } from "../fields/cell-coercion.js";
 import type { DetectedColumn } from "./mapping.js";
 import type { IntakeProjection } from "./projection.js";

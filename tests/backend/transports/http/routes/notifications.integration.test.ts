@@ -9,7 +9,7 @@ import { createNotificationInbox } from "../../../../../src/backend/runs/notific
 import { createNotificationObserver } from "../../../../../src/backend/runs/notifications/observation.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
 import { registerNotificationRoutes } from "../../../../../src/backend/transports/http/routes/notifications.js";
-import { NotificationWireSchema } from "../../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../../src/models/dashboard/notification-wire.js";
 import { NotificationTargetSchema } from "../../../../../src/models/notifications/notification-target.js";
 import { NotificationCollectionTargetSchema } from "../../../../../src/models/notifications/notifications.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";

@@ -14,7 +14,7 @@ import { declaredWorkflowId } from "../../../scripts/build/workflow-source.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const WORKFLOWS_ROOT = "src/workflows";
-const TOP_LEVEL_FILES = new Set(["registry.ts"]);
+const TOP_LEVEL_FILES = new Set(["registry.ts", "AGENTS.md"]);
 
 
 export interface WorkflowLayoutModule {

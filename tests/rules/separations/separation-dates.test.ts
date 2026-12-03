@@ -5,21 +5,23 @@ import type { KualiDateField } from "../../../src/models/ui/kuali-separation-doc
 import { DateOnlySchema } from "../../../src/rules/identity/ids.js";
 import type { SeparationPlan } from "../../../src/rules/separations/separation-dates.js";
 import {
-addSeparationDays,
 buildDateChangeComments,
 buildFinalizationComments,
 buildTerminationComments,
 computeSeparationDate,
 computeTimecardWindow,
-formatSeparationDate,
-isLaterSeparationDate,
 joinSeparationComments,
-pacificCalendarDay,
-parseSeparationDate,
 planSeparation,
 reconcileSeparationDates,
-shiftMonths,
 } from "../../../src/rules/separations/separation-dates.js";
+import {
+  addSeparationDays,
+  formatSeparationDate,
+  isLaterSeparationDate,
+  pacificCalendarDay,
+  parseSeparationDate,
+  shiftMonths,
+} from "../../../src/rules/time/separation-calendar.js";
 
 const date = (raw: string): KualiDateField => ({
   state: "present",

@@ -17,7 +17,8 @@ import type { NotificationObservationStatus } from "../../../../../src/backend/r
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { queryAssistantUsage } from "../../../../../src/backend/assistant/usage-counts.js";
 import { applyDashboardDayPatch } from "../../../../../src/dashboard/client/index.js";
-import { notificationSourceEventOf, notificationWireOf, type DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import type { DashboardDayWire } from "../../../../../src/models/dashboard/projection.js";
+import { notificationSourceEventOf, notificationWireOf } from "../../../../../src/models/dashboard/notification-wire.js";
 import { DashboardStreamEnvelopeSchema, NotificationPublicationWireSchema, type DashboardStreamEnvelope, type StreamRow } from "../../../../../src/models/dashboard/subscription.js";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { composeSettings } from "../../../../../src/backend/app/composition/dashboard/settings.js";
