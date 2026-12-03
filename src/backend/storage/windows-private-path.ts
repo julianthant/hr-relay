@@ -113,7 +113,7 @@ function nativeAsync(invoke: (callback: (error: unknown, result: unknown) => voi
 
 function nativeSucceeded(result: unknown): boolean { return typeof result === "number" && result !== 0; }
 
-function loadWindowsKernel() {
+function loadNative() {
   requireFact(process.platform === "win32" && ["x64", "arm64"].includes(process.arch), "unsupported-platform");
   const loaded: unknown = createRequire(import.meta.url)("koffi");
   requireFact(isNativeKoffi(loaded), "native-version-or-interface-mismatch");
@@ -122,11 +122,7 @@ function loadWindowsKernel() {
   for (const path of ["C:\\", "C:\\Windows", system]) {
     requireFact(!lstatSync(path).isSymbolicLink() && realpathSync.native(path).toLowerCase() === path.toLowerCase(), "system-library-path-unproved");
   }
-  return { koffi, kernel: koffi.load(win32.join(system, "kernel32.dll")), system };
-}
-
-function loadNative() {
-  const { koffi, kernel, system } = loadWindowsKernel();
+  const kernel = koffi.load(win32.join(system, "kernel32.dll"));
   const advapi = koffi.load(win32.join(system, "advapi32.dll"));
   const create = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
   const close = kernel.func("int __stdcall CloseHandle(void *)");
@@ -281,8 +277,8 @@ function loadNative() {
     });
   }
   return {
-    inspect,
-    securityWitness,
+    inspect, securityWitness,
+    koffi, kernel,
     rejectReparse(path: string): void { ancestry(path); usingHandle(open(path), handle => { facts(handle); }); },
     flush(path: string): void {
       ancestry(path);
@@ -334,7 +330,7 @@ export function flushWindowsPath(path: string): void { bridge().flush(path); }
 export function assertWindowsNoReparse(path: string): void { bridge().rejectReparse(path); }
 
 function loadWindowsFileLock() {
-  const { koffi, kernel } = loadWindowsKernel();
+  const { koffi, kernel } = bridge();
   const fileHandle = koffi.load(null).func("intptr_t uv_get_osfhandle(int fd)");
   const lock = kernel.func("int __stdcall LockFileEx(intptr_t file, uint32 flags, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
   const unlock = kernel.func("int __stdcall UnlockFileEx(intptr_t file, uint32 reserved, uint32 sizeLow, uint32 sizeHigh, void *overlapped)");
