@@ -36,6 +36,7 @@ const exclusiveRequired = "runtime-admission: exclusive offline admission requir
 const stoppedMachineRequired = "profile-control-upgrade-machine-membership-unknown";
 const stoppedSettingsRequired = "protected-settings-upgrade-stopped-owner-required";
 const stoppedUpgradeOwnerRequired = "profile-stopped-upgrade-owner-required";
+const startupRecoveryRequired = "startup-recovery-admission-required";
 const releasedAdmission = "runtime-admission: missing or released admission";
 const offlineRequired = "This offline operation is busy, expired or used. Your data is kept. (offline-maintenance-unissued)";
 
@@ -145,7 +146,7 @@ function expectedOrdinaryCalls(mode: "shared" | "exclusive", flat: boolean) {
     admitStoppedProfileSettingsUpgrade: shared ? exclusive : offline,
     admitStoppedProfileBackup: shared ? exclusive : offline,
     admitStoppedProfileRepair: shared ? exclusive : offline,
-    assertStoppedStartupRecoveryDatabase: refused("profile-startup-recovery-admission-required"),
+    assertStoppedStartupRecoveryDatabase: refused(startupRecoveryRequired),
     readStoppedControlCredentialInventorySource: refused("stopped-control-inventory-unissued"),
     beginStoppedMachineControlUpgrade: shared ? exclusive : offline,
     forStoppedIncompleteProfileInventory: shared ? exclusive : stopped,
@@ -339,8 +340,10 @@ it("admits stopped profile reads, backup, repair, and protected settings only fr
         assert.throws(() => stopped.assertCredentialRead(), { message: "profile-settlement-credential-read-refused" });
       } finally { stopped.release(); }
       const backup = fixture.machine.admitStoppedProfileBackup(profileId, operation);
-      try { backup.assertStoppedAuthorityBackup(fixture.path, processLockRoot); }
-      finally { backup.release(); }
+      try {
+        backup.assertStoppedAuthorityBackup(fixture.path, processLockRoot);
+        assert.throws(() => backup.assertStoppedStartupRecoveryDatabase(fixture.path), { message: startupRecoveryRequired });
+      } finally { backup.release(); }
       const repair = fixture.machine.admitStoppedProfileRepair(profileId, operation);
       try { repair.assertStoppedStartupRecoveryDatabase(fixture.path); }
       finally { repair.release(); }
