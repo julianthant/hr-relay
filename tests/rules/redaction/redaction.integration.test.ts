@@ -8,7 +8,7 @@ import { describe as describe_m2,it as it_m2 } from "vitest";
 import type { UcpathPersonSelection as UcpathPersonSelection_m2 } from "../../../src/models/systems/ucpath/search-person-org.js";
 import type { KualiEidField as KualiEidField_m2 } from "../../../src/models/ui/kuali-separation-document.js";
 import { EidSchema as EidSchema_m2 } from "../../../src/rules/identity/ids.js";
-import { resolveSeparationSubject as resolveSeparationSubject_m2 } from "../../../src/rules/separations/separation-subject.js";
+import { resolveSeparationSubject as resolveSeparationSubject_m2 } from "../../../src/rules/separations/index.js";
 
 
 {

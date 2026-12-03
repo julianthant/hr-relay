@@ -2,8 +2,7 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import type { UcpathJobRow } from "../../../src/models/ui/ucpath-job-summary.js";
-import type { EmploymentRequest } from "../../../src/rules/separations/employment-selection.js";
-import { selectSeparationEmployment } from "../../../src/rules/separations/employment-selection.js";
+import { type EmploymentRequest, selectSeparationEmployment } from "../../../src/rules/separations/index.js";
 
 const cell = (value: string) => ({ state: "present" as const, value });
 const noCell = (reason: string) => ({ state: "absent" as const, reason });

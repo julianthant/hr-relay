@@ -20,9 +20,11 @@ import type { RunCheckpointRecord } from "../../../../src/models/workflow/checkp
 import { checkpointLookupKey } from "../../../../src/models/workflow/checkpoint.js";
 import { MatchIdentityOutputSchema } from "../../../../src/models/workflows/separations/match-identity.js";
 import { deriveStableUuid } from "../../../../src/rules/identity/identifiers.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
-import { deriveIdentityEvidenceDigest } from "../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../src/rules/separations/write-plan.js";
+import {
+  IdentityApprovalResultSchema,
+  deriveIdentityEvidenceDigest,
+  noSeparationWritePlan,
+} from "../../../../src/rules/separations/index.js";
 import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";

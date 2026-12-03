@@ -133,29 +133,31 @@ export function resolveTerminalDependencies(
   const scope = { descriptor, id, nodes, dependencySchemaHashes, omissionOfNode, stepOmissions,
     currentRun, purpose, allowChildPreviews, schemaReader, expectedIds, outputs };
   const dependencies: TerminalDependencyRecord[] = [...expectedDependencies, ...dependencySpecFor(additional.map(entry => entry.nodeId), purpose)].map((expected) => {
-    const entry = byNode.get(expected.nodeId);
+    const entry: TerminalDependencyEvidence | undefined = byNode.get(expected.nodeId);
     if (entry === undefined) throw new Error(`${purpose} dependency ${expected.nodeId} is missing`);
-    if (entry.state === "gate-resolved") {
-      return resolveGateDependency(entry, scope);
+    const { state } = entry;
+    switch (state) {
+      case "gate-resolved":
+        return resolveGateDependency(entry, scope);
+      case "delegation-resolved":
+      case "child-resolved": {
+        const { runId, attempt, continuation } = currentRun.envelope;
+        const sourceParent = entry.parentRunId === runId
+          ? { runId, attempt }
+          : continuation?.sources.find(source => source.runId === entry.parentRunId);
+        return state === "delegation-resolved"
+          ? resolveDelegationDependency(entry, scope, sourceParent)
+          : resolveChildDependency(entry, scope, sourceParent);
+      }
+      case "asserted":
+        return resolveAssertedDependency(entry, scope, expected);
+      case "not-run":
+        return resolveNotRunDependency(entry, scope, expected);
+      case "resolved":
+        return resolveResolvedDependency(entry, scope);
+      default:
+        throw new Error(`${purpose} dependency ${expected.nodeId} has unhandled evidence state ${String(state satisfies never)}`);
     }
-    const sourceParent = entry.state === "delegation-resolved" || entry.state === "child-resolved"
-      ? entry.parentRunId === currentRun.envelope.runId
-        ? { runId: currentRun.envelope.runId, attempt: currentRun.envelope.attempt }
-        : currentRun.envelope.continuation?.sources.find(source => source.runId === entry.parentRunId)
-      : undefined;
-    if (entry.state === "delegation-resolved") {
-      return resolveDelegationDependency(entry, scope, sourceParent);
-    }
-    if (entry.state === "child-resolved") {
-      return resolveChildDependency(entry, scope, sourceParent);
-    }
-    if (entry.state === "asserted") {
-      return resolveAssertedDependency(entry, scope, expected);
-    }
-    if (entry.state === "not-run") {
-      return resolveNotRunDependency(entry, scope, expected);
-    }
-    return resolveResolvedDependency(entry, scope);
   });
   return Object.freeze({ outputs, dependencies });
 }
@@ -233,7 +235,7 @@ function resolveAssertedDependency(entry: Extract<TerminalDependencyEvidence, { 
       + `but its declared omittable step is "${declaredStep ?? "(none)"}"`,
     );
   }
-  if (!(currentRun.envelope.stepOmissions ?? []).some((omission) => omission.step === entry.step)) {
+  if (!currentRun.envelope.stepOmissions?.some((omission) => omission.workflow === undefined && omission.step === entry.step)) {
     throw new Error(`${purpose} dependency ${entry.nodeId} is asserted for step "${entry.step}", which this run did not omit`);
   }
   const assertedNode = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);

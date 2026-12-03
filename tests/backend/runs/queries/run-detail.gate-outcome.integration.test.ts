@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { buildRunDetail, type RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
 import { queuedEventOf, runEndedEventOf, traceOf, uuidOf, type DashboardWorld } from "../../../support/helpers/backend/dashboard-harness.js";
 
 const profileFixtures = createProfileFixtureSet();
