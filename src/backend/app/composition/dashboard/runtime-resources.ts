@@ -248,7 +248,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     });
   });
 
-
   const backupDirectory = join(stateRoot, "backups", "authority");
   const backupServiceState: BackupServiceState = BackupServiceStateSchema.parse({
     state: "never-run",
