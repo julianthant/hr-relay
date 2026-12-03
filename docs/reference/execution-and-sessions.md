@@ -474,7 +474,7 @@ canonical physical document before returning material. The refusal survives a la
 enrollment; valid same-enrollment backups retain their counter-floor contract. Decrypt-only currentness
 rejects a pending publication without blocking the same-issued or stopped settlement owners.
 
-`AuthorityDatabase.#buildDuoCeremonyLeaseRepository` stores one row per key in `auth_leases`.
+[`createDuoCeremonyLeaseRepository`](../../src/backend/storage/sqlite/authority-repositories/duo-ceremony-leases.ts) stores one row per key in `auth_leases`.
 Acquisition and release advance its version under CAS. The row stays retained across generations.
 
 ### 10.2 Ceremony scope and token

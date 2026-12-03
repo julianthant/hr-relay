@@ -20,7 +20,7 @@
     "src/backend/storage/admission/installation.ts": 3383,
     "src/backend/storage/artifacts/server-verified-artifact-reader.ts": 1229,
     "src/backend/storage/configuration/canonical-credential-store.ts": 1632,
-    "src/backend/storage/sqlite/authority-database.ts": 6716,
+    "src/backend/storage/sqlite/authority-database.ts": 6166,
     "src/backend/storage/sqlite/dashboard-read-host.ts": 964,
     "src/backend/storage/sqlite/delegation-authority.ts": 1092,
     "src/backend/storage/sqlite/storage-doctor.ts": 942,
@@ -175,6 +175,6 @@
     "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 46,
     "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 85,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
-    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 205
+    "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 195
   }
 }
