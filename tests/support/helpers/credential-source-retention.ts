@@ -131,7 +131,9 @@ export async function runCredentialSourceRetentionCase(scenario: CredentialSourc
   } catch (error) { primary = error; }
   try {
     if (child.exitCode === null && child.signalCode === null) assert.equal(child.kill("SIGKILL"), true);
-    await closed; await events.return?.();
+    await closed;
+    assert.equal(child.connected, false); assert.equal(stderrBytes, 0);
+    await events.return?.();
     for (const path of ownedSnapshots) {
       rmSync(path, { recursive: true });
       assert.equal(existsSync(path), false);
