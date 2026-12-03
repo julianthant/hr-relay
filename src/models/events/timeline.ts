@@ -254,20 +254,18 @@ export class TimelineDiagnosticBudgetError extends Error {
   }
 }
 
+/** A log row has no `state.db` copy: the log writer commits it after the call returns. */
+export type TimelineAppendResult = Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> | Readonly<{ state: "queued" }>;
+
+/** Run evidence in `state.db`; appends of other kinds go to the log files. */
 export interface TimelineRepository {
   withReadSnapshot<T>(read: () => T): T;
-  append(input: unknown): Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }>;
+  append(input: unknown): TimelineAppendResult;
   get(eventId: string): TimelineEventRecord | undefined;
   page(input: z.input<typeof TimelinePageRequestSchema>): readonly TimelineEventRecord[];
   highWaterMark(): number;
-  confirmedActionHeads(input: Readonly<{ workerStreamIds: readonly string[]; before: number }>): readonly TimelineEventRecord[];
-  /** The newest `run.claimed` span naming this worker. */
-  lastWorkerClaim(workerId: string): TimelineEventRecord | undefined;
-  pruneBefore(retentionDate: string): number;
-  /** Debug entries: their own table and cursor space, outside the change log. */
-  debugPage(input: z.input<typeof TimelinePageRequestSchema>): readonly TimelineEventRecord[];
-  debugHighWaterMark(): number;
-  pruneDebugBefore(retentionDate: string): number;
+  /** Asks the log writer to remove expired log rows; run evidence is removed only with its run. */
+  pruneLogs(pruning: Readonly<{ timelineBefore?: string; debugBefore?: string }>): void;
 }
 
 export function timelineCheckpointReference(checkpoint: RunCheckpointRecord) {

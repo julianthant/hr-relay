@@ -10,7 +10,7 @@ import { ASSISTANT_ATTACHMENTS_MIGRATION, ASSISTANT_ATTACHMENT_LIMIT_SCHEMA_VERS
 import { ASSISTANT_GRANT_RETIREMENT_MIGRATION, RETIRED_ASSISTANT_GRANT_TABLE } from "./assistant-grant-retirement.js";
 import { ASSISTANT_CHAIN_OWNER_UPDATE_STATEMENTS, CHANGE_LOG_MIGRATION, WATCH_LINK_CAPTURE_SCHEMA_VERSION, WATCH_LINK_UPDATE_STATEMENTS, changeLogTriggers } from "./authority-change-log.js";
 import { RUN_SEARCH_FTS_MIGRATION } from "./run-search-fts.js";
-import { DEBUG_EVENTS_MIGRATION } from "./timeline-repository.js";
+import { DEBUG_EVENTS_MIGRATION, RUN_EVIDENCE_SQL } from "./timeline-repository.js";
 import { OCR_REVIEW_MIGRATION } from "./ocr-review.js";
 import { WORKBOOK_LIBRARY_MIGRATION, WORKBOOK_MASTER_MIGRATION, WORKBOOK_LIBRARY_CATALOG_MIGRATION, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_VERSION_NAMES_MIGRATION } from "./workbook-library-repository.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
@@ -27,6 +27,7 @@ import {
   UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS as upgradeableAuthoritySchemaVersions,
   isSupportedStoppedAuthoritySchemaVersion,
   isUpgradeableAuthoritySchemaVersion,
+  LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION,
   type OpenableAuthoritySchemaVersion,
 } from "../../../models/config/authority-schema-versions.js";
 
@@ -94,6 +95,51 @@ const RUN_STATE_FACTS_MIGRATION_STATEMENTS = [
     BEGIN SELECT RAISE(ABORT,'run-state-fact-immutable'); END`,
   RUN_SEARCH_ADMISSION_BACKFILL_SQL,
 ] as const;
+export const LOG_DATABASE_CUTOVER_VERSION = LOG_DATABASE_CUTOVER_AUTHORITY_SCHEMA_VERSION;
+export const RETIRED_STATE_LOG_TABLES = ["timeline_events", "debug_events"] as const;
+/** The stopped upgrade proves both log files hold every retired log row before the drop statements that follow it. */
+export const LOG_DATABASE_CUTOVER_ID = "log-database-cutover:v1";
+/** Migration 57 keeps the evidence that decides run state as `run_evidence` and drops both log tables from `state.db`. */
+const RUN_EVIDENCE_MIGRATION = deepFreeze({ version: LOG_DATABASE_CUTOVER_VERSION, statements: [
+  `CREATE TABLE run_evidence (
+    cursor INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+    workflow TEXT, run_id TEXT REFERENCES runs(id), worker_id TEXT,
+    kind TEXT NOT NULL,
+    occurred_at TEXT NOT NULL, recorded_at TEXT NOT NULL, retention_date TEXT NOT NULL,
+    retention_class TEXT NOT NULL CHECK(retention_class IN ('ordinary','confirmed-operation','protected')),
+    operation_id TEXT REFERENCES write_intents(id), operation_generation INTEGER, confirmed_at TEXT, system TEXT,
+    payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+    CHECK(${RUN_EVIDENCE_SQL}),
+    CHECK((retention_class='confirmed-operation')=(kind='operation-confirmed')),
+    CHECK(kind<>'operation-confirmed' OR (run_id IS NOT NULL AND operation_id IS NOT NULL AND operation_generation>0 AND confirmed_at IS NOT NULL AND system IS NOT NULL))
+  ) STRICT`,
+  `INSERT INTO run_evidence SELECT * FROM timeline_events WHERE ${RUN_EVIDENCE_SQL} ORDER BY cursor`,
+  // Evidence cursors continue past every cursor the timeline issued.
+  `INSERT INTO sqlite_sequence(name,seq) SELECT 'run_evidence',seq FROM sqlite_sequence
+    WHERE name='timeline_events' AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='run_evidence')`,
+  `UPDATE sqlite_sequence SET seq=max(seq,coalesce((SELECT seq FROM sqlite_sequence WHERE name='timeline_events'),0))
+    WHERE name='run_evidence'`,
+  "CREATE INDEX run_evidence_run_idx ON run_evidence(run_id,cursor)",
+  "CREATE INDEX run_evidence_workflow_idx ON run_evidence(workflow,cursor)",
+  "CREATE INDEX run_evidence_transactions_idx ON run_evidence(confirmed_at,id)",
+  "CREATE INDEX run_evidence_run_transactions_idx ON run_evidence(run_id,confirmed_at,id)",
+  "CREATE UNIQUE INDEX run_evidence_confirmation_idx ON run_evidence(operation_id,operation_generation) WHERE kind='operation-confirmed'",
+  `CREATE TRIGGER run_evidence_no_replace BEFORE INSERT ON run_evidence
+    WHEN EXISTS(SELECT 1 FROM run_evidence WHERE id=NEW.id OR cursor=NEW.cursor
+      OR (NEW.kind='operation-confirmed' AND kind='operation-confirmed' AND operation_id=NEW.operation_id AND operation_generation=NEW.operation_generation))
+    BEGIN SELECT RAISE(ABORT,'timeline-identity-conflict'); END`,
+  `CREATE TRIGGER run_evidence_immutable BEFORE UPDATE ON run_evidence
+    BEGIN SELECT RAISE(ABORT,'run-evidence-immutable'); END`,
+  `CREATE TRIGGER run_evidence_retained BEFORE DELETE ON run_evidence
+    WHEN NOT EXISTS(SELECT 1 FROM deleted_runs WHERE run_id=OLD.run_id)
+    BEGIN SELECT RAISE(ABORT,'run-evidence-owner-deletion-required'); END`,
+  ...changeLogTriggers("run_evidence"),
+  `SELECT '${LOG_DATABASE_CUTOVER_ID}'`,
+  // Moved rows keep no timeline change entries: no reader re-validates a row of a dropped table.
+  "DELETE FROM authority_changes WHERE table_name='timeline_events'",
+  "DROP TABLE timeline_events",
+  "DROP TABLE debug_events",
+] });
 /** Migration 22 deletes every run approved before envelopes carried a build id, through the native run deletion. */
 export const PRE_BUILD_RUN_DELETION_ID = "pre-build-run-deletion:v1";
 /** Migration 24 drops durable worker custody; the pool holds it in memory. */
@@ -1288,6 +1334,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: WATCH_LINK_CAPTURE_SCHEMA_VERSION, statements: WATCH_LINK_UPDATE_STATEMENTS },
   // Existing rows are valid in the new format without rewriting their contents.
   { version: 56, statements: ["SELECT 'assistant-turn-queue-payload:v1'"] },
+  RUN_EVIDENCE_MIGRATION,
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1299,9 +1346,18 @@ export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sour
     toSchemaVersion, sourceContentFingerprint, statements })).digest("hex");
 }
 
-export function migrationTableNames(version: number): readonly (AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number] | typeof RETIRED_ASSISTANT_GRANT_TABLE)[] {
+export type MigrationTableName = AuthorityTableName | "explorer_overrides" | typeof WORKER_CUSTODY_DROPPED_TABLES[number]
+  | typeof RETIRED_ASSISTANT_GRANT_TABLE | typeof RETIRED_STATE_LOG_TABLES[number];
+
+export function migrationTableNames(version: number): readonly MigrationTableName[] {
   // Content fingerprints hash tables in this order, so pre-custody stores keep the dropped tables where their backups hashed them.
-  const names = AuthorityTableNameSchema.options.flatMap(name => name === "worker_slots" && version < WORKER_CUSTODY_SCHEMA_VERSION ? [name, ...WORKER_CUSTODY_DROPPED_TABLES] : [name]);
+  const names = AuthorityTableNameSchema.options.flatMap<MigrationTableName>(name => {
+    if (name === "worker_slots" && version < WORKER_CUSTODY_SCHEMA_VERSION) return [name, ...WORKER_CUSTODY_DROPPED_TABLES];
+    if (version >= LOG_DATABASE_CUTOVER_VERSION) return [name];
+    if (name === "artifacts") return [name, "timeline_events"];
+    if (name === "workbook_payloads" && version >= DEBUG_EVENTS_MIGRATION.version) return [name, "debug_events"];
+    return name === "run_evidence" ? [] : [name];
+  });
   const tables = [...(version < 10 ? ["explorer_overrides" as const] : []), ...names.filter(name => (version >= 4
     || (name !== "workbook_library" && name !== "workbook_library_history"))
     && (version >= 8 || !name.startsWith("assistant_"))
@@ -1317,7 +1373,6 @@ export function migrationTableNames(version: number): readonly (AuthorityTableNa
     && (version >= 17 || !name.startsWith("ocr_"))
     && (version >= 25 || name !== "workflow_workbook_selections")
     && (version >= WORKBOOK_PAYLOAD_MIGRATION.version || name !== "workbook_payloads")
-    && (version >= DEBUG_EVENTS_MIGRATION.version || name !== "debug_events")
     && (version >= 18 || !["workbook_library_state", "workbook_library_actions", "workbook_library_snapshots"].includes(name))
     && (version >= 13 || !["workbook_creations", "workbook_types", "workbook_operations"].includes(name)))];
   // The retired grant table keeps its registry position (after settings) so predecessor content fingerprints are unchanged.
