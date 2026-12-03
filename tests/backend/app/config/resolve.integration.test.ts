@@ -270,7 +270,7 @@ function journalWorkerSettings(
 
 it("F composed dashboard reads active settings after boot through real HTTP", async () => {
 const acquired: { profile?: ReturnType<typeof composeProfileRuntime>; admission?: RuntimeAdmission } = {};
- onTestFinished(async () => { await acquired.profile?.close(); acquired.admission?.release(); await cleanupOriginalFixture(); });
+ onTestFinished(async () => { await acquired.profile?.logout.close(); acquired.admission?.release(); await cleanupOriginalFixture(); });
 
  const { repoRoot, stateRoot, profile: owner } = await repoRootWithState();
  const clock = manualClock(new Date(NOW));
@@ -278,7 +278,7 @@ const acquired: { profile?: ReturnType<typeof composeProfileRuntime>; admission?
   writeFileSync(join(repoRoot, name), readFileSync(join(process.cwd(), name)));
  const profile = composeProfileRuntime({ admission: owner.machine, clock, hostFacts: { primaryDisplay: null } });
  acquired.profile = profile;
- const active = profile.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+ const active = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
  assert.equal(active.state, 'active');
  if (active.state !== 'active') throw new Error('config fixture sign-in refused');
  const currentAdmission = owner.machine.admitProfile(active.profileId);

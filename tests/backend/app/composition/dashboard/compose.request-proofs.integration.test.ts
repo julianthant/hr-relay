@@ -55,7 +55,7 @@ it("proves mounted reads once, requires the session, and reads one authenticated
   let proofs = 0;
   const profile = vi.spyOn(storage, "composeProfileRuntime").mockImplementation(input => {
     const runtime = compose(input);
-    return { ...runtime, assertCurrent(token) { proofs++; runtime.assertCurrent(token); } };
+    return { ...runtime, storage: { ...runtime.storage, assertCurrent(token) { proofs++; runtime.storage.assertCurrent(token); } } };
   });
   let preferenceReads = 0;
   const createPreferences = preferences.createAssistantModelPreferenceRepository;

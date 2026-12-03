@@ -37,11 +37,11 @@ describe("real runtime: dashboard shutdown drains children before parent kernel 
       const recordOf = (workerId: string) => records.find(record => record.argv.includes(workerId));
 
       const profileRuntime = composeProfileRuntime({ admission: profile.machine, clock: systemClock, hostFacts: { primaryDisplay: null } });
-      cleanups.push(async () => { await profileRuntime.close(); await profile.close(); });
-      const active = profileRuntime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() });
+      cleanups.push(async () => { await profileRuntime.logout.close(); await profile.close(); });
+      const active = profileRuntime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() });
       assert.equal(active.state, "active");
       if (active.state !== "active") throw new Error("fixture-profile-sign-in-refused");
-      const context = profileRuntime.selectedContext(active.token);
+      const context = profileRuntime.storage.selectedContext(active.token);
       const runtime: DashboardRuntime = await composeDashboardRuntime({ lifetimeLock: profile.lifetime, admission: profile.machine, profile: { runtime: profileRuntime, token: active.token }, preflightRunnerFactory: healthyRuntimePreflightRunners,
         isolation: rebuildRuntimeIsolation,
         backendPortOverride: 0,
@@ -107,7 +107,7 @@ describe("real runtime: dashboard shutdown drains children before parent kernel 
           { workerId: SEP_1.workerId, alive: false },
         ],
       );
-      await profileRuntime.close();
+      await profileRuntime.logout.close();
       await profile.closeController();
       assert.throws(() => profile.lifetime.assertHeld());
       const replacement = await RuntimeLifetimeLock.acquire(profile.lifetime.port);

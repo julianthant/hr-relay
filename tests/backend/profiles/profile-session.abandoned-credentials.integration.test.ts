@@ -28,10 +28,10 @@ async function fixture() {
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
-    await profile.close(); machine.release(); await lifetime.close(); stopped = true;
+    await profile.logout.close(); machine.release(); await lifetime.close(); stopped = true;
   };
   onTestFinished(async () => { await stop(); rmSync(root, { recursive: true }); });
-  const draft = profile.session.signUp(withFixtureUcpath({ email: "abandoned-fixture@ucsd.edu", firstName: "Synthetic", lastName: "Operator",
+  const draft = profile.storage.session.signUp(withFixtureUcpath({ email: "abandoned-fixture@ucsd.edu", firstName: "Synthetic", lastName: "Operator",
     password: "synthetic-disposable-password", createdAt: systemClock.now().toISOString() }));
   assert.equal(draft.state, "onboarding");
   if (draft.state !== "onboarding") throw new Error("synthetic draft required");
@@ -46,7 +46,7 @@ async function fixture() {
 it("cancels an unpublished sign-up without leaving a credential head that blocks the next cold start", async () => {
   const f = await fixture();
   assert.equal(existsSync(f.headPath), true); assert.ok(f.nativeKey.getPassword());
-  assert.deepEqual(await f.profile.session.cancelOnboarding(f.draft.token, f.draft.operationId), { state: "signed-out" });
+  assert.deepEqual(await f.profile.storage.session.cancelOnboarding(f.draft.token, f.draft.operationId), { state: "signed-out" });
   for (const path of [f.headPath, f.profileRoot, f.operationPath, f.duoPath]) assert.equal(existsSync(path), false, path);
   assert.equal(f.nativeKey.getPassword(), null); assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
   await f.stop();
@@ -63,7 +63,7 @@ it("cold startup removes only a proven abandoned erased head and stays clean on 
     return remove(path, options);
   });
   syncBuiltinESMExports();
-  try { await f.profile.session.cancelOnboarding(f.draft.token, f.draft.operationId); }
+  try { await f.profile.storage.session.cancelOnboarding(f.draft.token, f.draft.operationId); }
   finally { spy.mockRestore(); syncBuiltinESMExports(); }
   assert.ok(erased); assert.equal(CanonicalCredentialHeadSchema.parse(JSON.parse(erased.toString("utf8"))).state, "erased");
   writeFileSync(f.headPath, erased, { mode: 0o600 });
@@ -88,7 +88,7 @@ for (const remains of ["duo-record", "native-key", "stage-file"] as const) it(`c
     return remove(path, options);
   });
   syncBuiltinESMExports();
-  try { await f.profile.session.cancelOnboarding(f.draft.token, f.draft.operationId); }
+  try { await f.profile.storage.session.cancelOnboarding(f.draft.token, f.draft.operationId); }
   finally { spy.mockRestore(); syncBuiltinESMExports(); }
   assert.ok(erased);
   writeFileSync(f.headPath, erased, { mode: 0o600 });
@@ -125,7 +125,7 @@ it("cancels a sign-up draft whose stored Duo record still holds a platform row",
       .map(row => ({ ...row, authenticator: { ...row.authenticator, transport: "internal" } })) }), "duo");
     assert.match(JSON.stringify(readAuthenticatedCredentialFixture(f.machine.stateRoot, f.draft.profileId, "duo")), /"internal"/u);
   } finally { unregisterBoundProfile(admission); admission.release(); }
-  assert.deepEqual(await f.profile.session.cancelOnboarding(f.draft.token, f.draft.operationId), { state: "signed-out" });
+  assert.deepEqual(await f.profile.storage.session.cancelOnboarding(f.draft.token, f.draft.operationId), { state: "signed-out" });
   for (const path of [f.headPath, f.profileRoot, f.operationPath, f.duoPath]) assert.equal(existsSync(path), false, path);
   assert.equal(f.nativeKey.getPassword(), null);
 });

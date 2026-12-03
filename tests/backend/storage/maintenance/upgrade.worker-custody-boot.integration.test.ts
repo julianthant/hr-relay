@@ -53,7 +53,7 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
   await vi.waitFor(() => assert.equal(before.startupFaults().length, 1));
   const [stale] = before.context.database.authority.runs.listByWorkflow("person-lookup");
   assert.ok(stale?.lifecycle.state === "queued");
-  await before.dashboard.stop(); await before.runtime.close(); await before.profile.closeController();
+  await before.dashboard.stop(); await before.runtime.logout.close(); await before.profile.closeController();
   const lifetime = await RuntimeLifetimeLock.acquire(0);
   children.cleanups.push(() => lifetime.close());
   assert.ok(![3938, 3939, 5174].includes(lifetime.port));
@@ -98,11 +98,11 @@ it("boots a person restored from a schema-21 backup through the startup upgrade,
 
   const machine = acquireSharedRuntimeAdmission(workspace, lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts });
-  children.cleanups.push(async () => { await runtime.close(); machine.release(); });
-  const active = runtime.session.signIn({ ...login, at: systemClock.now().toISOString() });
+  children.cleanups.push(async () => { await runtime.logout.close(); machine.release(); });
+  const active = runtime.storage.session.signIn({ ...login, at: systemClock.now().toISOString() });
   assert.equal(active.state, "active", JSON.stringify(active));
   if (active.state !== "active") throw new Error("restored profile sign-in refused");
-  const context = runtime.selectedContext(active.token);
+  const context = runtime.storage.selectedContext(active.token);
   const records: RealChildRecord[] = [], faults: string[] = [];
   const dashboard = await composeDashboardRuntime({ lifetimeLock: lifetime, admission: machine, profile: { runtime, token: active.token }, repoRoot: workspace,
     isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory: healthyRuntimePreflightRunners,

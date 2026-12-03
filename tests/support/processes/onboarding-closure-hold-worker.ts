@@ -34,10 +34,10 @@ const profile = composeProfileRuntime({ admission: machine, hostFacts: { primary
     async start() { throw new Error("unexpected enrollment"); },
     async cancel() { return { state: "uncertain" }; },
   } });
-const draft = profile.session.signUp(withFixtureUcpath({ firstName: "Closure", lastName: "Fixture", email: "closure-fixture@ucsd.edu", password: "disposable-closure-fixture", createdAt: systemClock.now().toISOString() }));
+const draft = profile.storage.session.signUp(withFixtureUcpath({ firstName: "Closure", lastName: "Fixture", email: "closure-fixture@ucsd.edu", password: "disposable-closure-fixture", createdAt: systemClock.now().toISOString() }));
 if (draft.state !== "onboarding") throw new Error("closure-hold-fixture-draft");
-await assert.rejects(profile.session.showOnboardingBrowser(draft.token, draft.operationId), hasUnprovedSourceClosure);
-assert.equal(profile.session.readOnboarding(draft.token, draft.operationId).operationId, draft.operationId);
-await assert.rejects(profile.session.cancelOnboarding(draft.token, draft.operationId), error => error instanceof ProfileSessionRefusedError && error.code === "BROWSER_CLOSURE_UNPROVED");
+await assert.rejects(profile.storage.session.showOnboardingBrowser(draft.token, draft.operationId), hasUnprovedSourceClosure);
+assert.equal(profile.storage.session.readOnboarding(draft.token, draft.operationId).operationId, draft.operationId);
+await assert.rejects(profile.storage.session.cancelOnboarding(draft.token, draft.operationId), error => error instanceof ProfileSessionRefusedError && error.code === "BROWSER_CLOSURE_UNPROVED");
 process.on("message", (message: unknown) => { if (message === "stop") process.exit(97); });
 process.send({ type: "held", profileId: draft.profileId, operationId: draft.operationId, keychain: FakeKeyringEntry.snapshot() });

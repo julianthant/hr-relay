@@ -90,9 +90,9 @@ function recordStoppedLogout(stopped: Awaited<ReturnType<AuthorityDatabase["sett
 
 function signedInRuntime(machine: RuntimeAdmission, effects: string[]) {
   recordAccountClosure(effects);
-  const runtime = runtimeFor(machine, effects), active = runtime.session.signIn(signIn);
+  const runtime = runtimeFor(machine, effects), active = runtime.storage.session.signIn(signIn);
   assert.equal(active.state, "active");
-  const { database } = runtime.selectedContext(active.token);
+  const { database } = runtime.storage.selectedContext(active.token);
   const config = database.authority.runtimeConfig.get();
   assert.ok(config);
   const runId = QUEUED_RUN.envelope.runId;
@@ -101,7 +101,7 @@ function signedInRuntime(machine: RuntimeAdmission, effects: string[]) {
 
   const releaseActivity = Promise.withResolvers<void>(), workerStopped = Promise.withResolvers<void>();
   let commandPending = true;
-  runtime.registerCommandActivity(active.token, {
+  runtime.activity.registerCommandActivity(active.token, {
     hasUnquiescedWork: () => commandPending,
     requestCancellation: () => { effects.push("command cancellation requested"); },
     async awaitCancellation() {
@@ -111,8 +111,8 @@ function signedInRuntime(machine: RuntimeAdmission, effects: string[]) {
       effects.push("command drained");
     },
   });
-  runtime.beginSupervisorConstruction(active.token);
-  runtime.bindSupervisor(active.token, {
+  runtime.activity.beginSupervisorConstruction(active.token);
+  runtime.activity.bindSupervisor(active.token, {
     snapshot: () => [],
     async stopAll(reason) {
       effects.push(`supervisor stopping for ${reason}`);
@@ -155,15 +155,15 @@ it("commits the logout hold and run pause before stopping supervision and settli
     return recordStoppedLogout(await settle(...args), effects);
   });
   try {
-    const draining = runtime.drainForLogout(active.token);
+    const draining = runtime.logout.drainForLogout(active.token);
     await Promise.race([workerStopped.promise, draining]);
     releaseActivity.resolve();
     await draining;
-    const logout = runtime.session.logOut(active.token, signIn);
+    const logout = runtime.storage.session.logOut(active.token, signIn);
     assert.equal(logout.state, "cancelling");
     assert.ok(logout.operationId);
-    await runtime.awaitClosurePreparation(active.profileId);
-    assert.deepEqual(runtime.session.resumeLogout(logout.operationId), { state: "signed-out" });
+    await runtime.logout.awaitClosurePreparation(active.profileId);
+    assert.deepEqual(runtime.storage.session.resumeLogout(logout.operationId), { state: "signed-out" });
     assert.deepEqual(effects, [
       "committed logout admission with unpaused run", "command cancellation requested", "command drain started",
       "committed logout admission with paused run", "supervisor stopping for logout", "supervisor stopped", "command drained",
@@ -174,7 +174,7 @@ it("commits the logout hold and run pause before stopping supervision and settli
     ]);
   } finally {
     releaseActivity.resolve();
-    try { await runtime.close("shutdown"); }
+    try { await runtime.logout.close("shutdown"); }
     finally { await profile.close(); }
   }
 });
@@ -216,17 +216,17 @@ it("commits cold logout settlement before publishing completion and releasing st
         effects.push("cold settlement started");
         return recordStoppedLogout(await resume(...args), effects);
       });
-      const continuation = runtime.session.authorizeLogoutContinuation(signIn);
+      const continuation = runtime.storage.session.authorizeLogoutContinuation(signIn);
       assert.equal(continuation.state, "authorized");
       assert.equal(continuation.resume().state, "cancelling");
-      await runtime.awaitClosurePreparation(pending.profileId);
-      assert.deepEqual(runtime.session.resumeLogout(pending.operationId), { state: "signed-out" });
+      await runtime.logout.awaitClosurePreparation(pending.profileId);
+      assert.deepEqual(runtime.storage.session.resumeLogout(pending.operationId), { state: "signed-out" });
       assert.deepEqual(effects, [
         "cold settlement started", "settlement committed", "stopped custody proved",
         "logout completion started", "logout completion published", "stopped custody released",
       ]);
     } finally {
-      try { await runtime.close("shutdown"); }
+      try { await runtime.logout.close("shutdown"); }
       finally { machine.release(); await lifetime.close(); }
     }
   } finally { await profile.close(); }
@@ -241,7 +241,7 @@ it("commits shutdown holds and drains commands before proving closure and closin
     effects.push("profile storage closed");
   });
   try {
-    const closing = runtime.close("shutdown");
+    const closing = runtime.logout.close("shutdown");
     await Promise.race([workerStopped.promise, closing]);
     releaseActivity.resolve();
     await closing;
@@ -252,7 +252,7 @@ it("commits shutdown holds and drains commands before proving closure and closin
     ]);
   } finally {
     releaseActivity.resolve();
-    try { await runtime.close("shutdown"); }
+    try { await runtime.logout.close("shutdown"); }
     finally { await profile.close(); }
   }
 });

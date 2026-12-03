@@ -91,7 +91,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   });
   dashboard.cleanups.push(() => runtime.stop());
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database } = owner.selectedContext(token);
+  const { database } = owner.storage.selectedContext(token);
   assert.equal(composed.length, 1);
   const [detailDeps] = composed;
   const config = database.authority.runtimeConfig.get();
