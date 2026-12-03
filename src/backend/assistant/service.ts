@@ -323,7 +323,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
       const mayAnswer = queued?.mayAnswer !== false && !lostAnswer;
       const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
-      const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message);
+      const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
       const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
       const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch") : undefined;
       const candidate = skipped.get(conversationId);
@@ -642,7 +642,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             }
             if (outcome.code === undefined) unrecovered.delete(tool.name);
             else if (!unrecovered.has(tool.name)) unrecovered.set(tool.name, outcome.code);
-            if (outcome.code === undefined && proposal !== undefined && (proposal.failure !== undefined || proposal.skipped !== undefined)) {
+            if (outcome.code === undefined && proposal !== undefined && (proposal.reply !== undefined || proposal.failure !== undefined || proposal.skipped !== undefined)) {
               const reason = unrecovered.values().next().value;
               return reason === undefined ? proposalTurn(proposal, assertAuthority, sessionParts) : { reason };
             }

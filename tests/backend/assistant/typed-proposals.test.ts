@@ -299,7 +299,7 @@ it("stops issuing commands once the accepted turn is retired", async () => {
 
 it("refuses a changed command at the effect hook and a stale run at yes for run actions", async () => {
   const w = world(), run = w.f.run(), token = w.table.issue("R", run.envelope.runId, "Lookup", run.envelope.runId, run.version);
-  const { record } = await w.propose("propose_run_action", { run: token, action: "pause" });
+  const { record } = await w.propose("propose_run_action", { run: token, action: "pause", check: null });
   assert.equal(record.snapshot.options, null);
   w.f.knobs.submit = command => {
     assert.throws(() => w.f.owner.assertEffect(command.commandId, CommandRequestSchema.parse({ ...command, requestedAt: "2026-11-09T12:00:01.000Z" })), /binding-mismatch/u);
@@ -312,9 +312,22 @@ it("refuses a changed command at the effect hook and a stale run at yes for run 
   assert.deepEqual(w.f.submitted[0]?.command.target, { runId: run.envelope.runId, expectedVersion: run.version });
   assert.deepEqual(w.states(record.snapshot.id), ["applied"]);
 
-  const { record: later } = await w.propose("propose_run_action", { run: token, action: "cancel" });
+  const { record: later } = await w.propose("propose_run_action", { run: token, action: "cancel", check: null });
   w.f.ports.runs.read = runId => { const read = w.f.run(); return { state: "present", run: RunRecordSchema.parse({ ...read, envelope: { ...read.envelope, runId }, version: read.version + 1 }), disposition: "live" }; };
   await w.answer(w.yes(later));
   assert.deepEqual(w.states(later.snapshot.id), ["refused"]);
   assert.equal(w.f.submitted.length, 1);
+});
+
+it("gives a no-proof reply without opening a save-decision proposal", async () => {
+  const w = world();
+  const run = w.f.separation("4502", { state: "parked-write", writeIntentId: randomUUID(),
+    intentGeneration: 1, parkedAt: T, code: "unknown", message: "Save outcome unknown" });
+  const token = w.table.issue("R", run.envelope.runId, "Separation", run.envelope.runId, run.version);
+  const draft = await w.tool("propose_run_action").prepare({ run: token, action: "answer-save", check: null }, w.context());
+  assert.deepEqual(assistantProposalParts(draft), [{ kind: "bullets", items: [[{
+    kind: "plain", text: "I don’t have a finished check that proves this record saved in UCPath.",
+  }]] }]);
+  assert.deepEqual(draft.rows, []);
+  assert.equal(w.f.submitted.length, 0);
 });

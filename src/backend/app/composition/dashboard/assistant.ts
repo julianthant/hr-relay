@@ -34,6 +34,7 @@ import { EidSchema } from '../../../../rules/identity/ids.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/start/protected-input.js';
 import { readCrossCheckResult, readUcpathCheckResult } from '../../../assistant/ucpath-check-evidence.js';
+import { compareSaveDecision, readSaveDecisionBinding } from '../../../assistant/save-decision-evidence.js';
 import type { CrossCheckPorts } from '../../../assistant/separations-cross-check.js';
 
 function liveAssistantRun(runs: Pick<RunRecordService, 'read'>, runId: string): RunRecord | undefined {
@@ -183,6 +184,15 @@ export function composeAssistant(options: Readonly<{
   };
   const common = { ...options.starts, submit, current: service.owner, clock: service.clock, actorId: service.actorId, browserMode };
   const proposals = createAssistantTypedProposals({ ...common, store, chainAnswerTurn: store.answerTurn, chainStore: options.chainStore,
+    saveDecision: (runId, checkId) => database.withAuthorityReadSnapshot(() => {
+      service.owner();
+      const run = liveAssistantRun(options.starts.runs, runId);
+      if (run === undefined) return { state: 'ineligible' };
+      const binding = readSaveDecisionBinding(database.authority, run, options.starts.descriptors.resolve(run.envelope.workflow));
+      if (typeof binding === 'string') return { state: binding };
+      const check = checkId === null ? undefined : liveAssistantRun(options.starts.runs, checkId);
+      return check === undefined ? { state: 'no-proof' } : compareSaveDecision(binding, check, database.authority, ucpathCheckWorkflow);
+    }),
     workflowChoices: () => service.facts().facts,
     plannedInputs: startPlanId => {
       const record = database.authority.startPlans.get(startPlanId);

@@ -152,6 +152,8 @@ export const RunDetailWireSchema = z.strictObject({
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
     /* The run-level decision (member retry, paused, stalled, cancelling); run controls send the queue row's own descriptors. */
   decision: RunDecisionWireSchema.optional(),
+  settledSaveDecision: RunDecisionWireSchema.refine(decision =>
+    (decision.type === "write-parked" || decision.type === "write-unknown") && decision.answer?.evidence !== undefined).optional(),
   availableSections: z.array(RunDetailSectionSchema),
 }).superRefine((detail, context) => {
   if (detail.cancellation !== undefined && (detail.header.status !== "cancelled"
