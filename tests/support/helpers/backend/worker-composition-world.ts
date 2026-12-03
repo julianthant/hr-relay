@@ -17,11 +17,6 @@ import { healthyRuntimePreflightRunners } from "../../fixtures/preflight-seams.j
 import { createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityDatabase as FixtureDatabase } from "../synthetic-database-admission.js";
-import { bindFixtureLogQueue } from "../storage/captured-logs.js";
-import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
-import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
-import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
-import type { SlowOperationHook } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 
 import { spawnSync } from "node:child_process";
@@ -174,8 +169,6 @@ export function createWorkerCompositionTestWorld() {
       clock: options.clock,
       ids: { uuid: randomUUID },
       admission: owner(options.repoRoot).machine,
-      openDatabase: (input: unknown, clock: Clock, slowOperation?: SlowOperationHook) => FixtureDatabase.open(input, clock,
-        undefined, undefined, undefined, undefined, slowOperation),
       repoRoot: options.repoRoot,
       sessionFactory: options.sessions.factory,
       duoCeremony: duoCeremonyGatesOver(reopen(owner(options.repoRoot).stateRoot, options.clock), options.clock, new ManualScheduler(options.clock)),
@@ -205,7 +198,6 @@ export function createWorkerCompositionTestWorld() {
       openDatabase(options: unknown, openClock: Clock) {
         assert.ok(issued); assert.ok(store);
         database = AuthorityDatabase.open(issued, options, openClock, undefined, undefined, undefined, store);
-        bindFixtureLogQueue(database);
         descriptorsObserved = databaseDescriptors(fixture.stateRoot).length > 0;
         assert.equal(descriptorsObserved, true);
         return database;
@@ -232,7 +224,7 @@ export function createWorkerCompositionTestWorld() {
   }
   async function concurrentWorkers(repoRoot: string, clock: TestClock) {
     const children: ChildProcess[] = [], exits: Promise<unknown[]>[] = [], closes: Promise<unknown[]>[] = [];
-    const replies: Promise<{ state: "ready" | "report" | "failed"; detail: string }>[] = [];
+    const replies: Promise<unknown[]>[] = [];
     const message = z.strictObject({ state: z.enum(["ready", "report", "failed"]), detail: z.string() });
     const fixture = owner(repoRoot), expected = statSync(fixture.path), database = open(repoRoot, clock);
     const active = database.authority.runtimeConfig.get(); assert.ok(active);
@@ -244,9 +236,7 @@ export function createWorkerCompositionTestWorld() {
       workerId: z.string(), outcomes: z.array(z.string()), closure: z.literal("proved"), stopped: z.literal("idle") });
     let failure: unknown;
     let reports: z.infer<typeof report>[] = [];
-    const logWriter = startLogWriter({ statePath: fixture.path, root: fixture.stateRoot, onFault: error => { failure ??= error; } });
     try {
-      await logWriter.ready;
       const lifetimeLock = fixture.lifetime;
       for (const index of [1, 2, 3]) {
         const child = spawn(process.execPath, ["--import", testProcessImport(), join(process.cwd(), "tests/support/processes/worker-composition-child.ts"),
@@ -259,20 +249,11 @@ export function createWorkerCompositionTestWorld() {
         const ready = message.parse((await awaitingReady)[0]);
         assert.equal(ready.state, "ready");
         assert.equal(z.strictObject({ pid: z.number().int().positive() }).parse(JSON.parse(ready.detail)).pid, child.pid);
-        const result = Promise.withResolvers<z.infer<typeof message>>();
-        const receiver = createWorkerLogReceiver(logWriter, reply => { if (child.connected) child.send(reply); }, result.reject);
-        child.on("message", (raw: unknown) => {
-          if (typeof raw === "object" && raw !== null && "kind" in raw && raw.kind === "worker-ready") child.send({ kind: "worker-log-enabled" });
-          const log = WorkerLogMessageSchema.safeParse(raw);
-          if (log.success) receiver.receive(log.data);
-          const terminal = message.safeParse(raw);
-          if (terminal.success) result.resolve(terminal.data);
-        });
-        replies.push(Promise.race([result.promise, exited.then(() => { throw new Error("worker fixture exited before report"); })]));
+        replies.push(Promise.race([once(child, "message"), exited.then(() => { throw new Error("worker fixture exited before report"); })]));
       }
       for (const child of children) child.send("run");
       reports = await Promise.all(replies.map(async (reply, index) => {
-        const result = await reply; assert.equal(result.state, "report", result.detail);
+        const result = message.parse((await reply)[0]); assert.equal(result.state, "report", result.detail);
         const value = report.parse(JSON.parse(result.detail));
         assert.equal(value.pid, children[index]?.pid); assert.equal(value.profileId, fixture.admission.profileBinding.profileId);
         assert.equal(value.databaseIdentity, AuthorityDatabase.sourceDatabaseIdentity(fixture.admission.authorityBackupExpectedSource()));
@@ -291,7 +272,6 @@ export function createWorkerCompositionTestWorld() {
         await closes[index];
       } catch (error) { cleanupFailures.push(error); }
     }
-    try { await logWriter.close(); } catch (error) { cleanupFailures.push(error); }
     if (failure !== undefined || cleanupFailures.length > 0) throw new AggregateError([...(failure === undefined ? [] : [failure]), ...cleanupFailures], "worker fixture children failed");
     return reports;
   }

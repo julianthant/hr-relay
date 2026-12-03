@@ -1,5 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { backup as sqliteBackup, DatabaseSync } from "node:sqlite";
@@ -9,17 +9,14 @@ import { isUpgradeableAuthoritySchemaVersion } from "../../../models/config/auth
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
-import { createPrivateDirectory, privatePathRejects } from "../private-path.js";
-import { fileStatus } from "../file-identity.js";
-import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
+import { createPrivateDirectory } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { authoritySourceDatabaseIdentity } from "./database-identity.js";
 import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, readonlyAuthorityCopyPrefix, readonlyAuthorityImage, withAuthorityDatabaseReadOnly } from "./readonly-authority-snapshot.js";
 import { applyAuthorityMigrationsAfter } from "./authority-upgrades.js";
 import { inspectNativeAuthority, inspectNativeBackupCopy, inspectNormalAuthority } from "./authority-inspection.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { CURRENT_AUTHORITY_SCHEMA_VERSION, LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
-import type { AuthorityBackupManifest } from "./recovery-contracts.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
 
 export type BackupCopyInspection = ReturnType<typeof inspectOpenDatabase>;
 export type AuthorityBackupSourceReadOnly = Readonly<{
@@ -44,57 +41,6 @@ export function inspectVerifiedBackupCopyReadOnly(admission: RuntimeAdmission, p
   return withAuthorityDatabaseReadOnly(admission, path, database => backupInspection(inspectNativeBackupCopy(database, expectedSchemaVersion)));
 }
 
-/** The snapshot holds the manifest's bytes with no writes pending in its WAL. */
-export function assertSnapshotBytes(path: string, manifest: Readonly<{ byteSize: number; sha256: string }>): void {
-  const wal = statSync(`${path}-wal`, { throwIfNoEntry: false });
-  if (wal !== undefined && wal.size !== 0) throw new Error("authority-backup-snapshot-wal-not-empty");
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW), hash = createHash("sha256"), chunk = Buffer.alloc(64 * 1024);
-  let count = 0;
-  try {
-    for (let size = readSync(descriptor, chunk, 0, chunk.length, null); size > 0; size = readSync(descriptor, chunk, 0, chunk.length, null)) {
-      count += size; hash.update(chunk.subarray(0, size));
-    }
-  } finally { closeSync(descriptor); }
-  if (count !== manifest.byteSize || hash.digest("hex") !== manifest.sha256) throw new Error("authority-backup-snapshot-digest-mismatch");
-}
-
-type LogDigests = AuthorityBackupManifest["logFiles"];
-
-function assertClosedBackupLog(path: string): void {
-  const metadata = fileStatus(path);
-  if (!metadata.isFile() || BigInt(metadata.nlink) !== 1n || privatePathRejects(path, metadata, "owner")
-    || ["-wal", "-shm", "-journal"].some(suffix => fileStatus(path + suffix, true) !== undefined)) throw new Error("backup-log-file-unsafe");
-}
-
-export function assertBackupLogFiles(backupPath: string, logs: LogDigests): void {
-  if (logs === undefined) return;
-  for (const name of LOG_DATABASE_NAMES) {
-    const path = `${backupPath}.${name}.db`;
-    assertClosedBackupLog(path);
-    assertSnapshotBytes(path, logs[name]);
-  }
-}
-
-/** Supplies the only log read by import from private bytes bound to the backup manifest. */
-export function withVerifiedBackupTimeline<T>(backupPath: string, logs: LogDigests, read: (timelinePath?: string) => T): T {
-  if (logs === undefined) return read();
-  const dashboardPath = `${backupPath}.dashboard.db`, timelinePath = `${backupPath}.timeline.db`;
-  assertClosedBackupLog(dashboardPath);
-  assertSnapshotBytes(dashboardPath, logs.dashboard);
-  assertClosedBackupLog(timelinePath);
-  const copy = createReadonlyAuthoritySnapshot(timelinePath);
-  let outcome: { value: T } | { error: unknown };
-  try {
-    assertClosedBackupLog(copy.path);
-    assertSnapshotBytes(copy.path, logs.timeline);
-    outcome = { value: read(copy.path) };
-  } catch (error) { outcome = { error }; }
-  try { copy.dispose(); }
-  catch (error) { throw retainAuthoritySourceClosure("error" in outcome ? [outcome.error, error] : [error], { snapshot: copy }); }
-  if ("error" in outcome) throw outcome.error;
-  return outcome.value;
-}
-
 export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePath: string): string {
   const context = requireRuntimeAdmission(admission).readInstallationContext();
   if (context === undefined) throw new Error("authority-backup-upgrade-destination-unbound");
@@ -110,7 +56,7 @@ export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePat
 
 /** Migrates a disposable clone of the verifier's read-only image for the duration of the import read. */
 export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: DatabaseSync, version: number,
-  binding: ProfileDatabaseBinding, now: string, read: (database: DatabaseSync, adoptedTimelineLog?: string) => T): T {
+  binding: ProfileDatabaseBinding, now: string, read: (database: DatabaseSync) => T): T {
   const image = readonlyAuthorityImage(source);
   const sourcePath = source.location();
   if (image === undefined || sourcePath === null || resolve(sourcePath) === image.path) throw new Error("authority-backup-snapshot-required");
@@ -128,15 +74,13 @@ export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: D
     database = new DatabaseSync(path, { enableForeignKeyConstraints: true, enableDoubleQuotedStringLiterals: false,
       allowExtension: false, allowBareNamedParameters: false, allowUnknownNamedParameters: false, defensive: true });
     database.exec("BEGIN EXCLUSIVE");
-    // A predecessor's log rows are adopted into disposable log files before migration 57 drops them from the copy.
-    const adopted = version < LOG_DATABASE_CUTOVER_VERSION;
-    applyAuthorityMigrationsAfter(database, version, { now, binding, ...(adopted ? { logRoot: directory.path } : {}),
+    applyAuthorityMigrationsAfter(database, version, { now, binding,
       captureFile: () => { throw new Error("authority-backup-upgrade-artifact-unavailable"); } });
     database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
     database.exec(`PRAGMA user_version=${String(CURRENT_AUTHORITY_SCHEMA_VERSION)}`);
     inspectNormalAuthority(database);
     database.exec("COMMIT; PRAGMA query_only=ON");
-    result = { value: read(database, adopted ? join(directory.path, "timeline.db") : undefined) };
+    result = { value: read(database) };
   } catch (error) { result = { error }; }
   const failures = "error" in result ? [result.error] : [];
   if (database !== undefined) {

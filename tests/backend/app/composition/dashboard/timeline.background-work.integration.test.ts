@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
@@ -19,9 +18,6 @@ import { createDebugEventWriter } from "../../../../../src/backend/logs/debug-ev
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { startLogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
-import { openLogDatabases, openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
-import type { LogMutation } from "../../../../../src/backend/storage/events/log-mutations.js";
-import type { LogWriter } from "../../../../../src/backend/storage/events/log-writer.js";
 import { createWorkerLogChannel } from "../../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
@@ -34,22 +30,6 @@ import { createNotificationCompositionTestWorld } from "../../../../support/help
 import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage-admission.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
-
-/** Applies every log row the store publishes to the log files at once; the revision advances as the log writer's does for a timeline commit. */
-function bindFileLogs(f: Awaited<ReturnType<typeof trustWorld>>) {
-  const { database, profile } = f;
-  const files = openLogDatabases(profile.path, profile.stateRoot);
-  const reader = openTimelineLogReader(profile.stateRoot, profile.admission.profileBinding, 500);
-  let revision = 0;
-  const publish = (mutation: LogMutation) => {
-    files.apply([mutation]);
-    if (mutation.kind === "append" ? mutation.record.payload.kind !== "debug" : mutation.kind === "purge-runs" || mutation.timelineBefore !== undefined) revision += 1;
-  };
-  const unbind = database.bindLogPublisher(publish);
-  const logs: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> = { ready: Promise.resolve(), committedRevision: () => revision,
-    onTimelineCommitted: () => () => {} };
-  return { logs, reader, publish, close: () => { unbind(); reader.close(); files.close(); } };
-}
 
 it("closes the timeline on an operator-sized synthetic store without using its cold read", async () => {
   const f = await trustWorld();
@@ -118,7 +98,7 @@ it("publishes a committed worker note while the timeline read is in flight", asy
   const child = createWorkerLogChannel();
   const receiver = createWorkerLogReceiver(logs, message => child.receive(message), child.fail);
   child.attach(message => receiver.receive(message));
-  const unbind = database.bindLogPublisher(mutation => (mutation.kind === "append" ? child.publish : logs.publish)(mutation));
+  const unbind = database.bindLogPublisher(child.publish);
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const poll = projection.pollBackground.bind(projection);
   vi.spyOn(projection, "pollBackground").mockImplementationOnce((read, now, revisions) => poll(async request => {
@@ -325,24 +305,17 @@ it("folds a peer timeline commit on the next tick while the first worker page is
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     const run = f.create(824), { workflow, runId, traceId, attempt } = run.envelope;
-    createTimelineEmitter({ repository: loggingRepository, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Queued run" }));
-    const sourceId = randomUUID(), ts = clock.now().toISOString();
-    createTimelineEmitter({ repository: loggingRepository, clock, uuid: () => sourceId }).emit({
-      t: "data.observed", ts, observedAt: ts, runId, workflow, traceId, attempt,
-      spanPath: `${traceId}/searching#1.1`, nodeId: "searching", taskId: "ucpath/search-person-org",
-      points: [{ direction: "read", field: "selection", values: [
-        { key: "selection.status", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "resolved" },
-      ] }],
-    });
+    createNoteTimelineWriter({ repository: loggingRepository, clock }).emitNote({ workflow,
+      address: { runId, traceId, attempt, spanPath: traceId }, level: "step", message: "Initial note" });
     const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
       lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
     const touched: string[][] = [];
     const unsubscribe = projection.onChange(change => { if (change.kind === "runs") touched.push([...change.runIds]); });
     const eventId = randomUUID(), started = performance.now();
-    expect(peer.prepare(`INSERT INTO run_evidence(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
+    expect(peer.prepare(`INSERT INTO timeline_events(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
       SELECT ?,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,
-        json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='run_evidence'))
-      FROM run_evidence WHERE id=?`).run(eventId, eventId, sourceId).changes).toBe(1);
+        json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='timeline_events'))
+      FROM timeline_events WHERE run_id=? AND kind='note'`).run(eventId, eventId, runId).changes).toBe(1);
     vi.advanceTimersByTime(250);
     expect(touched).toEqual([[runId]]);
     expect(250 + performance.now() - started).toBeLessThanOrEqual(1000);
@@ -517,7 +490,6 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
     appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
     ledger: createTransactionHistory(database.authority) });
   const startupCleanups: StartupCleanup[] = [];
-  const fileLogs = bindFileLogs(f);
   const loggingRepository = database.authority.timelineEvents;
   const debugEvents = createDebugEventWriter({ repository: loggingRepository, clock, build: "test" });
   const pollBackground = projection.pollBackground.bind(projection);
@@ -543,7 +515,7 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
     const debug = () => debugEvents.emit({ category: "boot", phase: "settled", correlationId: randomUUID(), area: "timeline", reason: "fixture" });
     debug();
     const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, logs: fileLogs.logs, debugEvents });
+      lifecycle: f.service, loggingRepository, debugEvents });
     const startupCursor = projection.cursor();
     await runtime.settled();
     expect(projection.cursor()).toBe(startupCursor);
@@ -564,20 +536,25 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
       db.prepare("DELETE FROM debug_events WHERE id LIKE 'peer-%'").run();
       db.close();
       if (copy.changes !== 1) throw new Error("expected one committed peer debug row");
-    `, join(f.profile.stateRoot, "dashboard.db")]);
+    `, f.profile.path]);
     tick(250);
     expect(poll).not.toHaveBeenCalled();
     expect(revisionReads).toBe(0);
 
     runtime.noteWriter.emitNote({ workflow: "person-lookup", address: { workerId: f.workerId, spanPath: f.workerId }, level: "step", message: "fixture" });
-    const first = fileLogs.reader.page({ after: fileLogs.reader.highWaterMark() - 1, limit: 1 })[0];
+    const first = loggingRepository.page({ after: loggingRepository.highWaterMark() - 1 })[0];
     expect(first?.payload.kind).toBe("note");
     tick(250);
     expect(poll).toHaveBeenCalledTimes(1);
     await runtime.settled();
 
-    loggingRepository.pruneLogs({ timelineBefore: "2099-01-01" });
-    expect(fileLogs.reader.page({ after: 0, limit: 500 }).some(record => record.eventId === first?.eventId)).toBe(false);
+    execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { DatabaseSync } from "node:sqlite";
+      const db = new DatabaseSync(process.argv[1]);
+      const { changes } = db.prepare("DELETE FROM timeline_events WHERE id=?").run(process.argv[2]);
+      db.close();
+      if (changes !== 1) throw new Error("expected one committed timeline deletion");
+    `, f.profile.path, first?.eventId ?? ""]);
     tick(250);
     expect(poll).toHaveBeenCalledTimes(2);
     await runtime.settled();
@@ -655,19 +632,14 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
         import { DatabaseSync } from "node:sqlite";
         const db = new DatabaseSync(process.argv[1]);
         const { changes } = db.prepare(\`
-          INSERT INTO run_evidence(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
+          INSERT INTO timeline_events(id,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json)
           SELECT ?,workflow,run_id,kind,occurred_at,recorded_at,retention_date,retention_class,
-            json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='run_evidence'))
-          FROM run_evidence WHERE id=?
+            json_set(payload_json,'$.eventId',?,'$.cursor',(SELECT seq+1 FROM sqlite_sequence WHERE name='timeline_events'))
+          FROM timeline_events WHERE id=?
         \`).run(process.argv[2], process.argv[2], process.argv[3]);
         db.close();
         if (changes !== 1) throw new Error("expected one peer observation");
       `, f.profile.path, peerId, eventId]);
-      // The peer's own log writer mirrors its observation into timeline.db.
-      const source = fileLogs.reader.page({ after: 0, limit: 500 }).find(record => record.eventId === eventId);
-      if (source === undefined) throw new Error("expected the observation in the timeline file");
-      const { cursor: _cursor, ...mirrored } = source;
-      fileLogs.publish({ kind: "append", record: { ...mirrored, eventId: peerId } });
       tick(250);
     } finally { release.resolve(); }
     await runtime.settled();
@@ -741,7 +713,6 @@ it("polls only changed projection inputs, including peer commits, lease expiry a
   } finally {
     for (const cleanup of startupCleanups.reverse()) await cleanup();
     vi.useRealTimers(); vi.restoreAllMocks();
-    fileLogs.close();
     await f.dispose();
   }
 });
@@ -755,11 +726,10 @@ it("degrades on a refused peer snapshot and rebuilds after the peer repairs it",
   const loggingRepository = database.authority.timelineEvents;
   const startupCleanups: StartupCleanup[] = [];
   const peer = new DatabaseSync(f.profile.path);
-  const fileLogs = bindFileLogs(f);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   try {
     const runtime = composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
-      lifecycle: f.service, loggingRepository, logs: fileLogs.logs, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+      lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
     const startupCursor = projection.cursor();
     const run = f.create(821);
     await runtime.settled();
@@ -794,7 +764,6 @@ it("degrades on a refused peer snapshot and rebuilds after the peer repairs it",
     peer.exec("DROP TABLE IF EXISTS unexpected_peer_table");
     peer.close();
     vi.useRealTimers();
-    fileLogs.close();
     await f.dispose();
   }
 });
