@@ -395,6 +395,8 @@ probe fold. Preparation can demote one uniquely bound primary and add the declar
 The production adapter supplies the contact Save port; the shared driver consumes the retained
 prepared plan under mutation-capability checks. [Write safety](write-safety.md) describes its Save
 and persisted-read path.
+Check in UCPath also uses `contact-other-phones.ts` to read the additional phone grid after the
+shared contact expansion. Its fixture-backed selectors are pending live read-only verification.
 `tests/architecture/systems/fixtures/selector-evidence-bindings.json` owns selector-binding inputs.
 `tests/architecture/dashboard/fixtures/pending-wire-bindings.json` owns dashboard wire exceptions.
 

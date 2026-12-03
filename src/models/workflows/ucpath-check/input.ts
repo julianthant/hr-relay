@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../person-lookup/input.js";
-import { UcpathContactEffectSchema } from "../../systems/ucpath/emergency-contacts.js";
+import { UcpathContactEffectSchema, UcpathOtherPhoneSchema } from "../../systems/ucpath/emergency-contacts.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../systems/ucpath/read-exact-transaction.js";
 import type { EntryRule, InputRunSurface } from "../../workflow/ingress.js";
 import { UcpathCheckInput as UcpathCheckJobRowInput, UcpathCheckResultSchema, UcpathCheckUnresolvedPerson } from "./read-job-row.js";
@@ -12,6 +12,7 @@ export const UcpathCheckInput = z.discriminatedUnion("checkKind", [
 ]);
 const checkedContact = UcpathContactEffectSchema.omit({ primary: true }).extend({
   phone: z.strictObject({ type: z.literal("Primary"), number: UcpathContactEffectSchema.shape.phone.unwrap() }).nullable(),
+  otherPhones: z.array(UcpathOtherPhoneSchema),
 });
 const contactOutcomes = [
   z.strictObject({ state: z.literal("contacts-on-file"), contacts: z.array(checkedContact).min(1) }),

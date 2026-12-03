@@ -12,7 +12,7 @@ import { ucpathCheckTransaction } from "./steps/transaction/step.js";
 
 export const ucpathCheckWorkflow = defineWorkflow({
   id: "ucpath-check",
-  version: 3,
+  version: 4,
   code: "uc",
   label: "Check in UCPath",
   summary: "Reads an employee's job status and termination date, a transaction's status and saved date, or emergency contacts on file in UCPath.",

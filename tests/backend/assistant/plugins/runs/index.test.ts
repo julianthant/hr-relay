@@ -95,9 +95,11 @@ it("reads only the strict UCPath check result for the selected run revision", as
     result = { state };
     assert.deepEqual(await read(), { state });
   }
+  const otherPhones = [{ type: "Work", number: "202-555-0110", extension: "12" }];
   const contact = {
     name: "Example Contact", relationship: "Parent",
     phone: { type: "Primary", number: "2025550100" },
+    otherPhones,
     address: { kind: "explicit", fields: {
       address1: "1 Example Street", address2: null, city: "Example", state: "CA", postalCode: "90000", country: null,
     } },
