@@ -28,6 +28,7 @@ function dayRows(from: Date, count: number): readonly RawTimecardGridRow[] {
   return Array.from({ length: count }, (_unused, index) => {
     const at = new Date(from.getFullYear(), from.getMonth(), from.getDate() + index);
     return Object.freeze({
+      key: at.getTime(),
       month: at.getMonth() + 1,
       day: at.getDate(),
       rawDateCell: `Day ${String(at.getMonth() + 1)}/${String(at.getDate())}`,
@@ -41,6 +42,7 @@ interface FakeGridOptions {
   readonly rows: readonly RawTimecardGridRow[];
   /** When true the body viewport ignores writes, as a wedged grid would. */
   readonly frozen?: boolean;
+  readonly frozenPaint?: boolean;
 
   readonly stale?: Readonly<{ rows: readonly RawTimecardGridRow[]; harvests: number }>;
 }
@@ -58,12 +60,13 @@ function fakeGrid(options: FakeGridOptions) {
     harvest: () => {
       harvests++;
       if (options.stale !== undefined && harvests <= options.stale.harvests) {
-        return Promise.resolve<GridHarvest>({ ...geometry(), rows: options.stale.rows });
+        return Promise.resolve<GridHarvest>({ ...geometry(), rows: options.stale.rows, renderedThroughEnd: false });
       }
-      const first = Math.floor(scrollTop / ROW_HEIGHT);
+      const first = options.frozenPaint === true ? 0 : Math.floor(scrollTop / ROW_HEIGHT);
       return Promise.resolve<GridHarvest>({
         ...geometry(),
         rows: options.rows.slice(first, first + VIEWPORT_ROWS),
+        renderedThroughEnd: first + VIEWPORT_ROWS >= options.rows.length,
       });
     },
     scrollTo: (top: number) => {
@@ -130,6 +133,43 @@ describe("new-kronos virtualized grid read", () => {
     assert.equal(timecardRangeCoverage(read.rows, narrow).complete, true);
   });
 
+  const lastDay = new Date(2026, 6, 19);
+  const continuationRange = { start: RANGE.start, end: lastDay };
+  const lastDayPunch: RawTimecardGridRow = {
+    key: "last-day-punch", month: 7, day: 19, rawDateCell: "",
+    cells: ["", "8:00 AM", "5:00 PM", "", "", "", "", "", "", ""],
+  };
+  const continuedRows = [...dayRows(RANGE.start, VIEWPORT_ROWS), lastDayPunch];
+
+  it("reads the last day's punch below an opening viewport that already covers every date", async () => {
+    const grid = fakeGrid({ rows: continuedRows });
+    const read = await readVirtualizedGrid(grid.port, continuationRange);
+    assert.deepEqual(read.rows.filter(row => row.month === 7 && row.day === 19), continuedRows.slice(-2));
+  });
+
+  it("keeps distinct continuation rows when a later viewport starts partway through the last day", async () => {
+    const continuations = Array.from({ length: VIEWPORT_ROWS + 1 }, (_, index) => ({
+      ...lastDayPunch, key: `continuation-${String(index)}`, month: 0, day: 0,
+    }));
+    const grid = fakeGrid({ rows: [...continuedRows, ...continuations] });
+    const read = await readVirtualizedGrid(grid.port, continuationRange);
+    assert.deepEqual(
+      read.rows.filter(row => row.key !== "last-day-punch" && row.rawDateCell === ""),
+      continuations.map(row => ({ ...row, month: 7, day: 19 })),
+    );
+  });
+
+  it("refuses a viewport that cannot scroll even when it already shows every date", async () => {
+    const grid = fakeGrid({ rows: continuedRows, frozen: true });
+    await assert.rejects(readVirtualizedGrid(grid.port, continuationRange), /PARTIAL/u);
+  });
+
+  it("refuses when the scrollbar reaches the bottom but the rendered rows stay stuck", async () => {
+    const grid = fakeGrid({ rows: continuedRows, frozenPaint: true });
+    await assert.rejects(readVirtualizedGrid(grid.port, continuationRange), /PARTIAL/u);
+    assert.equal(grid.position(), ROW_HEIGHT);
+  });
+
 
   it("waits for the BODY to repaint onto the applied window before keeping a single row", async () => {
     const grid = fakeGrid({
@@ -170,6 +210,7 @@ describe("new-kronos virtualized grid read", () => {
           scrollTop: 0,
           scrollHeight: rows.length * ROW_HEIGHT,
           clientHeight: VIEWPORT_ROWS * ROW_HEIGHT,
+          renderedThroughEnd: false,
           rows: harvests <= 1 ? rows.slice(0, VIEWPORT_ROWS) : dayRows(new Date(2026, 0, 12), VIEWPORT_ROWS),
         });
       },

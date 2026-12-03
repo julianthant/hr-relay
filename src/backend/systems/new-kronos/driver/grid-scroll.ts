@@ -1,12 +1,13 @@
-// Grid virtualization hides most rows; scroll the body and prove full day coverage before returning a timecard.
+// Grid virtualization hides rows even after every requested date is visible.
 import {
   describeTimecardCoverage,
   timecardRangeCoverage,
 } from "../../../../rules/kronos/separation-timecard.js";
 import type { TimecardDateRange } from "../../../../rules/time/timecard-period.js";
 
-/** One rendered grid row, still raw — every derivation happens in the fold. */
+/** One rendered grid row before timecard classification. */
 export interface RawTimecardGridRow {
+  readonly key: string | number;
   readonly month: number;
   readonly day: number;
   readonly rawDateCell: string;
@@ -21,6 +22,7 @@ export interface GridScrollGeometry {
 
 export interface GridHarvest extends GridScrollGeometry {
   readonly rows: readonly RawTimecardGridRow[];
+  readonly renderedThroughEnd: boolean;
 }
 
 export interface VirtualizedGridPort {
@@ -49,11 +51,6 @@ const GRID_SCROLL_STALL_LIMIT = 3;
 // Wait for the grid body to repaint; applied range text alone does not prove the rendered row window.
 const GRID_APPLIED_WINDOW_POLLS = 50;
 
-/** The rendered window's identity, for "has it repainted yet". */
-function renderedDays(rows: readonly RawTimecardGridRow[]): string {
-  return rows.map((row) => `${String(row.month)}/${String(row.day)}`).join(",");
-}
-
 export async function readVirtualizedGrid(
   port: VirtualizedGridPort,
   applied: TimecardDateRange,
@@ -80,18 +77,32 @@ export async function readVirtualizedGrid(
     geometry = harvest;
   }
 
-  const seen = new Map<string, RawTimecardGridRow>();
+  const followingDay = new Date(applied.end);
+  followingDay.setDate(followingDay.getDate() + 1);
+  const seen = new Map<RawTimecardGridRow["key"], RawTimecardGridRow>();
   let scrollSteps = 0;
   let stalled = 0;
   let coverage = timecardRangeCoverage([], applied);
 
   for (let step = 0; step <= MAX_GRID_SCROLL_STEPS; step++) {
     const before = seen.size;
+    let previous: RawTimecardGridRow | undefined;
     for (const row of harvest.rows) {
-      seen.set(`${String(row.month)}/${String(row.day)}|${row.cells.join(" ")}`, row);
+      if (row.month === 0) {
+        const dated = seen.get(row.key) ?? previous;
+        if (dated === undefined) throw port.refuse("the timecard grid starts with an unanchored continuation row");
+        previous = { ...row, month: dated.month, day: dated.day };
+      } else {
+        previous = row;
+      }
+      seen.set(row.key, previous);
     }
     coverage = timecardRangeCoverage([...seen.values()], applied);
-    if (coverage.complete) break;
+    if (coverage.complete && (harvest.renderedThroughEnd || harvest.rows.some(
+      row => row.month === followingDay.getMonth() + 1 && row.day === followingDay.getDate(),
+    ))) {
+      return Object.freeze({ rows: Object.freeze([...seen.values()]), scrollSteps });
+    }
     // A row outside the applied period is a range failure; scrolling cannot repair it.
     if (coverage.outside.length > 0) {
       throw port.refuse(
@@ -104,35 +115,35 @@ export async function readVirtualizedGrid(
     stalled = seen.size === before ? stalled + 1 : 0;
     const atEnd = geometry.clientHeight > 0
       && geometry.scrollTop + geometry.clientHeight >= geometry.scrollHeight - 1;
-    // A grid at its end that produced nothing new has no more to give. Stopping
-    // here is not "good enough" — the refusal below is what decides.
-    if (stalled >= (atEnd ? 1 : GRID_SCROLL_STALL_LIMIT)) break;
+    // At the scroll limit, an unchanged window after repaint polling is a stall.
+    if (stalled >= (atEnd ? 1 : GRID_SCROLL_STALL_LIMIT) || step === MAX_GRID_SCROLL_STEPS) break;
 
     const target = geometry.scrollTop
       + Math.max(1, Math.floor(geometry.clientHeight * GRID_SCROLL_FRACTION));
     geometry = await port.scrollTo(target);
     scrollSteps++;
 
-
-    const anchor = renderedDays(harvest.rows);
+    const anchor = harvest.rows;
     for (let attempt = 0; attempt < GRID_REPAINT_POLLS; attempt++) {
       harvest = await port.harvest();
-      if (renderedDays(harvest.rows) !== anchor) break;
+      if (harvest.renderedThroughEnd || harvest.rows.length !== anchor.length
+        || harvest.rows.some((row, index) => {
+          const prior = anchor[index];
+          return prior === undefined || row.key !== prior.key || row.month !== prior.month || row.day !== prior.day;
+        })) break;
       await port.settle();
     }
   }
 
-  const rows = [...seen.values()];
-  if (!coverage.complete) {
-    throw port.refuse(
-      `the virtualized timecard grid ${describeTimecardCoverage(coverage, applied)} after `
-      + `${String(scrollSteps)} scroll step(s) — ${String(rows.length)} row(s) accumulated, viewport at `
-      + `${String(geometry.scrollTop)}/${String(Math.max(0, geometry.scrollHeight - geometry.clientHeight))} `
-      + `(client ${String(geometry.clientHeight)}px, canvas ${String(geometry.scrollHeight)}px). The grid `
-      + "would not scroll to the end, so this read is PARTIAL; refusing to hand a truncated timecard to "
-      + "the fold, because a missing day reads as a day with no punch and silently regresses the last "
-      + "day worked",
-    );
-  }
-  return Object.freeze({ rows: Object.freeze(rows), scrollSteps });
+  const progress = coverage.complete
+    ? "covers the requested dates but has no proof that the last date's rows were fully rendered"
+    : describeTimecardCoverage(coverage, applied);
+  throw port.refuse(
+    `the virtualized timecard grid ${progress} after `
+    + `${String(scrollSteps)} scroll step(s) — ${String(seen.size)} row(s) accumulated, viewport at `
+    + `${String(geometry.scrollTop)}/${String(Math.max(0, geometry.scrollHeight - geometry.clientHeight))} `
+    + `(client ${String(geometry.clientHeight)}px, canvas ${String(geometry.scrollHeight)}px). `
+    + "This read is PARTIAL; refusing to hand a truncated timecard to the fold, because missing rows "
+    + "can hide the last day worked",
+  );
 }
