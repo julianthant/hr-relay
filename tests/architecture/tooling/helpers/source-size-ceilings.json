@@ -85,7 +85,6 @@
     "src/backend/assistant/service.ts#createAssistantM1Service.respond": 385,
     "src/backend/assistant/typed-proposals.ts#createAssistantTypedProposals": 605,
     "src/backend/profiles/profile-onboarding.ts#createProfileOnboarding": 430,
-    "src/backend/profiles/profile-runtime.ts#composeProfileRuntime": 463,
     "src/backend/profiles/profile-session.ts#createProfileSession": 1299,
     "src/backend/runs/commands/command-kernel.ts#createCommandKernel": 276,
     "src/backend/runs/commands/command-service.ts#createDashboardCommandService": 208,

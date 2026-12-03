@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/profiles",
+      "interfaces": ["src/backend/profiles/profile-runtime.ts"],
+      "private": ["src/backend/profiles/profile-runtime-logout.ts"],
+      "privateImporters": ["src/backend/profiles/profile-runtime.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/systems/kuali/driver",
       "interfaces": ["src/backend/systems/kuali/driver/ui-registry.ts"],
       "private": [
