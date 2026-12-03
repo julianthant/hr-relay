@@ -11,7 +11,6 @@ import { SpanEventWireSchema } from "../../../models/events/types.js";
 import { readTimelineRecords } from "../../storage/events/timeline-reader.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { copyStoppedSpanRoot } from "../../storage/sqlite/log-database-maintenance.js";
 import { type RuntimeAdmission } from "../../storage/admission/admission.js";
 import { requireRuntimeAdmission } from "../../storage/admission/admission-identity.js";
 import { runQueuedSpanEvent } from "../commands/run-queued-span.js";
@@ -103,7 +102,7 @@ export class OfflineSpanRootRepairService {
         migrationOwner: "span-root-repair",
       }, admission, this.#clock);
       try {
-        const report = database.withAuthorityTransaction(() => {
+        outcome = { report: database.withAuthorityTransaction(() => {
         const run = database.authority.runs.get(request.runId);
         if (run === undefined) throw new Error(`span root repair run ${request.runId} does not exist`);
         if (run.sessionId === undefined) {
@@ -189,9 +188,7 @@ export class OfflineSpanRootRepairService {
           }
           throw new Error(`span root repair run ${request.runId} already has ${String(roots.length)} queue root(s)`);
         }
-        if (history.records.length === 0 && !database.authority.runStateFacts.list(request.runId).some(({ fact }) => fact.kind === "claimed")) {
-          throw new Error(`span root repair run ${request.runId} has no prior run evidence or claim`);
-        }
+        if (history.records.length === 0) throw new Error(`span root repair run ${request.runId} has no timeline events to recover around`);
         const now = this.#clock.now();
         const repair = { kind: "timeline-authority-reconstruction" as const,
           repairedAt: now.toISOString(), sourceAuthorityGeneration: before.authorityGeneration,
@@ -204,11 +201,7 @@ export class OfflineSpanRootRepairService {
         const { kind: _kind, ...evidence } = repair;
         return SpanRootRepairReportSchema.parse({ state: "repaired", runId: request.runId,
           workflow: queued.workflow, eventId, ...evidence });
-        });
-        const root = database.authority.timelineEvents.get(report.eventId);
-        if (root === undefined) throw new Error("span-root-repair-state-receipt-missing");
-        copyStoppedSpanRoot(this.#authorityPath, stopped.stateRoot, root);
-        outcome = { report };
+        }) };
       } catch (error) { outcome = { error }; }
       try { database.close(); }
       catch (error) { throw retainAuthoritySourceClosure("error" in outcome ? [outcome.error, error] : [error], { database, admission: stopped, restore: admission }); }

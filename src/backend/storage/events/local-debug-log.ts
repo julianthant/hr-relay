@@ -4,14 +4,14 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { localDatePart } from "../../../rules/time/clock.js";
-import { DebugEventSchema, debugEventLevel, TimelineAppendSchema, TimelineDiagnosticBudgetError, type DebugEvent, type TimelineAppend } from "../../../models/events/timeline.js";
+import { DebugEventSchema, debugEventLevel, TimelineAppendSchema, timelineAppendContent, type DebugEvent, type TimelineAppend, type TimelineRepository } from "../../../models/events/timeline.js";
 import { PROFILE_SELECTION_CHANGE_CALLERS, ProfileSelectionChangeSchema, type ProfileSelectionChangeReason } from "../../../models/profiles/profile.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { developmentDebugMirrorEnabled } from "../../../models/config/secrets.js";
 import { diagnosticRequestRoute } from "../../../models/events/debug-report.js";
 import { descriptorStatus, fileChanged, fileModified, fileStatus, privateFileNumber } from "../file-identity.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile } from "../private-path.js";
-import { DebugTimelineAppendSchema, LogAppendRefusalSchema, type DebugTimelineAppend } from "./log-mutations.js";
+import { DebugTimelineAppendSchema, type DebugTimelineAppend } from "./log-mutations.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const BOOT_LOG = "boot.jsonl";
@@ -182,20 +182,18 @@ function captureLocalDebugLog(stateRoot: string) {
   return { records, remove };
 }
 
-export async function importLocalDebugLogViaWriter(stateRoot: string, append: (record: DebugTimelineAppend) => Promise<"inserted" | "existing">): Promise<number> {
+export function importLocalDebugLog(stateRoot: string, repository: TimelineRepository): number {
   const { records, remove } = captureLocalDebugLog(stateRoot);
-  const receipts = await Promise.all(records.map(append));
-  if (receipts.some(receipt => receipt !== "inserted" && receipt !== "existing")) throw new Error("boot-log-import-verification-failed");
+  for (const record of records) {
+    repository.append(record);
+    const stored = repository.get(record.eventId);
+    if (stored === undefined || timelineAppendContent(stored) !== canonicalJsonStringify(record)) throw new Error("boot-log-import-verification-failed");
+  }
   return remove();
 }
 
-function bootDiagnosticsRetained(error: unknown): boolean {
-  return error instanceof TimelineDiagnosticBudgetError || (error instanceof Error
-    && (error.message === "boot-log-import-concurrent-write" || LogAppendRefusalSchema.safeParse(error.message).success));
-}
-
-/** Keep refused diagnostics in the spool while allowing the runtime to continue. */
-export async function importAvailableBootDiagnostics(stateRoot: string, append: Parameters<typeof importLocalDebugLogViaWriter>[1]): Promise<void> {
-  try { await importLocalDebugLogViaWriter(stateRoot, append); }
-  catch (error) { if (!bootDiagnosticsRetained(error)) throw error; }
+export async function importLocalDebugLogViaWriter(stateRoot: string, append: (record: DebugTimelineAppend) => Promise<"inserted" | "existing">): Promise<number> {
+  const { records, remove } = captureLocalDebugLog(stateRoot);
+  await Promise.all(records.map(append));
+  return remove();
 }
