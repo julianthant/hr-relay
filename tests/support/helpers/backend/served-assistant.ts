@@ -19,6 +19,7 @@ import { healthyRuntimePreflightRunners } from "../../fixtures/preflight-seams.j
 import { BOUND_FIXTURE_SIGN_IN, createBoundProfileFixture } from "../admission-fixture.js";
 import { chatGptFixture } from "../chatgpt-account-fixtures.js";
 import { exactHttpFaultLoopDelay } from "./http-route-harness.js";
+import { composeWithLogWriter, type DebugRecords } from "./http-route-logs.js";
 
 type Door = { history(operation: AssistantHistoryOperation): Promise<unknown>; respond(request: AssistantM1Request): Promise<unknown> };
 export const clientDoor = (client: ReturnType<typeof createDashboardClient>): Door => ({
@@ -48,6 +49,8 @@ export type ServedAssistantFixture = {
   originalFetch: typeof fetch;
   origin: string;
   post: (path: string, value: unknown) => Promise<unknown>;
+  flushLogs: () => Promise<void>;
+  debugRecords: DebugRecords;
 };
 
 type ServedAssistantOwner = {
@@ -99,9 +102,9 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
     const context = runtime.selectedContext(active.token);
     const authorization = await context.account.signIn({ usePlan: true }); await transport.callback(authorization); await authorization.completion;
     beforeDashboard?.(context, clock);
-    const dashboard = await composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
+    const { composed: dashboard, flushLogs, debugRecords } = await composeWithLogWriter(f, () => composeDashboardRuntime({ lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace,
       clock, isolation: rebuildRuntimeIsolation, env: {}, backendPortOverride: 0, frontendPortOverride: 0, preflightRunnerFactory, loopDelay: exactHttpFaultLoopDelay,
-      ...(workerProcess === undefined ? {} : { workerProcess }) });
+      ...(workerProcess === undefined ? {} : { workerProcess }) }));
     owner.dashboard = dashboard;
     const origin = `http://127.0.0.1:${String(dashboard.port)}`;
     const post = async (path: string, value: unknown): Promise<unknown> => {
@@ -113,7 +116,7 @@ export async function withServedAssistant(body: (fixture: ServedAssistantFixture
     // The startup storage-health pass writes its rows on its own schedule; settle it so no checked span contains it.
     await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
       || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
-    await body({ profile: f, context, transport, clock, originalFetch, origin, post });
+    await body({ profile: f, context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords });
   } catch (error) { primary = { error }; owner.primary = primary; }
   if (!ready) {
     const error = primary?.error;

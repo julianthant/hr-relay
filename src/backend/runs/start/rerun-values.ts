@@ -120,22 +120,16 @@ function delegationJoin(...args: Parameters<typeof resolveDelegationEvidenceOutp
   }
 }
 
-/** Transaction nodes whose prepare task span ended done in this run; the timeline keeps it even when execution refused before the fence. */
+/** Transaction nodes whose prepare step finished done in this run; the run's step facts keep it even when execution refused before the fence. */
 function preparedBySpan(repositories: AuthorityDatabase["authority"], run: RunRecord, nodes: readonly RuntimeFlowNode[]): ReadonlySet<string> {
   const prefixes = new Map(nodes.flatMap((node) => node.kind === "transaction" ? [[`${run.envelope.traceId}/${String(node.id)}/prepare#`, String(node.id)] as const] : []));
   const prepared = new Set<string>();
   if (prefixes.size === 0) return prepared;
-  for (let after = 0; ;) {
-    const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: 1000 });
-    for (const record of page) {
-      const event = record.payload.kind === "span" ? record.payload.event : undefined;
-      if (event?.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") continue;
-      for (const [prefix, nodeId] of prefixes) if (event.spanPath.startsWith(prefix)) prepared.add(nodeId);
-    }
-    const last = page.at(-1);
-    if (page.length < 1000 || last === undefined) return prepared;
-    after = last.cursor;
+  for (const { fact } of repositories.runStateFacts.list(run.envelope.runId)) {
+    if (fact.kind !== "step-finished" || fact.outcome !== "done") continue;
+    for (const [prefix, nodeId] of prefixes) if (fact.execution.startsWith(prefix)) prepared.add(nodeId);
   }
+  return prepared;
 }
 
 function unitKey(nodeId: string, phase?: "prepare" | "commit"): string { return phase === undefined ? nodeId : `${nodeId}#${phase}`; }

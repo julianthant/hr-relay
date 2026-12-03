@@ -55,7 +55,6 @@ export const AuthorityTableNameSchema = z.enum([
   "notifications",
   "notification_states",
   "artifacts",
-  "timeline_events",
   "diagnostic_snapshots",
   "diagnostic_files",
   "dryrun_results",
@@ -70,12 +69,12 @@ export const AuthorityTableNameSchema = z.enum([
   "workbook_library_actions",
   "workbook_library_snapshots",
   "workbook_payloads",
-  "debug_events",
   ...ASSISTANT_PHASE_ONE_TABLES,
   "assistant_applied_edits",
   ...ASSISTANT_CHAIN_TABLES,
   "assistant_run_watches",
   "run_state_facts",
+  "run_evidence",
 ]);
 
 /** The change log every connection reads after another connection commits; derived, never evidence: outside the registry, fingerprints and inspection lists, and rebaselined at open. */

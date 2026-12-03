@@ -15,6 +15,7 @@ import { CommandIdSchema, RunIdSchema, WorkerIdSchema, WorkflowIdSchema } from "
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { basename, dirname, resolve } from "node:path";
+import { bindFixtureLogQueue } from "../helpers/storage/captured-logs.js";
 
 const parentStop = new AbortController();
 const lifetime = await WorkerRuntimeLifetimeLock.receive(z.coerce.number().int().positive().parse(process.argv[2]), () => parentStop.abort(new Error("fixture-parent-disconnected")));
@@ -66,6 +67,7 @@ const credentials = createCredentialStore({ admission, stateRoot: admission.stat
 const database = AuthorityDatabase.open(admission, { path: data.path, busyTimeoutMs: 250, migrationOwner: "race-proof" },
   clock, undefined, { afterFailureStorageStep: (step) => { if (step === "failure") pause(); } },
   { afterClaimSelection: () => { if (data.operation.kind === "claim") pause(); } }, credentials);
+bindFixtureLogQueue(database);
 const service = new RunRecordService({ database, clock, ids: { uuid: () => data.runId }, publishQueued: () => undefined },
   { afterCreateReservation: pause });
 if (data.operation.kind === "own-terminal-failure") {
