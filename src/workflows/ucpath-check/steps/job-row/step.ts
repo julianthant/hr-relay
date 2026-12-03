@@ -2,13 +2,11 @@ import type { z } from "zod";
 import { SearchPersonOrgAssignments } from "../../../../models/systems/ucpath/search-person-org.js";
 import { defineCanonicalInput } from "../../../../models/workflow/canonical-input.js";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../../models/workflows/person-lookup/input.js";
-import { UcpathCheckInput, UcpathCheckResult, ucpathCheckJobRowExample } from "../../../../models/workflows/ucpath-check/input.js";
-import { ReadUcpathCheckJobRow, UcpathCheckInput as JobRowInput } from "../../../../models/workflows/ucpath-check/read-job-row.js";
-import type { Eid } from "../../../../rules/identity/ids.js";
+import { UcpathCheckInput, UcpathCheckResult, ucpathCheckJobRowExample, ucpathCheckJobRowSurface } from "../../../../models/workflows/ucpath-check/input.js";
+import { ReadUcpathCheckJobRow, UcpathCheckInput as JobRowInput, type UcpathCheckInputValue } from "../../../../models/workflows/ucpath-check/read-job-row.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, inheritStepProof, reuseTask } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";
-import { ucpathCheckJobRowSurface } from "../../input-run.js";
 
 const group = {
   ...defineWorkflowStep({ key: "job-row", label: "Read current job row" }),
@@ -56,10 +54,11 @@ const group = {
 } as const;
 
 const when = { kind: "equals", of: { from: "input", path: "checkKind" }, value: "job-row" } as const;
+type JobRowSubject = Pick<UcpathCheckInputValue, "emplId">;
 
-function build<Input extends z.ZodType<{ emplId: Eid }>>(author: WorkflowAuthor<Input>) {
+function build<Input extends z.ZodType<JobRowSubject>>(author: WorkflowAuthor<Input>) {
   const search = reuseTask(group, { id: "search-person", contract: SearchPersonOrgAssignments, label: "Search for employee", replay: "always-rerun", when },
-    (input: { emplId: Eid }) => ({ kind: "by-eid" as const, emplId: input.emplId }));
+    (input: JobRowSubject) => ({ kind: "by-eid" as const, emplId: input.emplId }));
   const person = author.task(search.identity, [], search.bind);
   const row = author.task({ id: "job-row", step: group, contract: ReadUcpathCheckJobRow, replay: "always-rerun", when },
     [person], ({ input, outputs }) => ({
@@ -77,7 +76,7 @@ export const ucpathCheckJobRow = defineStep({
       input: JobRowInput,
       canonicalInput: defineCanonicalInput(JobRowInput, JobRowInput, [ucpathCheckJobRowExample]),
       surfaces: { inputRun: ucpathCheckJobRowSurface },
-      scenarios: ["ucpath-check/job-row"],
+      scenarios: ["ucpath-check/job-row"] as const,
       steps(author: WorkflowAuthor<typeof JobRowInput>) {
         const { steps, row } = build(author);
         return { steps, result: author.result(ReadUcpathCheckJobRow.output, [row], ({ outputs }) =>

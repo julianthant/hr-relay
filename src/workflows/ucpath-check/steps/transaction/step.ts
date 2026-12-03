@@ -1,12 +1,11 @@
 import { UcpathReadExactTransaction } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import { defineCanonicalInput } from "../../../../models/workflow/canonical-input.js";
 import {
-  UcpathCheckInput, UcpathCheckResult, UcpathCheckTransactionInput, ucpathCheckTransactionExample,
+  UcpathCheckInput, UcpathCheckResult, UcpathCheckTransactionInput, ucpathCheckTransactionExample, ucpathCheckTransactionSurface,
 } from "../../../../models/workflows/ucpath-check/input.js";
 import type { WorkflowAuthor, WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, inheritStepProof } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";
-import { ucpathCheckTransactionSurface } from "../../input-run.js";
 
 const group = {
   ...defineWorkflowStep({ key: "transaction", label: "Read transaction status" }),
@@ -68,7 +67,7 @@ export const ucpathCheckTransaction = defineStep({
       input: UcpathCheckTransactionInput,
       canonicalInput: defineCanonicalInput(UcpathCheckTransactionInput, UcpathCheckTransactionInput, [ucpathCheckTransactionExample]),
       surfaces: { inputRun: ucpathCheckTransactionSurface },
-      scenarios: ["ucpath-check/transaction"],
+      scenarios: ["ucpath-check/transaction"] as const,
       steps(author: WorkflowAuthor<typeof UcpathCheckTransactionInput>) {
         const { steps, read } = build(author);
         return { steps, result: author.result(UcpathReadExactTransaction.output, [read], ({ outputs }) =>

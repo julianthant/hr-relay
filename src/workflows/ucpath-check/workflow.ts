@@ -1,9 +1,10 @@
 import { defineCanonicalInput } from "../../models/workflow/canonical-input.js";
-import { UcpathCheckInput, UcpathCheckResult, ucpathCheckJobRowExample, ucpathCheckTransactionExample } from "../../models/workflows/ucpath-check/input.js";
+import {
+  UcpathCheckInput, UcpathCheckResult, ucpathCheckInputRunSurface, ucpathCheckJobRowExample, ucpathCheckTransactionExample,
+} from "../../models/workflows/ucpath-check/input.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { requireFact } from "../../workflow-kit/workflow.js";
-import { ucpathCheckInputRunSurface } from "./input-run.js";
 import { ucpathCheckJobRow } from "./steps/job-row/step.js";
 import { ucpathCheckTransaction } from "./steps/transaction/step.js";
 
