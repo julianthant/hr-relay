@@ -25,7 +25,6 @@ import { SchemaBoundCanonicalValueSchema } from "../../models/validation/schema-
 import { WriteAuthorityReasonSchema } from "./write-authority-reason.js";
 export {
   deriveWriteAuthorityReason,
-  WriteAuthorityReasonCodeSchema,
   WriteAuthorityReasonSchema,
   WriteSafetyAuthorityError,
 } from "./write-authority-reason.js";
@@ -34,11 +33,6 @@ export type {
   WriteAuthorityReasonCode,
 } from "./write-authority-reason.js";
 import { UnscopedCommitReasonIdSchema } from "../../models/write-safety/unscoped-commit.js";
-export {
-  UNSCOPED_COMMIT_REASON_REGISTRY,
-  UnscopedCommitReasonIdSchema,
-  UnscopedCommitReasonSpecSchema,
-} from "../../models/write-safety/unscoped-commit.js";
 import { WriteRetrySettlementSchema } from "./negative-settlement.js";
 import {
   AbsentEvidenceSchema,
@@ -46,21 +40,14 @@ import {
   WriteParkCodeSchema,
 } from "./write-safety-primitives.js";
 export {
-  AbsentEvidenceSchema,
   NegativeSettlementPolicySchema,
   probeVerdictSchema,
-  // Keep settlement, subject evidence and previews browser-safe for descriptor hashing.
   SubjectEvidenceSchema,
-  TransactionDryRunPreviewSchema,
   TransactionOutcomeSchema,
 } from "./write-safety-primitives.js";
-export type {
-  NegativeSettlementPolicy,
-  ProbeVerdict,
-  TransactionOutcome,
-} from "./write-safety-primitives.js";
+export type { TransactionOutcome } from "./write-safety-primitives.js";
 
-export const SpanPathSchema = z.string().regex(
+const SpanPathSchema = z.string().regex(
   /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)+$/,
   "span path must be slash-delimited kebab-case",
 );
@@ -280,8 +267,6 @@ export const WriteAttemptRecordSchema = z.strictObject({
   }
 });
 
-export type SubjectProof = z.infer<typeof SubjectProofSchema>;
-export type UnscopedBindingProof = z.infer<typeof UnscopedBindingProofSchema>;
 export type WriteBindingProof = z.infer<typeof WriteBindingProofSchema>;
 export type AbsentEvidence = z.infer<typeof AbsentEvidenceSchema>;
 export type WriteIntentRecord = z.infer<typeof WriteIntentRecordSchema>;
