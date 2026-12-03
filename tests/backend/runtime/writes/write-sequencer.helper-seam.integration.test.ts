@@ -18,7 +18,7 @@ import { testRunContinuation, testRunLifecycle } from "../../../support/fixtures
 import {
   absentProbeEvidence, ambiguousProbeVerdict, createWriteFixtureWorld, unknownProbeVerdict, writeFixtureDescriptor,
   writeFixtureSessionManager, writeFixtureSessions, writeFixtureTransactionNode,
-  WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
+  WRITE_FIXTURE_EID, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_KEY, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_WORKFLOW_ID,
   WriteFixtureCommit, writeFixtureDescriptorAfterUnrelatedEdit, WriteFixtureProofSchema, writeFixtureQueuedRun,
 } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import {
@@ -388,7 +388,7 @@ describe("parked-write recheck of a typed transaction ID through the sequencer",
 
 /* ── commit and committed settlement ─────────────────────────────────────── */
 
-async function settleProtectedDocument(documentNumber: string, transactionId: string) {
+async function settleProtectedDocument(documentNumber: string, transactionId: string, keySource: "document" | "eid" = "document") {
   const h = await harness();
   const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
   const { run, claim } = claimRunning(h.database, h.clock, { ...queued,
@@ -396,25 +396,29 @@ async function settleProtectedDocument(documentNumber: string, transactionId: st
       value: { eid: WRITE_FIXTURE_EID, documentNumber },
       protectedBindings: [{ kind: "test-data-local", name: "separationsKualiFinalizationCanaryDocumentNumber",
         inputPath: "documentNumber", sourceId: "10000000-0000-4000-8000-000000000001" }] } } });
-  const key = protectedDocumentFixtureKey(documentNumber);
+  const key = keySource === "document" ? protectedDocumentFixtureKey(documentNumber) : WRITE_FIXTURE_KEY;
   const keyDigest = deriveIdempotencyKeyDigest("ucpath", key);
-  const world = createWriteFixtureWorld();
-  const registry = buildProtectedDocumentWriteFixtureRegistry(world);
-  const manager = await writeFixtureSessionManager(writeFixtureSessions(world), registry, h.clock,
-    duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)));
-  const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: registry, authority: h.database,
-    sessions: manager, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("a"),
-    scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });
-  const base = writeFixtureTransactionNode(writeFixtureDescriptor);
-  const node = { ...base, commit: { ...base.commit, uses: ProtectedDocumentFixtureCommit,
-    bind: () => ({ eid: WRITE_FIXTURE_EID, documentNumber }) } } as unknown as WriteSequencerContext["node"];
+  const world = keySource === "document" ? createWriteFixtureWorld() : h.world;
   world.probeResults.push({ ...ownAbsence, evidence: { ...ownAbsence.evidence, idempotencyKeyDigest: keyDigest } });
   world.commitOutput = { transactionId, documentNumber };
-  try {
-    await withBoundRunConfigFingerprint(manager, run.envelope.configFingerprint, () => sequencer.executeTransaction({
-      ...contextFor(run, claim), node, scope: { input: { eid: WRITE_FIXTURE_EID, documentNumber }, outputs: {} } }),
-    "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
-  } finally { await manager.closeAll("worker-stop"); }
+  if (keySource === "eid") {
+    await h.execute(contextFor(run, claim));
+  } else {
+    const registry = buildProtectedDocumentWriteFixtureRegistry(world);
+    const manager = await writeFixtureSessionManager(writeFixtureSessions(world), registry, h.clock,
+      duoCeremonyGatesOver(h.database, h.clock, new ManualScheduler(h.clock)));
+    const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: registry, authority: h.database,
+      sessions: manager, emitter: recordingEmitter().emitter, clock: h.clock, ids: sequentialIdFactory("a"),
+      scheduler: new ManualScheduler(h.clock), taskDeadlineMs: 60_000, operator: "local-operator", log: recordingLogger().log });
+    const base = writeFixtureTransactionNode(writeFixtureDescriptor);
+    const node = { ...base, commit: { ...base.commit, uses: ProtectedDocumentFixtureCommit,
+      bind: () => ({ eid: WRITE_FIXTURE_EID, documentNumber }) } } as unknown as WriteSequencerContext["node"];
+    try {
+      await withBoundRunConfigFingerprint(manager, run.envelope.configFingerprint, () => sequencer.executeTransaction({
+        ...contextFor(run, claim), node, scope: { input: { eid: WRITE_FIXTURE_EID, documentNumber }, outputs: {} } }),
+      "headless", { runId: run.envelope.runId, descriptorFingerprint: run.envelope.contractFingerprint });
+    } finally { await manager.closeAll("worker-stop"); }
+  }
   const intent = h.database.authority.writeIntents.findByPermanentKey("ucpath", key);
   assert.ok(intent?.status === "committed");
   assert.deepEqual(intent.completionProof.value, { transactionId, documentNumber });
@@ -477,6 +481,17 @@ describe("commit and committed settlement through the sequencer", () => {
     assert.notEqual(first.keyDigest, second.keyDigest);
     assert.equal(first.fingerprint, second.fingerprint);
     assert.notEqual((await settleProtectedDocument("12345678", "T234567")).fingerprint, first.fingerprint);
+  });
+
+  it("ignores protected proof bytes for an EID-keyed settlement and binds the ordinary transaction ID", async () => {
+    const first = await settleProtectedDocument("12345678", "T123456", "eid");
+    const second = await settleProtectedDocument("87654321", "T123456", "eid");
+    for (const settled of [first, second]) {
+      assert.equal(settled.intent.idempotencyKey, WRITE_FIXTURE_KEY);
+      assert.equal(settled.intent.idempotencyKeyDigest, settled.keyDigest);
+    }
+    assert.equal(first.fingerprint, second.fingerprint);
+    assert.notEqual((await settleProtectedDocument("12345678", "T234567", "eid")).fingerprint, first.fingerprint);
   });
 
   it("writes the intent, checkpoint and run transition together", async () => {

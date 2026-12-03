@@ -33,12 +33,12 @@ import type { WriteSequencerAuthority, WriteSequencerHooks } from "../write-sequ
 
 export const TRANSACTION_OUTCOME_SCHEMA_HASH = deriveSchemaHash(TransactionOutcomeSchema, "output");
 
-export type SequencedRunTransition =
+type SequencedRunTransition =
   | Readonly<{ kind: "advance-running"; claim: RunClaimToken; claimedAt: string;
       port: Pick<WorkerRunLifecyclePort, "workerTransition"> }>
   | Readonly<{ kind: "resume-queued"; startAt: string; commandId: string; port: RunContinuationPort }>;
 
-export interface SequencedWriteCommitResult {
+interface SequencedWriteCommitResult {
   readonly report: AtomicWriteCommitReport;
   readonly run: RunRecord;
 }
@@ -152,7 +152,7 @@ export interface CommitSettlementIdentity {
   readonly implFingerprint: Fingerprint;
 }
 
-export interface CommittedSettlementInput extends CommitSettlementIdentity {
+interface CommittedSettlementInput extends CommitSettlementIdentity {
   readonly proofSource: "normal-output" | "recovery-probe" | "operator-attestation";
   readonly proofValue: JsonValue;
   readonly outputValue: JsonValue;

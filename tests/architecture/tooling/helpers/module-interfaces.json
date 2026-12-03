@@ -16,6 +16,35 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/**"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/bounded-task.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/idempotency-probe.ts",
+        "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-sequencer.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/idempotency-probe.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer.ts"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/profiles",
       "interfaces": ["src/backend/profiles/profile-runtime.ts"],
       "private": ["src/backend/profiles/profile-runtime-logout.ts"],
