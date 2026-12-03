@@ -1,6 +1,6 @@
 /** Header-row discovery: pure and deliberately alias-independent — generic structure only, with known aliases a bounded bonus rather than a precondition. */
 import { z } from "zod";
-import { normalizeHeader } from "../../models/fields/registry.js";
+import { normalizeHeader } from "../../models/fields/header.js";
 
 /** One ranked candidate; the served projection is imported from here rather than restated, so the served shape cannot drift from the computed one. */
 export const HeaderCandidateSchema = z.strictObject({
