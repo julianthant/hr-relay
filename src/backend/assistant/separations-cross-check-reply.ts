@@ -1,6 +1,7 @@
 import type { AssistantInline, AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { collapseWhitespace, parseUsOrIsoDate } from "../../models/fields/cell-coercion.js";
+import { LocalDateSchema } from "../../rules/identity/ids.js";
 import type { CrossCheckObservation, CrossCheckReply } from "./separations-cross-check.js";
 
 const plain = (text: string) => ({ kind: "plain" as const, text });
@@ -16,7 +17,7 @@ function nameKey(value: string): string {
 function link({ run }: CrossCheckObservation): AssistantInline {
   const { runId, enqueuedAt } = run.envelope;
   return { kind: "link", label: run.runNumber === undefined ? "Logs" : `Run ${String(run.runNumber)}`,
-    target: { kind: "run", runId, day: searchPartitionDay(new Date(enqueuedAt)), section: "logs" } };
+    target: { kind: "run", runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(enqueuedAt))), section: "logs" } };
 }
 
 function appendRows(parts: AssistantReplyPart[], rows: AssistantInline[][]): void {

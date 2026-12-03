@@ -5,6 +5,7 @@ import { renderSeparationsCrossCheck } from "../../../../src/backend/assistant/s
 import { runSeparationsCrossCheck, type CrossCheckPorts, type CrossCheckResult, type CrossCheckRow } from "../../../../src/backend/assistant/separations-cross-check.js";
 import { AssistantReplyPartsSchema } from "../../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const rows: CrossCheckRow[] = Array.from({ length: 45 }, (_, index) => ({ position: `worksheet 1 data row ${String(index + 1)}`,
@@ -21,7 +22,7 @@ export async function assertCrossCheckScenario(stop: boolean) {
     async cancel(run) {
       const id = run.envelope.runId;
       cancelled.push(id);
-      records.set(id, { ...run, version: run.version + 1, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: run.updatedAt } });
+      records.set(id, { ...run, version: PositiveIntSchema.parse(run.version + 1), lifecycle: { state: "terminal", outcome: "cancelled", endedAt: run.updatedAt } });
       listeners.get(id)?.();
       return true;
     },
@@ -47,7 +48,7 @@ export async function assertCrossCheckScenario(stop: boolean) {
       fields: { ...row.fields, name: index === 2 ? "Fixtureworker, Updated" : row.fields.name,
         date: index === 0 ? "09/02/2026" : "09/01/2026" } };
     results.set(id, result);
-    records.set(id, { ...run, version: run.version + 1, lifecycle: { state: "terminal", outcome: "done", endedAt: run.updatedAt } });
+    records.set(id, { ...run, version: PositiveIntSchema.parse(run.version + 1), lifecycle: { state: "terminal", outcome: "done", endedAt: run.updatedAt } });
     listeners.get(id)?.();
   }
   for (const [wave, size] of [20, 20, 5].entries()) {

@@ -10,6 +10,7 @@ import type { AssistantReferenceTable } from '../../../assistant/references.js';
 import { assistantPersonTarget, type ServerReplyBinding } from '../../../assistant/replies.js';
 import { selectActiveRunSettings } from '../../../runs/settings/run-settings.js';
 import type { CommandRequest, CommandResult } from '../../../../rules/commands/commands.js';
+import { parseCommand } from '../../../../rules/commands/parse-command.js';
 import { CrossDateSearchQuerySchema, SearchCoverageSchema } from '../../../../models/dashboard/search.js';
 import { buildRunDetail, type RunDetailQueryDeps } from '../../../runs/queries/run-detail.js';
 import type { CrossDateSearchQueryService } from '../../../runs/queries/search.js';
@@ -224,8 +225,8 @@ export function composeAssistant(options: Readonly<{
         const runId = run.envelope.runId, current = liveAssistantRun(options.starts.runs, runId);
         if (current === undefined || current.envelope.workflow !== 'ucpath-check' || current.envelope.attempt !== run.envelope.attempt) return false;
         if (current.lifecycle.state === 'terminal' || current.cancelRequested === true) return true;
-        const result = await crossCheck.cancel({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
-          source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } });
+        const result = await crossCheck.cancel(parseCommand({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
+          source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } }));
         service.owner();
         const after = liveAssistantRun(options.starts.runs, runId);
         return result.state === 'applied' || after?.lifecycle.state === 'terminal' || after?.cancelRequested === true;
