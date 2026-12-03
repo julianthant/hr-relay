@@ -1381,12 +1381,12 @@ export class RunQueueProjection {
         ...(executions.length >= 2 ? { executions: executions.length } : {}),
       };
     };
+    const resolveWithoutDescriptor = runTimelineOwnerResolver();
     if (descriptor === undefined) {
-      const resolveOwner = runTimelineOwnerResolver();
       const observed = new Map<string, { label: string; span: StepPresentation }>();
       for (const span of state.steps) {
         const nodeId = nodeIdOfTaskSpanPath(span.spanPath) ?? span.name;
-        if (resolveOwner(nodeId).kind === "unowned-reference") continue;
+        if (resolveWithoutDescriptor(nodeId).kind === "unowned-reference") continue;
         observed.set(nodeId, { label: span.name, span });
       }
       return [...observed].map(([id, { label, span }]) => {
@@ -1403,7 +1403,7 @@ export class RunQueueProjection {
     const recorded = hasRunDescriptorDrift(run, descriptor) ? [
       ...Array.from(spanByNode, ([id, span]) => ({ id, label: span.name })),
       ...Array.from(new Set([...openGates, ...resolvedGates]), id => ({ id, label: id })),
-    ] : [];
+    ].filter(({ id }) => resolveWithoutDescriptor(id).kind === "unowned-reference") : [];
     return projectRunTimeline(descriptor.timeline, recorded).map((category) => {
       const members = category.nodes.filter(({ id }) =>
         referenceComparisonForGate(id) === undefined || openGates.has(id) || resolvedGates.has(id));
