@@ -45,6 +45,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import type { UcpathJobSummaryRead } from "../../../../models/ui/ucpath-job-summary.js";
 import { searchPersonOrgOnPage } from "./person-org-operation.js";
+import { readExactTransactionOnPage } from "./transaction-findings-operation.js";
 import { readWorkforceJobSummaryOnPage } from "./workforce-job-summary-operation.js";
 import {
   resolveUcpathElement,
@@ -99,6 +100,12 @@ export function createUcpathPersonOrgDriver(
     async readTransactionFindings(input) {
       assertCurrent();
       const result = await smartHr.readTransactionFindings(assertCurrent, page, input, nowIso(clock));
+      assertCurrent();
+      return result;
+    },
+    async readExactTransaction(input) {
+      assertCurrent();
+      const result = await readExactTransactionOnPage(assertCurrent, page, input);
       assertCurrent();
       return result;
     },

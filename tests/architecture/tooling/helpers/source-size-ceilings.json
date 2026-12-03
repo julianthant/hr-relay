@@ -35,7 +35,7 @@
     "src/dashboard/surfaces/run-start/run-start.tsx": 741,
     "src/models/trust/evidence-classification.ts": 1288,
     "src/workflow-kit/workflow-definition.ts": 1769,
-    "src/workflow-kit/workflow.ts": 1247,
+  "src/workflow-kit/workflow.ts": 1246,
     "src/workflows/onboarding/steps/hire-review/step.ts": 809,
     "tests/architecture/logs/helpers/redaction-surface-audit.ts": 2123,
     "tests/architecture/logs/no-secret-values-in-logs.test.ts": 1654,
