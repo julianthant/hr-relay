@@ -8,7 +8,10 @@ function run(port: NonNullable<typeof parentPort>) {
   const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
   const databases = openLogDatabases(statePath, root, true);
   let last = through;
-  try { databases.reconcile(); }
+  try {
+    port.postMessage({ kind: "reconciling" });
+    databases.reconcile();
+  }
   catch (error) { databases.close(); throw error; }
   const debug: { sequence: number; eventId: string; result: DebugAppendResult }[] = [];
   let notes: TimelineEventRecord[] = [];

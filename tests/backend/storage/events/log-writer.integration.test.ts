@@ -30,7 +30,8 @@ function ssePair() {
 }
 
 function stalledWriter() {
-  const thread = new Worker('require("node:worker_threads").parentPort.on("message", () => {});', { eval: true, execArgv: [] });
+  const thread = new Worker(`const { parentPort } = require("node:worker_threads");
+    parentPort.on("message", request => { if (request === "fixture-exit") parentPort.close(); });`, { eval: true, execArgv: [] });
   const exit = thread.terminate.bind(thread);
   const terminate = vi.spyOn(thread, "terminate").mockResolvedValue(1);
   const faults: Error[] = [];
@@ -38,6 +39,50 @@ function stalledWriter() {
   const writer = startLogWriter({ statePath: "unused.db", root: ".", createWorker, onFault: error => faults.push(error) });
   return { writer, thread, terminate, exit, createWorker, faults };
 }
+
+it("lets startup finish slow reconciliation before timing pending commits", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, exit, faults } = stalledWriter();
+  try {
+    const flushed = writer.flush().catch((error: unknown) => error);
+    thread.emit("message", { kind: "reconciling" });
+    await vi.advanceTimersByTimeAsync(65_000);
+    assert.deepEqual(faults, []);
+
+    thread.emit("message", { kind: "ready" });
+    thread.emit("message", { kind: "committed", through: 1, debug: [], notes: [] });
+    await writer.ready;
+    assert.equal(await flushed, undefined);
+    const closing = writer.close();
+    thread.emit("message", { kind: "committed", through: 2, debug: [], notes: [] });
+    thread.postMessage("fixture-exit");
+    await closing;
+  } finally {
+    try { await exit(); } finally { vi.useRealTimers(); }
+  }
+});
+
+it("waits for shutdown while the writer keeps acknowledging progress", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, exit, faults } = stalledWriter();
+  try {
+    thread.emit("message", { kind: "ready" });
+    writer.publish({ kind: "remove", table: "timeline_events", cursors: [1] });
+    const closing = writer.close().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(20_000);
+    thread.emit("message", { kind: "committed", through: 1, debug: [], notes: [] });
+    await vi.advanceTimersByTimeAsync(20_000);
+    assert.deepEqual(faults, []);
+
+    thread.emit("message", { kind: "committed", through: 2, debug: [], notes: [] });
+    await vi.advanceTimersByTimeAsync(20_000);
+    assert.deepEqual(faults, []);
+    thread.postMessage("fixture-exit");
+    assert.equal(await closing, undefined);
+  } finally {
+    try { await exit(); } finally { vi.useRealTimers(); }
+  }
+});
 
 it.each(["startup", "flush"] as const)("reports a stalled log writer during %s before thread exit", async phase => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -62,8 +107,7 @@ it.each(["startup", "flush"] as const)("reports a stalled log writer during %s b
     assert.equal(createWorker.mock.calls.length, 1);
     assert.equal(faults.length, 1);
   } finally {
-    vi.useRealTimers();
-    await exit();
+    try { await exit(); } finally { vi.useRealTimers(); }
   }
 });
 
@@ -82,8 +126,7 @@ it("releases a stalled state-version sample so shutdown can drain its reader", a
     await exit();
     await rejected;
   } finally {
-    vi.useRealTimers();
-    await exit();
+    try { await exit(); } finally { vi.useRealTimers(); }
   }
 });
 
@@ -111,18 +154,25 @@ it.each(["unacknowledged", "acknowledged"])("retains custody when %s shutdown ha
     assert.equal(createWorker.mock.calls.length, 1);
     await settled;
   } finally {
-    vi.useRealTimers();
-    await exit();
+    try { await exit(); } finally { vi.useRealTimers(); }
   }
 });
 
 it("accepts BFF debug events while state is locked and drains exact rows in emission order", async () => {
   const { database, path, stateRoot, dispose } = await openAuthorityHarness();
   const faults: Error[] = [];
-  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error) });
+  const firstReply = Promise.withResolvers<unknown>();
+  const writer = startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error),
+    createWorker(entry, options) {
+      const thread = new Worker(entry, options);
+      thread.once("message", firstReply.resolve);
+      return thread;
+    },
+  });
   const events = ssePair();
   try {
     await writer.ready;
+    assert.deepEqual(await firstReply.promise, { kind: "reconciling" });
     database.bindLogPublisher(writer.publish, "writer-thread");
     assert.throws(() => database.authority.timelineEvents.append(events[0]), /debug-log-writer-thread-required/u);
     using peer = new DatabaseSync(path);
