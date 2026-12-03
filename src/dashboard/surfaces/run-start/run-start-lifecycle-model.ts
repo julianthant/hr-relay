@@ -284,13 +284,14 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     const reopened = previous !== undefined && previous.source === rerunSource && previous.text === rerunInputText && previous.service === launchService;
     const changed = restored !== undefined && !sameDefinition(restored, workflows.find(entry => entry.workflowId === restored.workflowId));
     if (reopened && (held.current.sending || !held.current.failed && !changed)) return;
+    const binding = commandBindingRef.current;
     resetPdfs();
     setPickerQuery("");
     // Landing on another workflow clears the draft, so there is nothing kept to announce.
     if (lastOpenedWorkflow.current !== (routed ? selectedWorkflowRef.current : defaultWorkflowId(workflows, panelWorkflowId))) keptPending.current = false;
     if (!routed && selectedWorkflowRef.current !== defaultWorkflowId(workflows, panelWorkflowId)) selectWorkflow(defaultWorkflowId(workflows, panelWorkflowId), true);
     // The Start run doors name the workflow, so an open can land on another one than the last: its draft starts clean.
-    if (lastOpenedWorkflow.current !== selectedWorkflowRef.current) update(current => launchDraft.changeWorkflow(current, workflows.find(entry => entry.workflowId === selectedWorkflowRef.current), commandBindingRef.current?.authority.today));
+    if (lastOpenedWorkflow.current !== selectedWorkflowRef.current) update(current => launchDraft.changeWorkflow(current, workflows.find(entry => entry.workflowId === selectedWorkflowRef.current), binding?.authority.today));
     lastOpenedWorkflow.current = selectedWorkflowRef.current;
     update(current => ({ ...current, valueDrafts: {}, copiedOmissions: {}, sourceInputUnchanged: false,
       ...(rerunSource === undefined ? {} : { typed: { workflowId: "", draft: {} }, text: "" }) }));
@@ -302,7 +303,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     if (rerunSource !== undefined) setCustomizeSteps(true);
     else if (fromRerun.current) {
       setCustomizeSteps(false);
-      update(() => launchDraft.freshLaunchDraft(workflows.find(entry => entry.workflowId === selectedWorkflowRef.current), commandBindingRef.current?.authority.today));
+      update(() => launchDraft.freshLaunchDraft(workflows.find(entry => entry.workflowId === selectedWorkflowRef.current), binding?.authority.today));
     }
     fromRerun.current = rerunSource !== undefined;
     // A start keeps the routed stage; only a rerun opens on its own first stage.
@@ -314,7 +315,8 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     openedFor.current = rerunSource === undefined ? undefined : { source: rerunSource, text: rerunInputText, service: launchService };
     restoredFor.current = undefined;
     setOpened(rerunSource);
-  }, [open, workflows, panelWorkflowId, selectWorkflow, rerunSource, rerunInputText, rerunInOneClick, actorId, launchService, routed, setCustomizeSteps, resetPdfs, update, send]);
+  }, [open, workflows, panelWorkflowId, selectWorkflow, rerunSource, rerunInputText, rerunInOneClick, actorId, launchService, routed,
+    setCustomizeSteps, resetPdfs, update, send, commandBindingRef, selectedWorkflowRef, lastOpenedWorkflow, setPickerQuery]);
 
   /** Closing without starting keeps the draft; the next open says so for a few seconds. */
   const [draftKept, setDraftKept] = useState(false);
@@ -325,7 +327,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
     // The close event resets the routed stage, so it goes first and closing the route then drops every launch coordinate.
     if (!next) send({ type: "close" });
     onOpenChange(next);
-  }, [onOpenChange, send, rerunSource, workflows, workflowId, commandBinding?.authority.today]);
+  }, [onOpenChange, send, rerunSource, workflows, workflowId, commandBinding?.authority.today, draftRef]);
   useEffect(() => {
     if (!open) return;
     if (!keptPending.current) return;
@@ -348,7 +350,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
       send({ type: "pick-workflow" });
       selectWorkflow(id);
     }
-  }, [catalog, selectWorkflow, send, sending]);
+  }, [catalog, selectWorkflow, send, sending, selectedWorkflowRef, lastOpenedWorkflow]);
 
   return {
     ...form, setRequestProblem, authority, send, fingerprint, view, plan, expiredPlan, recovery, recoveryError,

@@ -1,5 +1,6 @@
 import type { ComponentProps, Dispatch, SetStateAction } from "react";
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
+import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { Banner, Button, DialogBody, KeyValueList, MetaLine, Switch } from "../../ds/ui.js";
@@ -47,7 +48,7 @@ export function RunStartSections({
   replay: () => void;
   onLastStage: boolean;
   warning: NonNullable<ReturnType<typeof shownRepeatWarning>> | null;
-  plan: Parameters<typeof runStartGates>[3]["plan"];
+  plan: StartPlanResponse | null;
   expiredPlan: boolean;
   omissionMismatch: boolean;
   sentOmittedSteps: readonly string[];
