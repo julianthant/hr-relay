@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
 import { RunRecordSchema } from "../../src/models/run/record.js";
@@ -23,6 +26,38 @@ import { defineWorkflowDescriptor, workflowTerminalResultExecution } from "../..
 import { FixtureChildResult, FixtureChildWorkflow, FixtureReadReceipt, fixtureChildItemId } from "../support/fixtures/descriptor-fixtures.js";
 import { HASH_A, HASH_B, LATER, NOW, UUID_1, UUID_4, UUID_5, UUID_6, UUID_7 } from "../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../support/fixtures/phase1f-run-fixtures.js";
+import { createGuardProgram } from "../support/helpers/caching-compiler-host.js";
+
+it("reports TS1360 at the terminal dispatch for an unhandled model state", () => {
+  const model = fileURLToPath(new URL("../../src/models/run/result.ts", import.meta.url));
+  const dispatch = fileURLToPath(new URL("../../src/workflow-kit/workflow-terminal.ts", import.meta.url));
+  const original = readFileSync(model, "utf8");
+  const start = 'export const TerminalDependencyEvidenceSchema = z.discriminatedUnion("state", [';
+  assert.ok(original.includes(start));
+  const additionalState = '  z.strictObject({ state: z.literal("proof-unhandled"), nodeId: NodeIdSchema }),';
+  const changed = original.replace(start, `${start}\n${additionalState}`);
+  const diagnostics = (sources?: ReadonlyMap<string, string>) => {
+    const program = createGuardProgram([dispatch], {
+      target: ts.ScriptTarget.ES2024,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      strict: true,
+      skipLibCheck: true,
+      types: ["node"],
+    }, sources);
+    const source = program.getSourceFile(dispatch);
+    assert.ok(source);
+    return program.getSemanticDiagnostics(source);
+  };
+  assert.deepEqual(diagnostics(), []);
+  const errors = diagnostics(new Map([[model, changed]]));
+  assert.equal(errors.length, 1);
+  const [error] = errors;
+  assert.equal(error.code, 1360);
+  const message = ts.flattenDiagnosticMessageText(error.messageText, "\n");
+  assert.match(message, /proof-unhandled.*never/u);
+  console.info(`TS${error.code}: ${message}`);
+});
 
 const inputSchema = FixtureReadReceipt.input;
 const input = inputSchema.parse({ eid: "10800000" });
