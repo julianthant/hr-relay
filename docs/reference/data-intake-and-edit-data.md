@@ -1,6 +1,6 @@
 # Data intake, OCR, records, and Edit Data
 
-This reference describes spreadsheet preparation, OCR admission, artifact records, and values offered for Rerun. The [dashboard surfaces](dashboard-surfaces.md) reference owns presentation and remaining wiring.
+This reference describes spreadsheet preparation, OCR admission, artifact records, and values offered for Rerun. [Dashboard surfaces](dashboard-surfaces.md) describes the mounted controls.
 
 | Concern | Owner |
 | --- | --- |
@@ -61,7 +61,7 @@ Within an authority transaction, upload joins an active same-workflow session wi
 
 Validation moves a session from `mapping` to `validated`. Edits can return it to `mapping`, and enqueue requires `validated`. The dashboard treats `enqueued` and `discarded` as final states. Storage makes an `enqueued` session immutable. The schema accepts `discarded`, which current commands never write.
 
-The storage follow-on belongs to `src/backend/storage/sqlite/imported-artifacts.ts`. Share the command transition check with the stored-session update and cover direct enqueue from `mapping` and edits after `enqueued` in storage tests.
+The stored-session update in `src/backend/storage/sqlite/imported-artifacts.ts` checks the transition before writing.
 
 ### 2.3 Saved-mapping reuse
 
@@ -150,7 +150,7 @@ ID. Person and signer results retain their distinct output schemas. Neither gran
 Page children are hidden unless failed; lookup children are inline. Record-group lineage remains
 the delegation owner's responsibility.
 
-`worker/run-resources.ts` admits the retained run before OCR capabilities are issued;
+`src/backend/app/composition/worker/run-resources.ts` admits the retained run before OCR capabilities are issued;
 the checkpoint publisher verifies its exact claim, delegated page and lookup membership and operator
 start authority. `sourceRunId` is an optional assertion and must match the actual OCR run when supplied.
 Page checkpoints publish immutable readings in their authority transaction.
@@ -273,10 +273,7 @@ and the mandatory `ucpath/verify-emergency-contact-plan` verifier confirms it. P
 parks as `UNKNOWN` without automatic retry. Dry runs create no write intent and never click Save.
 The [write-safety contract](write-safety.md#current-write-keys) owns the detailed Save and verification rules.
 
-Emergency Contact is a served dashboard workflow. The first live Save requires the operator
-present and separate authorization. Live acceptance is outstanding for success and error UI,
-settlement and network completion, persisted reload, `UNKNOWN` handling, multi-row expansion,
-typing postbacks, and preservation of Address 3, County, and Same Phone as Employee.
+Emergency Contact is a served dashboard workflow. The code and this reference describe its admission and save boundaries.
 
 Delegated read-only children retain `dryRun: true` and return ordinary read results.
 Parents with supported descendant transactions aggregate authenticated child previews separately
@@ -285,23 +282,22 @@ descendant transaction still refuse dry-run admission.
 
 ### 4.6 Artifact projections
 
-`DurableArtifactProjectionSpec` in `src/models/workflow/artifact-projection.ts` declares a producing node/path, record schema, stable key fields, sink, and blocking behavior. The workflow factory validates declarations. The executor commits a checkpoint and derived update rows together, then blocks on its injected projector. Missing wiring or projection failure is a node failure, not a successful run or a dedicated parked-projection state. No registered workflow currently declares `artifactProjections`.
+`DurableArtifactProjectionSpec` in `src/models/workflow/artifact-projection.ts` declares a producing node/path, record schema, stable key fields, sink, and blocking behavior. The workflow factory validates declarations. The executor commits a checkpoint and derived update rows together, then blocks on its injected projector. Missing wiring or projection failure is a node failure, not a successful run or a dedicated parked-projection state. CRM Doc Download and I-9 Check declare `artifactProjections`.
 
 `createArtifactSinkProjector` in `src/backend/storage/artifacts/artifact-sink-projector.ts` resolves pending updates through `artifactOutbox`, `artifactSinkHeads`, and `generatedArtifacts` repositories over the native artifact store. It acquires an exclusive destination lock, checks update order and publication generation, and skips already-projected updates. Head advancement and acknowledgment commit together after file publication. Failed publication remains `failed` or `conflict` and propagates. Lock and descriptor closure failures
 retain actual custody and block worker admission release.
 
 `named-file-output-sink.ts` publishes one named artifact for a run through the closed `documents-file`
-sink kind. Its durable sink key includes the original run ID. `worker/artifact-output.ts` composes the
+sink kind. Its durable sink key includes the original run ID. `src/backend/app/composition/worker/artifact-output.ts` composes the
 projector and resolves the configured documents directory from the source run's retained, verified
-configuration snapshot. `namedArtifactOutput` validates the task's artifact reference and single safe
-filename. The sink verifies retained bytes, syncs a private stage, records preparation, and atomically
+configuration snapshot. The named artifact sink validates the artifact and destination filename. The sink verifies retained bytes, syncs a private stage, records preparation, and atomically
 links to an absent destination before head/ack settlement. Existing files, directories and symlinks
 refuse; even byte-identical unowned destinations are collisions. A run cannot register a second named
 output. The zip's folder membership belongs to the producing workflow; publication preserves its bytes.
 
 `createXlsxRetentionSink` in `xlsx-retention-sink.ts` owns the four-column layout `stableKey`, `keyValues`, `record`, `projectedAt`. It upserts by stable key and verifies the current head and retained bytes before writing. Existing unowned files, missing recorded files, symbolic-link destinations, and changed bytes refuse. A head-hash conflict preserves the operator file and writes the intended update beside it as `.pending-<outboxId>.xlsx`.
 
-Publication verifies content-addressed readback, prepares the publication identity, stages with exclusive creation, syncs bytes, rechecks the destination, replaces it, syncs the directory, and verifies published bytes. A file replaced before database acknowledgment can leave uncertain publication; ordinary replay does not declare success from file presence alone. Operator retention columns are absent.
+Publication verifies content-addressed readback, prepares the publication identity, stages with exclusive creation, syncs bytes, rechecks the destination, replaces it, syncs the directory, and verifies published bytes. A file replaced before database acknowledgment can leave uncertain publication. Replay requires the publication evidence. The I-9 Check tracker includes a derived worksheet alongside the publication journal.
 
 ## 5. Validation, manifests, and enqueue
 
@@ -358,7 +354,7 @@ The query checks run, workflow/item, attempt, claim generation, descriptor ident
 
 ### 6.2 Source-bound Rerun
 
-`src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. It refuses sources outside terminal `done`, `failed`, or `interrupted`, and sources with uncertain writes.
+`src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. Eligible sources include terminal `done`, `failed`, `interrupted`, or `cancelled` runs and the supported corrected-gate case. The planner refuses uncertain writes.
 
 Prior transactions provide repeat-warning evidence, not execution authority. The warning acknowledgment and final start consumption remain separate boundaries. [Write safety](write-safety.md) owns their execution and repeat-consent requirements.
 
@@ -405,15 +401,11 @@ Its 42 rows bind EID and department, with a supplied effective-date constant. Th
 
 ## Not built yet
 
-- Settings' ChatGPT-subscription OCR connection: OAuth with PKCE, a loopback redirect on `127.0.0.1`, plan-usage scopes, Responses API requests, and tokens confined to the local credential store. No other AI provider is permitted.
-- Served OCR record review, corrections, acceptance, and replay-safe child dispatch over admitted artifacts.
 - Saved-mapping persistence, visible reuse, and commands for constants and unbinding targets.
-- Workflow declarations and operator workbook columns for retention projections, including I-9 consumers.
-- Dashboard connections for Intake, OCR, Records, and Rerun values through the existing component set and shared client/models.
 
 ## Saved workbook reference data
 
-`backend/workbooks/` owns the persisted library. Local imported and synced Library entries are
+`src/backend/workbooks/` owns the persisted library. Local imported and synced Library entries are
 reference candidates; workflow Results remain outputs. Workflows declare known required fields,
 a lookup key and mode, and writable outputs. Eligibility comes from the selected named version's
 worksheet mappings, independently of the workbook's historical type metadata or filename.
@@ -437,7 +429,7 @@ carries entry, Library, named version, worksheet and expected current revision, 
 when the workflow declares that input capability. Planning captures the chosen worksheet's exact
 mappings and content; confirmation rechecks its current revision and captured identity. Historical
 requests with omitted version IDs retain their original semantics and bytes. Named row data comes
-from that immutable version, never from a master fallback. Existing reference bytes and hashes remain unchanged. The forward migration19 guard admits all five active identities across retained run and planned references, including terminal runs and consumed plans; unknown identities refuse before upgrade. Recognizing an older name-only capture grants no new Onboarding output-field or write authority.
+from that immutable version, never from a master fallback. Existing reference bytes and hashes remain unchanged. The migration 19 guard admits all five active identities across retained run and planned references, including terminal runs and consumed plans; unknown identities refuse before upgrade. Recognizing an older name-only capture grants no new Onboarding output-field or write authority.
 
 The live `version` is a CAS revision. Named versions are explicit operator snapshots; saves, run
 patches and manual Sync do not create versions. Existing saved revisions retain their data with
@@ -481,8 +473,7 @@ credentials, user identity and link queries never enter diagnostics. See Microso
 [file REST API](https://learn.microsoft.com/en-us/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest)
 and [sharing-link limitation](https://learn.microsoft.com/en-us/sharepoint/dev/spfx/shorter-share-link-format).
 
-Workflow start snapshot retention, run-bound writer composition and
-Logs row-resolution dispatch remain integrations owned by Runs; this library API does not dispatch them.
+Runs owns start snapshot retention, run-bound writer composition and Logs row resolution.
 
 `rules/spreadsheets/workbook-io.ts` owns library XLSX/CSV import/export, using browser-safe
 `@shbernal/ts-xlsx` for XLSX and the existing CSV parser/writer. Downloads omit selected hidden columns; the intake export retains and marks
@@ -494,7 +485,7 @@ saved-document validation. Oversized empty trailing padding is trimmed
 without changing value coordinates and marks the workbook unsuitable for master mutation.
 Import records unsupported metadata through namespace-aware OOXML admission. Master edits, keyed writes and Sync
 refuse formula-bearing workbooks or unsupported metadata with `WORKBOOK_METADATA_UNSUPPORTED`.
-standalone Excel error cells also carry this flag because their display text loses the error type.
+Standalone Excel error cells also carry this flag because their display text loses the error type.
 Clearing an incoming flag cannot bypass the stored master's refusal. The default Calibri font and
 document creation/modification timestamps are admitted; edits use the library's saved timestamps.
 Other document properties, table structures, non-cell styles and opaque package parts are refused

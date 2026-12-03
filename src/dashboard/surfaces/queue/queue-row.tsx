@@ -12,33 +12,31 @@ import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { runTiming } from "../shared/status/format.js";
 import { runDisplayId } from "../shared/status/run-display-model.js";
 import { StatusBadge } from "../shared/status/status.js";
-import { dsStatusOf, statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
-import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
+import { statusText, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { FactChip, HeaderChips, LinkedRunChip, ParentBackChip, QueueAttemptSelector } from "./queue-chips.js";
 import { GroupMemberList } from "./queue-members.js";
 import {
-  isNeedsDuo, isStarting, NO_ACTIONS, NO_MEMBERS, PARKED_NOTE, PARKED_WITHHELD, queueMemberLines,
-  queueMemberRollup, queueRowTitle, queueRowTitleTooltip, rowChip, STEP_TONE, stepTitle, SUBLINE_TONE,
+  NO_ACTIONS, NO_MEMBERS, queueMemberLines, queueMemberRollup, queueRowTitle, queueRowTitleTooltip,
   useAttentionAnnounce, useQueueRowName, type QueueActionsOf, type QueueBatch, type QueueItemGroup, type QueueSurfaceWire,
 } from "./queue-model.js";
+import { rowPresentation, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
 /** ── small row pieces ────────────────────────────────────────────────────── */
 
-function QueueProgress({ pipeline, moving }: { pipeline: QueueSurfaceWire["pipeline"]; moving: boolean }) {
-  if (pipeline.length === 0) return null;
+function QueueProgress({ steps }: { steps: RowView["steps"] }) {
   return (
     <div
       data-queue-progress
       className="flex min-w-0 items-center gap-[var(--ds-space-tight)]"
-      aria-label={`Steps: ${pipeline.map(stepTitle).join(", ")}`}
+      aria-label={`Steps: ${steps.map(step => step.title).join(", ")}`}
     >
-      {pipeline.map((step) => (
-        <span key={step.id} title={stepTitle(step)} className={cn("h-1.5 min-w-0 flex-1 rounded-full", STEP_TONE[step.state],
-          moving && step.state === "active" && "relative overflow-hidden bg-ui-info/25")}>
+      {steps.map((step) => (
+        <span key={step.id} title={step.title} className={cn("h-1.5 min-w-0 flex-1 rounded-full", step.tone,
+          step.moving && "relative overflow-hidden bg-ui-info/25")}>
           {/* Reduced motion stops the pulse and leaves a half-filled segment, unlike done or pending. */}
-          {moving && step.state === "active" && <span aria-hidden data-queue-step-running
+          {step.moving && <span aria-hidden data-queue-step-running
             className="absolute inset-y-0 left-0 w-1/2 animate-pulse bg-ui-info motion-reduce:animate-none" />}
         </span>
       ))}
@@ -143,8 +141,6 @@ export function QueueRow({
   actionsOf?: QueueActionsOf;
   workflowLabelOf: (workflowId: string) => string;
 }) {
-  const status = dsStatusOf(batch?.status ?? surface.status);
-  const announcing = useAttentionAnnounce(status);
   const selected = batch !== undefined ? [...batch.members, ...batch.history].some(row => row.runId === state.selectedRunId) : itemGroup?.attempts.some((attempt) => String(attempt.runId) === state.selectedRunId)
     ?? state.selectedRunId === surface.runId;
   const actions = batch === undefined ? actionsOf(surface) : [];
@@ -155,12 +151,12 @@ export function QueueRow({
   const isOperation = memberSurface !== undefined;
   const memberLines = batch === undefined && surface.surfaceKind === "operation" ? queueMemberLines(surface, members) : [];
   const membersVisible = batch !== undefined || memberLines.length > 0;
-  /** Hide a group’s redundant subline while its member evidence is visible. */
-  const subline =
-    membersVisible || surface.liveMessage.state !== "present" ? undefined : surface.liveMessage.value;
+  const view = rowPresentation(surface, { actions, batch, membersVisible });
+  const { badge: { status }, chips, steps, subline } = view;
+  const announcing = useAttentionAnnounce(status);
   const parent = batch === undefined ? surface.parent ?? undefined : undefined;
   /** Redirects own spare width; neighboring facts retain readable natural widths. */
-  const hasRedirect = parent !== undefined || batch === undefined && surface.linkedRuns.length > 0;
+  const hasRedirect = parent !== undefined || view.linkedRuns.length > 0;
   const { onAction } = handlers;
   const titleTooltip = batch === undefined ? queueRowTitleTooltip(surface) : undefined;
   const title = batch === undefined ? queueRowTitle(surface) : workflowLabel;
@@ -174,8 +170,6 @@ export function QueueRow({
   const retryFailed = surface.surfaceKind === "operation" ? members.flatMap(member => actionsOf(member)
     .filter(action => action.kind === "command" && action.key === "retry-member")
     .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision }))) : [];
-  const batchWarnings = batch?.members.flatMap(member => member.warnings.state === "present" ? [member.warnings] : []) ?? [];
-  const batchTestSystems = batch === undefined ? [] : [...new Set(batch.members.flatMap(member => testInstanceSystems(member.resolvedInstances)))];
 
   return (
     <div className="flex items-start gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-snug)] first:pt-[var(--ds-space-cozy)] [[data-index='0']>&]:pt-[var(--ds-space-cozy)]">
@@ -229,24 +223,23 @@ export function QueueRow({
                 />
                 {/* Name workflow ownership only when the surface mixes workflows. */}
                 {(surface.workflowUnavailable === true || surface.workflowId !== state.panelWorkflowId) && (
-                  <span className={rowChip("neutral", cn(dsText.caps, "tracking-[var(--ds-tracking-caps)]"))}>
+                  <span className={chips.workflow}>
                     {surface.workflowUnavailable === true ? UNAVAILABLE_WORKFLOW_LABEL : workflowLabel}
                   </span>
                 )}
               </div>
               <div data-queue-labels className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-[var(--ds-space-snug)]">
-                {batch !== undefined ? <>
-                  {batchTestSystems.length > 0 && <span title={testInstanceHazardTitle(batchTestSystems)} className={rowChip("info")}>test</span>}
-                  {batch.members.some(member => member.dryRun) && <span className={rowChip("rehearsal", cn(dsText.caps, "!uppercase tracking-[var(--ds-tracking-caps)]"))}
-                    title="Includes dry-run people — rehearsals read the systems and write nothing.">dry run</span>}
-                  {batchWarnings.length > 0 && <span className={rowChip("warning")} title={batchWarnings.map(warning => warning.first).join("; ")}>
-                    <AlertTriangle aria-hidden className={dsIcon.sm} />{batchWarnings.reduce((total, warning) => total + warning.count, 0)}
+                {view.batchCount !== undefined ? <>
+                  {chips.test !== undefined && <span title={chips.test.title} className={chips.test.className}>test</span>}
+                  {chips.rehearsal !== undefined && <span className={chips.rehearsal.className} title={chips.rehearsal.title}>dry run</span>}
+                  {chips.warning !== undefined && <span className={chips.warning.className} title={chips.warning.title}>
+                    <AlertTriangle aria-hidden className={dsIcon.sm} />{chips.warning.count}
                   </span>}
                   <StatusBadge status={status} presentation="queue" />
-                  <span data-queue-member-count className={rowChip("neutral")} title="People finished without failing on this day">
-                    {queueMemberRollup(batch, []).terminal - queueMemberRollup(batch, []).failed}/{batch.members.length}
+                  <span data-queue-member-count className={view.batchCount.className} title="People finished without failing on this day">
+                    {view.batchCount.text}
                   </span>
-                </> : <HeaderChips outcome={outcome} surface={surface} status={status} nowIso={state.nowIso}
+                </> : <HeaderChips outcome={outcome} surface={surface} view={view} nowIso={state.nowIso}
                   rollup={surface.surfaceKind === "operation" ? queueMemberRollup(surface, members) : undefined} />}
               </div>
             </div>
@@ -265,19 +258,18 @@ export function QueueRow({
               </div>
             )}
 
-            {status === "running" && !isOperation && <QueueProgress pipeline={surface.pipeline}
-              moving={surface.pauseControl?.state !== "paused" && !isNeedsDuo(surface)} />}
-            {(subline !== undefined || (status === "running" && !isOperation && surface.pipeline.length > 0)) && (
+            {steps.length > 0 && <QueueProgress steps={steps} />}
+            {(subline.text !== undefined || steps.length > 0) && (
               <div
                 className={cn(
                   dsText.meta,
                   "flex min-w-0 flex-wrap items-center gap-x-[var(--ds-space-base)] gap-y-[var(--ds-space-tight)]",
-                  SUBLINE_TONE[batch === undefined && isStarting(surface) ? "running" : status],
+                  subline.tone,
                 )}
               >
-                <span className="line-clamp-2 min-w-0 flex-1 break-words" title={subline}>{subline}</span>
-                {status === "running" && !isOperation && surface.pipeline.length > 0 && <span className="shrink-0 text-[color:var(--ds-fg-muted)]">
-                  {surface.pipeline.filter((step) => step.state === "done").length} / {surface.pipeline.length} steps
+                <span className="line-clamp-2 min-w-0 flex-1 break-words" title={subline.text}>{subline.text}</span>
+                {steps.length > 0 && <span className="shrink-0 text-[color:var(--ds-fg-muted)]">
+                  {view.stepsDone} / {steps.length} steps
                 </span>}
                 <OutcomeActionButton
                   actions={actions}
@@ -296,8 +288,8 @@ export function QueueRow({
               </div>
             )}
 
-            {status === "parked" && batch === undefined && !actions.some(action => PARKED_WITHHELD.has(action.key)) && (
-              <div data-queue-parked-note className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{PARKED_NOTE}</div>
+            {view.parkedNote !== undefined && (
+              <div data-queue-parked-note className={cn(dsText.meta, "text-[color:var(--ds-fg-muted)]")}>{view.parkedNote}</div>
             )}
 
             {memberSurface !== undefined && (
@@ -317,15 +309,15 @@ export function QueueRow({
             {batch === undefined && <StartedByLine surface={surface} />}
 
             {/* Render only served links and receipt facts; never infer an extracted-person count from arbitrary output arrays. */}
-            {batch === undefined && (parent !== undefined || surface.linkedRuns.length > 0 || surface.facts.state === "present") && (
+            {batch === undefined && (parent !== undefined || view.linkedRuns.length > 0 || surface.facts.state === "present") && (
               <div
                 className={cn(
                   "flex w-full min-w-0 flex-wrap items-center",
                   "gap-x-[var(--ds-space-snug)] gap-y-[var(--ds-space-tight)]",
                 )}
               >
-                {surface.linkedRuns.map((link) => (
-                  <LinkedRunChip key={link.runId} link={link} onOpen={() => handlers.onOpenLinked?.(link)} />
+                {view.linkedRuns.map((redirect) => (
+                  <LinkedRunChip key={redirect.link.runId} view={redirect} onOpen={() => handlers.onOpenLinked?.(redirect.link)} />
                 ))}
                 {parent !== undefined && (
                   <ParentBackChip parent={parent} onOpen={() => handlers.onOpenParent?.(parent)} />
