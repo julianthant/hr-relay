@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { BrowserSystemIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
+import { BROWSER_ROOT_LAUNCH_STATES } from "../../rules/sessions/browser-root-transition.js";
 
 export const PROFILE_ONBOARDING_BROWSER_DIRECTORY = "onboarding";
 
@@ -17,7 +18,7 @@ const CommandOwner = z.strictObject({ kind: z.literal('command'), commandId: z.u
 export const BrowserRootOwnerSchema = z.discriminatedUnion("kind", [WorkerOwner, SignupOwner, CommandOwner]);
 const PriorOwnerSchema = z.discriminatedUnion("kind", [PriorWorkerOwner, SignupOwner, CommandOwner]);
 const Launch = z.strictObject({ launchId: z.uuid(), generation: Generation,
-  state: z.enum(["launching", "open", "closing", "closed", "unknown"]) });
+  state: z.enum(BROWSER_ROOT_LAUNCH_STATES) });
 const NativeAction = z.strictObject({ operationId: z.uuid(), launchId: z.uuid(), generation: Generation,
   source: z.strictObject({ device: z.union([Integer, z.string().regex(/^(0|[1-9][0-9]*)$/u)]), inode: z.union([Integer, z.string().regex(/^(0|[1-9][0-9]*)$/u)]) }), priorLaunchDigest: Digest, phase: z.enum(["probing", "observed", "deleting"]) });
 const rootShape = { handle: BrowserRootHandleSchema, profileId: z.uuid(), profileRoot: RelativePath, directory: RelativePath,
