@@ -795,9 +795,9 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       if (error instanceof ChatGptResourceClosureUnprovedError) throw error;
       operation.assertCurrent(); throw fault(failureCode);
     }
-    operation.assertCurrent();
-    if (diagnostic !== undefined) { diagnostic.path = "http-error"; recordProviderCode(diagnostic, failure?.code ?? undefined); }
-    await rejectProviderCode(failure?.code ?? undefined, operation, failure?.resets_at ?? undefined);
+    operation.assertCurrent(); const code = failure?.code ?? undefined;
+    if (diagnostic !== undefined) { diagnostic.path = "http-error"; recordProviderCode(diagnostic, code); }
+    await rejectProviderCode(code, operation, failure?.resets_at ?? undefined);
     if (response.status === 401) {
       rejectedSessionToken = invokedAccessToken;
       const expired = fault("CHATGPT_ACCOUNT_EXPIRED");
