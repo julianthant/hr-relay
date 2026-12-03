@@ -253,9 +253,20 @@ export const EXTRA_SQL = {
     tables: { database_upgrades: 1 },
   },
   [`${SQLITE}workbook-library-repository.ts`]: {
-    reason: "Checks retained run and workflow references before changing workbook library records.",
-    tables: { run_requests: 1, runs: 1, workflow_workbook_selections: 2 },
+    reason: "Persists library records and checks retained run and workflow references before changing them.",
+    tables: {
+      run_requests: 1, runs: 1, workbook_creations: 3, workbook_library: 10, workbook_library_actions: 3,
+      workbook_library_history: 6, workbook_library_snapshots: 5, workbook_library_state: 6, workbook_operations: 18,
+      workbook_payloads: 5, workbook_types: 5, workflow_workbook_selections: 2,
+    },
+  },
+  [`${SQLITE}workbook-migrations.ts`]: {
+    reason: "Backfills and checks workbook payload references across the declared library tables.",
     dynamic: "ff6ab1edb6327729594693c5cf55f829bbccd72a1cabe3c63ff6c7cd1ce3509d",
+  },
+  [`${SQLITE}workbook-storage-shared.ts`]: {
+    reason: "Stores deduplicated workbook payloads by digest when encoding library rows.",
+    tables: { workbook_payloads: 1 },
   },
   [`${SQLITE}worker-custody-migration.ts`]: {
     reason: "Converts retired worker custody and verifies the remaining evidence closure.",
