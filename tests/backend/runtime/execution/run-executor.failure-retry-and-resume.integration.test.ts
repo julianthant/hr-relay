@@ -213,7 +213,7 @@ describe("failure, retry, and resume", () => {
     assert.match(failure.summary, /missing context "cross-verify"/);
   });
 
-  it("retains a protected canary EID in real executor observed-data emission", async () => {
+  it("redacts a protected canary EID in real executor observed-data emission", async () => {
     const harness = await executorHarness({ sessions: happySessionHarness() });
     const { database, clock } = harness.authority;
     const binding = { kind: "test-data-local" as const, inputPath: "emplId" as const,
@@ -224,8 +224,9 @@ describe("failure, retry, and resume", () => {
     const points = harness.emitter.events().flatMap((event) => event.t === "data.observed" ? event.points : []);
     const identifiers = points.flatMap((point) => point.values).filter(({ key }) => key.endsWith("emplId"));
     assert.ok(identifiers.length > 0);
-    assert.ok(identifiers.every((value) => value.state === "allowed" && value.value !== undefined));
-    assert.ok(identifiers.some((value) => value.state === "allowed" && value.value === "10873698"));
+    for (const { key, ...value } of identifiers) {
+      assert.deepEqual(value, { state: "redacted", classification: "direct-identifier", transform: "drop" }, key);
+    }
     assert.deepEqual(database.authority.runs.get(RUN_ID)?.input.parsed.protectedBindings, [binding]);
   });
 
