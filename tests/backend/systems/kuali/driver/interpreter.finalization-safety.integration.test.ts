@@ -5,11 +5,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, it } from "vitest
 import { createKualiRrssDocumentDriver } from "../../../../../src/backend/systems/kuali/driver/interpreter.js";
 import { KUALI_RRSS_SPACE_ID } from "../../../../../src/backend/systems/kuali/driver/ui-registry.js";
 import { kualiFinalizationVerdict } from "../../../../../src/backend/systems/kuali/finalization-verdict.js";
+import { stageSeparationFinalizationTask } from "../../../../../src/backend/systems/kuali/tasks/stage-separation-finalization.js";
 import { KUALI_RRSS_SAVE_BUTTON } from "../../../../../src/models/ui/kuali-rrss-document.js";
 import { KualiFinalizationTargetSchema } from "../../../../../src/models/ui/kuali-separation-finalization.js";
 import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { TaskError } from "../../../../../src/workflow-kit/errors.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
+import { invocation } from "../../../../support/helpers/backend/kuali-task-world.js";
 import { kualiFinalizationVariablesInput } from "../../../../support/helpers/kuali-finalization-input-fixtures.js";
 
 const ACTION_LIST_URL = `https://ucsd.kualibuild.com/build/space/${KUALI_RRSS_SPACE_ID}/actions`;
@@ -96,10 +99,10 @@ beforeEach(async () => {
 });
 afterEach(async () => { await context?.close(); });
 
-function documentForm(transactionNumber = "", payrollTitle = ""): string {
+function documentForm(transactionNumber = "", payrollTitle = "", emplId: string = TARGET.emplId): string {
   return `
     <h1>${DOCUMENT_NUMBER}</h1>
-    <label>EID*<input value="${TARGET.emplId}"></label>
+    <label>EID*<input value="${emplId}"></label>
     <label>Department*<select><option>- - -</option><option>${TARGET.variables.department}</option></select></label>
     <label>Payroll Title Code*<input></label>
     <label>Payroll Title*<input value="${payrollTitle}"></label>
@@ -405,6 +408,34 @@ describe("Kuali finalization safety", () => {
     });
     await assert.rejects(driver.stageSeparationFinalization(TARGET), /staging could not verify the requested action/u);
     assert.equal(page.url(), ACTION_LIST_URL);
+  });
+
+  it("refuses a different employee's document before interacting with fields or Save", async () => {
+    const { driver } = await setupActionList();
+    await context.route(DOCUMENT_URL, route => route.fulfill({
+      contentType: "text/html",
+      body: `${documentForm("", "", "10800001")}
+        <script>
+          document.body.dataset.fieldInteractions = "0";
+          document.body.dataset.saveClicks = "0";
+          for (const event of ["focusin", "input", "change", "click"]) {
+            document.addEventListener(event, ({ target }) => {
+              if (target instanceof Element && target.matches("input, select, textarea")) {
+                document.body.dataset.fieldInteractions++;
+              }
+            });
+          }
+          document.querySelector("button").addEventListener("click", () => {
+            document.body.dataset.saveClicks++;
+          });
+        </script>`,
+    }));
+
+    const call = invocation(stageSeparationFinalizationTask, TARGET, driver);
+    await assert.rejects(call.run(), (error: unknown) => error instanceof TaskError
+      && error.code === "subject-mismatch");
+    assert.equal(await page.locator("body").getAttribute("data-save-clicks"), "0");
+    assert.equal(await page.locator("body").getAttribute("data-field-interactions"), "0");
   });
 
   it("blocks a Save for a different action before the request is forwarded", async () => {
