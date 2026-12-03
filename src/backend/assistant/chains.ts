@@ -34,7 +34,7 @@ const output = z.strictObject({ status: z.literal("proposed") });
 export const ASSISTANT_CHAIN_TOOL = "propose_chain";
 export function assistantChainPlugin(): AssistantPlugin {
   return { domain: "chains", tools: [{ kind: "proposal", tier: "leaves-machine", name: ASSISTANT_CHAIN_TOOL, parameters: Parameters,
-    description: "Propose an ordered plan of at most five steps. Use lookup for people, session for one read-only entry, and start, rerun or action for steps requiring yes. A start can use entries={peopleFrom: earlier step number}. For answer-save set checkFrom to the earlier Check in UCPath session step number. Step numbers start at one. Relay confirms each proposal.",
+    description: "Plan up to five steps: lookup people, session for one read, or start/rerun/action after yes. Reference earlier steps by 1-based peopleFrom for start or checkFrom for answer-save after a Check in UCPath session.",
     output, privacy: [], prepare: () => { throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED"); } }] };
 }
 const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSchema("P") })).max(20), morePeople: z.boolean() });

@@ -484,10 +484,10 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   const rerunParameters = z.strictObject({ run: referenceSchema("R"), dryRun: z.boolean() });
   const tool = (name: string, tier: "write-local" | "leaves-machine", description: string, parameters: z.ZodType, prepare: AssistantProposalTool["prepare"]): AssistantProposalTool =>
     ({ kind: "proposal", tier, name, description, parameters, output: AssistantProposalToolOutputSchema, privacy: [], prepare });
-  const ask = " Relay shows the operator what it will do; it runs only after the operator replies yes. Say what you proposed and stop.";
+  const ask = " Describe the proposal and wait for typed yes.";
 
   const plugin: AssistantPlugin = { domain: "proposals", tools: [
-    tool("propose_workflow_start", "leaves-machine", "Propose one served workflow for 1 to 20 entries. Each entry is an input line (see describe_workflow), a run reference to reuse, or a PDF reference for Emergency Contact. For a PDF batch, use every exact attachment reference. Ask for the workflow and OnBase choice when missing. Set dryRun only if requested." + ask,
+    tool("propose_workflow_start", "leaves-machine", "Propose 1–20 entries for one workflow: input lines from describe_workflow, run references to reuse, or all exact Emergency Contact PDF references. Ask for missing workflow and OnBase choices. dryRun only if requested." + ask,
     startParameters, async (value, context) => {
       const { workflow, entries, dryRun } = startParameters.parse(value);
       const batch = ports.pdfBatch?.(context.conversationId);
@@ -506,13 +506,13 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       if (new Set(sources.map(entry => canonicalJsonStringify(entry.submission))).size !== sources.length) refuse();
       return prepareStart(descriptor, dryRun, title, sources, context.signal, () => context.assertCurrent());
     }),
-    tool("propose_rerun", "leaves-machine", "Propose rerunning one run with its own input and all of its steps. Value changes stay in the Rerun dialog. dryRun is true only when the operator asked for a dry run." + ask,
+    tool("propose_rerun", "leaves-machine", "Propose rerun with original input and all steps. Edit values in Rerun. dryRun only if requested." + ask,
       rerunParameters, async (value, context) => {
         const { run: reference, dryRun } = rerunParameters.parse(value), run = referencedRun(reference, context), source = rerunSource(run), descriptor = startable(source.workflowId, dryRun);
         const title = `Rerun ${descriptor.label}`;
         return workbookBlocked(descriptor, dryRun, title) ?? prepareStart(descriptor, dryRun, title, [{ ...source, sourceRun: run }], context.signal, () => context.assertCurrent());
       }),
-    tool("propose_run_action", "write-local", "Propose pause, resume or cancel with check=null. For a waiting UCPath save decision use answer-save and the finished Check in UCPath run reference, or null when no check is available." + ask,
+    tool("propose_run_action", "write-local", "Pause, resume, cancel: check=null. answer-save proposes a waiting UCPath save decision using a finished Check in UCPath reference, or null if unavailable." + ask,
       runActionParameters, async (value, context) => {
         const input = runActionParameters.parse(value), run = referencedRun(input.run, context);
         return prepareRunAction(input, run, context, label(run.envelope.workflow), () => plannedRowDisplay(run.envelope.workflow, run.input.parsed), ports.saveDecision);
