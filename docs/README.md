@@ -2,7 +2,7 @@
 
 Start with the [codebase map](reference/codebase-structure.md) to find source, test, and documentation owners. For workflow changes, use the [workflow authoring guide](guides/workflow-authoring.md).
 
-Read the [root instructions](../AGENTS.md) for task rules. Use the [repository operating reference](../.agents/skills/hr-manage/references/operating-reference.md) for environment, porting, and conventions.
+Read the [root instructions](../AGENTS.md) for task rules. See the [runtime commands](../README.md#running-it) and [environment reference](reference/clock-config-secrets.md#environment-and-private-test-inputs) for setup. For operator workflow and run questions, use the [dashboard Assistant](../README.md#the-assistant).
 
 ## Folder map
 

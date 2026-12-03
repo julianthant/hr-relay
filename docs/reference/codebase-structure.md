@@ -402,7 +402,7 @@ and persisted-read path.
 `tests/support/processes/failure-resolution-peer.ts` runs the independent annotation writers;
 `tests/support/helpers/failure-resolution/fixtures.ts` owns their launch and closure.
 
-`tests/support/helpers/dashboard/mock-world/` holds the mock dashboard build entry and fixture servers, and `tests/support/fixtures/dashboard/workflow-mocks/` the mock workflow runs, queue, review and Records model that fixture tests build on. Nothing under `src/` imports them. The state gallery under `tests/smoke/` replaced the `/ui-mock` scenes.
+`tests/support/helpers/dashboard/mock-world/` holds the mock dashboard build entry and fixture servers, and `tests/support/fixtures/dashboard/workflow-mocks/` the mock workflow runs, queue, review and Records model that fixture tests build on. Nothing under `src/` imports them. The state gallery is under `tests/smoke/`.
 `tests/perf/` holds dashboard performance checks. `tests/types/` holds compile-time inputs and their checks.
 The private `config/test-data.local.json` input is ignored. Runtime state and artifact roots are declared
 in `config/runtime-isolation.json`; test fixtures are separate from that operator state.

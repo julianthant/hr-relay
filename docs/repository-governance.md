@@ -149,7 +149,7 @@ recognizable embedded text. The check does not inspect image pixels. Document ex
 digest-pinned.
 
 `scripts/verify/privacy-synthetic.json` pins the paths and content digests of the two existing
-synthetic document fixtures, and names source paths containing schema examples, mock scenes or
+synthetic document fixtures, and names source paths containing schema examples or
 placeholder guidance. Its token digests identify existing synthetic IDs and redaction canaries from
 those examples and tests. Both a known
 token and a test or named source location are required; fixture directories are never exempt from

@@ -141,6 +141,8 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
   - Add a folder guide if a guard requires it. Restate existing rules only.
   - If the move requires loosening a guard, raising a source-size ceiling, or exceeding the brief's
     interface cap, stop and close the ticket as not planned.
+- A ticket that shrinks a file may lower its source-size ceiling entry to the measured size without
+  asking. Any increase to a source-size ceiling requires asking the operator.
 - Open the milestone's `development` to `staging` PR when its Features are merged and the exact
   `development` head has a green full run. If the head changes, require a green full run for the
   new SHA.
@@ -167,10 +169,10 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 - Port workflow behavior by copying production reference code and recording its commit and path
   in task evidence, then verify live. Prefix cross-repo paths `legacy:`. Never import, invoke,
   proxy or read production state, delete production files, or make committed gates depend on legacy.
-- Before changing authority or path resolution, read the operating reference and
+- Before changing authority or path resolution, read [Clock, configuration, and secrets](docs/reference/clock-config-secrets.md) and
   `config/runtime-isolation.json`. Preserve database/settings coupling, terminal tombstones,
   verified backups and boot/upgrade authority. Never discard one authority half to hide a mismatch.
-- Before configuration or live work, read the operating reference's Environment section.
+- Before configuration or live work, read [Environment and private test inputs](docs/reference/clock-config-secrets.md#environment-and-private-test-inputs).
   Preserve existing `.env` files. Never print credentials or log secret or canary values. Reject
   unavailable subjects before secret reads or browser launch; never substitute canaries or use
   settings/credentials as test-input fallbacks.
@@ -188,11 +190,9 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 | Workflow | `ref task-contract`, `ref workflow-model`, `ref stores`, [authoring guide](docs/guides/workflow-authoring.md) |
 | Backend, CLI composition | [Backend instructions](src/backend/AGENTS.md) |
 | Dashboard, client, CLI | [Dashboard instructions](src/dashboard/AGENTS.md) or the backend's, `ref frontend-backend-integration`, `ref dashboard-surfaces` |
-| Dashboard mock variants | [`ui-mock`](.agents/skills/ui-mock/SKILL.md) |
 | Settings, config, secrets | `ref clock-config-secrets` |
 | Worker, browser, external write | `ref execution-and-sessions`, `ref write-safety`, the system's `AGENTS.md` before its driver |
 | Intake, OCR, Edit Data | `ref data-intake-and-edit-data` |
 | Tests and guards | `ref guards-and-tests` |
-| Relay failure | [`hr-debug`](.agents/skills/hr-debug/SKILL.md) |
+| Operator workflow help or run troubleshooting | [Dashboard Assistant](README.md#the-assistant) |
 | Live dry run | [`/verify`](.agents/skills/verify/SKILL.md) and its [feature map](.agents/skills/verify/features/README.md) |
-| Environment, porting, conventions | [Operating reference](.agents/skills/hr-manage/references/operating-reference.md) |
