@@ -13,7 +13,8 @@ import { createTimelineEmitter } from "../../../src/backend/storage/events/timel
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { runQueuedSpanEvent } from "../../../src/backend/runs/commands/run-queued-span.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
-import { projectRunLogs, readRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import type { DashboardClient } from "../../../src/dashboard/client/index.js";
 import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";

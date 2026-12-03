@@ -11,7 +11,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, onTestFinished, vi } from "vitest";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
@@ -34,19 +34,19 @@ async function fixture() {
   const runtime = composeProfileRuntime({ admission: machine, clock: systemClock, hostFacts: { primaryDisplay: null }, onboardingDuo: syntheticOnboardingDuo() });
   async function signUp(address: string) {
     email = address;
-    const active = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Fixture", lastName: "Operator", email,
       password: "disposable-fixture-password", createdAt: systemClock.now().toISOString() })));
     if (active.state !== "active") throw new Error("actual signup required"); return active;
   }
   async function logOut(active: Awaited<ReturnType<typeof signUp>>) {
-    await runtime.drainForLogout(active.token);
-    const pending = runtime.session.logOut(active.token, { at: systemClock.now().toISOString() });
+    await runtime.logout.drainForLogout(active.token);
+    const pending = runtime.storage.session.logOut(active.token, { at: systemClock.now().toISOString() });
     if (pending.state !== "cancelling" || pending.operationId === undefined) throw new Error("actual logout required");
-    await runtime.awaitClosurePreparation(active.profileId);
-    assert.equal(runtime.session.resumeLogout(pending.operationId).state, "signed-out"); return pending.operationId;
+    await runtime.logout.awaitClosurePreparation(active.profileId);
+    assert.equal(runtime.storage.session.resumeLogout(pending.operationId).state, "signed-out"); return pending.operationId;
   }
   async function retainBackup(active: Awaited<ReturnType<typeof signUp>>) {
-    const context = runtime.selectedContext(active.token), directory = join(machine.stateRoot, "profiles", active.profileId, "backups", "authority");
+    const context = runtime.storage.selectedContext(active.token), directory = join(machine.stateRoot, "profiles", active.profileId, "backups", "authority");
     const backup = await new AuthorityBackupService(context.admission, context.database, { directory }, systemClock)
       .request({ trigger: "schema-migration", requiredGeneration: context.database.getMeta().authorityGeneration });
     assert.equal(backup.state, "verified");
@@ -60,10 +60,10 @@ async function fixture() {
   return { workspace, runtime, active, other, root, otherRoot, operationId, retained, otherRetained,
     get machine() { return machine; }, get lifetime() { return lifetime; },
     async restart() {
-      await runtime.close(); machine.release(); await lifetime.close();
+      await runtime.logout.close(); machine.release(); await lifetime.close();
       lifetime = await RuntimeLifetimeLock.acquire(0); machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
     },
-    async close() { await runtime.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); } };
+    async close() { await runtime.logout.close(); machine.release(); await lifetime.close(); rmSync(workspace, { recursive: true, force: true }); } };
 }
 
 it("deletes only the confirmed logged-out account, including native key and local backups", async () => {
@@ -71,8 +71,8 @@ it("deletes only the confirmed logged-out account, including native key and loca
   try {
     const other = fixedLayoutEntries(f.otherRoot), key = `Relay:${f.machine.locator.installationId}:${f.active.profileId}`;
     assert.ok(FakeKeyringEntry.snapshot().some(([account]) => account === key));
-    assert.throws(() => f.runtime.session.deleteLoggedOutAccount("foreign"));
-    f.runtime.session.deleteLoggedOutAccount(f.operationId);
+    assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount("foreign"));
+    f.runtime.storage.session.deleteLoggedOutAccount(f.operationId);
     assert.equal(existsSync(f.root), false); assert.equal(existsSync(f.retained), false);
     for (const directory of ["credential-keys", "duo-credentials"]) assert.equal(existsSync(join(f.machine.stateRoot, "machine", directory, `${f.active.profileId}.json`)), false);
     assert.equal(FakeKeyringEntry.snapshot().some(([account]) => account === key), false);
@@ -80,7 +80,7 @@ it("deletes only the confirmed logged-out account, including native key and loca
     assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), [f.other.profileId]);
     const verifiers = ProfileVerifierDocumentSchema.parse(JSON.parse(readFileSync(join(f.machine.stateRoot, "machine", "profile-verifiers.json"), "utf8")));
     assert.deepEqual(verifiers.profiles.map(row => row.profileId), [f.other.profileId]);
-    assert.equal(f.runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() }).state, "refused");
+    assert.equal(f.runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: systemClock.now().toISOString() }).state, "refused");
     await f.restart(); assert.deepEqual(f.machine.readProfileRegistry().profiles.map(row => row.profileId), [f.other.profileId]);
   } finally { await f.close(); }
 });
@@ -93,7 +93,7 @@ for (const change of ["none", "unknown-member"] as const) it(`resumes interrupte
     return original(path);
   }); syncBuiltinESMExports();
   try {
-    assert.throws(() => f.runtime.session.deleteLoggedOutAccount(f.operationId)); assert.equal(stopped, true);
+    assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(f.operationId)); assert.equal(stopped, true);
     spy.mockRestore(); syncBuiltinESMExports();
     const journal = join(f.workspace, ".tracker", "control", "account-deletion.json");
     const plan = AccountDeletionSchema.parse(JSON.parse(readFileSync(journal, "utf8"))); assert.equal(plan.pending, true);
@@ -112,7 +112,7 @@ for (const change of ["none", "unknown-member"] as const) it(`resumes interrupte
 async function routeFixture() {
   const f = await fixture();
   onTestFinished(() => f.close());
-  await f.runtime.close();
+  await f.runtime.logout.close();
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation,
     repoRoot: f.workspace, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
@@ -199,7 +199,7 @@ it("refuses deletion before effects when a shared installation upgrade backup re
     const archive = join(f.workspace, ".tracker", "control", "profile-control-upgrades", `00000000-0000-4000-8000-000000000001.${f.active.profileId}.authority`);
     mkdirSync(archive, { recursive: true, mode: 0o700 });
     const head = join(f.machine.stateRoot, "machine", "credential-keys", `${f.active.profileId}.json`), before = readFileSync(head);
-    assert.throws(() => f.runtime.session.deleteLoggedOutAccount(f.operationId));
+    assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(f.operationId));
     assert.deepEqual(readFileSync(head), before); assert.equal(existsSync(f.retained), true);
     assert.equal(existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")), false);
     assert.equal(f.machine.readProfileRegistry().profiles.length, 2);
@@ -216,7 +216,7 @@ it("keeps UNKNOWN write evidence and credentials instead of deleting an unresolv
         .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status, intent.generation, intent.runId, JSON.stringify(intent), intent.createdAt, intent.updatedAt);
     } finally { database.close(); }
     const head = join(f.machine.stateRoot, "machine", "credential-keys", `${f.active.profileId}.json`), before = readFileSync(head);
-    assert.throws(() => f.runtime.session.deleteLoggedOutAccount(f.operationId), error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
+    assert.throws(() => f.runtime.storage.session.deleteLoggedOutAccount(f.operationId), error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
     assert.deepEqual(readFileSync(head), before); assert.equal(existsSync(f.retained), true);
     assert.equal(existsSync(join(f.workspace, ".tracker", "control", "account-deletion.json")), false);
   } finally { await f.close(); }

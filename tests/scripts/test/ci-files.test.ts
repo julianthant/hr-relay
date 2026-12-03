@@ -126,7 +126,7 @@ describe("CI file selection", () => {
     expect(shards.flat().sort()).toEqual(ubuntuIntegration);
   });
 
-  it.each([false, true])("prunes missing files while merging timings (new reports: %s)", hasReports => {
+  it.each(["none", "full", "compact"])("prunes missing files while merging timings (reports: %s)", format => {
     const root = mkdtempSync(join(tmpdir(), "relay-ci-timings-"));
     try {
       mkdirSync(join(root, "scripts/test"), { recursive: true });
@@ -136,19 +136,28 @@ describe("CI file selection", () => {
       writeFileSync(join(root, "tests/updated.test.ts"), "");
       const path = join(root, "scripts/test/ci-durations.json");
       writeFileSync(path, JSON.stringify({ "tests/kept.test.ts": 4.2, "tests/updated.test.ts": 0.7, "tests/deleted.test.ts": 9 }));
-      if (hasReports) {
-        writeFileSync(join(root, "reports/run.json"), JSON.stringify({ testResults: [
-          { name: join(root, "tests/updated.test.ts"), startTime: 0, endTime: 2_500 },
-          { name: join(root, "tests/missing.test.ts"), startTime: 0, endTime: 3_000 },
+      const cli = ["--import", import.meta.resolve("tsx"),
+        fileURLToPath(new URL("../../../scripts/test/ci-files.ts", import.meta.url))];
+      if (format !== "none") {
+        const report = join(root, "reports/run.json");
+        writeFileSync(report, JSON.stringify({ success: true, testResults: [
+          { name: join(root, "tests/updated.test.ts"), startTime: 0, endTime: 2_500, assertionResults: [{ status: "passed" }] },
+          { name: "D:\\a\\relay\\tests\\updated.test.ts", startTime: 0, endTime: 1_000, assertionResults: [{ status: "passed" }] },
+          { name: join(root, "tests/missing.test.ts"), startTime: 0, endTime: 3_000, assertionResults: [{ status: "passed" }] },
         ] }));
+        if (format === "compact") {
+          const compact = spawnSync(process.execPath, [...cli, "compact-report", report], { cwd: root, encoding: "utf8" });
+          expect(compact.error).toBeUndefined();
+          expect(compact.stderr).toBe("");
+          expect(compact.status).toBe(0);
+        }
       }
-      const result = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"),
-        fileURLToPath(new URL("../../../scripts/test/ci-files.ts", import.meta.url)), "durations", "reports"],
+      const result = spawnSync(process.execPath, [...cli, "durations", "reports"],
       { cwd: root, encoding: "utf8" });
       expect(result.error).toBeUndefined();
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
-      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "tests/kept.test.ts": 4.2, "tests/updated.test.ts": hasReports ? 2.5 : 0.7 });
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ "tests/kept.test.ts": 4.2, "tests/updated.test.ts": format === "none" ? 0.7 : 2.5 });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -131,6 +131,9 @@ it("uploads both original PDFs through the typed client and plans one parent wit
   const dialog = await h.openDialog(served, { workflows: [workflow], panelWorkflowId: workflow.workflowId });
   expect(dialog.disabled("Next")).toBe(true);
   expect(document.querySelector("textarea")).toBeNull();
+  const pdfPicker = document.querySelector('[role="region"][aria-label="PDF documents"]');
+  expect(pdfPicker?.querySelector("h4")?.textContent).toBe("PDF documents");
+  expect(pdfPicker?.querySelector("button")?.textContent).toBe("Add PDFs");
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
   expect(uploads).toEqual(["first.pdf", "second.pdf"]);
   expect(dialog.text()).toContain("2 PDFs selected");
@@ -219,6 +222,20 @@ it("keeps the accepted selection and refuses invalid PDFs before planning or upl
   await attach([new File(["wrong"], "wrong.txt", { type: "text/plain" })]);
   expect(uploads).toBe(1); expect(dialog.text()).not.toContain("PDF selection refused"); expect(dialog.text()).toContain("Choose valid PDF files.");
   expect(dialog.text()).toContain("accepted.pdf"); expect(dialog.disabled("Next")).toBe(true);
+
+  const valid = pdf("valid.pdf", "%PDF valid");
+  await attach([valid, new File(["wrong"], "wrong.txt", { type: "text/plain" })]);
+  expect(uploads).toBe(1);
+  expect(dialog.text()).toContain("Choose valid PDF files.");
+  expect(dialog.text()).toContain("accepted.pdf");
+  expect(dialog.text()).not.toContain("valid.pdf");
+
+  await attach([valid, pdf("empty.pdf", "")]);
+  expect(uploads).toBe(1);
+  expectFailureStrip(ERROR_CATALOG.OCR_SOURCE_REFUSED.text);
+  expect(dialog.text()).toContain("accepted.pdf");
+  expect(dialog.text()).not.toContain("valid.pdf");
+
   await dialog.press("Remove accepted.pdf");
   expect(dialog.text()).toContain("No PDFs selected"); expect(dialog.disabled("Next")).toBe(true);
 });

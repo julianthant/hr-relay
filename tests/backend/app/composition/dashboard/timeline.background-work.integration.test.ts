@@ -31,6 +31,31 @@ import { AuthorityDatabase } from "../../../../support/helpers/synthetic-storage
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 
+it("persists diagnostic retention failures without private exception text", async () => {
+  const f = await trustWorld();
+  const { database, world: { clock, projection } } = f;
+  const loggingRepository = database.authority.timelineEvents;
+  const startupCleanups: StartupCleanup[] = [];
+  const fail = vi.spyOn(database, "sweepOrdinaryDiagnostics").mockImplementation(() => {
+    throw new Error("synthetic failure reading /private-fixture/retained-attachment");
+  });
+  try {
+    composeDashboardTimeline({ database, clock, projection, startupCleanups, admission: f.profile.admission,
+      lifecycle: f.service, loggingRepository, debugEvents: createDebugEventWriter({ repository: loggingRepository, clock, build: "test" }) });
+    const records = loggingRepository.debugPage({}).filter(({ payload }) =>
+      payload.kind === "debug" && payload.event.area === "diagnostic-retention");
+    expect(records).toHaveLength(1);
+    expect(records[0]?.payload).toMatchObject({ kind: "debug", event: {
+      category: "boot", phase: "failed", area: "diagnostic-retention", reason: "purge-failed",
+    } });
+    expect(JSON.stringify(records)).not.toMatch(/private-fixture|synthetic failure reading/u);
+  } finally {
+    for (const cleanup of startupCleanups.reverse()) await cleanup();
+    fail.mockRestore();
+    await f.dispose();
+  }
+});
+
 it("closes the timeline on an operator-sized synthetic store without using its cold read", async () => {
   const f = await trustWorld();
   const { database, world: { clock } } = f;

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, it } from "vitest";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/profile-session-routes.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { createProfileRegistry } from "../../../../../src/backend/profiles/registry.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
@@ -66,7 +66,7 @@ it("refuses active history deletion, then clears a finished run and its retained
     repoRoot: profile.workspace, isolation: rebuildRuntimeIsolation, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
   world.cleanups.push(() => runtime.stop());
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database, admission, profileEpoch } = owner.selectedContext(token);
+  const { database, admission, profileEpoch } = owner.storage.selectedContext(token);
   const target = { profileId: admission.profileBinding.profileId, epoch: profileEpoch };
   const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${runtime.port}` });
   const { run, runId, eventId, bundleId, path } = await seedHistory(database, admission);
@@ -97,15 +97,15 @@ it("binds Clear and result to the confirmed person and epoch despite a shared cr
   const seedPerson = async (email: string) => {
     const owner = composeProfileRuntime({ admission: fixture.machine, clock, hostFacts: { primaryDisplay: null } });
     try {
-      const active = owner.session.signIn({ email, password, at: NOW });
+      const active = owner.storage.session.signIn({ email, password, at: NOW });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("synthetic seed sign-in refused");
-      const { database, admission } = owner.selectedContext(active.token);
+      const { database, admission } = owner.storage.selectedContext(active.token);
       const history = await seedHistory(database, admission);
       const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory(), publishQueued() {} });
       assert.equal(lifecycle.transition({ commandId: randomUUID(), runId: history.runId, expectedVersion: history.run.version,
         lifecycle: { state: "terminal", outcome: "discarded", endedAt: NOW } }).state, "applied");
       return { ...history, databasePath: join(admission.stateRoot, "state.db") };
-    } finally { await owner.close(); }
+    } finally { await owner.logout.close(); }
   };
   try {
     const aHistory = await seedPerson("fixture@ucsd.edu");

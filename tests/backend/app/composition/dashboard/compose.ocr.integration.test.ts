@@ -5,11 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { CHATGPT_OCR_MODEL } from "../../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
 import * as logs from "../../../../../src/backend/storage/events/log-writer.js";
 import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { StorageHealthConcernSchema } from "../../../../../src/rules/notifications/notification-triggers.js";
 import { createBoundProfileFixture } from "../../../../support/helpers/admission-fixture.js";
 import { chatGptFixture, completedOcrStream } from "../../../../support/helpers/chatgpt-account-fixtures.js";
 import { faultAuthoritySnapshot, assertHttpFaultOnly, exactHttpFaultLoopDelay } from "../../../../support/helpers/backend/http-route-harness.js";
@@ -23,7 +24,7 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     account = createAccount({ ...options, fetch: transport.transport }); return account;
   });
   const runtime = composeProfileRuntime({ admission: profile.machine, clock: transport.clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: transport.clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: transport.clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("synthetic selected context required");
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
@@ -42,7 +43,7 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     const missing = await invoke(); assert.equal((await missing.json() as { state: string }).state, "refused");
     assert.equal(transport.calls.filter(call => call.url.endsWith("/responses")).length, 0);
     const unsignedFaults = await vi.waitFor(() => {
-      const records = runtime.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
+      const records = runtime.storage.selectedContext(active.token).database.authority.timelineEvents.debugPage({ limit: 500 })
         .filter(record => record.payload.kind === "debug" && record.payload.event.area === "chatgpt-inference");
       assert.equal(records.length, 1);
       return records;
@@ -76,7 +77,10 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
       };
       visit(""); return files;
     };
-    const context = runtime.selectedContext(active.token), metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
+    const context = runtime.storage.selectedContext(active.token);
+    await vi.waitFor(() => assert.ok(StorageHealthConcernSchema.options.every(concern => concern === "outbox-stalled"
+      || context.database.authority.notificationHealth.get(concern) !== undefined)), { timeout: 30_000, interval: 50 });
+    const metadata = context.database.getMeta(), generation = metadata.authorityGeneration;
     const faultOwner = { database: context.database, stateRoot: profile.stateRoot };
     using state = new DatabaseSync(join(profile.stateRoot, "state.db"), { readOnly: true });
     using mirror = new DatabaseSync(join(profile.stateRoot, "dashboard.db"), { readOnly: true });
@@ -159,5 +163,5 @@ it("the actual selected dashboard Test OCR uses its account, fixed page and shar
     assert.equal(context.database.getMeta().authorityGeneration, generation);
     assert.equal(factory.mock.calls[0]?.[0].admission, context.admission);
     assert.equal(factory.mock.calls[0]?.[0].stateRoot, profile.stateRoot);
-  } finally { if (dashboard !== undefined) await dashboard.stop(); else await runtime.close(); writerFactory.mockRestore(); factory.mockRestore(); await transport.cleanup(); await profile.close(); }
+  } finally { if (dashboard !== undefined) await dashboard.stop(); else await runtime.logout.close(); writerFactory.mockRestore(); factory.mockRestore(); await transport.cleanup(); await profile.close(); }
 });

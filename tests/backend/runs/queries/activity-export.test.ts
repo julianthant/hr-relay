@@ -6,10 +6,8 @@ import {
 activityReportCsv,
 activityReportCsvFileName,
 } from "../../../../src/backend/runs/queries/activity-export.js";
-import {
-activityReportCaveats,
-ActivityReportWireSchema
-} from "../../../../src/models/dashboard/activity.js";
+import { ActivityReportWireSchema } from "../../../../src/models/dashboard/activity.js";
+import { activityReportCaveats } from "../../../../src/rules/activity/activity-stats.js";
 
 const { EMPTY, FILLED } = createActivityReportFixtures();
 

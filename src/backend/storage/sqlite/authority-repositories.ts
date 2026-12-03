@@ -102,6 +102,7 @@ type CommandAuditRepository = Readonly<{
   findSettingsHistory(commandId: string): z.infer<typeof CommandAuditRecordSchema> | undefined;
   /** Parked-write check audits for one run, oldest first. */
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
+  parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
 
 type RunLifecycleJournalRepository = Readonly<{

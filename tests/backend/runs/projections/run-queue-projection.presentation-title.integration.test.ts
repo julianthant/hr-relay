@@ -21,10 +21,10 @@ describe("served Person Lookup identity presentation", () => {
     { name: "found lower-case name", input: { name: "quillan, petra a." }, state: "active", title: "Quillan, Petra A. · EID 10000001" },
     { name: "not-found employee ID", input: { emplId: FICTIONAL_PERSON.eid }, state: "not-found", title: FICTIONAL_PERSON.eid },
     { name: "not-found upper-case name", input: { name: "QUILLAN, PETRA A." }, state: "not-found", title: "Quillan, Petra A." },
-    { name: "not-found protected test subject", input: { emplId: FICTIONAL_PERSON.eid }, state: "not-found", title: FICTIONAL_PERSON.eid, protectedInput: true },
-    { name: "found protected test subject", input: { emplId: FICTIONAL_PERSON.eid }, state: "active", title: "Quillan, Petra A. · EID 10000001", protectedInput: true },
+    { name: "not-found protected test subject", input: { emplId: FICTIONAL_PERSON.eid }, state: "not-found", title: "Protected test subject", protectedInput: true },
+    { name: "found protected test subject", input: { emplId: FICTIONAL_PERSON.eid }, state: "active", title: "Protected test subject", protectedInput: true },
     { name: "Match hides identifiers", input: { mode: "match", lastName: "QUILLAN", firstName: "PETRA A.", dob: "2/19/2030", ssn: "000112222" }, state: "found", title: "Quillan, Petra A. · EID 10000001" },
-  ] as const)("uses the resolved name or typed search for $name", async options => {
+  ] as const)("serves the expected title for $name", async options => {
     const { row } = seedPersonLookupPresentation(await world({ descriptors: { resolve: () => personLookupDescriptor } }), { ...options, input: PersonLookupInput.parse(options.input) });
     const surface = row(); assert.ok(surface);
     assert.equal(surface.title, options.title);
@@ -33,6 +33,7 @@ describe("served Person Lookup identity presentation", () => {
     }
     if (options.state === "not-found") assert.equal(surface.subtitle.state, "absent");
     else assert.deepEqual(surface.subtitle, { state: "present", value: FICTIONAL_PERSON.eid });
+    if ("protectedInput" in options) assert.equal(JSON.stringify(surface.facts).includes(FICTIONAL_PERSON.eid), false);
     assert.doesNotMatch(JSON.stringify({ title: surface.title, subtitle: surface.subtitle, facts: surface.facts }), /000112222|2\/19\/2030/u);
   });
 });
@@ -44,13 +45,16 @@ it("shows an allowed resolved EID subtitle for a protected test subject", async 
   assert.deepEqual(surface.subtitle, { state: "present", value: FICTIONAL_PERSON.eid });
 });
 
-it("keeps the served detail header equal to the resolved Queue title", async () => {
+it.each([
+  { protectedInput: false, title: "Quillan, Petra A. · EID 10000001" },
+  { protectedInput: true, title: "Protected test subject" },
+])("keeps the served detail header equal to the Queue title with protectedInput=$protectedInput", async ({ protectedInput, title }) => {
   const { buildRunDetail } = await import("../../../../src/backend/runs/queries/run-detail.js");
   const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
-  const { row, run } = seedPersonLookupPresentation(w, { protectedInput: true });
+  const { row, run } = seedPersonLookupPresentation(w, { protectedInput });
   const detail = buildRunDetail({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot,
     projection: w.projection, authority: w.authority, descriptors: { resolve: () => personLookupDescriptor } }, run.envelope.runId);
-  assert.equal(detail.header.title, "Quillan, Petra A. · EID 10000001");
+  assert.equal(detail.header.title, title);
   assert.equal(detail.header.title, row()?.title);
 });
 

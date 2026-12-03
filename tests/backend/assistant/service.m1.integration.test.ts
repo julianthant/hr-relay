@@ -44,7 +44,7 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
   let effort: AssistantModelPreference["effort"] = "medium";
   let editTool: AssistantChangeTool | undefined;
   let sessions: AssistantM1Sessions | undefined, sessionTools = false, typed = typedProposalFixture(storage, timestamp);
-  let failLog: Error | undefined, usageAttempts = 0, tools = 0, facts = 0, catalogs = 0, refuseTool = false, historyFault: "read" | "write" | undefined, failIssue = false;
+  let failLog: (() => never | Promise<never>) | undefined, usageAttempts = 0, tools = 0, facts = 0, catalogs = 0, refuseTool = false, historyFault: "read" | "write" | undefined, failIssue = false;
   const history = { ...storage.history,
     repeat(...args: Parameters<typeof storage.history.repeat>) { if (historyFault === "read") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.repeat(...args); },
     settle(...args: Parameters<typeof storage.history.settle>) { if (historyFault === "write") throw new Error("PRIVATE_HISTORY_CANARY"); return storage.history.settle(...args); } };
@@ -73,7 +73,13 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
       const held = onBindings?.(), collect = () => [...tokens].map(token => assistantPersonBinding(table, token, row));
       return held === undefined ? collect() : held.then(collect);
     } }),
-    debugEvents: { emit(event) { if (event.area === "assistant-usage") usageAttempts++; if (failLog !== undefined) throw failLog; writer.emit(event); } } };
+    debugEvents: { emit(event) {
+      if (event.area === "assistant-usage") {
+        usageAttempts++;
+        if (failLog !== undefined) return failLog();
+      }
+      writer.emit(event);
+    } } };
   let service = createAssistantM1Service(options);
   const create = () => { const id = randomUUID(); assert.equal(service.history({ operation: "create", conversationId: id, title: "Chat" }).state, "saved"); return id; };
   const request = (id = create(), text = "Explain") => { const view = service.conversation(id); assert.ok(view); return { conversationId: id, expectedRevision: view.revision, messageId: randomUUID(), message: text }; };
@@ -87,7 +93,7 @@ async function world(fixtureFacts?: ReturnType<typeof assistantWorkflowFacts>) {
     offerEdit(candidate: AssistantChangeTool) { editTool = candidate; },
     changeModel() { current = false; }, pickEffort(next: typeof effort) { effort = next; }, offerSessions(owner?: AssistantM1Sessions) { sessionTools = true; sessions = owner; }, changeOwner() { profileId = randomUUID(); }, refuseTool() { refuseTool = true; },
     personLabel(value: string) { personLabel = value; },
-    logFailure(error: Error) { failLog = error; }, changeRevision() { row = RunRecordSchema.parse({ ...row, version: row.version + 1 }); },
+    logFailure(fail: NonNullable<typeof failLog>) { failLog = fail; }, changeRevision() { row = RunRecordSchema.parse({ ...row, version: row.version + 1 }); },
     foreignInput() { const value = parseCanonicalInputSnapshot(PersonLookupCanonicalInput, row.input.parsed);
       row = RunRecordSchema.parse({ ...row, input: { ...row.input, parsed: { ...row.input.parsed, value: { ...value, emplId: "10000001" } } } }); },
     async close() { storage.database.close(); await account.cleanup(); } };
@@ -318,6 +324,26 @@ for (const fault of ["model", "owner", "epoch", "clear", "expiry"] as const) it(
     assert.equal(envelope.receipt.delivery, "delivery-unknown"); assert.equal(w.counts().usageAttempts, 1);
   } finally { await w.close(); }
 });
+it.each([undefined, 1_800_000_000, "unverified provider text"])("keeps the provider usage-limit refusal with reset value %s", async resetsAt => {
+  const w = await world(); try {
+    const input = w.request();
+    w.script.push(partialTextStream("Discard this incomplete answer") + `data: ${JSON.stringify({
+      type: "error", code: "subscription_sharing_usage_limit_exceeded", resets_at: resetsAt,
+    })}\n\n`);
+    const refusal = result(await w.send(input));
+    assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
+    assert.equal(refusal.reason, "ASSISTANT_USAGE_LIMIT");
+    assert.equal(refusal.canRetry, true);
+    const stored = w.service().conversation(input.conversationId);
+    assert.equal(stored?.messages[0]?.code, "ASSISTANT_USAGE_LIMIT");
+    assert.deepEqual(stored?.messages[1]?.payload.parts, typeof resetsAt === "number"
+      ? [{ kind: "text", runs: [{ kind: "plain", text: "ChatGPT usage limit reached. Try again at 2027-01-15 08:00:00 UTC." }] }]
+      : undefined);
+    const account = w.account.service.readAccount();
+    assert.equal(account.state === "connected" && account.planUsage, "limit-reached");
+    assert.equal(w.counts().posts, 1);
+  } finally { await w.close(); }
+});
 it("records returned usage before a later source-currentness refusal", async () => {
   const w = await world(); try {
     w.onBindings(() => w.changeModel()); w.script.push(message("Answer"));
@@ -381,12 +407,29 @@ it("refuses a complete reply above 80k before committing parts that fit the stor
     assert.equal(w.counts().posts, 2); assert.equal(w.counts().usageAttempts, 1); assert.equal(w.usageEvents().length, 1);
   } finally { await w.close(); }
 });
-for (const closure of [false, true]) it("preserves a known stored answer while explicitly reporting logger failure", async () => {
+it.each([
+  ["synchronous", false], ["synchronous", true], ["asynchronous", false], ["asynchronous", true],
+] as const)("preserves a stored answer after %s logger failure (closure=%s)", async (mode, closure) => {
   const w = await world(); try {
-    w.logFailure(closure ? new ChatGptResourceClosureUnprovedError(new Error("PRIVATE_LOG_CANARY")) : new Error("PRIVATE_LOG_CANARY")); w.script.push(message("Answer"));
-    const envelope = await w.send(); assert.equal(result(envelope).state, "answered");
+    const input = w.request(), cause = new Error("PRIVATE_LOG_CANARY");
+    const error = closure ? new ChatGptResourceClosureUnprovedError(cause) : cause;
+    w.logFailure(() => {
+      if (mode === "synchronous") throw error;
+      const commit = Promise.reject(error);
+      void commit.catch(() => {}); // The queued writer returns a handled promise.
+      return commit;
+    });
+    w.script.push(message("Answer"));
+    const envelope = await w.send(input), answer = result(envelope);
+    assert.equal(answer.state, "answered"); if (answer.state !== "answered") assert.fail();
     assert.deepEqual(envelope.diagnostic, { code: closure ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" });
     assert.equal(JSON.stringify(envelope).includes("PRIVATE_LOG_CANARY"), false); assert.equal(w.counts().usageAttempts, 1);
+    assert.deepEqual(w.service().conversation(input.conversationId)?.messages[1]?.payload.parts, answer.reply.parts);
+    assert.equal(w.usageEvents().length, 0);
+    const before = w.counts(), repeat = await w.send(input);
+    assert.equal(repeat.kind, "delivery"); if (repeat.kind !== "delivery") assert.fail();
+    assert.equal(repeat.receipt.delivery, "answered"); assert.deepEqual(repeat.usage, answer.reply.usage);
+    assert.deepEqual(w.counts(), before);
   } finally { await w.close(); }
 });
 
@@ -413,7 +456,10 @@ for (const operation of ["read", "write"] as const) it(`keeps ${operation} failu
     assert.equal(w.storage.history.conversation(input.conversationId, w.account.clock.now().toISOString())?.messages[0]?.delivery, operation === "read" ? "answered" : "sending");
   } finally { await w.close(); }
 });
-it("settles a quota refusal with actual usage after atomically rolling back an undeliverable reply", async () => {
+it.each([
+  [message("x"), "ASSISTANT_HISTORY_FULL", false],
+  ['data: {"type":"error","code":"subscription_sharing_usage_limit_exceeded","resets_at":1800000000}\n\n', "ASSISTANT_USAGE_LIMIT", true],
+] as const)("settles a refusal after atomically rolling back an undeliverable reply", async (providerReply, reason, canRetry) => {
   const w = await world(); try {
     const timestamp = w.account.clock.now().toISOString(), a = randomUUID(), b = randomUUID();
     const base = { operation: "import" as const, draft: "", composer: "", notice: null };
@@ -421,9 +467,9 @@ it("settles a quota refusal with actual usage after atomically rolling back an u
     w.storage.history.apply({ ...base, conversationId: a, title: "A", total: 200, start: 1, messages: rows(200) }, timestamp);
     w.storage.history.apply({ ...base, conversationId: b, title: "B", total: 49, start: 1, messages: rows(49) }, timestamp);
     w.storage.history.apply({ operation: "draft", conversationId: b, draft: "x".repeat(4000), composer: "x".repeat(3997) }, timestamp);
-    const input = w.request(b, "x"); w.script.push(message("x"));
+    const input = w.request(b, "x"); w.script.push(providerReply);
     const refusal = result(await w.send(input)); assert.equal(refusal.state, "no-reply"); if (refusal.state !== "no-reply") assert.fail();
-    assert.equal(refusal.reason, "ASSISTANT_HISTORY_FULL"); assert.equal(refusal.canRetry, false); assert.equal(refusal.turn?.usage.callCount, 1);
+    assert.equal(refusal.reason, reason); assert.equal(refusal.canRetry, canRetry); assert.equal(refusal.turn?.usage.callCount, 1);
     const stored = w.service().conversation(b); assert.ok(stored);
     assert.equal(stored.messages.length, 50); assert.equal(stored.messages.at(-1)?.delivery, "refused"); assert.equal(w.counts().usageAttempts, 1);
   } finally { await w.close(); }

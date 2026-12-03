@@ -1,4 +1,4 @@
-import { NotificationWireSchema } from "../../../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../../../src/models/dashboard/notification-wire.js";
 import type * as FixtureIdentityTypes from "../../../fixtures/dashboard/fixture-identity.js";
 
 

@@ -9,7 +9,7 @@ import { AuthoritySourceClosureUnprovedError,assertSourceClosuresProved,hasUnpro
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { DashboardHttpListener } from "../../../transports/http/http-server.js";
 import { type DashboardHttpServer } from "../../../transports/http/http-server.js";
-import type { composeProfileRuntime } from "../storage-compose.js";
+import type { ProfileRuntimeActivity, ProfileRuntimeLogout, ProfileRuntimeStorage } from "../../../profiles/profile-runtime.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../shutdown-backup.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
 import type { DashboardComposeInput, DashboardStopFailure } from "./runtime-contracts.js";
@@ -31,7 +31,12 @@ export function retainPublicFailureCustody(error: Error, retainedCustodyFailures
   return custodyUnproved;
 }
 
-export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "profile" | "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<ReturnType<typeof prepareDashboardRuntime>, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody }): DashboardRuntime {
+export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDashboardRuntime>, "selected" | "requireProducerClosure" | "notificationObserver" | "loopDelayMonitor" | "stopLogWriter"> & Partial<Pick<ReturnType<typeof prepareDashboardRuntime>, "settingsProcesses">> & { stopTimeline: () => Promise<void>; stopAssistant?: () => Promise<void>; readLanes: Pick<DashboardReadLanes, "close">; diagnosticRetentionTimer: ReturnType<typeof setInterval>; hub: { close: StartupCleanup; readonly subscriptionsClosed: boolean }; stopWorkerControl: StartupCleanup; takeWorkerStopFailures(): readonly unknown[]; shutdownRequested: Promise<void>; noteWriter: DashboardRuntime["noteWriter"] } & { server: DashboardHttpServer; gateParkTimer: ReturnType<typeof setInterval>; historyTimer: ReturnType<typeof setInterval>; watchTimer?: ReturnType<typeof setInterval>; custody: StartupCustody;
+  profile: Readonly<{ token: string; runtime: Readonly<{
+    activity: Pick<ProfileRuntimeActivity, "registerCommandActivity">;
+    logout: Pick<ProfileRuntimeLogout, "beginClose" | "drainForLogout" | "awaitClosurePreparation" | "close">;
+  }> }>;
+}): DashboardRuntime {
   const { profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, stopTimeline, readLanes, settingsProcesses, diagnosticRetentionTimer, hub, stopWorkerControl, shutdownRequested, noteWriter, server, gateParkTimer, historyTimer, watchTimer, custody } = input;
   const stepFailures: DashboardStopFailure[] = [];
   let producerClosure: Promise<void> | undefined, producersClosed = false;
@@ -72,7 +77,7 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
     })();
     return producerClosure;
   };
-  profile.runtime.registerCommandActivity(profile.token, {
+  profile.runtime.activity.registerCommandActivity(profile.token, {
     hasUnquiescedWork: () => producerClosure !== undefined && !producersClosed,
     requestCancellation() { void closeProducers(); },
     awaitCancellation: closeProducers,
@@ -81,11 +86,11 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
   const detach = (): Promise<void> => {
     detaching ??= (async () => {
       const failures: unknown[] = [];
-      try { profile.runtime.beginClose("shutdown"); }
+      try { profile.runtime.logout.beginClose("shutdown"); }
       catch (error) { custody.failedClosures.push(error); failures.push(error); }
       try { await closeProducers(); } catch (error) { failures.push(error); }
       if (failures.length === 0) {
-        try { requireProducerClosure(); await profile.runtime.awaitClosurePreparation(selected); } catch (error) { failures.push(error); }
+        try { requireProducerClosure(); await profile.runtime.logout.awaitClosurePreparation(selected); } catch (error) { failures.push(error); }
       }
       try { await stopWorkerControl(); }
       catch (error) { failures.push(error); }
@@ -101,7 +106,7 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
     notificationStatus: notificationObserver.status,
     noteWriter,
     async drainForLogout(): Promise<void> {
-      await profile.runtime.drainForLogout(profile.token);
+      await profile.runtime.logout.drainForLogout(profile.token);
       // Logout binds the database image after this drain, so queued debug rows must already be committed.
       await input.stopLogWriter();
     },
@@ -111,7 +116,7 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
       if (!onStopFailure && stepFailures.length > 0) throw new RuntimeCustodyUncertainError(stepFailures.map(failure => failure.cause));
     },
     stop: async (): Promise<void> => {
-      try { await detach(); await profile.runtime.close("shutdown"); }
+      try { await detach(); await profile.runtime.logout.close("shutdown"); }
       catch (error) { throw new RuntimeCustodyUncertainError([error]); }
       if (stepFailures.length > 0) throw new AggregateError(stepFailures.map(failure => failure.cause), "dashboard producers stopped with errors");
     },
@@ -120,7 +125,10 @@ export function composeDashboardShutdown(input: Pick<ReturnType<typeof prepareDa
 
 export function composeApplicationStop(resources: {
   input: DashboardComposeInput;
-  profileRuntime: ReturnType<typeof composeProfileRuntime>;
+  profileRuntime: Readonly<{
+    storage: Readonly<{ session: Pick<ProfileRuntimeStorage["session"], "closeOnboarding"> }>;
+    logout: Pick<ProfileRuntimeLogout, "beginClose" | "close">;
+  }>;
   listener: DashboardHttpListener;
   machine: RuntimeAdmission;
   installation: NonNullable<ReturnType<RuntimeAdmission["readInstallationContext"]>>;
@@ -139,7 +147,7 @@ export function composeApplicationStop(resources: {
     };
     const failures: unknown[] = [], stepFailures: DashboardStopFailure[] = [];
     phase("closing transport");
-    try { profileRuntime?.beginClose("shutdown"); } catch (error) { failures.push(error); }
+    try { profileRuntime?.logout.beginClose("shutdown"); } catch (error) { failures.push(error); }
     stopping = (async () => {
       try { await listener.close(cause => stepFailures.push({ step: "transport-close", cause })); } catch (error) { failures.push(error); }
       for (const error of retainedCustodyFailures) {
@@ -162,7 +170,7 @@ export function composeApplicationStop(resources: {
         try { await selectedRuntime.detach(failure => stepFailures.push(failure)); }
         catch (error) { failures.push(error); }
       }
-      try { await profileRuntime?.session.closeOnboarding(); } catch (error) { failures.push(error); }
+      try { await profileRuntime?.storage.session.closeOnboarding(); } catch (error) { failures.push(error); }
       for (const { step, cause } of stepFailures) {
         if (cause instanceof Error) retainPublicFailureCustody(cause, failures);
         try { recordDashboardStopFailure(machine.stateRoot, step, cause, clock.now()); }
@@ -170,7 +178,7 @@ export function composeApplicationStop(resources: {
       }
       if (failures.length > 0) throw new RuntimeCustodyUncertainError(failures);
       phase("closing store");
-      try { await profileRuntime?.close("shutdown"); } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
+      try { await profileRuntime?.logout.close("shutdown"); } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
       try { machine.release(); } catch (error) { throw new RuntimeCustodyUncertainError([error]); }
       phase("backing up");
       try { await (input.shutdownBackup ?? backupRegisteredPeopleAtCleanShutdown)(installation.workspace, input.lifetimeLock, clock); }

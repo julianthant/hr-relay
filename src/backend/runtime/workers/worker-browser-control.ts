@@ -1,4 +1,5 @@
-import { CommandRequestSchema, type CommandRequest, type ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
+import { type CommandRequest, type ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
+import { parseCommand } from "../../../rules/commands/parse-command.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import type { WorkerChildControlHandlers } from "./worker-child-channel.js";
@@ -21,7 +22,7 @@ export function createWorkerChildControls(input: Readonly<{
     refreshBrowser: (browserSessionId: string) => browser("refresh-browser", browserSessionId),
     reopenBrowser: (browserSessionId: string) => browser("reopen-browser", browserSessionId),
     async checkParkedWrite(command: JsonValue): Promise<JsonValue> {
-      const request = CommandRequestSchema.parse(command);
+      const request = parseCommand(command);
       if (request.type !== "check-parked-write" || input.checkParkedWrite === undefined) throw new WorkerControlRefusal("PARKED_CHECK_UNAVAILABLE");
       return structuredClone(await input.checkParkedWrite(input.sessions(), request));
     },

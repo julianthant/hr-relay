@@ -9,7 +9,8 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
 import { CommandRequestSchema, CommandResultSchema, RunCommandRequestSchema, type CommandRequest } from "../../../src/rules/commands/commands.js";
 import { RunIdSchema } from "../../../src/rules/identity/ids.js";
-import { NotificationWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
+import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
 import { NotificationTargetSchema, type NotificationTarget } from "../../../src/models/notifications/notification-target.js";
 import { MOCK_WORKFLOW_COMPOSITION, servedLogsComposition } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -31,14 +32,14 @@ const REFUSAL = "the run already finished or changed";
 const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Every command is refused as invalid-state, so each action also shows its feedback strip. */
-async function mountApp(url: string, composition: typeof MOCK_WORKFLOW_COMPOSITION, logs = false) {
+async function mountApp(url: string, composition: typeof MOCK_WORKFLOW_COMPOSITION, logs = false, day = FIXTURE_DAY_WIRE) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   const sent: CommandRequest[] = [];
   const reruns: unknown[] = [];
   const client = { ...transport,
     subscribeDay(input: Parameters<typeof transport.subscribeDay>[0]) {
-      input.onDay(FIXTURE_DAY_WIRE); input.onState({ state: "live" });
+      input.onDay(day); input.onState({ state: "live" });
       return logs ? streamingRunPanel(input, client) : { select() {}, close() {} };
     },
     async executeCommand(raw: unknown) {
@@ -119,6 +120,27 @@ it("Queue Rerun opens the rerun values for the row and sends no command", async 
   assert.equal(f.sent.length, 0);
 });
 
+it("Queue group Retry sends one retry for each served failed member", async () => {
+  const title = "Separation audit — August";
+  const group = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.title === title);
+  assert.ok(group?.surfaceKind === "operation");
+  const failed = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => group.memberRunIds.includes(row.runId) && row.status === "failed");
+  assert.equal(failed.length, 2);
+  const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
+    failed.includes(row) ? { ...row, actions: [...row.actions, {
+      key: "retry-member", label: "Retry failed member", kind: "command", command: "retry",
+      expectedVersion: row.rowRevision, intent: "primary", icon: "retry", placement: ["footer", "menu"],
+    }] } : row) });
+  const { sent, reruns } = await mountApp(`/?day=${day.day}`, MOCK_WORKFLOW_COMPOSITION, false, day);
+  await click(button(rowOf(title).element, "Retry 2 failed"));
+  assert.equal(sent.length, 2);
+  for (const row of failed) {
+    const request = sent.find(request => !("targets" in request) && request.family === "run" && request.target.runId === row.runId);
+    assertRunCommand(request, "retry", row, "queue");
+  }
+  assert.equal(reruns.length, 0);
+});
+
 it("a refused queue command's bell entry opens that run and leaves the list", async () => {
   const f = await mountApp(`/?day=${FIXTURE_DAY_WIRE.day}`, MOCK_WORKFLOW_COMPOSITION);
   const { row, element } = rowOf("EID 10101010");
@@ -136,13 +158,12 @@ it("a refused queue command's bell entry opens that run and leaves the list", as
   assert.ok(entry() === undefined, "an opened local result is cleared");
 });
 
-it("Logs Stop on a running member sends cancel from run detail after both confirmations", async () => {
+it("Logs Stop on a running member sends cancel from run detail after one confirmation", async () => {
   const row = FIXTURE_DAY_WIRE.queueSurfaces.find(surface => surface.title === "EID 10480021"); assert.ok(row);
   const f = await mountApp(`/?day=${FIXTURE_DAY_WIRE.day}&run=${row.runId}&section=logs`, servedLogsComposition, true);
   const stop = await vi.waitFor(() => button(f.host, "Stop EID 10480021"));
   await click(stop);
-  await click(dialogButton("Stop"));
-  assert.equal(f.sent.length, 0, "the served cancel confirmation still asks");
+  assert.equal(f.sent.length, 0, "Stop asks before sending a command");
   await click(dialogButton("Cancel the run"));
   assert.equal(f.sent.length, 1);
   assertRunCommand(f.sent[0], "cancel", row, "run-detail");

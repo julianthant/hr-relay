@@ -1,79 +1,59 @@
 import assert from "node:assert/strict";
-import { describe,it } from "vitest";
+import { describe, it } from "vitest";
 import { notificationsSample } from "../../../support/fixtures/dashboard/notifications-sample.js";
-import { notificationView,updateNotification,withCommandNotices,type NotificationItem,type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
+import { applyNotificationReads, withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 
 function ready(state: NotificationsState) {
-  assert.equal(state.state, "ready");
-  if (state.state !== "ready") throw new Error("expected ready sample");
+  if (state.state !== "ready") throw new Error("Expected ready notifications");
   return state;
 }
-describe("frontend notification state", () => {
-  it("retires history gaps, with urgency independent of read state", () => {
-    const state = notificationsSample("normal");
-    const all = notificationView(state, "all");
-    assert.equal(all.unread, 3);
-    assert.deepEqual(all.shown.map(item => item.id), ["sample-verification", "sample-approval", "sample-review", "sample-completed"]);
-    assert.deepEqual(all.pinned, []);
-    for (const filter of ["all", "unread", "attention", "failed"] as const) assert.deepEqual(notificationView(state, filter).pinned, []);
-    assert.deepEqual(notificationView(state, "unread").shown.map(item => item.id), ["sample-verification", "sample-approval", "sample-completed"]);
-    assert.deepEqual(notificationView(state, "attention").shown.map(item => item.id), ["sample-verification", "sample-approval", "sample-review"]);
-    assert.deepEqual(notificationView(state, "failed").shown.map(item => item.id), ["sample-verification"]);
+
+describe("notification preview reads", () => {
+  it("updates only the exact item, preserving peer identity and the fixture", () => {
+    const state = ready(notificationsSample("normal"));
+    const [selected, ...peers] = state.items;
+    const updated = ready(applyNotificationReads(state, { [selected.id]: true, "sample-gap": true, missing: true }));
+    assert.equal(updated.items.length, 4);
+    assert.deepEqual(updated.items[0], { ...selected, read: true });
+    assert.equal(updated.items.filter(item => !item.read).length, 2);
+    peers.forEach((peer, index) => assert.equal(updated.items[index + 1], peer));
+    assert.equal(updated.pinned, state.pinned);
+    assert.equal(selected.read, false);
+
+    const unchanged = ready(applyNotificationReads(updated, { [selected.id]: true }));
+    assert.equal(unchanged.items[0], updated.items[0]);
+    const restored = ready(applyNotificationReads(updated, { [selected.id]: false }));
+    assert.deepEqual(restored, state);
+    assert.equal(restored.items.filter(item => !item.read).length, 3);
   });
-  it("marks only the selected item read, preserving peer identity and the fixture", () => {
-    const state = notificationsSample("normal");
-    const updated = updateNotification(state, "sample-verification", "read");
-    assert.equal(notificationView(updated, "all").unread, 2);
-    assert.equal(ready(updated).items[1], ready(state).items[1]);
-    assert.equal(ready(updated).pinned, ready(state).pinned);
-    assert.equal(ready(state).items[0].read, false);
-    assert.equal(notificationView(updateNotification(updated, "sample-verification", "read"), "all").unread, 2);
-    assert.equal(notificationView(updateNotification(updated, "sample-verification", "unread"), "all").unread, 3);
-  });
-  it("keeps failures needing attention after their updates are read", () => {
-    const state = updateNotification(notificationsSample("normal"), "sample-verification", "read");
-    assert.equal(ready(state).items[0].read, true);
-    assert.equal(notificationView(state, "all").unread, 2);
-    assert.deepEqual(notificationView(state, "failed").shown.map(item => item.id), ["sample-verification"]);
-    assert.deepEqual(notificationView(state, "attention").shown.map(item => item.id), ["sample-verification", "sample-approval", "sample-review"]);
-    assert.equal(notificationView(state, "unread").shown.length, 2);
-  });
-  it("intersects All/Unread with the separate category filter without resolving attention", () => {
-    const state = updateNotification(notificationsSample("normal"), "sample-verification", "read");
-    assert.deepEqual(notificationView(state, "all", "failed").shown.map(item => item.id), ["sample-verification"]);
-    assert.deepEqual(notificationView(state, "unread", "failed").shown, []);
-    assert.deepEqual(notificationView(state, "unread", "attention").shown.map(item => item.id), ["sample-approval"]);
-    assert.equal(notificationView(state, "unread", "attention").unread, 2);
-    assert.equal(notificationView(state, "all", "attention").shown.length, 3);
-  });
-  it("distinguishes loading and unavailable from a measured empty inbox", () => {
+
+  it("keeps non-ready inbox states when applying read overrides", () => {
     for (const scenario of ["loading", "unavailable"]) {
       const state = notificationsSample(scenario);
       assert.equal(state.state, scenario);
-      assert.equal(notificationView(state, "all").unread, undefined);
-      assert.deepEqual(notificationView(state, "all").shown, []);
+      assert.equal(applyNotificationReads(state, { "sample-verification": true }), state);
     }
-    assert.equal(notificationView(notificationsSample("empty"), "all").unread, 0);
-    assert.deepEqual(notificationView(notificationsSample("empty"), "all").pinned, []);
-  });
-  it("refuses unavailable actions, unknown items and actions on pinned notices", () => {
-    assert.throws(() => updateNotification(notificationsSample("loading"), "sample-verification", "read"), /notification-preview-not-ready/);
-    assert.throws(() => updateNotification(notificationsSample("normal"), "missing", "read"), /notification-preview-item-missing/);
-    for (const control of ["read"] as const) assert.throws(() => updateNotification(notificationsSample("normal"), "sample-gap", control), /notification-preview-item-missing/);
     assert.throws(() => notificationsSample("unknown"), /notification-sample-missing/);
   });
 });
 
 describe("local command notices", () => {
-  const recovery: NotificationItem = { id: "command:k", kind: "command", priority: true, title: "Result unconfirmed", subject: "", workflow: "", detail: "1 run",
+  const recovery: NotificationItem = { id: "command:k", kind: "command", priority: true, standing: true, title: "Result unconfirmed", subject: "", workflow: "", detail: "1 run",
     tone: "warning", age: "Just now", read: false, action: "", destination: { kind: "none" } };
-  it("stay listed when the served inbox is loading or unavailable", () => {
-    for (const inbox of [{ state: "loading" }, { state: "unavailable", reason: "offline" }] as const) {
-      const merged = ready(withCommandNotices(inbox, [recovery]));
-      assert.deepEqual(notificationView(merged, "all").shown.map(item => [item.id, item.action]), [["command:k", ""]]);
-    }
+
+  it("prepends local notices to ready inbox rows while preserving their identities", () => {
+    const state = ready(notificationsSample("normal"));
+    const merged = ready(withCommandNotices(state, [recovery]));
+    assert.equal(merged.items[0], recovery);
+    assert.equal(merged.items.length, state.items.length + 1);
+    state.items.forEach((item, index) => assert.equal(merged.items[index + 1], item));
+    assert.equal(merged.pinned, state.pinned);
   });
-  it("leave a non-ready inbox alone when there is no notice", () => {
-    assert.deepEqual(withCommandNotices({ state: "loading" }, []), { state: "loading" });
+
+  it("preserves the served inbox when there are no local notices", () => {
+    for (const scenario of ["normal", "loading", "unavailable"]) {
+      const state = notificationsSample(scenario);
+      assert.equal(withCommandNotices(state, []), state);
+    }
   });
 });

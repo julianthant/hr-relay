@@ -172,6 +172,58 @@ it("resumes only an exact copied prefix and preserves already completed copy ide
   } finally { f.close(); }
 });
 
+it("resumes a prefix in full path order when directory traversal would put its files in another order", () => {
+  const f = fixture();
+  try {
+    const reports = dirname(f.report);
+    mkdirSync(join(reports, "batch"), { mode: 0o700 });
+    writeFileSync(join(reports, "batch.csv"), "summary", { mode: 0o600 });
+    writeFileSync(join(reports, "batch", "detail.csv"), "detail", { mode: 0o600 });
+    const source = f.capture(), files = copiedFiles(source.document);
+    const copiedReports = join(f.root, "files", "workspace-data", "reports");
+    const summary = join(copiedReports, "batch.csv"), detail = join(copiedReports, "batch", "detail.csv");
+    const interrupted = new Error("interrupted after copying both batch files");
+
+    assert.throws(() => writeFlatArchiveCopies(f.root, source.document, () => {
+      source.assertCurrent();
+      if (existsSync(detail)) throw interrupted;
+    }), interrupted);
+    const copied = [summary, detail].map(path => ({ path, inode: statSync(path).ino, bytes: readFileSync(path) }));
+    assert.equal(existsSync(join(copiedReports, "report.csv")), false);
+
+    writeFlatArchiveCopies(f.root, source.document, source.assertCurrent);
+    verifyCopies(f.root, files);
+    for (const { path, inode, bytes } of copied) {
+      assert.equal(statSync(path).ino, inode);
+      assert.deepEqual(readFileSync(path), bytes);
+    }
+  } finally { f.close(); }
+});
+
+it("resumes when an interruption left the next copy's parent directories empty", () => {
+  const f = fixture();
+  try {
+    const reports = dirname(f.report), nextParent = join(reports, "batch", "daily");
+    mkdirSync(nextParent, { recursive: true, mode: 0o700 });
+    writeFileSync(join(nextParent, "detail.csv"), "detail", { mode: 0o600 });
+    const source = f.capture(), files = copiedFiles(source.document);
+    const copied = join(f.root, "files", "workspace-data");
+    const packet = join(copied, "onboarding", "packet.pdf"), interrupted = new Error("interrupted after copying the packet");
+    assert.throws(() => writeFlatArchiveCopies(f.root, source.document, () => {
+      source.assertCurrent();
+      if (existsSync(packet)) throw interrupted;
+    }), interrupted);
+    const inode = statSync(packet).ino;
+    const parent = join(copied, "reports", "batch", "daily");
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+
+    writeFlatArchiveCopies(f.root, source.document, source.assertCurrent);
+    verifyCopies(f.root, files);
+    assert.equal(statSync(packet).ino, inode);
+    assert.equal(readFileSync(join(parent, "detail.csv"), "utf8"), "detail");
+  } finally { f.close(); }
+});
+
 for (const change of ["missing", "bytes", "size", "mode", "symlink", "hardlink", "extra-file", "extra-empty-directory"] as const) {
   it(`rejects copied ${change} without repairing the archive`, () => {
     const f = fixture();
@@ -293,7 +345,7 @@ it("archives a present rollback journal and records an absent workspace-data roo
   } finally { f.close(); }
 });
 
-for (const change of ["hole", "extra-empty-directory", "extra-file"] as const) {
+for (const change of ["hole", "changed-bytes", "extra-empty-directory", "future-empty-directory", "extra-file"] as const) {
   it(`refuses an interrupted copy with ${change} without modifying the prefix`, () => {
     const f = fixture();
     try {
@@ -304,11 +356,13 @@ for (const change of ["hole", "extra-empty-directory", "extra-file"] as const) {
         : selected.path.startsWith("profile/") ? join(f.stateRoot, selected.path.slice("profile/".length))
           : join(f.workspace, "data", selected.path.slice("workspace-data/".length));
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      writeFileSync(path, readFileSync(original), { mode: 0o600 });
+      const originalBytes = readFileSync(original);
+      writeFileSync(path, change === "changed-bytes" ? Buffer.alloc(originalBytes.byteLength) : originalBytes, { mode: 0o600 });
       if (change === "extra-empty-directory") mkdirSync(join(f.root, "files", "extra"), { mode: 0o700 });
+      if (change === "future-empty-directory") mkdirSync(join(f.root, "files", "workspace-data", "reports"), { recursive: true, mode: 0o700 });
       if (change === "extra-file") writeFileSync(join(f.root, "files", "extra"), "unexpected", { mode: 0o600 });
       const inode = statSync(path).ino, bytes = readFileSync(path);
-      assert.throws(() => writeFlatArchiveCopies(f.root, source.document, source.assertCurrent));
+      assert.throws(() => writeFlatArchiveCopies(f.root, source.document, source.assertCurrent), /flat-archive-copy-prefix-refused/u);
       assert.equal(statSync(path).ino, inode);
       assert.deepEqual(readFileSync(path), bytes);
       assert.equal(existsSync(join(f.root, "backup.json")), false);

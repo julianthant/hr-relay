@@ -19,7 +19,7 @@ migration, historical backups and key deletion semantics.
 | --- | --- | --- |
 | `defineBrowserStore` | Browser system ID | Factory-declared driver and session provider name the same system. Every task uses the store's exact driver declaration object. |
 | `defineServiceStore` | Service system ID | Tasks are sessionless reads without a browser driver. |
-| `defineWorkflowStore` | `workflow:<workflowId>` | Tasks are sessionless reads without a browser driver, artifacts, or providers. |
+| `defineWorkflowStore` | `workflow:<workflowId>` | Tasks are sessionless reads without a browser driver or providers. |
 
 All factories validate camelCase task keys, contract ID namespace prefixes, factory-defined tasks,
 and unique contract IDs within the store. They freeze the store and its task map. OnBase requires
@@ -39,12 +39,12 @@ prepare and commit effects. OnBase tasks also declare `exclusive: true`.
 A download session requires a read contract with `artifacts: "content-addressed"`.
 Headless tasks have no driver or sessions and use the read effect.
 
-A browser declaration carries `semantic-ready` or `unwired` status. The four currently unwired
+A browser declaration carries `semantic-ready` or `unwired` status. The three currently unwired
 stores have empty task maps and no runtime system binding. The declaration's status alone is not
 a factory check that prohibits tasks.
 
 `src/backend/runtime/browser/system-bindings.ts` owns concrete driver construction, login recipes,
-and authenticated-application verification for UCPath, CRM, I-9, Kuali, and New Kronos. Registration
+and authenticated-application verification for UCPath, CRM, I-9, OnBase, Kuali, and New Kronos. Registration
 alone does not provide those runtime bindings. Missing bindings refuse rather than substituting a
 driver. [Execution and sessions](execution-and-sessions.md) owns session acquisition and teardown.
 
@@ -87,14 +87,15 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_26 registered stores · 98 bound tasks · 0 pending contracts._
+_28 registered stores · 111 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 26 (18 read · 4 prepare · 4 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `ucpath/read-contacts-with-other-phones` | Read Emergency Contacts and Other Phone Numbers | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `contacts` | 0 (re-read every run) | bound |
 | `ucpath/read-emergency-contacts` | Read Emergency Contacts | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `contacts` | 0 (re-read every run) | bound |
 | `ucpath/stage-emergency-contact` | Stage Emergency Contact | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `contact`, `plan` | `contacts`, `stagedPageState` | — | bound |
 | `ucpath/match-emergency-contact-plan` | Probe exact Emergency Contact plan | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `contact`, `plan` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
@@ -108,6 +109,7 @@ _26 registered stores · 98 bound tasks · 0 pending contracts._
 | `ucpath/create-hire` | Submit UCPath hire | commit | create | `ucpath` (transaction) | — | `employee`, `expectedName`, `mode`, `emplId`, `profileId`, `comments` | `receipt` | — | bound |
 | `ucpath/search-person-match` | Search for person | read | search | `ucpath` (read) | — | `lastName`, `firstName`, `dob`, `ssn` | `hits`, `confirmed`, `dropped` | 4h | bound |
 | `ucpath/search-person-org` | Searching | read | search | `ucpath` (read) | — | `kind="by-eid"` + `emplId` / `kind="by-name"` + `name`, `keepNonHdh` | `results`, `selection` | 4h | bound |
+| `ucpath/search-person-org-assignments` | Search employee assignments | read | search | `ucpath` (read) | — | `kind="by-eid"`, `emplId` | `results`, `selection` | 4h | bound |
 | `ucpath/read-job-summary` | Job Summary | read | read | `ucpath` (read) | — | `emplId`, `asOf` | `pageStateId`, `emplId`, `displayedName`, `jobRows`, `rowCount`, `renderContext`, `observedAt` | 4h | bound |
 | `ucpath/read-paypath-position` | Read PayPath position data | read | read | `ucpath` (read) | — | `emplId` | `pageStateId`, `emplId`, `displayedName`, `position`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/match-paypath-work-study` | Probe PayPath work-study transaction | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
@@ -121,10 +123,15 @@ _26 registered stores · 98 bound tasks · 0 pending contracts._
 | `ucpath/verify-termination-filing-present` | Verify Current UCPath Termination Filing | read | verify | `ucpath` (read) | — | `transactionNumber`, `approvalStatus`, `effectiveDate`, `emplId`, `displayedName`, `disposition`, `expectedEmplRecord` | `kind`, `transactionId`, `emplId`, `effectiveDate`, `approvalStatus`, `displayedName`, `observedAt`, `source`, `receiptDisposition`, `authority` | 0 (re-read every run) | bound |
 | `ucpath/read-pending-termination-set` | Read Exact Pending UCPath Termination Set | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `kind`, `emplId`, `eligible`, `protected`, `observedAt`, `source` | 0 (re-read every run) | bound |
 | `ucpath/read-transaction-findings` | Read UCPath Transaction Findings | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `state`, `emplId`, `rows`, `scannedRowCount`, `completeness`, `observedAt`, `source` | 0 (re-read every run) | bound |
+| `ucpath/read-exact-transaction` | Read exact UCPath transaction | read | read | `ucpath` (read) | — | `emplId`, `transactionNumber` | `state="saved"` / `"not-saved"` / `"withdrawn"` / `"denied"` with `status`, `savedDate`, or `state="transaction-not-found"` | 0 (re-read every run) | bound |
 | `ucpath/match-pending-terminations` | Probe Pending UCPath Terminations | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `observedSet` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-pending-termination-sweep` | Select Pending UCPath Terminations | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `stagedPageState`, `emplId`, `observedName`, `selected`, `observedAt` | — | bound |
 | `ucpath/delete-pending-terminations` | Clear Pending UCPath Terminations | commit | delete | `ucpath` (transaction) | — | `emplId`, `expectedName`, `observedSet` | `cleared` | — | bound |
 | `ucpath/verify-pending-terminations-cleared` | Verify Pending UCPath Terminations Cleared | read | verify | `ucpath` (read) | — | `emplId`, `expectedName`, `observedSet` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
+
+Check in UCPath reports Approved, Pending, and Manually Processed as **Saved**. It reports Error and
+Pushed Back as **Not saved** and shows the original status and Requested date. Denied and Withdrawn
+have their own outcomes.
 
 ### `crm`
 
@@ -133,7 +140,7 @@ _26 registered stores · 98 bound tasks · 0 pending contracts._
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `crm/search-document-records` | Find latest CRM document records | read | search | `crm` (read) | — | `subjects` | `records` | 0 (re-read every run) | bound |
-| `crm/read-idocs` | Download verified CRM PDFs | read | read | `crm` (read) | — | `records`, `docIndices` | `people` | 0 (re-read every run) | bound |
+| `crm/read-idocs` | Download verified CRM PDFs | read | read | `crm` (read) | `content-addressed` | `records`, `docIndices` | `people` | 0 (re-read every run) | bound |
 | `crm/read-hire-data` | Read CRM hire data | read | read | `crm` (read) | — | `email` | `recordId`, `recordUrl`, `requestedEmail`, `personalEmail`, `workEmail`, `recordFirstName`, `recordLastName`, `department`, `recruitmentNumber`, `fields` | 0 (re-read every run) | bound |
 | `crm/read-onboarding-results` | Read unresolved CRM results | read | read | `crm` (read) | — | `query`, `records` | `records` | 1h | bound |
 | `crm/search-onboarding-records` | Cross-check identity | read | search | `crm` (read) | — | `name`, `eid` | `state="checked"` + `records` / `state="check-failed"` + `code`, `reason` | 1h | bound |
@@ -147,7 +154,7 @@ _26 registered stores · 98 bound tasks · 0 pending contracts._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `onbase/read-source-page` | Read this person's PDF page | read | read | `onbase` (read) | — | `ucpathId`, `document`, `sourcePage`, `fallback` | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | 0 (re-read every run) | bound |
+| `onbase/read-source-page` | Read this person's PDF page | read | read | `onbase` (read) | `content-addressed` | `ucpathId`, `document`, `sourcePage`, `fallback` | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | 0 (re-read every run) | bound |
 | `onbase/stage-import` | Prepare Emergency Contact import | prepare | stage | `onbase` (transaction) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `stagedPageState`, `observedEid`, `pageSha256`, `keywords` | — | bound |
 | `onbase/upload-import` | Import Emergency Contact once | commit | upload | `onbase` (transaction) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `savedDocument` | — | bound |
 | `onbase/match-import` | Find the exact saved PDF | read | match | `onbase` (read) | — | `ucpathId`, `document`, `sourcePage`, `fallback`, `pageSha256` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
@@ -170,7 +177,7 @@ _26 registered stores · 98 bound tasks · 0 pending contracts._
 
 **Kind:** browser store · **Browser system:** `servicenow` · **Driver declaration:** `unwired` · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
 
-_No tasks registered — this store is a declaration-only placeholder._
+_No tasks registered._
 
 ### `i9`
 
@@ -201,13 +208,13 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 **Kind:** browser store · **Browser system:** `old-kronos` · **Driver declaration:** `unwired` · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
 
-_No tasks registered — this store is a declaration-only placeholder._
+_No tasks registered._
 
 ### `sharepoint`
 
 **Kind:** browser store · **Browser system:** `sharepoint` · **Driver declaration:** `unwired` · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
 
-_No tasks registered — this store is a declaration-only placeholder._
+_No tasks registered._
 
 ### `extraction`
 
@@ -215,8 +222,8 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `extraction/extract-spreadsheet` | Parsing spreadsheet | read | extract | — (sessionless) | — | `artifact`, `sheet`, `headerRowIndex` | `sheets`, `sheet`, `headerRowIndex`, `headerCandidates`, `columns`, `rows`, `skippedRows` | ∞ | bound |
-| `extraction/extract-pdf-pages` | Splitting document pages | read | extract | — (sessionless) | — | `document`, `fromPage`, `toPage` | `pageCount`, `pages` | ∞ | bound |
+| `extraction/extract-spreadsheet` | Parsing spreadsheet | read | extract | — (sessionless) | `content-addressed` | `artifact`, `sheet`, `headerRowIndex` | `sheets`, `sheet`, `headerRowIndex`, `headerCandidates`, `columns`, `rows`, `skippedRows` | ∞ | bound |
+| `extraction/extract-pdf-pages` | Splitting document pages | read | extract | — (sessionless) | `content-addressed` | `document`, `fromPage`, `toPage` | `pageCount`, `pages` | ∞ | bound |
 
 ### `normalization`
 
@@ -232,8 +239,8 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `ocr/extract-form-page` | Reading form page | read | extract | — (sessionless) | `ocr.extract` | `formType`, `page`, `sourcePage` | `formType`, `source`, `readAt`, `sourceSha256`, `sourcePage`, `pageKind`, `record`, `pageFingerprint` | 4h | bound |
-| `ocr/read-approved-snapshot` | Read approved OCR snapshot | read | read | — (sessionless) | `ocr.approved-snapshot` | `snapshotId`, `sourceRunId`, `revision`, `digest` | `snapshot` | 0 (re-read every run) | bound |
+| `ocr/extract-form-page` | Reading form page | read | extract | — (sessionless) | `ocr.extract`, `content-addressed` | `formType`, `page`, `sourcePage` | `formType`, `source`, `readAt`, `sourceSha256`, `sourcePage`, `pageKind`, `record`, `pageFingerprint` | 4h | bound |
+| `ocr/read-approved-snapshot` | Read approved OCR snapshot | read | read | — (sessionless) | `ocr.approved-snapshot` | `snapshotId`, `sourceRunId`, `revision`, `digest` | `snapshot` | ∞ | bound |
 | `ocr/read-approved-record` | Verify approved OCR member | read | read | — (sessionless) | `ocr.approved-snapshot` | `approval`, `record` | `record` | 0 (re-read every run) | bound |
 | `ocr/read-approved-records` | Read approved OCR selections | read | read | — (sessionless) | `ocr.review` | `delegationNodeId`, `outcomes` | `state="ready"` + `sources` / `state="refused"` + `code` | ∞ | bound |
 
@@ -243,7 +250,7 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `roster/match-spreadsheet` | Matching against roster | read | match | — (sessionless) | — | `subjects`, `rosterFileRef`, `sheet`, `mapping`, `readAt` | `matches` | 24h | bound |
+| `roster/match-spreadsheet` | Matching against roster | read | match | — (sessionless) | `content-addressed` | `subjects`, `rosterFileRef`, `sheet`, `mapping`, `readAt` | `matches` | 24h | bound |
 
 ### `workbooks`
 
@@ -251,10 +258,10 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `workbooks/read-result` | Save workflow workbook | read | read | — (sessionless) | `workbooks.library` | [`name`, `table`] / [`kind`, `writeId`, `typeId`, `key`, `values`] | `state="saved"` + `operationId`, `libraryId`, `version` / `state="recorded"` + `operationId`, `libraryId`, `version`, `receiptState` / `state="batch-recorded"` + per-row outcomes / `state="refused"` + `code`, `message` | ∞ | bound |
-| `workbooks/read-reference` | Read retained workbook reference | read | read | — (sessionless) | `workbooks.library` | `typeId`, `keys` | `state`, `referenceDigest`, `reference` | ∞ | bound |
+| `workbooks/read-result` | Save workflow workbook | read | read | — (sessionless) | `workbooks.library` | [`name`, `table`] / [`kind`, `writeId`, `typeId`, `referenceDigest`, `key`, `values`] | `state="saved"` + `operationId`, `libraryId`, `version` / `state="recorded"` + `operationId`, `libraryId`, `version`, `receiptState` / `state="batch-recorded"` + `rows` / `state="refused"` + `code`, `message` | ∞ | bound |
+| `workbooks/read-reference` | Read retained workbook reference | read | read | — (sessionless) | `workbooks.library` | `typeId`, `keys` | `state`, `referenceDigest`, `reference`, `sources` | ∞ | bound |
 | `workbooks/read-worksheet-row-choice` | Retain the worksheet row decision | read | read | — (sessionless) | — | `choice` | `choice` | ∞ | bound |
-| `workbooks/read-reference-fields` | Compare reference fields | read | read | — (sessionless) | `workbooks.library` | `read`, `sheets`, `fields`, `approved`, `last` | `captured`, `matches`, `mismatches`, `review` | ∞ | bound |
+| `workbooks/read-reference-fields` | Compare reference fields | read | read | — (sessionless) | `workbooks.library` | `keyField`, `read`, `sheets`, `fields`, `approved`, `last`, `reviewMissing` | `captured`, `matches`, `mismatches`, `missingKey`, `missingRows`, `review` | ∞ | bound |
 
 ### `workflow:crm-doc-download`
 
@@ -262,8 +269,8 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `workflow:crm-doc-download/read-document-rows` | Resolve worksheet rows | read | read | — (sessionless) | — | `records`, `reference`, `referenceDigest` | `referenceDigest`, `state`, `people` | ∞ | bound |
-| `workflow:crm-doc-download/read-worksheet-archives` | Package worksheet archives | read | read | — (sessionless) | — | `people` | `collection`, `worksheets`, `worksheetCount`, `personCount`, `documentCount` | ∞ | bound |
+| `workflow:crm-doc-download/read-document-rows` | Resolve worksheet rows | read | read | — (sessionless) | — | `records`, `sources` | `referenceDigest`, `sourceDigests`, `state`, `people` | ∞ | bound |
+| `workflow:crm-doc-download/read-worksheet-archives` | Package worksheet archives | read | read | — (sessionless) | `content-addressed` | `people` | `collection`, `worksheets`, `worksheetCount`, `personCount`, `documentCount` | ∞ | bound |
 
 ### `workflow:emergency-contact`
 
@@ -279,17 +286,18 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `workflow:emergency-contact-member/read-approved-contact` | Map approved contact fields | read | read | — (sessionless) | — | `approval`, `record` | `emplId`, `expectedName`, `contact` | 0 (re-read every run) | bound |
+| `workflow:emergency-contact-member/read-approved-contact` | Map approved contact fields | read | read | — (sessionless) | — | `approval`, `record`, `document`, `sourcePage`, `onbaseFiling` | `emplId`, `expectedName`, `contact` | 0 (re-read every run) | bound |
 | `workflow:emergency-contact-member/read-contact-plan` | Plan ordered primary contact changes | read | read | — (sessionless) | — | `contact`, `contacts` | `target`, `changes`, `demotionLine`, `contactLine` | 0 (re-read every run) | bound |
 
 ### `workflow:i9-check`
 
-**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 2 (2 read · 0 prepare · 0 commit)
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:i9-check/read-match-outcome` | Resolve identifier match | read | read | — (sessionless) | — | `match` | `identity`, `shouldLookup` | ∞ | bound |
-| `workflow:i9-check/read-retention-row` | Match roster and derive retention | read | read | — (sessionless) | — | `input`, `initial`, `search` | `identity`, `row` | ∞ | bound |
+| `workflow:i9-check/read-employment-candidates` | Read employment candidates | read | read | — (sessionless) | — | `search` | `candidates` | ∞ | bound |
+| `workflow:i9-check/read-retention-row` | Match roster and derive retention | read | read | — (sessionless) | — | `input`, `initial`, `candidates` | `identity`, `row` | ∞ | bound |
 
 ### `workflow:i9-check-start`
 
@@ -300,8 +308,8 @@ _No tasks registered — this store is a declaration-only placeholder._
 | `workflow:i9-check-start/read-people` | Group approved I-9 sections by person | read | read | — (sessionless) | — | `request`, `selection` | `people` | ∞ | bound |
 | `workflow:i9-check-start/read-reference-conflicts` | Check for conflicting worksheet rows | read | read | — (sessionless) | — | `state`, `referenceDigest`, `reference`, `sources` | `needsChoice` | ∞ | bound |
 | `workflow:i9-check-start/read-requests` | Bind the selected roster rows | read | read | — (sessionless) | — | `request`, `people`, `reference`, `choice` | `people`, `children`, `reference`, `referenceSources` | ∞ | bound |
-| `workflow:i9-check-start/read-rows` | Collect one retention row per person | read | read | — (sessionless) | — | `batchKey`, `prepared`, `outcomes` | `batchKey`, `personCount`, `tracker`, `reference`, `people` | ∞ | bound |
-| `workflow:i9-check-start/read-publication` | Verify the results workbook and fill the tracker | read | read | — (sessionless) | — | `rows`, `workbook` | `batchKey`, `personCount`, `tracker`, `reference`, `people`, `workbook` | ∞ | bound |
+| `workflow:i9-check-start/read-rows` | Collect one retention row per person | read | read | — (sessionless) | — | `batchKey`, `prepared`, `outcomes` | `batchKey`, `personCount`, `tracker`, `reference`, `referenceSources`, `people` | ∞ | bound |
+| `workflow:i9-check-start/read-publication` | Verify the results workbook and fill the tracker | read | read | — (sessionless) | — | `rows`, `workbook` | `batchKey`, `personCount`, `tracker`, `reference`, `referenceSources`, `people`, `workbook` | ∞ | bound |
 
 ### `workflow:i9-lookup`
 
@@ -318,7 +326,7 @@ _No tasks registered — this store is a declaration-only placeholder._
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:ocr/read-source-pages` | Bind original pages | read | read | — (sessionless) | — | `request`, `rendered` | `manifest` (document, page count, fingerprint) | ∞ | bound |
-| `workflow:ocr/read-review-seed` | Build source-bound review | read | read | — (sessionless) | — | `sourceRunId`, `roster`, `manifest`, `readingId`, `formType`, `outcomes` | `sourceRunId`, `accounting`, `roster`, `formType`, `pages`, `grouping`, `records` | ∞ | bound |
+| `workflow:ocr/read-review-seed` | Build source-bound review | read | read | — (sessionless) | — | `sourceRunId`, `roster`, `manifest`, `readingId`, `formType`, `extractWithOcr`, `outcomes` | `sourceRunId`, `accounting`, `roster`, `formType`, `pages`, `grouping`, `records` | ∞ | bound |
 | `workflow:ocr/read-result` | Retain identity outcomes | read | read | — (sessionless) | — | `review`, `outcomes` | `review`, `identities` | ∞ | bound |
 
 ### `workflow:ocr-page`
@@ -334,7 +342,7 @@ _No tasks registered — this store is a declaration-only placeholder._
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
 
-_No tasks registered — this store is a declaration-only placeholder._
+_No tasks registered._
 
 ### `workflow:onboarding`
 
@@ -344,7 +352,7 @@ _No tasks registered — this store is a declaration-only placeholder._
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:onboarding/read-write-plan` | Verify the reviewed hire path | read | read | — (sessionless) | — | `mode`, `plan`, `subject`, `match`, `lookup`, `findings`, `approval` | `roster`, `hire`, `subject`, `i9`, `comments` | 0 (re-read every run) | bound |
 | `workflow:onboarding/read-hire-plan` | Validate hire data | read | read | — (sessionless) | — | `crm`, `roster`, `postalCodeOverride`, `configuredJobEndDate` | `recordId`, `roster`, `employee`, `postalCodeOverride`, `jobEndDateSource`, `ssnState` | ∞ | bound |
-| `workflow:onboarding/match-hire-subject` | Check UCPath duplicate identity | read | match | — (sessionless) | — | `mode`, `firstName`, `lastName`, `match` | `state="new-hire"` + `candidateEids` / `state="existing-person"` + `person` / `state="review-required"` + `candidates` | ∞ | bound |
+| `workflow:onboarding/match-hire-subject` | Check UCPath duplicate identity | read | match | — (sessionless) | — | `mode`, `firstName`, `lastName`, `ssnSearched`, `match` | `state="new-hire"` + `candidateEids` / `state="existing-person"` + `person`, `matchedBy` / `state="review-required"` + `candidates` | ∞ | bound |
 | `workflow:onboarding/read-i9-lookup` | Retain delegated I-9 lookup | read | read | — (sessionless) | — | `subject`, `expectedItemId`, `outcomes` | `state="not-required"` + `subjectState` / `state="checked"` + `childRunId`, `result` | ∞ | bound |
 | `workflow:onboarding/read-i9-profile-plan` | Plan I-9 profile creation | read | read | — (sessionless) | — | `plan`, `lookup` | `state="not-required"` + `subjectState` / `state="existing-profile"` + `profileId`, `i9Status` / `state="review-required"` + `reason` / `state="creation-required"` + `request` | ∞ | bound |
 
@@ -364,12 +372,12 @@ _No tasks registered — this store is a declaration-only placeholder._
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:separations/match-termination-type` | Match Termination Type | read | match | — (sessionless) | — | `terminationType`, `observedOptions`, `documentNumber` | `terminationType`, `classification`, `template`, `reasonCode`, `observedOptionCount` | ∞ | bound |
-| `workflow:separations/match-identity` | Identity Comparison | read | match | — (sessionless) | — | `protectedBindings`, `documentNumber`, `documentName`, `documentEid`, `emplId`, `emplIdSource`, `jobSummary`, `nameSelection`, `plan` | `packet`, `approvalRequired`, `evidenceDigest` | ∞ | bound |
+| `workflow:separations/match-identity` | Identity Comparison | read | match | — (sessionless) | — | `protectedBindings`, `documentNumber`, `documentName`, `documentEid`, `emplId`, `emplIdSource`, `jobSummary`, `nameSelection`, `searchedEmployeeId`, `plan` | `packet`, `approvalRequired`, `evidenceDigest` | ∞ | bound |
 | `workflow:separations/verify-identity-approval` | Identity Approval | read | verify | — (sessionless) | — | `packet`, `evidenceDigest`, `approval` | `documentNumber`, `approved`, `jobs` | ∞ | bound |
 | `workflow:separations/match-department-option` | Match Department Option | read | match | — (sessionless) | — | `deptId`, `department`, `observedOptions`, `documentNumber` | `option`, `departmentCode`, `optionDescription`, `ucpathDepartment`, `observedOptionCount` | ∞ | bound |
 | `workflow:separations/read-separation-plan` | Separation Plan | read | read | — (sessionless) | — | `documentNumber`, `employeeName`, `lastDayWorked`, `separationDate`, `observedAt` | `documentNumber`, `employeeName`, `kualiLastDayWorked`, `kualiSeparationDate`, `asOfDate`, `timecardWindow` | ∞ | bound |
-| `workflow:separations/match-separation-subject` | Separation Subject | read | match | — (sessionless) | — | `operatorEmployeeId`, `documentNumber`, `employeeName`, `documentEid`, `nameSelection` | `emplId`, `emplIdSource`, `searchedName`, `candidateCount` | ∞ | bound |
-| `workflow:separations/match-active-employment` | Select Employment | read | match | — (sessionless) | — | `documentNumber`, `jobSummary` | `rowIndex`, `emplRecord`, `hrStatus`, `businessUnit`, `deptId`, `department`, `payrollTitleCode`, `payrollTitle`, `effectiveDate`, `rowCount` | ∞ | bound |
+| `workflow:separations/match-separation-subject` | Separation Subject | read | match | — (sessionless) | — | `operatorEmployeeId`, `documentNumber`, `documentEid`, `searchSelection` | `emplId`, `emplIdSource`, `searchedEmployeeId`, `candidateCount` | ∞ | bound |
+| `workflow:separations/match-active-employment` | Select Employment | read | match | — (sessionless) | — | `documentNumber`, `jobSummary`, `request` | `rowIndex`, `emplRecord`, `hrStatus`, `businessUnit`, `deptId`, `department`, `payrollTitleCode`, `payrollTitle`, `effectiveDate`, `rowCount` | ∞ | bound |
 | `workflow:separations/read-separation-dates` | Reconcile Separation Dates | read | read | — (sessionless) | — | `plan`, `timekeeperInitials`, `lastPunchDate`, `sickDates`, `holidayDates`, `unclassifiedPayCodes`, `observedWindow` | `lastDayWorked`, `separationDate`, `terminationEffectiveDate`, `kualiLastDayWorked`, `kualiSeparationDate`, `lastDayWorkedChanged`, `separationDateChanged`, `latestSickDate`, `firstHolidayDate`, `latestHolidayDate`, `separationDeterminingLeave`, `unclassifiedPayCodes`, `terminationComments`, `dateChangeComments`, `source` | ∞ | bound |
 | `workflow:separations/verify-termination-receipt` | Verify Termination Receipt | read | verify | — (sessionless) | — | `proof`, `disposition`, `approvedEmplId`, `expectedEffectiveDate` | `transactionNumber`, `approvalStatus`, `effectiveDate`, `emplId`, `displayedName`, `disposition` | ∞ | bound |
 
@@ -380,6 +388,14 @@ _No tasks registered — this store is a declaration-only placeholder._
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:work-study/read-transaction-plan` | Plan work-study transaction | read | read | — (sessionless) | — | `input`, `read` | `emplId`, `name`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments`, `current` | ∞ | bound |
+
+### `workflow:ucpath-check`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:ucpath-check/read-job-row` | Read current job row | read | read | — (sessionless) | — | `emplId`, `search` | `state="found"` + `jobStatus`, `terminationDate` / `state="not-found"` / `state="multiple-matches"` | ∞ | bound |
 
 ### Pending contracts (declared by a descriptor, no store implementation)
 
@@ -394,11 +410,13 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 
 | Store | Current responsibilities |
 | --- | --- |
-| `ucpath` | Person Organizational Summary search and Job Summary reads; termination filing probes, staging, submission, and verification; exact pending termination set reads, sweep staging, deletion, and verification. The driver declaration is `driver-declaration.ts`; the worker session provider is `session-provider.ts`. |
-| `crm` | Onboarding record and onboarding date reads. Both tasks use the same driver declaration. `read-onboarding-record` and `read-onboarding-dates` remain separate registered tasks. |
+| `ucpath` | Person and employment reads, plus protected hire, termination, pending sweep, PayPath work-study, and Emergency Contact operations. |
+| `crm` | Onboarding record and date reads, hire-data reads, identity verification, document search, and verified PDF downloads. |
 | `kuali` | Separation action search and document read; finalization probe, field staging, Save, and saved-field verification. The driver commits only through the registered Save control. Saving field values does not advance the document workflow. |
 | `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
-| `onbase`, `servicenow`, `i9`, `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. OnBase's session provider still declares exclusivity. |
+| `onbase` | Source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
+| `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
+| `servicenow`, `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
 | `extraction` | Spreadsheet extraction and PDF page rendering to content-addressed artifacts. |
 | `normalization` | Contact normalization rules and optional Census or Nominatim geocode advice for operator review. It does not apply changes to an HR system. |
 | `ocr` | Form-page instruction construction, `ocr.extract` provider invocation, and response admission through `admitOcrExtraction`. A partial or mismatched form answer refuses. |
@@ -422,19 +440,21 @@ composes `geocode.census` and `geocode.nominatim` adapters from
 Nominatim when the first provider is unavailable or invalid. Other addresses use Nominatim.
 The result distinguishes complete advice, ambiguous fields, and unavailable advice.
 
-The worker composition does not provide an `ocr.extract` adapter. The OCR task and contract exist,
-but provider availability remains a separate admission requirement.
+`src/backend/app/composition/worker-compose.ts` creates the ChatGPT OCR adapter and
+`src/backend/app/composition/worker/run-resources.ts` injects it for `ocr.extract`. A usable
+ChatGPT connection remains an execution requirement.
 `tests/support/fixtures/backend/deterministic-provider.ts` is a scripted test harness.
 
 ## 3 · Workflow consumers
 
-`src/backend/app/registries/workflow-registry.ts` registers two workflow modules.
-Their store lists are derived from compiled contract namespaces, not maintained separately.
+`src/workflows/registry.ts` lists public, Assistant-only, and child-only workflows.
+`src/backend/app/registries/workflow-registry.ts` composes their modules from compiled contract
+namespaces. These examples show two of those compositions.
 
 | Workflow | Stores used | Composition |
 | --- | --- | --- |
 | `person-lookup` | `ucpath`, `crm`, `workbooks`, `workflow:person-lookup` | UCPath search, CRM cross-verification, active-status fold, conditional CRM dates, and the optional reference spreadsheet check. The active-status fold uses `always-rerun`; page reads use checkpoints. |
-| `separations` | `kuali`, `ucpath`, `new-kronos`, `workflow:separations` | Kuali document facts, subject and employment resolution, timecard reads, date reconciliation, identity authority, pending termination sweep, termination filing, receipt validation, and Kuali field save. |
+| `separations` | `kuali`, `ucpath`, `new-kronos`, `workbooks`, `workflow:separations` | Kuali document facts, subject and employment resolution, timecard reads, date reconciliation, identity authority, pending termination sweep, termination filing, receipt validation, and Kuali field save. |
 
 Browser task reuse does not bypass the workflow's gates, write policy, freshness, or evidence
 requirements. A pure fold can still refuse; a registered task is not proof that the dashboard is
@@ -442,15 +462,13 @@ wired to that workflow.
 
 ## 4 · Not built yet
 
-- `onbase`, `servicenow`, `i9`, `old-kronos`, and `sharepoint` have no semantic task implementations
+- `servicenow`, `old-kronos`, and `sharepoint` have no semantic task implementations
   or runtime browser bindings.
-- The worker has no `ocr.extract` adapter; the ChatGPT connection and its OCR provider wiring remain
-  planned work.
 - Kuali document advancement controls such as Send Back and Mark Complete are not exposed by its
   current commit path.
 
-Start plans retain accepted run input and options without a worker count. Schema 6 removes the
-`workers` field through stopped upgrade; Sessions owns explicit additions to the standing pool.
+Start plans retain accepted run input and options without a worker count. Sessions owns explicit
+additions to the standing pool.
 
 The startup flat-store backup and empty-profile migration are owned by storage admission; see
 [the backup contract](clock-config-secrets.md#private-onboarding-custody). No flat data is carried into sign-up.

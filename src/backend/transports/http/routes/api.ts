@@ -34,6 +34,7 @@ import { operatorMutationIngressGuard, operatorOpaqueIngressGuard } from "./oper
 import { type RequestIdentityCheckpoint } from "../request-identity.js";
 import { failureStatus, wireError } from "./failure-status.js";
 import { preflightRunnerTimeout } from "../../../../models/preflight/preflight.js";
+import { readBoundedUpload } from "./bounded-upload.js";
 
 // Only fixed recorder failure tokens may travel from exception messages to the log.
 const debugReportCauseTokens = new Set([
@@ -120,23 +121,10 @@ export function createDashboardApp(deps: DashboardAppDeps): DashboardApp {
     const now = deps.bootstrap.clock.nowMs();
     if (now - reportWindow >= 60_000) { reportWindow = now; reportCount = 0; }
     if (++reportCount > 30) return c.json(wireError("DEBUG_REPORT_RATE_LIMIT", "Too many dashboard error reports; retry in one minute.", true), 429);
-    const reader = c.req.raw.body?.getReader();
-    const chunks: Uint8Array[] = [];
-    let bytes = 0;
-    if (reader !== undefined) {
-      for (;;) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        bytes += chunk.value.byteLength;
-        if (bytes > 64 * 1024) { await reader.cancel(); return c.json(wireError("DEBUG_REPORT_SIZE_LIMIT", "Dashboard error reports are limited to 64 KiB.", false), 413); }
-        chunks.push(chunk.value);
-      }
-    }
-    const combined = new Uint8Array(bytes);
-    let offset = 0;
-    for (const chunk of chunks) { combined.set(chunk, offset); offset += chunk.byteLength; }
+    const bytes = await readBoundedUpload(c.req.raw.body, 64 * 1024);
+    if (bytes === undefined) return c.json(wireError("DEBUG_REPORT_SIZE_LIMIT", "Dashboard error reports are limited to 64 KiB.", false), 413);
     let input: unknown;
-    try { input = JSON.parse(new TextDecoder().decode(combined)); }
+    try { input = JSON.parse(new TextDecoder().decode(bytes)); }
     catch { return c.json(wireError("DEBUG_REPORT_INVALID", "Dashboard error report must be valid JSON.", false), 400); }
     const parsed = DashboardErrorReportSchema.safeParse(input);
     if (!parsed.success || !dashboardReportAccepted(parsed.data)) return c.json(wireError("DEBUG_REPORT_INVALID", "Dashboard error report fields are invalid.", false), 400);

@@ -6,6 +6,7 @@ import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
+import { runDetailDecisions } from "../decisions/decision-answer.js";
 import { availableSections } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
@@ -372,6 +373,7 @@ export function buildRunDetail(
   } as const;
   const referenceReviews = new Set([...(row?.openGates ?? []), ...(row?.resolvedGates ?? [])].map(gate => gate.gate));
   const untaken = untakenBranchNodes(row);
+  const nativeById = new Map(nativeRecords.map(record => [record.eventId, record]));
   for (const span of row?.taskSpans ?? []) {
     const nodeId = nodeIdOfTaskSpanPath(span.spanPath);
     if (omitUnownedReference(nodeId) || nodeId !== undefined && (untaken.has(nodeId)
@@ -384,7 +386,7 @@ export function buildRunDetail(
       : spanReason === undefined
         ? { state: "absent", reason: "this step did not run; its span recorded no reason" } as const
         : { state: "present", reason: spanReason } as const;
-    const record = nativeRecords.find(record => record.eventId === span.nativeEventId);
+    const record = span.nativeEventId === undefined ? undefined : nativeById.get(span.nativeEventId);
     if (record?.payload.kind !== "span" || !("runId" in record.payload.event)
       || record.payload.event.spanPath !== span.spanPath || record.payload.event.attempt !== span.attempt) {
       throw new LogIdentityRefusedError("task span has no exact native event identity");
@@ -480,7 +482,7 @@ export function buildRunDetail(
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
     ...(review === undefined || review.invalidatedCorrections.length === 0 ? {} : { ocrReviewChanges: review.invalidatedCorrections }),
     ...(childRetry === undefined ? {} : { childRetry }),
-    ...(decision === undefined ? {} : { decision }),
+    ...runDetailDecisions(deps, authority, workflowAvailable, decision),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
     ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}
       : { heldBeforeStart: { queuedAt: authority.envelope.enqueuedAt, pausedAt: authority.pause.pausedAt } }),
@@ -536,7 +538,6 @@ export function buildRunDetail(
       attempts: authority.envelope.attempt,
     },
     ...(captures === undefined ? {} : { captures }),
-
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
     availableSections: availableSections(workflowAvailable, authority, deps.trust, captures, reviewAvailable),
   }, authority, id => deps.authority.getRun(id));

@@ -1,14 +1,15 @@
 /** The separation DATE reconciliation — the fold that decides what a real termination is filed on, from the timecard's last punch, the Kuali form's dates, and the leave the card showed. */
 import { z } from "zod";
-import { IsoInstantSchema } from "../identity/ids.js";
 import type { KualiDateField } from "../../models/ui/kuali-separation-document.js";
-import { PACIFIC_TIME_ZONE } from "../../models/dashboard/search-calendar.js";
-
-/** `MM/DD/YYYY`, the spelling Kuali, UCPath Smart HR and WFD all render. */
-export const SeparationDateSchema = z.string().regex(
-  /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/u,
-  "a separation date must be MM/DD/YYYY",
-);
+import {
+  addSeparationDays,
+  isLaterSeparationDate,
+  laterOf,
+  pacificCalendarDay,
+  requireEpoch,
+  SeparationDateSchema,
+  shiftMonths,
+} from "../time/separation-calendar.js";
 
 export const SEPARATION_PLAN_REFUSAL_CODES = [
   /** The form carries no employee name; nothing downstream can search on one. */
@@ -20,8 +21,7 @@ export const SEPARATION_PLAN_REFUSAL_CODES = [
   /** A future date is later than the document read's day. */
   "separation-date-in-future",
 ] as const;
-export const SeparationPlanRefusalCodeSchema = z.enum(SEPARATION_PLAN_REFUSAL_CODES);
-export type SeparationPlanRefusalCode = z.infer<typeof SeparationPlanRefusalCodeSchema>;
+const SeparationPlanRefusalCodeSchema = z.enum(SEPARATION_PLAN_REFUSAL_CODES);
 
 export const RECONCILED_DATE_REFUSAL_CODES = [
     /* The read succeeded and still established no worked day, so it is refused for the same reason the failed read is: no path through this workflow files a termination on a date nobody read. */
@@ -30,15 +30,14 @@ export const RECONCILED_DATE_REFUSAL_CODES = [
   "leave-date-outside-window",
   "separation-date-in-future",
 ] as const;
-export const ReconciledDateRefusalCodeSchema = z.enum(RECONCILED_DATE_REFUSAL_CODES);
-export type ReconciledDateRefusalCode = z.infer<typeof ReconciledDateRefusalCodeSchema>;
+const ReconciledDateRefusalCodeSchema = z.enum(RECONCILED_DATE_REFUSAL_CODES);
 
 /** The window the New Kronos timecard is read over, both bounds inclusive. */
 export const TimecardWindowSchema = z.strictObject({
   start: SeparationDateSchema,
   end: SeparationDateSchema,
 });
-export type TimecardWindow = z.infer<typeof TimecardWindowSchema>;
+type TimecardWindow = z.infer<typeof TimecardWindowSchema>;
 
 export const SeparationPlanSchema = z.strictObject({
   documentNumber: z.string().min(1),
@@ -54,7 +53,7 @@ export const SeparationPlanSchema = z.strictObject({
 });
 export type SeparationPlan = z.infer<typeof SeparationPlanSchema>;
 
-export const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
+const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("planned"), plan: SeparationPlanSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -62,11 +61,11 @@ export const SeparationPlanResolutionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
+type SeparationPlanResolution = z.infer<typeof SeparationPlanResolutionSchema>;
 
 /** Where a reconciled date came from — the wording a Kuali comment names as its authority. */
-export const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
-export type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
+const SeparationDateSourceSchema = z.enum(["kronos-timesheet", "operator"]);
+type SeparationDateSource = z.infer<typeof SeparationDateSourceSchema>;
 
 export const ReconciledSeparationDatesSchema = z.strictObject({
     /* The physical last day worked — what the UCPath override field is filed with; `source` names which authority established it, so the identity packet and its digest bind it. */
@@ -96,9 +95,9 @@ export const ReconciledSeparationDatesSchema = z.strictObject({
   /** Which authority established these dates (see `lastDayWorked`). */
   source: SeparationDateSourceSchema,
 });
-export type ReconciledSeparationDates = z.infer<typeof ReconciledSeparationDatesSchema>;
+type ReconciledSeparationDates = z.infer<typeof ReconciledSeparationDatesSchema>;
 
-export const ReconciledDatesResolutionSchema = z.discriminatedUnion("state", [
+const ReconciledDatesResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("reconciled"), dates: ReconciledSeparationDatesSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -106,80 +105,7 @@ export const ReconciledDatesResolutionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type ReconciledDatesResolution = z.infer<typeof ReconciledDatesResolutionSchema>;
-
-/* ── Calendar primitives ──────────────────────────────────────────────────── */
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Reject calendar rollover instead of normalizing an invalid date. */
-export function parseSeparationDate(value: string): number | null {
-  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/u.exec(value);
-  if (match === null) return null;
-  const [, month = "", day = "", year = ""] = match;
-  const at = Date.UTC(Number(year), Number(month) - 1, Number(day));
-  const round = new Date(at);
-  if (round.getUTCFullYear() !== Number(year)) return null;
-  if (round.getUTCMonth() + 1 !== Number(month)) return null;
-  if (round.getUTCDate() !== Number(day)) return null;
-  return at;
-}
-
-function requireEpoch(value: string, label: string): number {
-  const at = parseSeparationDate(value);
-  if (at === null) {
-    throw new Error(
-      `${label} ${JSON.stringify(value)} is not a real MM/DD/YYYY calendar day; every producer feeding `
-      + "this fold parses its own dates, so an unparseable one here means a caller fabricated it",
-    );
-  }
-  return at;
-}
-
-/** UTC epoch milliseconds → `MM/DD/YYYY`. */
-export function formatSeparationDate(at: number): string {
-  const value = new Date(at);
-  const month = String(value.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(value.getUTCDate()).padStart(2, "0");
-  return SeparationDateSchema.parse(`${month}/${day}/${String(value.getUTCFullYear())}`);
-}
-
-/** `left` is strictly later than `right`. Both must be real calendar days. */
-export function isLaterSeparationDate(left: string, right: string): boolean {
-  return requireEpoch(left, "date") > requireEpoch(right, "date");
-}
-
-/** The later of two dates; ties return `left`. */
-function laterOf(left: string, right: string): string {
-  return isLaterSeparationDate(right, left) ? right : left;
-}
-
-export function addSeparationDays(value: string, days: number): string {
-  return formatSeparationDate(requireEpoch(value, "date") + days * DAY_MS);
-}
-
-/** Shift a date by whole months, clamping the day to the target month's length; clamping lands WIDER, and wider is the safe direction for a read window. */
-export function shiftMonths(value: string, months: number): string {
-  const at = new Date(requireEpoch(value, "date"));
-  const year = at.getUTCFullYear();
-  const month = at.getUTCMonth() + months;
-  const lastDayOfTarget = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  const day = Math.min(at.getUTCDate(), lastDayOfTarget);
-  return formatSeparationDate(Date.UTC(year, month, day));
-}
-
-/** The Pacific calendar day an instant falls on, as `MM/DD/YYYY`; `Intl` rather than an offset table, because US Pacific observes DST and this comparison decides a real separation. */
-export function pacificCalendarDay(instant: string): string {
-  const at = new Date(IsoInstantSchema.parse(instant));
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: PACIFIC_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(at);
-  const part = (type: string): string => parts.find((entry) => entry.type === type)?.value ?? "";
-  return SeparationDateSchema.parse(`${part("month")}/${part("day")}/${part("year")}`);
-}
+type ReconciledDatesResolution = z.infer<typeof ReconciledDatesResolutionSchema>;
 
 /** The New Kronos search window a pair of Kuali dates implies, with the month shift clamped rather than overflowing; the buffer is the measured answer, since narrower windows missed timecards. */
 export function computeTimecardWindow(
@@ -203,7 +129,7 @@ function dateFieldValue(field: KualiDateField): string | null {
 }
 
 /** Refuse invalid document facts before paying for external browser reads. */
-export function planSeparation(input: Readonly<{
+export function planSeparationDates(input: Readonly<{
   documentNumber: string;
   employeeName: { state: "present"; value: string } | { state: "absent"; reason: string };
   lastDayWorked: KualiDateField;

@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, openSync, closeSync, readSync, fsyncSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { localDatePart } from "../../../rules/time/clock.js";
@@ -11,10 +12,49 @@ import { developmentDebugMirrorEnabled } from "../../../models/config/secrets.js
 import { diagnosticRequestRoute } from "../../../models/events/debug-report.js";
 import { descriptorStatus, fileChanged, fileModified, fileStatus, privateFileNumber } from "../file-identity.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile } from "../private-path.js";
+import { lockWindowsFileDescriptor, NATIVE_BRIDGE_VERSION } from "../windows-private-path.js";
 import { DebugTimelineAppendSchema, type DebugTimelineAppend } from "./log-mutations.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const BOOT_LOG = "boot.jsonl";
+type FileStatus = ReturnType<typeof descriptorStatus>;
+const sameFile = (left: FileStatus, right: FileStatus | undefined): boolean => right !== undefined && left.dev === right.dev && left.ino === right.ino;
+
+function loadFlock(): (fd: number) => boolean {
+  const native: unknown = createRequire(import.meta.url)("koffi");
+  if (typeof native !== "object" || native === null || !("version" in native) || native.version !== NATIVE_BRIDGE_VERSION
+    || !("load" in native) || typeof native.load !== "function") throw new Error("boot-log-native-lock-unavailable");
+  const library: unknown = Reflect.apply(native.load, native, [null]);
+  if (typeof library !== "object" || library === null || !("func" in library) || typeof library.func !== "function") throw new Error("boot-log-native-lock-unavailable");
+  const flock: unknown = Reflect.apply(library.func, library, ["int flock(int fd, int operation)"]);
+  if (typeof flock !== "function") throw new Error("boot-log-native-lock-unavailable");
+  const LOCK_EX = 2;
+  return fd => Reflect.apply(flock, undefined, [fd, LOCK_EX]) === 0;
+}
+
+let flock: ReturnType<typeof loadFlock> | undefined;
+function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, file: FileStatus) => T): T | "not-current" {
+  let fd: number;
+  try { fd = openSync(path, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600); }
+  catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "not-current";
+    throw error;
+  }
+  let unlock: (() => void) | undefined;
+  try {
+    // Windows locks a byte beyond the spool cap so ordinary reads can still proceed.
+    if (process.platform === "win32") unlock = lockWindowsFileDescriptor(fd, MAX_BYTES + 1);
+    else if (!(flock ??= loadFlock())(fd)) throw new Error("boot-log-file-lock-failed");
+    const file = descriptorStatus(fd), named = fileStatus(path, true);
+    if (named !== undefined && !named.isFile()) throw new Error("boot-log-path-unsafe");
+    // A descriptor opened before retirement may now refer to an archived or unlinked spool.
+    if (!sameFile(file, named)) return "not-current";
+    return use(fd, file);
+  } finally {
+    try { unlock?.(); } finally { closeSync(fd); }
+  }
+}
+
 function bootLogPaths(root: string) {
   const directory = join(root, "logs"), current = join(directory, BOOT_LOG);
   for (const target of [directory, current]) {
@@ -51,38 +91,39 @@ export function appendLocalDebug(input: { stateRoot: string; build: string; now:
     occurredAt: input.now.toISOString(), recordedAt: input.now.toISOString(), retentionDate: localDatePart(input.now),
     payload: { kind: "debug", event }, source: { kind: "native" } });
   const line = `${canonicalJsonStringify(record)}\n`;
-  const current = fileStatus(path, true), lineBytes = Buffer.byteLength(line);
+  const lineBytes = Buffer.byteLength(line);
   if (lineBytes > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const logs = fileStatus(directory);
   if (!logs.isDirectory() || privatePathRejects(directory, logs, "private")) throw new Error("boot-log-path-unsafe");
-  const assertAppendTarget = (file: ReturnType<typeof descriptorStatus>): void => {
-    if (!file.isFile() || privateFileNumber(file.nlink) !== 1 || privatePathRejects(path, file, "private")) throw new Error("boot-log-path-unsafe");
-  };
-  if (current !== undefined) assertAppendTarget(current);
-  const rotate = current !== undefined && privateFileNumber(current.size) + lineBytes > MAX_BYTES;
-  if (rotate) {
-    // Profile-local maintenance owns one spool path. Selection writes only to the machine spool.
-    if (event.category !== "session" || current.size > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
-    const last = bootLogSegments(directory).at(-1);
-    const generation = BigInt(last?.slice(BOOT_LOG.length + 1) ?? "0") + 1n;
-    const archive = `${path}.${generation}`;
-    if (fileStatus(archive, true) !== undefined) throw new Error("boot-log-path-unsafe");
-    replacePrivateFile(path, archive);
-    fsyncPath(directory);
+  const write = process.platform === "win32" ? constants.O_RDWR : constants.O_WRONLY;
+  let rotated = false;
+  for (;;) {
+    if (!sameFile(logs, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
+    const current = fileStatus(path, true);
+    if (current !== undefined && !current.isFile()) throw new Error("boot-log-path-unsafe");
+    const appended = withLockedBootLog(path, write | constants.O_APPEND | constants.O_CREAT, (fd, file) => {
+      if (!sameFile(logs, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
+      assertBootLogFile(path, file, true);
+      if (privateFileNumber(file.size) + lineBytes > MAX_BYTES) {
+        // Profile-local maintenance owns one spool path. Selection writes only to the machine spool.
+        if (event.category !== "session" || file.size > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
+        const last = bootLogSegments(directory).at(-1);
+        const generation = BigInt(last?.slice(BOOT_LOG.length + 1) ?? "0") + 1n;
+        const archive = `${path}.${generation}`;
+        if (fileStatus(archive, true) !== undefined) throw new Error("boot-log-path-unsafe");
+        replacePrivateFile(path, archive);
+        fsyncPath(directory);
+        rotated = true;
+        return false;
+      }
+      appendFileSync(fd, line);
+      fsyncSync(fd);
+      if (rotated) fsyncPath(directory);
+      return true;
+    });
+    if (appended === true) break;
   }
-  const create = current === undefined || rotate ? constants.O_CREAT : 0;
-  const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NONBLOCK | constants.O_NOFOLLOW | create, 0o600);
-  try {
-    const opened = descriptorStatus(fd), named = fileStatus(path), parent = fileStatus(directory);
-    assertAppendTarget(opened);
-    if (opened.dev !== named.dev || opened.ino !== named.ino || parent.dev !== logs.dev || parent.ino !== logs.ino
-      || (!rotate && current !== undefined && (opened.dev !== current.dev || opened.ino !== current.ino))) throw new Error("boot-log-path-unsafe");
-    if (privateFileNumber(opened.size) + lineBytes > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
-    appendFileSync(fd, line);
-    fsyncSync(fd);
-  } finally { closeSync(fd); }
-  if (rotate) fsyncPath(directory);
   mirrorDebugEvent({ ...record, event });
 }
 
@@ -121,28 +162,33 @@ function parseLocalDebugLog(content: string) {
   });
 }
 
-const fileIdentity = (stats: ReturnType<typeof descriptorStatus>) => [stats.dev, stats.ino, stats.size, fileModified(stats), fileChanged(stats)].join(":");
+const fileIdentity = (stats: FileStatus) => [stats.dev, stats.ino, stats.size, fileModified(stats), fileChanged(stats)].join(":");
+
+function assertBootLogFile(path: string, file: FileStatus, requirePrivate: boolean): void {
+  if (!file.isFile() || privateFileNumber(file.nlink) !== 1 || requirePrivate && privatePathRejects(path, file, "private")) throw new Error("boot-log-path-unsafe");
+}
+
+function readBootLogContent(fd: number, before: FileStatus): string {
+  if (before.size > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
+  const size = privateFileNumber(before.size), bytes = Buffer.alloc(size + 1);
+  let count = 0;
+  while (count < bytes.length) {
+    const read = readSync(fd, bytes, count, bytes.length - count, count);
+    if (read === 0) break;
+    count += read;
+  }
+  if (count !== size || fileIdentity(before) !== fileIdentity(descriptorStatus(fd))) throw new Error("boot-log-concurrent-write");
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, count)); }
+  catch { throw new Error("boot-log-invalid"); }
+}
 
 function readLocalDebugFile(path: string) {
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = descriptorStatus(descriptor);
-    if (!before.isFile() || privateFileNumber(before.nlink) !== 1 || privatePathRejects(path, before, "private")) throw new Error("boot-log-path-unsafe");
-    if (before.size > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
-    const size = privateFileNumber(before.size);
-    const bytes = Buffer.alloc(size + 1);
-    let count = 0;
-    while (count < bytes.length) {
-      const read = readSync(descriptor, bytes, count, bytes.length - count, count);
-      if (read === 0) break;
-      count += read;
-    }
-    if (count !== size) throw new Error("boot-log-concurrent-write");
-    let content: string;
-    try { content = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, count)); }
-    catch { throw new Error("boot-log-invalid"); }
-    const records = parseLocalDebugLog(content);
-    if (fileIdentity(before) !== fileIdentity(descriptorStatus(descriptor)) || fileIdentity(before) !== fileIdentity(fileStatus(path))) throw new Error("boot-log-concurrent-write");
+    assertBootLogFile(path, before, true);
+    const records = parseLocalDebugLog(readBootLogContent(descriptor, before));
+    if (fileIdentity(before) !== fileIdentity(fileStatus(path))) throw new Error("boot-log-concurrent-write");
     return records;
   } finally { closeSync(descriptor); }
 }
@@ -161,22 +207,29 @@ export function readLocalDebugLog(stateRoot: string) {
 
 function captureLocalDebugLog(stateRoot: string) {
   const { current, directory } = bootLogPaths(stateRoot);
-  const paths = () => [...bootLogSegments(directory).map(name => join(directory, name)), current];
-  const read = (path: string) => {
-    const file = fileStatus(path, true);
-    if (file === undefined) return undefined;
-    if (!file.isFile() || (path !== current && (privateFileNumber(file.nlink) !== 1 || privatePathRejects(path, file, "private")))) throw new Error("boot-log-path-unsafe");
-    if (file.size > MAX_BYTES) throw new Error("boot-log-cap-exceeded");
-    return readFileSync(path, "utf8");
+  const parent = fileStatus(directory, true);
+  const assertParent = () => {
+    if (parent === undefined || !sameFile(parent, fileStatus(directory))) throw new Error("boot-log-path-unsafe");
   };
-  const files = paths().map(path => ({ path, content: read(path) }));
-  const records = files.flatMap(file => file.content === undefined ? [] : parseLocalDebugLog(file.content));
+  const files = [...bootLogSegments(directory).map(name => join(directory, name)), current].flatMap(path => {
+    const captured = withLockedBootLog(path, constants.O_RDONLY, (fd, file) => {
+      assertParent();
+      assertBootLogFile(path, file, path !== current);
+      // A new active descriptor may be open before its writer acquires the lock.
+      if (path === current && privateFileNumber(file.size) === 0) return undefined;
+      return { path, content: readBootLogContent(fd, file), identity: fileIdentity(file) };
+    });
+    return captured === undefined || captured === "not-current" ? [] : [captured];
+  });
+  const records = files.flatMap(file => parseLocalDebugLog(file.content));
   const remove = () => {
-    const remaining = paths();
-    if (remaining.length !== files.length || files.some((file, index) => remaining[index] !== file.path || read(file.path) !== file.content)) {
-      throw new Error("boot-log-import-concurrent-write");
+    for (const pending of files) {
+      withLockedBootLog(pending.path, constants.O_RDONLY, (fd, file) => {
+        assertParent();
+        assertBootLogFile(pending.path, file, pending.path !== current);
+        if (fileIdentity(file) === pending.identity && readBootLogContent(fd, file) === pending.content) unlinkSync(pending.path);
+      });
     }
-    for (const file of files) if (file.content !== undefined) unlinkSync(file.path);
     return records.length;
   };
   return { records, remove };

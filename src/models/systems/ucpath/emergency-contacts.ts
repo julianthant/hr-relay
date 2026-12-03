@@ -51,15 +51,14 @@ export function contactEffectIdentity(effect: UcpathContactEffect): string {
   return canonicalJsonStringify({ ...effect, name: effect.name.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US") });
 }
 
-export const UcpathContactRowSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("blank"), rowIndex: z.number().int().nonnegative(),
-    primary: z.boolean(), sameAddressAsEmployee: z.boolean(),
-  }),
-  z.strictObject({
-    kind: z.literal("contact"), rowIndex: z.number().int().nonnegative(), effect: UcpathContactEffectSchema,
-  }),
-]);
+const blankContactRow = z.strictObject({
+  kind: z.literal("blank"), rowIndex: z.number().int().nonnegative(),
+  primary: z.boolean(), sameAddressAsEmployee: z.boolean(),
+});
+const contactRow = z.strictObject({
+  kind: z.literal("contact"), rowIndex: z.number().int().nonnegative(), effect: UcpathContactEffectSchema,
+});
+export const UcpathContactRowSchema = z.discriminatedUnion("kind", [blankContactRow, contactRow]);
 export type UcpathContactRow = z.infer<typeof UcpathContactRowSchema>;
 
 export const UcpathContactSetSchema = z.strictObject({
@@ -77,6 +76,20 @@ export const UcpathContactSetSchema = z.strictObject({
   }
 });
 export type UcpathContactSet = z.infer<typeof UcpathContactSetSchema>;
+
+export const UcpathOtherPhoneSchema = z.strictObject({
+  type: z.string().trim().min(1),
+  number: z.string().trim().regex(/[0-9]/u),
+  extension: z.string().trim().min(1).nullable(),
+});
+export const UcpathContactsWithOtherPhonesSchema = UcpathContactSetSchema.safeExtend({
+  observation: z.literal("persisted"),
+  rows: z.array(z.discriminatedUnion("kind", [
+    blankContactRow,
+    contactRow.extend({ effect: UcpathContactEffectSchema.extend({ otherPhones: z.array(UcpathOtherPhoneSchema) }) }),
+  ])).min(1),
+});
+export type UcpathContactsWithOtherPhones = z.infer<typeof UcpathContactsWithOtherPhonesSchema>;
 
 export const UcpathContactConflictCodeSchema = z.enum([
   "multiple-primary-contacts", "ambiguous-contact", "contact-conflict", "primary-change-required",

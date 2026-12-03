@@ -33,7 +33,7 @@ const PreflightCheckSemanticExpectationSchema = z.strictObject({
   /** Requested capabilities this check must block when its result fails. */
   mandatoryFor: RuntimeCapabilitySchema.array(),
 });
-export type PreflightCheckSemanticExpectation = z.infer<typeof PreflightCheckSemanticExpectationSchema>;
+type PreflightCheckSemanticExpectation = z.infer<typeof PreflightCheckSemanticExpectationSchema>;
 
 const SystemIds = [
   "ucpath",
@@ -70,7 +70,7 @@ function providerExpectations(): readonly PreflightCheckSemanticExpectation[] {
     .map((capability) => expectation(capability, [capability], []));
 }
 
-export const PREFLIGHT_CHECK_EXPECTATIONS = deepFreeze(PreflightCheckSemanticExpectationSchema.array().parse([
+const PREFLIGHT_CHECK_EXPECTATIONS = deepFreeze(PreflightCheckSemanticExpectationSchema.array().parse([
   expectation("runtime.compatibility", ["dashboard.serve", "executor.run"], ["dashboard.serve", "executor.run"]),
   expectation("browser.assets", ["executor.run"], ["executor.run"]),
   expectation("browser.duo-key", BROWSER_SESSION_CAPABILITIES, BROWSER_SESSION_CAPABILITIES),
@@ -103,7 +103,7 @@ const FeatureProviderExpansionSchema = z.strictObject({
   providerChecks: PreflightCheckIdSchema.array().min(1),
   minimumHealthyProviders: z.number().int().positive(),
 });
-export const PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS = deepFreeze(FeatureProviderExpansionSchema.array().parse([]));
+const PREFLIGHT_FEATURE_PROVIDER_EXPANSIONS = deepFreeze(FeatureProviderExpansionSchema.array().parse([]));
 
 function duplicateValues(values: readonly string[]): readonly string[] {
   const seen = new Set<string>();
@@ -130,7 +130,7 @@ export function expectedPreflightChecks(capabilities: readonly RuntimeCapability
   return PREFLIGHT_CHECK_EXPECTATIONS.filter((check) => check.selectedFor.some((capability) => expanded.has(capability)));
 }
 
-export function preflightExpectation(check: PreflightCheckId): PreflightCheckSemanticExpectation | undefined {
+function preflightExpectation(check: PreflightCheckId): PreflightCheckSemanticExpectation | undefined {
   return PREFLIGHT_CHECK_EXPECTATIONS.find((expectation) => expectation.id === check);
 }
 

@@ -5,7 +5,7 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import type { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthorityWriterBusyError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
@@ -56,11 +56,11 @@ it("refuses every Duo re-enrolment route without the session credential or the m
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const profile = compose(input);
-    return { ...profile, selectedContext(token) {
-      const context = profile.selectedContext(token);
+    return { ...profile, storage: { ...profile.storage, selectedContext(token) {
+      const context = profile.storage.selectedContext(token);
       database = context.database;
       return context;
-    } };
+    } } };
   });
   const synthetic = syntheticOnboardingDuo();
   const started = await boot({ ...synthetic,
@@ -186,7 +186,7 @@ it("serves a writer-lock commit refusal as the typed busy wait without a fault, 
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const profile = compose(input);
-    return { ...profile, selectedContext(token) { const context = profile.selectedContext(token); database = context.database; return context; } };
+    return { ...profile, storage: { ...profile.storage, selectedContext(token) { const context = profile.storage.selectedContext(token); database = context.database; return context; } } };
   });
   const started = await boot();
   try {

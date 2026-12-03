@@ -5,7 +5,7 @@ import { z } from "zod";
 import { HostConfigFactsSchema, type HostConfigFacts } from "../../../../models/config/host-display.js";
 import { PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedSettingsReadbackSchema, ProtectedStoreEntriesSchema } from "../../../../models/config/protected-settings.js";
 import { workerBootstrapEnvironment } from "../../../../models/config/secrets.js";
-import { CommandResultSchema, SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
+import { CommandResultSchema, SettingsCommandRequestSchema, type CommandResult } from "../../../../rules/commands/commands.js";
 import { systemIdFactory } from "../../../../rules/identity/identifiers.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { createSettingsApplicationExecutor } from "../../../runs/commands/settings-service.js";
@@ -43,6 +43,7 @@ const ReplySchema = z.discriminatedUnion("kind", [
 type WorkerReply = Extract<z.infer<typeof ReplySchema>, { kind: "read" | "command" }>;
 type ProcessLifetime = Pick<RuntimeLifetimeLock, "port" | "share" | "observeOwnedChildClosure" | "assertOwnedChildClosed">;
 const STOP_TIMEOUT_MS = 10_000;
+const SAVE_REPLY_TIMEOUT_MS = 10_000;
 const unavailable = () => new Error("profile-settings-worker-unavailable");
 const commandClosureUnproved = () => new Error("settings-command-worker-close-unproved");
 
@@ -58,14 +59,19 @@ export function createProfileSettingsProcesses(admission: Pick<RuntimeAdmission,
       if (reply.kind !== "read") throw unavailable();
       return reply.facts;
     },
-    async execute(command: z.infer<typeof SettingsCommandRequestSchema>) {
-      // Keep queued saves in the parent until the worker has finished the admitted save.
-      const request = commandTail.then(() => commands.request({ kind: "apply", command, hostFacts }));
-      commandTail = request.then(() => {}, () => {});
-      const reply = await request;
-      if (reply.kind !== "command" || reply.result.commandId !== command.commandId
-        || reply.committed !== (reply.result.state === "applied")) throw unavailable();
-      return reply.result;
+    execute(command: z.infer<typeof SettingsCommandRequestSchema>, onSettled?: (result: CommandResult) => void) {
+      const caller = Promise.withResolvers<CommandResult>();
+      // The caller deadline leaves the admitted save in the queue until IPC settles.
+      const settled = commandTail.then(async () => {
+        const reply = await commands.request({ kind: "apply", command, hostFacts },
+          () => caller.reject(new Error("settings-save-reply-unsettled")));
+        if (reply.kind !== "command" || reply.result.commandId !== command.commandId
+          || reply.committed !== (reply.result.state === "applied")) throw unavailable();
+        onSettled?.(reply.result);
+        return reply.result;
+      });
+      commandTail = settled.then(caller.resolve, caller.reject);
+      return caller.promise;
     },
     close: () => editor.close(),
     closeCommands: () => commands.close(),
@@ -120,18 +126,21 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
       child.kill("SIGKILL");
     }
     return {
-      async request(request: WorkerRequest) {
+      async request(request: WorkerRequest, onReplyDeadline?: () => void) {
         const id = randomUUID(), reply = Promise.withResolvers<WorkerReply>();
         const timer = role === "editor" ? setTimeout(() => { failed(); child.kill("SIGKILL"); }, STOP_TIMEOUT_MS) : undefined;
+        let replyTimer: ReturnType<typeof setTimeout> | undefined;
         try {
           await ready.promise;
           if (closing !== undefined || !child.connected) throw unavailable();
           assertCurrent?.();
           pending.set(id, reply);
           child.send({ ...request, id }, error => { if (error !== null) reply.reject(unavailable()); });
+          if (onReplyDeadline !== undefined) replyTimer = setTimeout(onReplyDeadline, SAVE_REPLY_TIMEOUT_MS);
           return await reply.promise;
         } finally {
           clearTimeout(timer);
+          clearTimeout(replyTimer);
           pending.delete(id);
         }
       },
@@ -155,9 +164,9 @@ function profileSettingsProcess(profileId: string, lifetime: ProcessLifetime, pr
   }
 
   return {
-    request: (request: WorkerRequest) => {
+    request: (request: WorkerRequest, onReplyDeadline?: () => void) => {
       if (closing !== undefined || closureFailure !== undefined) throw unavailable();
-      return (worker ??= spawn()).request(request);
+      return (worker ??= spawn()).request(request, onReplyDeadline);
     },
     close() {
       return closing ??= (async () => {
@@ -178,7 +187,7 @@ async function serve() {
   const lifetime = await receiveRuntimeLifetimeLock(port, close);
   if (fixture) useCopySigninFixtureWorkspace(lifetime.workspace);
   const machine = RuntimeAdmission.acquireWorker(lifetime.workspace, lifetime);
-  const { captureSelectedProfileStorage } = await import("../storage-compose.js");
+  const { captureSelectedProfileStorage } = await import("../../../profiles/profile-runtime.js");
   const selected = captureSelectedProfileStorage(machine);
   if (selected.profileId !== profileId || selected.epoch !== epoch) throw unavailable();
   const admitted = machine.admitProfile(profileId);

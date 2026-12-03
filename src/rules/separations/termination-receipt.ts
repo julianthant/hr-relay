@@ -4,8 +4,13 @@ import { EidSchema } from "../identity/ids.js";
 import { directIdentifierDisplay } from "../redaction/redaction.js";
 import { KualiTransactionNumberSchema } from "../../models/ui/kuali-separation-document.js";
 import type { UcpathTerminationProof } from "../../models/ui/ucpath-smart-hr-termination.js";
-import { UcpathUsDateSchema } from "../../models/ui/ucpath-smart-hr-termination.js";
 import { UcpathApprovalStatusSchema } from "../../models/ui/ucpath-ss-smart-hr.js";
+
+/** PeopleSoft renders and accepts `MM/DD/YYYY` on Smart HR date fields. */
+export const UcpathUsDateSchema = z.string().regex(
+  /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/u,
+  "a UCPath Smart HR date is MM/DD/YYYY",
+);
 
 export const TERMINATION_RECEIPT_REFUSAL_CODES = [
   /** The receipt names a different person than identity authority established. */
@@ -17,8 +22,8 @@ export const TERMINATION_RECEIPT_REFUSAL_CODES = [
   /** A `T…` UCPath accepts that the Kuali *Transaction Number* control cannot hold. */
   "termination-receipt-unusable",
 ] as const;
-export const TerminationReceiptRefusalCodeSchema = z.enum(TERMINATION_RECEIPT_REFUSAL_CODES);
-export type TerminationReceiptRefusalCode = z.infer<typeof TerminationReceiptRefusalCodeSchema>;
+const TerminationReceiptRefusalCodeSchema = z.enum(TERMINATION_RECEIPT_REFUSAL_CODES);
+type TerminationReceiptRefusalCode = z.infer<typeof TerminationReceiptRefusalCodeSchema>;
 
 /** The statuses a termination may carry and still be written onto the Kuali document; `Pending` is here because a transaction this run just filed is always `Pending`. */
 export const TERMINATION_RECEIPT_ACCEPTED_STATUSES = [
@@ -40,7 +45,7 @@ export const TerminationReceiptSchema = z.strictObject({
 });
 export type TerminationReceipt = z.infer<typeof TerminationReceiptSchema>;
 
-export const TerminationReceiptVerificationSchema = z.discriminatedUnion("state", [
+const TerminationReceiptVerificationSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("accepted"), receipt: TerminationReceiptSchema }),
   z.strictObject({
     state: z.literal("refused"),
@@ -48,7 +53,7 @@ export const TerminationReceiptVerificationSchema = z.discriminatedUnion("state"
     reason: z.string().min(1),
   }),
 ]);
-export type TerminationReceiptVerification = z.infer<typeof TerminationReceiptVerificationSchema>;
+type TerminationReceiptVerification = z.infer<typeof TerminationReceiptVerificationSchema>;
 
 /** The two field checks a receipt's number and status must pass whether they were READ or TYPED: one implementation, two callers, so the accepted-status list cannot drift. */
 function receiptFields(transactionId: string, approvalStatus: string):

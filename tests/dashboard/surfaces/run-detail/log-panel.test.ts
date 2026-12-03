@@ -99,6 +99,35 @@ afterEach_m0(_afterEachFixture1);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
+  it_m0('counts one Unicode match and keeps the next search available', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot_m0(host);
+    const noteId = '33a627de-084a-4b79-a019-766fbc0051bf';
+    const searchSteps: readonly LogStep_m0[] = [{ ...steps[0], entries: [
+      { kind: 'note', id: 'visible-note', time: '09:09:00', message: 'İX' },
+      { kind: 'note', id: noteId, time: '09:09:00', message: 'Extra', indexedMessage: true },
+      ...steps[0].entries,
+    ] }];
+    const searchNotes = vi.fn(() => Promise.resolve({
+      runId: RunIdSchema.parse('be50ab72-e0ca-4e76-8a58-43b30049a360'), indexedNoteIds: [noteId], matchedNoteIds: [],
+    }));
+    try {
+      await act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
+        title: 'Jordan', steps: searchSteps, timeline: [], searchNotes,
+      }))));
+      const openSearch = host.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]');
+      assert_m0(openSearch);
+      await act_m0(async () => openSearch.click());
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
+      assert_m0(input);
+      await typeInto(input, 'x');
+      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
+      await typeInto(input, 'identity');
+      assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
   it_m0.each([
     { fails: false, status: /1 of 1/ },
     { fails: true, status: /Search unavailable/ },

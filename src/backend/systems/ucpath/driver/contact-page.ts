@@ -2,17 +2,19 @@ import { clickWithMutationCapability } from "../../browser-shared/mutation-click
 import { assertContactSubject } from "../../../../rules/ucpath/emergency-contact.js";
 import type { Locator, Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
+import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { UcpathContactAddressFieldsSchema, UcpathContactRefusedError } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import type { UcpathEmergencyContactInput } from "../../../../models/systems/ucpath/emergency-contacts.js";
 import { UcpathContactPageSnapshotSchema } from "../../../../models/ui/ucpath-emergency-contact.js";
 import type { UcpathContactPageSnapshot } from "../../../../models/ui/ucpath-emergency-contact.js";
 import { createContactOperations, interpretContactPage, readContactSetWithPort } from "./contact-operation.js";
+import { readContactOtherPhones } from "./contact-other-phones.js";
 import type { UcpathContactPagePort } from "./contact-operation.js";
 import { UCPATH_PENDING_CONTACT_RECIPES as recipes } from "./ui-registry.js";
 import type { UcpathEmergencyContactDriver } from "../../../../models/ui/ucpath-emergency-contact.js";
 
-export function createUcpathContactOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathEmergencyContactDriver {
+function contactPageAccess(assertCurrent: () => void, page: Page) {
   async function current<T>(action: () => Promise<T>): Promise<T> {
     assertCurrent();
     try {
@@ -24,14 +26,19 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       throw new UcpathContactRefusedError("unexpected-contact-page", { cause });
     }
   }
-  const rowField = (key: keyof typeof recipes.rowFields, index: number): Locator =>
-    page.locator(`[id="${recipes.rowFields[key]}$${String(index)}"]${key === "primary" || key === "sameAddressAsEmployee" ? '[type="checkbox"]' : ""}`);
-  const addressField = (label: string): Locator => page.getByRole("textbox", { name: label, exact: true });
-
   async function settle(): Promise<void> {
     await current(() => page.locator(recipes.busy).waitFor({ state: "hidden", timeout: 10_000 }));
     await current(() => page.waitForLoadState("networkidle", { timeout: 10_000 }));
   }
+
+  return { current, settle };
+}
+
+export function createUcpathContactOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathEmergencyContactDriver {
+  const { current, settle } = contactPageAccess(assertCurrent, page);
+  const rowField = (key: keyof typeof recipes.rowFields, index: number): Locator =>
+    page.locator(`[id="${recipes.rowFields[key]}$${String(index)}"]${key === "primary" || key === "sameAddressAsEmployee" ? '[type="checkbox"]' : ""}`);
+  const addressField = (label: string): Locator => page.getByRole("textbox", { name: label, exact: true });
 
   async function core() {
     return current(() => page.evaluate((r) => {
@@ -209,7 +216,7 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
     return port(input);
   }
 
-  return createContactOperations(open, {
+  const operations = createContactOperations(open, {
     async save(capability) {
       const save = page.locator(recipes.save).filter({ visible: true });
       if (await current(() => save.count()) !== 1) throw new UcpathContactRefusedError("unexpected-contact-page");
@@ -242,4 +249,12 @@ export function createUcpathContactOperations(assertCurrent: () => void, page: P
       return readContactSetWithPort(await open(subject), subject);
     },
   });
+  return {
+    ...operations,
+    async readContactsWithOtherPhones(input) {
+      const contacts = await operations.readEmergencyContacts(input);
+      const result = await readContactOtherPhones(page, current, settle, input, contacts);
+      return { ...result, observedAt: IsoInstantSchema.parse(clock.now().toISOString()) };
+    },
+  };
 }

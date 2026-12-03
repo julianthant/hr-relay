@@ -5,12 +5,8 @@ import { CANONICAL_FIELDS } from "../fields/registry.js";
 import type { ArtifactRef } from "../artifacts/artifacts.js";
 import type { IntakeTargetFieldId, ItemId } from "../../rules/identity/ids.js";
 import { retainLocalEvidenceValue } from "../../rules/redaction/redaction.js";
-import {
-  buildIntakeManifest,
-  enqueueReadiness,
-  type EnqueueReadiness,
-  type IntakePlanManifest,
-} from "./manifest.js";
+import { buildIntakeManifest, enqueueReadiness } from "../../rules/intake/manifest-build.js";
+import type { EnqueueReadiness, IntakePlanManifest } from "./manifest.js";
 import { deriveMappingSnapshotHash, type ColumnBinding } from "./mapping.js";
 import type { IntakeLayout } from "./parse.js";
 import type { IntakeProjection } from "./projection.js";

@@ -46,6 +46,29 @@ it("waits for child closure on backend stop and cannot restart afterwards", asyn
   assert.equal(kills, 1);
 });
 
+it("starts a replacement after close when the latest update needs a sleep assertion", async () => {
+  const first = new ChildProcess(), replacement = new ChildProcess();
+  Object.defineProperty(first, "pid", { value: 456 });
+  let starts = 0, kills = 0;
+  first.kill = () => { kills++; return true; };
+  const holder = createKeepAwake({ platform: "darwin",
+    startProcess: () => ++starts === 1 ? first : replacement,
+    debugEvents: { emit: () => { throw new Error("unexpected-debug-event"); } } });
+  await holder.update(true);
+  const off = holder.update(false);
+  await Promise.resolve();
+  assert.equal(kills, 1);
+  const on = holder.update(true);
+  assert.equal(starts, 1);
+  first.emit("close", 0, "SIGTERM");
+  await Promise.all([off, on]);
+  assert.equal(starts, 2);
+  const stopping = holder.stop();
+  await Promise.resolve();
+  replacement.emit("close", 0, "SIGTERM");
+  await stopping;
+});
+
 it("reports a failed start without rejecting activity or repeatedly spawning in the same episode", async () => {
   const events: unknown[] = [];
   let starts = 0;

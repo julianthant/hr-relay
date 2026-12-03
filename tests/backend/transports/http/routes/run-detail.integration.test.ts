@@ -21,7 +21,7 @@ import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/proj
 import { RunDetailSectionResponseSchema, RunDetailWireSchema, RunLogSearchResponseSchema } from "../../../../../src/models/dashboard/run-detail.js";
 import { RunPanelBatchSchema } from "../../../../../src/models/dashboard/run-panel-batch.js";
 import { CrossDateSearchPageSchema } from "../../../../../src/models/dashboard/search.js";
-import { ActivityPopulationSelectionSchema } from "../../../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationSelectionSchema } from "../../../../../src/models/dashboard/activity.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { CrmReadHireData } from "../../../../../src/models/systems/crm/read-hire-data.js";
@@ -91,7 +91,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   });
   dashboard.cleanups.push(() => runtime.stop());
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database } = owner.selectedContext(token);
+  const { database } = owner.storage.selectedContext(token);
   assert.equal(composed.length, 1);
   const [detailDeps] = composed;
   const config = database.authority.runtimeConfig.get();

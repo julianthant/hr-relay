@@ -3,16 +3,20 @@ import { z } from "zod";
 import {
   BrowserSystemIdSchema,
   ErrorCodeSchema,
+  FingerprintSchema,
   IsoInstantSchema,
   NodeIdSchema,
+  NonNegativeIntSchema,
   RunIdSchema,
   WorkflowIdSchema,
 } from "../../rules/identity/ids.js";
 import { WorkflowCodeSchema } from "../workflow/presentation.js";
 import { DashboardWireVersionSchema } from "./primitives.js";
-import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_LABEL } from "./projection.js";
-import { displayStatusProseLabelOf } from "./status-vocabulary.js";
-import { ActivityVolumeSchema, chooseActivityVolumeGranularity } from "./activity-volume.js";
+import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "./projection.js";
+import { isValidActivityTimeZone } from "../../rules/activity/activity-time-zone.js";
+import { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ActivityVolumeInstantSchema, chooseActivityVolumeGranularity } from "../../rules/activity/activity-volume.js";
+
+export { ACTIVITY_VOLUME_MAX_YEAR_BUCKETS, ACTIVITY_VOLUME_WEEK_STARTS_ON, ActivityVolumeInstantSchema } from "../../rules/activity/activity-volume.js";
 
 /** How many exemplar run ids an aggregate row may carry; one bound for every sample on this wire, because two caps would be two promises. */
 export const ACTIVITY_SAMPLE_LIMIT = 5;
@@ -24,36 +28,6 @@ export const ActivityOutcomeSchema = z.enum([
 
 /** Lower median of terminal durations. Absent uses the same sentence as `durations.medianMs`. */
 export const ACTIVITY_MEDIAN_ABSENT_REASON = "no terminal run in range carries both a start and an end instant";
-
-export function activityMedian(samples: readonly number[]): {
-  measuredRuns: number;
-  medianMs: { state: "present"; value: number } | { state: "absent"; reason: string };
-} {
-  if (samples.length === 0) return { measuredRuns: 0, medianMs: { state: "absent", reason: ACTIVITY_MEDIAN_ABSENT_REASON } };
-  const sorted = [...samples].sort((left, right) => left - right);
-  const value = sorted[Math.floor((sorted.length - 1) / 2)];
-  if (value === undefined || !Number.isInteger(value) || value < 0) throw new Error("activity-median-invalid");
-  return { measuredRuns: samples.length, medianMs: { state: "present", value } };
-}
-
-/**
- * Analytics outcome for one queue status.
- * `done` and `failed` are those statuses.
- * `attention` is a run waiting on the operator or ended partial or unknown:
- * `awaiting-approval` (parked gate), `partial`, and `blocked` except a still-queued run waiting on a child.
- * A blocked parked write is waiting on the operator. A blocked terminal run is interrupted, which has no done, failed, or cancelled settlement.
- * `queued`, `running`, `cancelling`, and `cancelled` (cancelled, discarded, superseded) stay outside the split.
- */
-export function activityOutcomeClass(status: z.infer<typeof QueueStatusSchema>, lifecycleState: string): "done" | "failed" | "attention" | undefined {
-  switch (status) {
-    case "done": return "done";
-    case "failed": return "failed";
-    case "awaiting-approval":
-    case "partial": return "attention";
-    case "blocked": return lifecycleState === "queued" ? undefined : "attention";
-    default: return undefined;
-  }
-}
 
 export const ActivityOutcomeSplitSchema = z.strictObject({
   done: z.number().int().nonnegative(),
@@ -121,10 +95,6 @@ export const ActivityWorkflowRegistrationSchema = z.discriminatedUnion("state", 
   }),
   z.strictObject({ state: z.literal("unregistered"), reason: z.string().min(1) }),
 ]);
-
-export function activityWorkflowLabel(registration: z.infer<typeof ActivityWorkflowRegistrationSchema> | undefined): string {
-  return registration?.state === "registered" ? registration.label : UNAVAILABLE_WORKFLOW_LABEL;
-}
 
 /** The `done` runs, split by what their evidence receipt says, from the same source the queue row's `△ N` chip reads, so the table and the chip cannot disagree. */
 export const ActivityCompletionSchema = z.strictObject({
@@ -252,6 +222,22 @@ export const ActivityStatusTotalSchema = z.strictObject({
   sample: z.array(RunIdSchema).max(ACTIVITY_SAMPLE_LIMIT),
 });
 
+function validateActivityStatusSamples(statuses: readonly z.infer<typeof ActivityStatusTotalSchema>[], context: z.RefinementCtx): void {
+  for (const entry of statuses) {
+    const terminal = TERMINAL_QUEUE_STATUSES.has(entry.status);
+    const expected = terminal ? 0 : Math.min(entry.runs, ACTIVITY_SAMPLE_LIMIT);
+    if (entry.sample.length !== expected) {
+      context.addIssue({
+        code: "custom",
+        path: ["statuses"],
+        message: terminal
+          ? `terminal status ${entry.status} carries ${String(entry.sample.length)} sampled runs; the Who sample is for open work only`
+          : `open status ${entry.status} counts ${String(entry.runs)} runs but samples ${String(entry.sample.length)}`,
+      });
+    }
+  }
+}
+
 export const ActivityOutcomeTotalSchema = z.strictObject({
   outcome: ActivityOutcomeSchema,
   runs: z.number().int().nonnegative(),
@@ -323,6 +309,62 @@ export const ActivityAssistantUsageSchema = z.strictObject({
 });
 export type ActivityAssistantUsage = z.infer<typeof ActivityAssistantUsageSchema>;
 
+export const ActivityVolumeGranularitySchema = z.enum([
+  "hourly", "daily", "weekly", "monthly", "yearly",
+]);
+export type ActivityVolumeGranularity = z.infer<typeof ActivityVolumeGranularitySchema>;
+
+export const ActivityTimeZoneSchema = z.string().min(1).refine(isValidActivityTimeZone, "must be a valid IANA time zone");
+const ActivityVolumeIntervalSchema = z.strictObject({
+  start: ActivityVolumeInstantSchema,
+  endExclusive: ActivityVolumeInstantSchema,
+});
+const ActivityVolumeBucketSchema = z.strictObject({
+  start: ActivityVolumeInstantSchema,
+  endExclusive: ActivityVolumeInstantSchema,
+  runs: z.number().int().nonnegative(),
+});
+
+export const ActivityVolumeSchema = z.strictObject({
+  state: z.literal("complete"),
+  timeZone: ActivityTimeZoneSchema,
+  granularity: ActivityVolumeGranularitySchema,
+  interval: ActivityVolumeIntervalSchema,
+  coveredRuns: z.number().int().nonnegative(),
+  buckets: z.array(ActivityVolumeBucketSchema).min(1).max(ACTIVITY_VOLUME_MAX_YEAR_BUCKETS),
+}).superRefine(function validateActivityVolume(volume, context) {
+  const intervalStart = Date.parse(volume.interval.start);
+  const intervalEnd = Date.parse(volume.interval.endExclusive);
+  if (intervalStart >= intervalEnd) {
+    context.addIssue({ code: "custom", path: ["interval"], message: "volume interval must have positive duration" });
+  }
+
+  let expectedStart = intervalStart;
+  let bucketTotal = 0;
+  for (const [index, bucket] of volume.buckets.entries()) {
+    const start = Date.parse(bucket.start);
+    const end = Date.parse(bucket.endExclusive);
+    if (start >= end) {
+      context.addIssue({ code: "custom", path: ["buckets", index], message: "bucket interval must have positive duration" });
+    }
+    if (start !== expectedStart) {
+      context.addIssue({ code: "custom", path: ["buckets", index, "start"], message: "buckets must be ordered, contiguous, and clipped to the overall interval" });
+    }
+    if (start < intervalStart || end > intervalEnd) {
+      context.addIssue({ code: "custom", path: ["buckets", index], message: "bucket interval must be contained by the overall interval" });
+    }
+    expectedStart = end;
+    bucketTotal += bucket.runs;
+  }
+  if (expectedStart !== intervalEnd) {
+    context.addIssue({ code: "custom", path: ["buckets"], message: "buckets must cover the overall interval without gaps or overlap" });
+  }
+  if (bucketTotal !== volume.coveredRuns) {
+    context.addIssue({ code: "custom", path: ["coveredRuns"], message: `bucket counts sum to ${String(bucketTotal)} but volume covers ${String(volume.coveredRuns)} runs` });
+  }
+});
+export type ActivityVolume = z.infer<typeof ActivityVolumeSchema>;
+
 export const ActivityReportWireSchema = z.strictObject({
   wireVersion: DashboardWireVersionSchema,
   from: z.iso.date(),
@@ -387,12 +429,27 @@ export const ActivityReportWireSchema = z.strictObject({
       message: `status totals sum to ${String(summed)} but the report counts ${String(report.totalRuns)} runs`,
     });
   }
+  const openStatusRuns = report.statuses
+    .filter((entry) => !TERMINAL_QUEUE_STATUSES.has(entry.status))
+    .reduce((total, entry) => total + entry.runs, 0);
+  const statusRuns = (status: z.infer<typeof QueueStatusSchema>): number =>
+    report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
+  // Queue uses "blocked" for both parked writes and terminal interruptions.
+  const interruptedRuns = report.outcomes
+    .filter((entry) => entry.outcome === "interrupted")
+    .reduce((total, entry) => total + entry.runs, 0);
   if (report.terminalRuns + report.inFlightRuns !== report.totalRuns) {
     context.addIssue({
       code: "custom",
       path: ["terminalRuns"],
       message: "terminal and in-flight runs must partition the range's runs",
     });
+  }
+  if (interruptedRuns > statusRuns("blocked")) {
+    context.addIssue({ code: "custom", path: ["outcomes"], message: "interrupted runs must have blocked status" });
+  }
+  if (report.inFlightRuns !== openStatusRuns - interruptedRuns) {
+    context.addIssue({ code: "custom", path: ["inFlightRuns"], message: "in-flight runs must match open status totals after excluding interruptions" });
   }
   if (report.durations.measuredRuns + report.durations.unmeasuredRuns !== report.terminalRuns) {
     context.addIssue({
@@ -403,11 +460,6 @@ export const ActivityReportWireSchema = z.strictObject({
   }
 
     /* The workflow rows are a CROSS-TAB of two axes this payload also reports on their own, so every disagreement below is refused rather than reconciled. */
-  const statusRuns = (status: z.infer<typeof QueueStatusSchema>): number =>
-    report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
-  const openStatusRuns = report.statuses
-    .filter((entry) => !TERMINAL_QUEUE_STATUSES.has(entry.status))
-    .reduce((total, entry) => total + entry.runs, 0);
   const completed = (completion: ActivityCompletion): number =>
     completion.readBack + completion.warnings + completion.warningsUnknown;
 
@@ -513,20 +565,7 @@ export const ActivityReportWireSchema = z.strictObject({
     });
   }
 
-    /* The Who sample is an OPEN-work affordance: exactly `min(runs, limit)` ids for a bucket the operator can still act on, and nothing at all for one they cannot. */
-  for (const entry of report.statuses) {
-    const terminal = TERMINAL_QUEUE_STATUSES.has(entry.status);
-    const expected = terminal ? 0 : Math.min(entry.runs, ACTIVITY_SAMPLE_LIMIT);
-    if (entry.sample.length !== expected) {
-      context.addIssue({
-        code: "custom",
-        path: ["statuses"],
-        message: terminal
-          ? `terminal status ${entry.status} carries ${String(entry.sample.length)} sampled runs; the Who sample is for open work only`
-          : `open status ${entry.status} counts ${String(entry.runs)} runs but samples ${String(entry.sample.length)}`,
-      });
-    }
-  }
+  validateActivityStatusSamples(report.statuses, context);
   for (const day of report.days) {
     if (day.day < report.from || day.day > report.to) {
       context.addIssue({ code: "custom", path: ["days"], message: `day ${day.day} falls outside the reported range` });
@@ -586,50 +625,61 @@ export const ActivityReportWireSchema = z.strictObject({
 });
 export type ActivityReportWire = z.infer<typeof ActivityReportWireSchema>;
 
-/** One status bucket's count off the served payload; an absent bucket is zero. */
-export function activityStatusRuns(
-  report: ActivityReportWire,
-  status: z.infer<typeof QueueStatusSchema>,
-): number {
-  return report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
-}
+export const ActivitySnapshotTokenSchema = z.string().regex(/^as1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u).max(4096);
+export const ActivitySnapshotIdentitySchema = z.strictObject({
+  from: z.iso.date(), to: z.iso.date(), generatedAt: IsoInstantSchema, expiresAt: IsoInstantSchema,
+  sourceIdentity: FingerprintSchema, authorityGeneration: NonNegativeIntSchema, reportDigest: FingerprintSchema,
+});
+export const ActivityReportSelectionSchema = ActivityReportWireSchema.safeExtend({
+  volume: ActivityVolumeSchema,
+  snapshot: ActivitySnapshotIdentitySchema.safeExtend({token:ActivitySnapshotTokenSchema}),
+}).superRefine((report, context) => {
+  if (report.from !== report.snapshot.from || report.to !== report.snapshot.to || report.generatedAt !== report.snapshot.generatedAt)
+    context.addIssue({code:"custom",message:"Activity report must belong to its exact snapshot"});
+});
+export type ActivityReportSelection = z.infer<typeof ActivityReportSelectionSchema>;
 
-/** Panel and CSV share one rounded rate over the terminal denominator. */
-export function activityErrorRatePercent(report: ActivityReportWire): number {
-  if (report.terminalRuns === 0) return 0;
-  return Math.round((activityStatusRuns(report, "failed") / report.terminalRuns) * 1000) / 10;
-}
+export const ActivityPopulationRangeSchema = z.strictObject({ from: z.iso.date(), to: z.iso.date() }).refine(range => range.from <= range.to);
+export const ActivityPopulationRunSchema = z.strictObject({
+  runId: RunIdSchema, workflowId: z.string().min(1), title: z.string().min(1), attempt: z.number().int().positive(),
+  parentRunId: RunIdSchema.nullable(), shape: z.enum(["single", "preview", "operation"]),
+  day: z.iso.date(), status: QueueStatusSchema, terminal: z.boolean(), durationMs: z.number().nonnegative().nullable(),
+  readback: z.boolean().nullable(), receiptResult: z.enum(["verified-done", "done-with-warnings", "failed", "cancelled", "partial"]).nullable(), warningCount: z.number().int().nonnegative().nullable(),
+});
+export const ActivitySuccessfulTimingSchema = z.strictObject({ workflowId: z.string().min(1), totalMs: z.number().nonnegative().nullable(), measured: z.number().int().nonnegative(), unmeasured: z.number().int().nonnegative() });
+export const ActivityPopulationTokenSchema = z.string().regex(/^ap1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u).max(4096);
+export const ActivityPopulationIdentitySchema = ActivitySnapshotIdentitySchema.extend({ reportToken: ActivitySnapshotTokenSchema, populationDigest: FingerprintSchema });
+export const ActivityPopulationSelectionSchema = z.strictObject({
+  report: ActivityReportSelectionSchema, population: z.array(ActivityPopulationRunSchema), successfulTiming: z.array(ActivitySuccessfulTimingSchema),
+  snapshot: ActivityPopulationIdentitySchema.extend({ token: ActivityPopulationTokenSchema }),
+}).superRefine((selection, context) => {
+  const { token, ...reportIdentity } = selection.report.snapshot;
+  if (token !== selection.snapshot.reportToken || Object.entries(reportIdentity).some(([key, value]) => selection.snapshot[key as keyof typeof reportIdentity] !== value))
+    context.addIssue({ code: "custom", message: "Analytics population must belong to its exact report snapshot" });
+  if (selection.population.length !== selection.report.totalRuns || new Set(selection.population.map(row => row.runId)).size !== selection.population.length)
+    context.addIssue({ code: "custom", message: "Analytics population must contain every selected run exactly once" });
+});
+export const ActivityPopulationBrowseSchema = z.strictObject({
+  metric: z.enum(["completed", "outstanding", "failed", "timed"]), workflow: z.string().min(1).optional(),
+  query: z.string().optional(), sort: z.strictObject({ column: z.enum(["name", "duration"]), direction: z.enum(["ascending", "descending"]) }).optional(),
+  page: z.number().int().nonnegative(), run: RunIdSchema.optional(),
+});
+export const ActivityPopulationBrowseResultSchema = z.strictObject({
+  identity: z.strictObject({ from: z.iso.date(), to: z.iso.date(), token: ActivityPopulationTokenSchema, browse: ActivityPopulationBrowseSchema, digest: FingerprintSchema }),
+  total: z.number().int().nonnegative(), totalMatches: z.number().int().nonnegative(), start: z.number().int().nonnegative(),
+  rows: z.array(ActivityPopulationRunSchema), run: ActivityPopulationRunSchema.nullable(),
+});
+export const ActivityPopulationSelectedRequestSchema = ActivityPopulationRangeSchema.safeExtend({
+  snapshot: ActivityPopulationTokenSchema, browse: ActivityPopulationBrowseSchema.optional(),
+});
+export const ActivityPopulationSelectedReadSchema = z.strictObject({ selection: ActivityPopulationSelectionSchema, browse: ActivityPopulationBrowseResultSchema.nullable() });
+export const ActivityPopulationExportSchema = z.strictObject({ selection: ActivityPopulationSelectionSchema, filename: z.string(), mediaType: z.literal("text/csv; charset=utf-8"), csv: z.string() });
 
-/** The rules this report was counted by, as sentences derived from the payload itself, living in the browser-safe contract so the panel's popover and the CSV export read the identical words. */
-export function activityReportCaveats(report: ActivityReportWire): readonly string[] {
-  const openRuns = report.inFlightRuns;
-  const runWord = openRuns === 1 ? "1 run is" : `${String(openRuns)} runs are`;
-  return Object.freeze([
-    `This report covers runs that started between ${report.from} and ${report.to} inclusive. `
-    + "Both bounds were named by whoever asked for it; nothing here defaults a window.",
-    "Error rate counts only runs that reached a terminal state. Anything "
-    + `${displayStatusProseLabelOf("queued")}, ${displayStatusProseLabelOf("running")}, `
-    + `${displayStatusProseLabelOf("awaiting-approval")} or ${displayStatusProseLabelOf("blocked")} is excluded `
-    + "and reported separately as still open, so a busy span cannot read "
-    + "as a finished one.",
-    `${runWord} still open in this span, and that work is represented in no total on this page except its own.`,
-    "Run totals use the validated summary snapshot shared by Activity and its exports. Archived "
-    + "runs are excluded by that authority.",
-    "A finished run's warnings come from its evidence receipt. A run with no derived receipt is "
-    + "counted as UNREAD in its own column rather than as read back — the report says how many it "
-    + "could not check instead of reporting them as clean.",
-    report.people.state === "present"
-      ? `Distinct people deduplicates ${String(report.people.evidenceRows)} current Separations run/member rows using `
-        + "validated identities from the canonical result schema. Only the aggregate count crosses this wire."
-      : `Distinct people is unavailable: ${report.people.reason}. This absence is not zero; a full identifier, `
-        + "last-four suffix, item id, row title or receipt digest is never substituted for validated canonical identity.",
-    "The Who column samples up to five runs per open state and names them only where the day on "
-    + "screen holds the row; every other run in a state is named by its id. The count beside it is "
-    + "the whole bucket, never the sample.",
-      // The seam, stated where the reader is: the ledger block is the one
-    // total on this artifact that does not come from the run projection.
-    "The write-ledger block is a SECOND authority, reported beside these totals and never derived "
-    + "from them. Confirmed entries survive Archive transfer and remain until explicit owner deletion. "
-    + "They can appear here after their runs have left the live surfaces.",
-  ]);
-}
+export type ActivityPopulationRange = z.infer<typeof ActivityPopulationRangeSchema>;
+export type ActivityPopulationRun = z.infer<typeof ActivityPopulationRunSchema>;
+export type ActivityPopulationSelection = z.infer<typeof ActivityPopulationSelectionSchema>;
+export type ActivityPopulationBrowse = z.infer<typeof ActivityPopulationBrowseSchema>;
+export type ActivityPopulationBrowseResult = z.infer<typeof ActivityPopulationBrowseResultSchema>;
+export type ActivityPopulationSelectedRead = z.infer<typeof ActivityPopulationSelectedReadSchema>;
+export type ActivityPopulationExport = z.infer<typeof ActivityPopulationExportSchema>;
+export type ActivitySuccessfulTiming = z.infer<typeof ActivitySuccessfulTimingSchema>;

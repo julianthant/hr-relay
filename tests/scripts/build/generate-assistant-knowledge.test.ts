@@ -49,5 +49,6 @@ it("pins Check in UCPath as a live read without a chat rerun", () => {
   assert.ok(entry);
   assert.equal(entry.start, "live-read");
   assert.equal(entry.rerun, "unavailable");
-  assert.deepEqual(entry.input?.fields, ["emplId"]);
+  assert.deepEqual(entry.input?.fields, ["emplId", "transactionNumber"]);
+  assert.deepEqual(entry.input?.examples.map(example => example.label), ["Check a job row", "Check a transaction", "Check emergency contacts"]);
 });

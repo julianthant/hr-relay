@@ -10,7 +10,7 @@ import { logTimelineSample } from "../../../../fixtures/dashboard/log-preview/lo
 import { decisionSteps, exampleDecision, withInlineCaptures } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantSessionView } from "../../../../../../src/models/dashboard/assistant.js";
 import type { LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
-import { IsoInstantSchema } from "../../../../../../src/rules/identity/ids.js";
+import { DecisionAnswerWireSchema } from "../../../../../../src/models/dashboard/run-decision.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -66,17 +66,19 @@ const CHIP = {
   failed: reply("Check in UCPath failed", [{ kind: "session", runId: RUN, label: "Checking UCPath…", meta: CHECK[1] }], view("failed", "UCPath check failed", CHECK[1])),
 };
 
-// The answered line in Logs: the served answer printed by the real card, with the check-run link beside it.
-const answered: LogDecision = { ...exampleDecision("review-identity"),
-  answered: { optionId: "approve", label: "Saved in UCPath", at: IsoInstantSchema.parse("2026-11-28T17:31:05.000Z"), actor: { kind: "assistant", onBehalfOf: { name: "Sam Rivera" } } } };
+const answered: LogDecision = { ...exampleDecision("parked"),
+  answered: DecisionAnswerWireSchema.parse({
+    optionId: "saved", label: "Saved in UCPath", at: "2026-11-28T17:31:05.000Z",
+    actor: { kind: "assistant", onBehalfOf: { name: "Sam Rivera" } },
+    evidence: { runId: RUN, day: "2026-11-28" },
+  }),
+};
 function Logs() {
-  const proof = <a className="reply-link" href="#" onClick={event => { event.preventDefault(); }}>Check in UCPath · T01234567 saved 11/28</a>;
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column" /><div className="dashboard-log-column">
-    <LogPanel title="Sample, Avery" steps={withInlineCaptures(decisionSteps("run-decision-entry", answered))} timeline={logTimelineSample("waiting")} onDecision={noop} onCancelRun={noop} initialStepId="run-decision"
-      trailingContent={<p className="px-4 pb-3 text-caption text-ui-muted">Proof · {proof}</p>} />
+    <LogPanel title="Sample, Avery" steps={withInlineCaptures(decisionSteps("run-decision-entry", answered))} timeline={logTimelineSample("waiting")} onDecision={noop} onCancelRun={noop} initialStepId="run-decision" />
   </div></div></main></StoryFrame>;
 }
-const ANSWERED = { below: { title: "The answered line with the check-run link below the card", ready: "section[aria-label='Selected run logs']", render: () => <Logs /> } satisfies Story };
+const ANSWERED = { below: { title: "An assistant answer with a link to the check run", ready: "p[data-answered] a", render: () => <Logs /> } satisfies Story };
 
 // Watcher toasts: text only, top centre, like every toast.
 type ToastInput = Parameters<ReturnType<typeof useToasts>["toast"]>[0];

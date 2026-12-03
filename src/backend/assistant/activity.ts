@@ -1,6 +1,6 @@
 import { AssistantActivityWireSchema, type AssistantActivityWire, type AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
-import { createActivityDatePartReader } from "../../models/dashboard/activity-volume.js";
+import { createActivityDatePartReader } from "../../rules/activity/activity-volume.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { AssistantActionRecord } from "../../models/profiles/assistant-authorization.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -16,7 +16,7 @@ const ActivityCountSchema = z.strictObject({ action: ActivityActionSchema, statu
 export const AssistantActivityCountsSchema = z.array(ActivityCountSchema).max(ActivityActionSchema.options.length * ActivityStatusSchema.options.length);
 type ActivityRow = AssistantActivityWire["rows"][number] & Omit<z.infer<typeof ActivityCountSchema>, "count">;
 const statusLabel = { approved: "Approved", declined: "Declined", proposed: "Proposed", refused: "Refused", reviewed: "Reviewed", unknown: "Outcome unknown" } as const;
-const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun" } as const;
+const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun", "recheck-write": "Verify the saved write for" } as const;
 
 function runTarget(run: RunRecord): AssistantDataTarget {
   return { kind: "run", runId: run.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), section: "logs" };

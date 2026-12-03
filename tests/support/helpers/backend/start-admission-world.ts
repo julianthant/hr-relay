@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import { composeDashboardRuntime } from "../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
@@ -17,10 +17,10 @@ export async function startAdmissionFixture(realDoctor = false, options: Readonl
   const clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   const runtime = composeProfileRuntime({ admission: profile.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("profile activation required");
-  const context = runtime.selectedContext(active.token);
+  const context = runtime.storage.selectedContext(active.token);
   let doctorRace = false;
   const detectorErrors: unknown[] = [];
   let spawns = 0;
@@ -51,5 +51,5 @@ export async function startAdmissionFixture(realDoctor = false, options: Readonl
       startupFaults: () => faults.filter(line => line.includes('"name":"RunWorkerStartupError"')), workerPreflightsHeld: () => workerPreflightsHeld, armDoctorRace() { doctorRace = true; }, disarmDoctorRace() { doctorRace = false; },
       post: (path: string, input: unknown) => fetch(`${origin}/api/v1/${path}`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(input) }),
       async close() { try { await dashboard.stop(); } finally { await profile.close(); } } };
-  } catch (error) { await runtime.close(); await profile.close(); throw error; }
+  } catch (error) { await runtime.logout.close(); await profile.close(); throw error; }
 }

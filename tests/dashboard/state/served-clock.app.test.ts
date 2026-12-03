@@ -12,7 +12,7 @@ import { DashboardClientProvider } from "../../../src/dashboard/state/client-con
 import { createServedClock, ServedClockContext } from "../../../src/dashboard/state/served-clock.js";
 import { SessionPanel } from "../../support/helpers/dashboard/sessions-host.js";
 import { NotificationsPopover } from "../../../src/dashboard/surfaces/notifications/notifications-popover.js";
-import { NotificationWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";

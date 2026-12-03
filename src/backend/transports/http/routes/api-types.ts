@@ -4,7 +4,7 @@ import type { WorkbooksRouteDeps } from "./workbooks.js";
 import type { TrustRouteDeps } from "./trust-types.js";
 import type { ShellRouteDeps } from "./shell-types.js";
 import type { PositionedRead } from "../read-reuse.js";
-import type { NotificationWire } from "../../../../models/dashboard/projection.js";
+import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import type { SettingsRouteDeps } from "./settings-types.js";
 import type { StorageRouteDeps } from "./storage-types.js";
 import type { ExplorerRouteDeps } from "./explorer-types.js";

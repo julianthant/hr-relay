@@ -9,7 +9,7 @@ import { AuthorityBackupService as RealAuthorityBackupService, verifyBackupManif
 import { OfflineAuthorityRestoreService as RealOfflineAuthorityRestoreService } from "../../../src/backend/storage/sqlite/offline-restore.js";
 import { backupStoppedAuthority as realBackupStoppedAuthority, upgradeStorage as realUpgradeStorage } from "../../../src/backend/storage/maintenance/upgrade.js";
 import { doctorAuthorityStorage as realDoctorAuthorityStorage } from "../../../src/backend/storage/sqlite/storage-doctor.js";
-import type { composeStorageCommand as realComposeStorageCommand } from "../../../src/backend/app/composition/storage-compose.js";
+import type { composeStorageCommand as realComposeStorageCommand } from "../../../src/backend/transports/cli/storage-command.js";
 import { createCredentialStore as realCreateCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import type { composeTestDataCommand as realComposeTestDataCommand } from "../../../src/backend/app/test-data/compose.js";
 import { AuthorityHealthPreflightRunner as RealAuthorityHealthPreflightRunner } from "../../../src/backend/storage/sqlite/authority-health-runner.js";
@@ -105,7 +105,7 @@ export class AuthorityHealthPreflightRunner extends RealAuthorityHealthPreflight
 export async function composeStorageCommand(isolation: Parameters<typeof realComposeStorageCommand>[0],
   args: Parameters<typeof realComposeStorageCommand>[1], clock?: Parameters<typeof realComposeStorageCommand>[2],
   repoRoot: string = process.cwd()) {
-  const { composeStorageCommand: realComposeStorageCommand } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { composeStorageCommand: realComposeStorageCommand } = await import("../../../src/backend/transports/cli/storage-command.js");
   const profile = findProfileFixtureInWorkspace(repoRoot);
   return realComposeStorageCommand(isolation,args,clock,repoRoot,profile ?? syntheticStateRoot(resolve(repoRoot,isolation.stateRoot)));
 }

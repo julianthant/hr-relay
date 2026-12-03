@@ -33,10 +33,11 @@ import { AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js"
 import { ASSISTANT_PROVIDER_EFFORTS, type AssistantModelPreference } from "../../models/config/assistant-model-preference.js";
 import { ASSISTANT_CHAIN_TOOL, isChainRetry, type AssistantChains } from "./chains.js";
 import { requestedWorkflows, workflowArgument, workflowQuestion } from "./workflow-selection.js";
+import { prepareSeparationsCrossCheck, type CrossCheckPorts } from "./separations-cross-check.js";
 
 export interface AssistantServiceOptions {
   readonly activity?: { read(this: void, search?: string): AssistantActivityWire };
-  readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void };
+  readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void | Promise<void> };
   readonly readModelPreference?: () => AssistantModelPreferenceView;
   readonly account: Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
   /** Trusted composition currentness (selected profile and runtime); runs before and after every await. */
@@ -129,6 +130,7 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly proposals?: Pick<AssistantTypedProposals, "open" | "supersede" | "issue" | "answer" | "needsYou">;
   readonly chains?: AssistantChains;
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
+  readonly crossCheck?: CrossCheckPorts;
   readonly startedRunLabel?: (run: RunRecord) => string;
   readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;
@@ -141,9 +143,54 @@ class AssistantInferenceFenceError extends ChatGptAccountError {
   constructor(readonly fence: unknown) { super("CHATGPT_ASSISTANT_REFUSED"); this.name = "AssistantInferenceFenceError"; }
 }
 
+type Turn = Readonly<{ reason: AssistantFailureCode; refusalText?: string }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
+  | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
+      assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
+      chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
+
+function turnReply(outcome: Turn, id: string, queued: boolean) {
+  if ("parts" in outcome) return { id, kind: "answer" as const, parts: outcome.parts, modelText: outcome.modelText,
+    ...(queued && outcome.navigation !== undefined ? { navigation: outcome.navigation } : {}) };
+  if ("reason" in outcome && outcome.refusalText !== undefined) {
+    const text = outcome.refusalText;
+    const parts: AssistantReplyPart[] = [{ kind: "text", runs: [{ kind: "plain", text }] }];
+    return { id, kind: "answer" as const, modelText: text, parts };
+  }
+  return undefined;
+}
+
+function keepStartedSessions(turn: Turn, sessions: readonly AssistantReplyPart[], assertCurrent: () => void): Turn {
+  if ("parts" in turn || "edit" in turn || sessions.length === 0) return turn;
+  // A lost provider reply after the start is incomplete; the started runs are already known.
+  const reason = "reason" in turn ? turn.reason : "ASSISTANT_RESPONSE_INCOMPLETE";
+  const text = ("reason" in turn ? turn.refusalText : undefined) ?? ASSISTANT_FAILURES[reason];
+  return { modelText: `Started ${String(sessions.length)} read-only session(s), then the reply failed: ${text}`, assertCurrent,
+    parts: [assistantFailurePart(ErrorCatalogCodeSchema.parse(reason), text), ...sessions] };
+}
+
+function modelRefusal(reason: AssistantFailureCode, error: unknown): Turn {
+  if (reason === "ASSISTANT_USAGE_LIMIT" && error instanceof ChatGptAccountError && error.resetAtSeconds !== undefined) {
+    const reset = new Date(error.resetAtSeconds * 1_000).toISOString().replace("T", " ").replace(".000Z", " UTC");
+    return { reason, refusalText: `ChatGPT usage limit reached. Try again at ${reset}.` };
+  }
+  return { reason };
+}
+
+async function followAssistantProposal(include: AssistantProposalDraft["include"], includeAnyway: boolean, typedYes: boolean, signal: AbortSignal,
+  assertCurrent: () => void, proposalTurn: (draft: AssistantProposalDraft, assertCurrent: () => void) => Turn,
+  failure: (error: unknown, signal: AbortSignal) => AssistantFailureCode): Promise<Turn> {
+  try {
+    assertCurrent();
+    if (includeAnyway && include !== undefined) return proposalTurn(await include(signal, assertCurrent), assertCurrent);
+    const text = typedYes ? "There is no proposal to approve." : "Ask for the rows again before including duplicates.";
+    return { modelText: text, parts: [assistantFailurePart("ASSISTANT_PROPOSAL_REFUSED", text)], assertCurrent };
+  } catch (error) { return { reason: failure(error, signal) }; }
+}
+
 /** Prepared read and session replacement; composition and the served wire switch together at C0. */
 export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, { messageId: string; controller: AbortController }>();
+  const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
   const draining = new Set<Promise<void>>();
   const liveAnswers = new Map<string, string>();
   let queueClosed = false;
@@ -152,10 +199,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const skipped = new Map<string, Readonly<{ replyId: string; epoch: number; include: NonNullable<AssistantProposalDraft["include"]> }>>();
   const now = () => options.clock.now().toISOString();
   type Accepted = Extract<AssistantM1Acceptance, { state: "accepted" }>;
-  type Turn = Readonly<{ reason: AssistantFailureCode }> | Readonly<{ uncertain: true }> | Readonly<{ edit(): AssistantReplyPart }>
-    | Readonly<{ modelText: string; parts: z.infer<typeof AssistantReplySchema>["parts"]; navigation?: z.infer<typeof AssistantReplySchema>["navigation"];
-        assertCurrent(): void; proposal?: AssistantProposalDraft; include?: AssistantProposalDraft["include"];
-        chainId?: string; drafts?: Parameters<AssistantChains["issue"]>[1] }>;
   const proposalTurn = (proposal: AssistantProposalDraft, assertCurrent: () => void, sessionParts: readonly AssistantReplyPart[] = []): Turn => ({
     parts: [...sessionParts, ...assistantProposalParts(proposal)], proposal, assertCurrent,
     modelText: proposal.failure !== undefined ? "The proposal failed preflight."
@@ -189,7 +232,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       revision: value.revision, delivery: value.delivery }, acceptedTurn: value.acceptedTurn, usage: value.usage, history: { state: "observed" } });
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
-
   function kickQueue(conversationId: string): void {
     queueMicrotask(() => {
       if (queueClosed || live.has(conversationId)) return;
@@ -235,7 +277,6 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       return { state: "updated" };
     } catch (error) { return { state: "refused", code: failure(error, new AbortController().signal) }; }
   }
-
   async function respond(input: unknown, requestSignal: AbortSignal, queued?: AssistantQueuedTurn): Promise<AssistantM1RespondEnvelope> {
     const parsed = AssistantM1RequestSchema.safeParse(input);
     if (!parsed.success) return noReply("ASSISTANT_INVALID");
@@ -282,7 +323,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const lostAnswer = queued !== undefined && answerCommand(request.message) && liveAnswers.get(conversationId) !== messageId;
       const mayAnswer = queued?.mayAnswer !== false && !lostAnswer;
       const retryChain = mayAnswer && !request.attachments?.length && isChainRetry(request.message);
-      const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message);
+      const typedYes = mayAnswer && options.proposals !== undefined && isTypedYes(request.message, shown);
       const includeAnyway = mayAnswer && options.proposals !== undefined && isIncludeAnyway(request.message);
       const latest = typedYes || includeAnyway ? history.conversation(conversationId, now())?.messages.findLast(message => message.payload.recording.kind !== "run-watch") : undefined;
       const candidate = skipped.get(conversationId);
@@ -309,7 +350,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         : proposalAnswer !== null && shown?.chainSteps !== undefined ? await chainTurn("answer")
         : retryChain && priorChain !== undefined ? await chainTurn("retry")
         : proposalAnswer !== null ? await answerTurn(acceptance)
-        : includeAnyway || typedYes && (failedReply || include !== undefined) ? await followProposal() : await runTurn();
+        : includeAnyway || typedYes && (failedReply || include !== undefined) ? await followAssistantProposal(include, includeAnyway, typedYes, signal, assertCurrent, proposalTurn, failure) : await runTurn();
       const usage = aggregateAssistantUsage(calls), attempt = accepted;
       const chainPreview = "parts" in turn && turn.chainId !== undefined && turn.drafts?.[0] !== undefined
         ? { id: turn.chainId, stepId: turn.drafts[0].stepId } : undefined;
@@ -337,8 +378,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         let reason = "reason" in outcome ? outcome.reason : undefined;
         const replyId = randomUUID();
         const revision = atomic(() => {
-          let reply = "parts" in outcome ? { id: replyId, kind: "answer" as const, parts: outcome.parts, modelText: outcome.modelText,
-            ...(queued === undefined || outcome.navigation === undefined ? {} : { navigation: outcome.navigation }) } : undefined;
+          let reply = turnReply(outcome, replyId, queued !== undefined);
           if ("edit" in outcome) {
             try {
               // The owner and local edit journal share a savepoint. The outer commit also saves the reply.
@@ -390,17 +430,17 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         if (settled) envelope = unavailable(closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_HISTORY_UNAVAILABLE");
         else try {
           const budgetRefusal = error instanceof AssistantHistoryRefusal && ["ASSISTANT_CHAT_FULL", "ASSISTANT_HISTORY_FULL"].includes(error.code);
-          envelope = settle(budgetRefusal ? { reason: error.code } : { uncertain: true });
+          const reason = !budgetRefusal ? undefined : "reason" in turn && turn.refusalText !== undefined ? turn.reason : error.code;
+          envelope = settle(reason === undefined ? { uncertain: true } : { reason });
         } catch (unavailableError) { envelope = unavailable(closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : failure(unavailableError, signal)); }
       }
-      try { options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: usage }); }
+      try { await options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: usage }); }
       catch (error) {
         envelope = { ...envelope, diagnostic: { code: closure(error) ? "CHATGPT_RESOURCE_CLOSURE_UNPROVED" : "ASSISTANT_USAGE_LOG_UNAVAILABLE" } };
         if (envelope.kind === "result" && envelope.result.state === "no-reply") envelope = { ...envelope, result: { ...envelope.result, canRetry: false } };
       }
+      if (envelope.kind === "result" || envelope.history.state === "observed") assertOwner();
       return AssistantM1RespondEnvelopeSchema.parse(envelope);
-
-      /** A typed yes: Relay runs the answered proposal's rows itself; no model call. */
       async function chainTurn(kind: "answer" | "retry"): Promise<Turn> {
         effectful = true;
         try {
@@ -424,24 +464,11 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           return { ...await options.proposals.answer(attempt, signal, turnCurrent), assertCurrent: turnCurrent };
         } catch (error) { return { reason: failure(error, signal) }; }
       }
-      async function followProposal(): Promise<Turn> {
-        try {
-          assertCurrent();
-          if (includeAnyway && include !== undefined) return proposalTurn(await include(signal, assertCurrent), assertCurrent);
-          const text = typedYes ? "There is no proposal to approve." : "Ask for the rows again before including duplicates.";
-          return { modelText: text, parts: [assistantFailurePart("ASSISTANT_PROPOSAL_REFUSED", text)], assertCurrent };
-        } catch (error) { return { reason: failure(error, signal) }; }
-      }
       /** A turn that already started a session keeps its chips: a later failure settles as that reply plus a Failed line, so it is never resent. */
       async function runTurn(): Promise<Turn> {
         const sessionParts: AssistantReplyPart[] = [];
         const turn = await modelTurn(sessionParts);
-        if ("parts" in turn || "edit" in turn || sessionParts.length === 0) return turn;
-        // A lost provider reply after the start is reported as incomplete; the started runs are already known.
-        const reason = "reason" in turn ? turn.reason : "ASSISTANT_RESPONSE_INCOMPLETE", text = ASSISTANT_FAILURES[reason];
-        return { modelText: `Started ${String(sessionParts.length)} read-only session(s), then the reply failed: ${text}`,
-          assertCurrent: signal.reason === operatorStop ? assertRetained : assertCurrent,
-          parts: [{ kind: "text", runs: [{ kind: "failure", code: ErrorCatalogCodeSchema.parse(reason), text: "Failed" }, { kind: "plain", text: `: ${text}` }] }, ...sessionParts] };
+        return keepStartedSessions(turn, sessionParts, signal.reason === operatorStop ? assertRetained : assertCurrent);
       }
       async function modelTurn(sessionParts: AssistantReplyPart[]): Promise<Turn> {
         try {
@@ -458,7 +485,10 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
               reason: /^[a-z0-9-]+$/u.test(workflow) ? workflow : "unknown-workflow", code: "ASSISTANT_CONTEXT_UNAVAILABLE" });
             return { reason: "ASSISTANT_CONTEXT_UNAVAILABLE" };
           }
-          const registry = assistantToolRegistry(reads.plugins);
+          const crossCheck = prepareSeparationsCrossCheck(options.crossCheck, request.message, table);
+          if (crossCheck !== undefined && "parts" in crossCheck) return { ...crossCheck, assertCurrent };
+          const registry = assistantToolRegistry(crossCheck === undefined ? reads.plugins : [{ domain: "sessions",
+            tools: reads.plugins.flatMap(plugin => plugin.tools.filter(tool => tool.name === "start_session")) }]);
           const { catalog, authority } = await options.account.listAssistantModels(signal);
           assertCurrent();
           if (!options.account.revalidateAuthority(authority)) throw new AssistantModelChangedError();
@@ -495,8 +525,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
           const assembled = table.assemble(() => admitted([
             { role: "developer", content: developerPrompt(facts, selectedRun === undefined ? undefined : table.issue("R", selectedRun.runId,
               options.runReferenceLabel(selectedRun.runId, selectedRun.revision), selectedRun.runId, selectedRun.revision), now().slice(0, 10), options.chains !== undefined,
-              // Help the model distinguish Check in UCPath from Person Lookup.
-              chosen?.id === "ucpath-check" ? chosen.id : undefined) },
+              chosen?.id === "ucpath-check" ? chosen.id : undefined) + (crossCheck?.prompt ?? "") },
             ...history.replay(conversationId, acceptance.ordinal, now()).map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table)),
             userTurn(masked, files(messageId), table),
           ], textBytes), value => "input" in value);
@@ -533,8 +562,12 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             assertAuthority();
             if (structureBytes(input) > MAX_HISTORY_BYTES) return { reason: "ASSISTANT_LIMIT" };
             const slot = calls.length; calls.push(undefined);
-            const turn = AssistantInferenceResultSchema.parse(await options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, () => {
-              try { assertAuthority(); } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
+            const turn = AssistantInferenceResultSchema.parse(await options.account.inferAssistant({ model, reasoning: { effort: ASSISTANT_PROVIDER_EFFORTS[effort] }, input, tools: [registry.namespace] }, signal, recordedQuota => {
+              try {
+                // The account operation checks the new revision after its own quota write.
+                if (recordedQuota) assertCurrent();
+                else assertAuthority();
+              } catch (error) { if (closure(error)) throw error; throw new AssistantInferenceFenceError(error); }
             }));
             calls[slot] = turn.usage;
             assertAuthority();
@@ -542,7 +575,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             input.push(...turn.output);
             const toolCalls = turn.output.filter(item => item.type === "function_call"), messages = turn.output.filter(item => item.type === "message");
             if (toolCalls.length === 0) {
-              if (messages.length !== 1) return { reason: "ASSISTANT_INVALID" };
+              if (messages.length !== 1 || crossCheck !== undefined) return { reason: "ASSISTANT_INVALID" };
               const reason = unrecovered.values().next().value;
               if (reason !== undefined) return { reason };
               const report = failurePatternReply(context);
@@ -564,6 +597,13 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             callIds.add(call.call_id);
             const argumentsValue = JsonValueSchema.parse(JSON.parse(call.arguments)), parameters = JsonValueSchema.parse(tool.parameters.parse(argumentsValue));
             if (canonicalJsonStringify(parameters) !== canonicalJsonStringify(argumentsValue)) return { reason: "ASSISTANT_INVALID" };
+            if (crossCheck !== undefined) {
+              effectful = true;
+              const report = await crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: reads.sessions?.start, signal,
+                stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority,
+                progress: read => { if (read === undefined) crossChecks.delete(conversationId); else crossChecks.set(conversationId, read); } });
+              return { ...report, assertCurrent: signal.reason === operatorStop ? assertRetained : assertAuthority };
+            }
             if (tool.name === ASSISTANT_CHAIN_TOOL) {
               if (options.chains === undefined || proposal !== undefined || sessionParts.length > 0 || unrecovered.size > 0) return { reason: "ASSISTANT_PROPOSAL_REFUSED" };
               effectful = true;
@@ -601,7 +641,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
             }
             if (outcome.code === undefined) unrecovered.delete(tool.name);
             else if (!unrecovered.has(tool.name)) unrecovered.set(tool.name, outcome.code);
-            if (outcome.code === undefined && proposal !== undefined && (proposal.failure !== undefined || proposal.skipped !== undefined)) {
+            if (outcome.code === undefined && proposal !== undefined && (proposal.reply !== undefined || proposal.failure !== undefined || proposal.skipped !== undefined)) {
               const reason = unrecovered.values().next().value;
               return reason === undefined ? proposalTurn(proposal, assertAuthority, sessionParts) : { reason };
             }
@@ -612,7 +652,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
         } catch (error) {
           if (signal.reason === operatorStop && !closure(error) && (!effectful || sessionParts.length > 0)) return { reason: "ASSISTANT_CANCELLED" };
           if (error instanceof ChatGptDeliveryUncertainError) return { uncertain: true };
-          return { reason: failure(error, signal) };
+          return modelRefusal(failure(error, signal), error);
         }
       }
     } catch (error) {
@@ -671,6 +711,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), readSession = options.readSession;
       if (view === undefined) return undefined;
       const parts = new Map(view.messages.flatMap(message => message.payload.parts.flatMap(part => part.kind === "session" ? [[part.runId, part] as const] : [])));
+      const crossCheck = crossChecks.get(id)?.();
       const latest = options.chains?.latest(id);
       const chain = (() => {
         if (options.chains === undefined || latest === undefined || latest.state !== "running" && latest.state !== "stopped") return undefined;
@@ -694,7 +735,7 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
       });
       return { ...view, turnQueue: history.queueView(id, instant), sessions: sessions.map(session => interrupted.has(session.runId) ? { ...session, state: "cancelled" as const, meta: "cancelled" }
         : { ...session, meta: chainSessions.get(session.runId) ?? session.meta }),
-        ...(chain === undefined ? {} : { chain }) };
+        ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
     },
     history(input: unknown): AssistantHistoryResult {
       const operation = AssistantHistoryOperationSchema.safeParse(input);

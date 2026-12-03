@@ -8,7 +8,7 @@ import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-
 import { isAdmittedUnsettled } from "./command-replay.js";
 import type { IntakeProjectionResolver } from "./intake-commands.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import { CommandRequestSchema } from "../../../rules/commands/commands.js";
+import { safeParseCommand } from "../../../rules/commands/parse-command.js";
 import { deriveItemId, type IdFactory } from "../../../rules/identity/identifiers.js";
 import {
   ItemIdSchema,
@@ -22,11 +22,8 @@ import {
   type IntakeSession,
 } from "../../../models/intake/session.js";
 import { currentRerunState, deriveIntakeEnqueuePlan } from "../../../models/intake/enqueue.js";
-import {
-  IntakeManifestTerminalProjectionSchema,
-  rerunDiff,
-  type IntakePlanManifest,
-} from "../../../models/intake/manifest.js";
+import { IntakeManifestTerminalProjectionSchema, type IntakePlanManifest } from "../../../models/intake/manifest.js";
+import { rerunDiff } from "../../../rules/intake/manifest-build.js";
 import {
   resolveInspectSelection,
   type IntakeParse,
@@ -358,7 +355,7 @@ export function createIntakeService(dependencies: IntakeServiceDependencies): In
     },
 
     async prepare(command) {
-      const parsed = CommandRequestSchema.safeParse(command);
+      const parsed = safeParseCommand(command);
 
       if (!parsed.success || parsed.data.family !== "intake") return;
       // Settled or divergent commands are resolved by kernel identity/replay before source reads; an admitted one resumes and needs its grid.

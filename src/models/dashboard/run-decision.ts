@@ -1,6 +1,6 @@
 /** A served run decision: the server declares every option, its order, its hint and how it is sent, so a surface never hard-codes a choice. */
 import { z } from "zod";
-import { IsoInstantSchema } from "../../rules/identity/ids.js";
+import { IsoInstantSchema, LocalDateSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { ActionConfirmWireSchema } from "./actions.js";
 
 export const RunDecisionTypeSchema = z.enum([
@@ -87,7 +87,8 @@ export const DecisionAnswerWireSchema = z.strictObject({
     z.strictObject({ kind: z.literal("person"), name: Text }),
     z.strictObject({ kind: z.literal("assistant"), onBehalfOf: z.strictObject({ name: Text }) }),
   ]),
-});
+  evidence: z.strictObject({ runId: RunIdSchema, day: LocalDateSchema }).optional(),
+}).refine(answer => answer.evidence === undefined || answer.actor.kind === "assistant" && answer.optionId === "saved");
 export type DecisionAnswerWire = z.infer<typeof DecisionAnswerWireSchema>;
 
 export const RunDecisionWireSchema = z.strictObject({

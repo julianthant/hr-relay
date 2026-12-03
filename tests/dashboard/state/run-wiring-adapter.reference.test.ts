@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
-import { projectRunLogs, type RunLogSnapshot } from '../../../src/dashboard/state/run-wiring-adapter.js';
+import type { RunLogSnapshot } from '../../../src/dashboard/state/run-log-adapter.js';
+import { projectRunLogs } from '../../../src/dashboard/state/run-wiring-adapter.js';
 import { workbookReferenceChoiceId } from '../../../src/dashboard/surfaces/run-detail/logs/workbook-write-model.js';
 import { projectDecision, rowActionOption } from '../../../src/backend/runs/decisions/project-decision.js';
 import { workbookReferenceLogs } from '../../support/fixtures/workbook-reference-choice.js';

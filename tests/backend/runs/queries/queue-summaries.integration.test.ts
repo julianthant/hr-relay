@@ -4,7 +4,7 @@ import { composeActivity } from "../../../../src/backend/app/composition/dashboa
 import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { registerActivityRoutes } from "../../../../src/backend/transports/http/routes/activity.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
-import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity-population.js";
+import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createSubjectTitleTestWorld } from "../../../support/helpers/backend/subject-title-world.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -43,7 +43,7 @@ import { atomicWriteCheckpoint } from "../../../support/helpers/timeline-write-f
 
 
 import { DatabaseSync } from "node:sqlite";
-import { activityDatePartAtInstant } from "../../../../src/models/dashboard/activity-volume.js";
+import { activityDatePartAtInstant } from "../../../../src/rules/activity/activity-volume.js";
 
 import { visitActivitySummaryRange } from "../../../../src/backend/runs/queries/activity-summaries.js";
 import { PACIFIC_TIME_ZONE } from "../../../../src/models/dashboard/search-calendar.js";

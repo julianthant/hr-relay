@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { entryRuleFields } from "../../../../models/workflow/ingress.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 
@@ -46,7 +47,7 @@ function freshStart(descriptor: AnyWorkflowDescriptor, mode: ReturnType<typeof a
 function fact(descriptor: AnyWorkflowDescriptor): AssistantWorkflowFact {
   const inputRun = descriptor.surfaces.inputRun, mode = assistantWorkflowRunMode(descriptor);
   const split = inputRun?.parser.split, typed = inputRun?.typedInput;
-  const fields = [...new Set(inputRun?.parser.rules.map(rule => rule.emit))];
+  const fields = [...new Set(inputRun?.parser.rules.flatMap(entryRuleFields))];
   const requiredDates = typed?.submitsMode === false ? typed.controls.filter(control => "kind" in control && control.kind === "date"
     && control.required && control.requires.length === 0 && control.modes.includes(typed.modes[0].value)) : [];
   const needsDate = requiredDates.some(control => !fields.includes(control.field));

@@ -3,11 +3,12 @@ import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { createHash } from "node:crypto";
 import { existsSync,readFileSync,readlinkSync,lstatSync,opendirSync,readdirSync,type Dirent } from "node:fs";
 import { basename,dirname,join,relative,resolve,sep } from "node:path";
+import { z } from "zod";
 import type { HostConfigFacts } from "../../../models/config/host-display.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { ProfileOperationSchema } from "../../../models/profiles/profile.js";
-import { BrowserSystemIdSchema,type BrowserSystemId } from "../../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, PositiveIntSchema, type BrowserSystemId } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { resolveConfigWithProvenance } from "../../app/config/resolve.js";
@@ -15,9 +16,10 @@ import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import type { InstallationLease } from "../admission/installation.js";
 import { offlineMaintenanceWorkspace,type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { ProcessStartIdentitySchema } from "../admission/process-identity.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../admission/process-root.js";
 import { createAutomaticRestoreBrowserRoots, createBrowserRoots } from "../browser-roots.js";
-import { CredentialLockRecordSchema,readPrivateFile,withOperationProof } from "../configuration/credential-safe-file.js";
+import { readPrivateFile, withOperationProof } from "../configuration/credential-safe-file.js";
 import { privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError,hasUnprovedSourceClosure,retainAuthoritySourceClosure,retainUnprovedSourceOwners } from "../source-closure.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
@@ -26,6 +28,8 @@ import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { countProfileCredentialLoginRows } from "../sqlite/profile-local-databases.js";
 import { proveProfileRootsUnused } from "./process-closure.js";
 import { assertCredentialCopyResourcesClosed,configuredBrowserRoots,retainedBrowserProfiles,type BrowserProfileCustody,type BrowserRegistryMembership } from "./profile-custody.js";
+
+const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
 
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
 

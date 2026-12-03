@@ -10,7 +10,7 @@ import type { DashboardComposeInput } from "../../../../../src/backend/app/compo
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -501,7 +501,7 @@ it("keeps a log out repeated during the pre-revocation drain a typed wait withou
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const profile = compose(input);
-    return { ...profile, async drainForLogout(token) { entered.resolve(undefined); await gate.promise; return profile.drainForLogout(token); } };
+    return { ...profile, logout: { ...profile.logout, async drainForLogout(token) { entered.resolve(undefined); await gate.promise; return profile.logout.drainForLogout(token); } } };
   });
   try {
     runtime = await start(fixture);
@@ -547,12 +547,12 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const composed = compose(input); profile = composed;
     return { ...composed,
-      selectedContext(selected) { const context = composed.selectedContext(selected); token = selected; database = context.database; return context; },
-      async drainForLogout(selected) {
+      storage: { ...composed.storage, selectedContext(selected) { const context = composed.storage.selectedContext(selected); token = selected; database = context.database; return context; } },
+      logout: { ...composed.logout, async drainForLogout(selected) {
         if (draining !== undefined) { entered.resolve(undefined); await draining.promise; }
-        await composed.drainForLogout(selected);
+        await composed.logout.drainForLogout(selected);
         changeCustody?.(); changeCustody = undefined;
-      } };
+      } } };
   });
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const settle = AuthorityDatabase.prototype.settlePendingLogout;
@@ -584,7 +584,7 @@ it("serves every cell of the log out lifecycle as a typed wait with its counts, 
     assert.ok(profile && token && database);
     const store = database;
     let holding = true;
-    profile.registerCommandActivity(token, { hasUnquiescedWork: () => holding, requestCancellation() {}, awaitCancellation: () => Promise.resolve() });
+    profile.activity.registerCommandActivity(token, { hasUnquiescedWork: () => holding, requestCancellation() {}, awaitCancellation: () => Promise.resolve() });
     const counts = { runs: 0, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 1 };
     const logout = () => post("/api/v1/profile/logout", {}, credential);
     const switchPerson = () => post("/api/v1/profile/sign-in", { email: "other@ucsd.edu", password: "disposable-fixture-password" }, credential);
@@ -704,7 +704,7 @@ it("answers Cancel setup and log out from a second tab with typed waits while an
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const composed = compose(input);
-    return { ...composed, selectedContext(selected) { const context = composed.selectedContext(selected); database = context.database; return context; } };
+    return { ...composed, storage: { ...composed.storage, selectedContext(selected) { const context = composed.storage.selectedContext(selected); database = context.database; return context; } } };
   });
   try {
     runtime = await start(fixture, { onboardingDuo: { ...synthetic, async closeBrowser(browser) {
