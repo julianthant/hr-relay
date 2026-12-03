@@ -44,10 +44,11 @@ import { EidSchema } from "../../../../rules/identity/ids.js";
 import {
   IdentityApprovalResultSchema,
   ResolvedIdentitySubjectSchema,
-} from "../../../../rules/separations/identity-approval.js";
-import { IdentityEidSourceSchema } from "../../../../rules/separations/identity-evidence.js";
-import { TERMINATION_RECEIPT_ACCEPTED_STATUSES, assertTerminationReceipt } from "../../../../rules/separations/termination-receipt.js";
-import { noSeparationWritePlan } from "../../../../rules/separations/write-plan.js";
+  IdentityEidSourceSchema,
+  TERMINATION_RECEIPT_ACCEPTED_STATUSES,
+  assertTerminationReceipt,
+  noSeparationWritePlan,
+} from "../../../../rules/separations/index.js";
 import type { StepProofSpec, WorkflowAuthor, WorkflowEntryScope } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep } from "../../../../workflow-kit/workflow.js";

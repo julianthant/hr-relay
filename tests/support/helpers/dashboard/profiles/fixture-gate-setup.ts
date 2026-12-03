@@ -2,9 +2,11 @@ import { identityReviewReason, identityReviewWire } from "../identity-review-wir
 import { IDENTITY_REVIEW_TEXT } from "../../../../../src/backend/runs/decisions/decision-catalog.js";
 import { ActionDescriptorWireSchema } from "../../../../../src/models/dashboard/actions.js";
 import type { IdentityGateDetailWire } from "../../../../../src/models/dashboard/run-detail.js";
-import { buildIdentityEvidencePacket } from "../../../../../src/rules/separations/identity-evidence.js";
-import type { IdentityEvidencePacket } from "../../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../../src/rules/separations/write-plan.js";
+import {
+  buildIdentityEvidencePacket,
+  type IdentityEvidencePacket,
+  noSeparationWritePlan,
+} from "../../../../../src/rules/separations/index.js";
 import { jobRowFromCells } from "../../ucpath-job-rows.js";
 
 export function createFixtureGateSetup() {

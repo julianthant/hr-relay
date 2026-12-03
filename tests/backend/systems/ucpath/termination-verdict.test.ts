@@ -17,7 +17,7 @@ UcpathTransactionRow,
 UcpathTransactionScan,
 } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { EidSchema,IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
-import { TerminationReceiptSchema } from "../../../../src/rules/separations/termination-receipt.js";
+import { TerminationReceiptSchema } from "../../../../src/rules/separations/index.js";
 
 const EID = EidSchema.parse("10203262");
 const NAME = "Droli Clauldoa";
