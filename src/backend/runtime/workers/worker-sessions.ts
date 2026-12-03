@@ -952,7 +952,7 @@ export class WorkerSessionManager {
     let staleRequestRecovered = false;
     try {
       const pending = session.acquisition;
-      if (pending !== undefined) {
+      if (pending !== undefined && session.failure === undefined && !closureUnproved(session.state)) {
         if (!pending.owner.aborted) throw new Error(`${need.system} browser acquisition still has an active owner`);
         await this.#closeAbandonedAcquisition(need.system, pending, acquisition.signal);
       }
