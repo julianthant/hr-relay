@@ -2,8 +2,11 @@ import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { SeparationsMatchIdentity } from "../../../src/models/workflows/separations/match-identity.js";
-import { verifyIdentityApproval } from "../../../src/rules/separations/identity-approval.js";
-import { IdentityEvidencePacketSchema,deriveIdentityEvidenceDigest } from "../../../src/rules/separations/identity-evidence.js";
+import {
+  verifyIdentityApproval,
+  IdentityEvidencePacketSchema,
+  deriveIdentityEvidenceDigest,
+} from "../../../src/rules/separations/index.js";
 
 describe("supplied EID verification", () => {
   it("continues on exact supplied/read-back EID without inventing human approval", () => {

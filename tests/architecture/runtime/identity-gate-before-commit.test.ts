@@ -4,7 +4,7 @@ import { describe, it } from "vitest";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { SeparationsVerifyIdentityApproval } from "../../../src/models/workflows/separations/verify-identity-approval.js";
-import { IdentityApprovalResultSchema } from "../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../src/rules/separations/index.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import type { RuntimeFlowNode } from "../../../src/models/workflow/graph.js";
 import {

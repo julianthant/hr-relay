@@ -160,6 +160,8 @@ describe("offline exact-backup restore", () => {
     const database = openDatabase(authorityPath);
     const { manifestPath } = await createBackup(database, directory);
     database.close();
+    const before = readFileSync(authorityPath);
+    const journal = join(fixtureFor(root).workspace, ".tracker", "control", "journal.json");
     const proof = maintenanceOperation(root);
     plantOldBuildArtifact(processLockRoot(root), "workers");
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async () => undefined, CLOCK, undefined, boundProfileCredentials(admissionFor(root)));
@@ -167,6 +169,8 @@ describe("offline exact-backup restore", () => {
       restore.restore({ manifestPath }, proof),
       OldBuildRuntimeArtifactsError,
     );
+    assert.deepEqual(readFileSync(authorityPath), before);
+    assert.equal(existsSync(journal), false);
     assert.equal(existsSync(suspects), false);
     assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
   });

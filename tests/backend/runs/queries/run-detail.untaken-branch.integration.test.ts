@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, it } from "vitest";
 import type { RunDetailDescriptorView } from "../../../../src/backend/runs/queries/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
+import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/index.js";
 import {
   APPROVAL_NODE, COMPARISON_NODE, DEPARTMENT_NODE, EMPLOYMENT_NODE, GATE_NODE, JOB_SUMMARY_NODE, NAME_SEARCH_NODE, SUBJECT_NODE,
 } from "../../../../src/workflows/separations/steps/identity-check/step.js";
