@@ -256,10 +256,11 @@ describe("production Person Lookup", () => {
   });
 });
 
-function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false }: {
+function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject, competingListener = false, failedBuilds = [] }: {
   postSmokeLookup?: () => Promise<void>;
-  checkLookupSubject?: Parameters<ReturnType<typeof productionRelease>["restartDashboard"]>[2];
+  checkLookupSubject?: Parameters<ReturnType<typeof productionRelease>["deployAndRestartDashboard"]>[2];
   competingListener?: boolean;
+  failedBuilds?: readonly ("attempted" | "previous")[];
 } = {}) {
   const home = temporary();
   const checkout = join(home, "Projects", "hr-relay");
@@ -319,7 +320,13 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
     if (program === "lsof") return `n${checkout}`;
     if (program === "ps") return command.endsWith("pgid=") ? String(child.pid) : `node ${join(checkout, "dist", "backend", "a".repeat(64), "relay-backend.js")}`;
     operations.push(`${program} ${command}`.replace(` -C ${checkout}`, ""));
-    if (program === "npm") return "";
+    if (program === "npm") {
+      if (command === "run web:build") {
+        if (head === attempted.commit && failedBuilds.includes("attempted")) throw new Error("New dashboard build failed.");
+        if (head === before.commit && failedBuilds.includes("previous")) throw new Error("Previous dashboard build failed.");
+      }
+      return "";
+    }
     if (command === `-C ${checkout} rev-parse --show-toplevel`) return checkout;
     if (command.endsWith("remote get-url origin")) return remote;
     if (command.endsWith("status --porcelain --untracked-files=all")) return "";
@@ -364,8 +371,7 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
           stopIdleDashboard: () => production.stopIdleDashboard(),
           publish: () => github.publish(),
           syncStaging: () => github.syncStaging(),
-          deploy: () => production.deploy(github.target()),
-          restartDashboard: () => production.restartDashboard(github.target(), postSmokeLookup, checkLookupSubject),
+          deployAndRestartDashboard: () => production.deployAndRestartDashboard(github.target(), postSmokeLookup, checkLookupSubject),
         });
       } finally {
         await production.close();
@@ -375,6 +381,33 @@ function failedRelease(previous: boolean, { postSmokeLookup, checkLookupSubject,
 }
 
 describe("failed production release", () => {
+  it("rebuilds the previous verified tag under the original lifetime lock when the new build fails", async () => {
+    const { attempted, before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted"] });
+
+    await expect(release()).rejects.toThrow(/^New dashboard build failed\.$/u);
+
+    expect(operations.filter(operation => operation === "lock" || operation === "unlock")).toEqual(["lock", "unlock"]);
+    expect(operations.indexOf("lock")).toBeLessThan(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`));
+    expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
+      `git switch --detach refs/tags/${attempted.tag}`, "npm ci", "npm run web:build",
+      "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
+      `git fetch origin refs/tags/${before.tag}:refs/tags/${before.tag}`, `git rev-parse refs/tags/${before.tag}^{commit}`,
+      `git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
+    ]);
+    expect(operations).not.toContain("start dashboard");
+    expect(report).toHaveBeenCalledWith(`GitHub main remains at the new merge ${attempted.commit}. The production checkout is at ${before.tag}. The dashboard is stopped.`);
+  });
+
+  it("reports unconfirmed rollback if rebuilding the previous tag also fails", async () => {
+    const { before, operations, release, report } = failedRelease(true, { failedBuilds: ["attempted", "previous"] });
+
+    await expect(release()).rejects.toThrow("New dashboard build failed. Local rollback could not be confirmed.");
+
+    expect(operations.slice(-4)).toEqual([`git switch --detach refs/tags/${before.tag}`, "npm ci", "npm run web:build", "unlock"]);
+    expect(operations).not.toContain("start dashboard");
+    expect(report).not.toHaveBeenCalledWith(expect.stringContaining("The dashboard is stopped."));
+  });
+
   it("checks the fixed subject under the release lock before spawning the dashboard", async () => {
     const lookup = vi.fn(async () => {});
     const checked = vi.fn();
@@ -401,7 +434,8 @@ describe("failed production release", () => {
 
     await expect(release()).rejects.toThrow("Production dashboard smoke failed at sign-in route.");
 
-    expect(operations.slice(operations.indexOf("start dashboard"))).toEqual([
+    expect(operations.slice(operations.indexOf(`git switch --detach refs/tags/${attempted.tag}`))).toEqual([
+      `git switch --detach refs/tags/${attempted.tag}`, "npm ci", "npm run web:build", "npm run build:backend", "unlock",
       "start dashboard", "git rev-parse --abbrev-ref HEAD", "git rev-parse HEAD",
       `git rev-parse refs/tags/${attempted.tag}^{commit}`, "stop dashboard", "lock",
       "git rev-parse --show-toplevel", "git remote get-url origin", "git status --porcelain --untracked-files=all",
