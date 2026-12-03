@@ -166,7 +166,7 @@ const pdfStage = (title: string, served: Partial<DashboardClient>, at: RunStartS
   stage(title, () => runDialogClient({ uploadOcrSource: runDialogUpload, ...served }), at, { catalog: RUN_DIALOG_PDF_CATALOG, ...(then === undefined ? {} : { then }) });
 const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await attach(...files)(page); await dialog(page).getByText(/PDFs? selected|Choose valid|refused|could not/u).first().waitFor(); };
 const PDF = {
-  none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input"),
+  none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input", page => dialog(page).getByRole("button", { name: "Add PDFs" }).waitFor()),
   reading: pdfStage("PDFs being read", { uploadOcrSource: never }, "Input", attach(pdfFile("first.pdf"))),
   selected: pdfStage("One PDF chosen", {}, "Input", afterAttach(pdfFile("first.pdf"))),
   several: pdfStage("Seven PDFs chosen, the list capped", {}, "Input", afterAttach(...Array.from({ length: 7 }, (_unused, index) => pdfFile(`scan-${index + 1}.pdf`, `%PDF-1.4 ${index}`)))),
@@ -192,7 +192,7 @@ type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-fa
 const unreadable = () => { throw new Error("The spreadsheets could not be read."); };
 const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: Partial<Story> & SceneOptions = {}): Story =>
   stage(title, () => runDialogClient({ workbookTypes: async () => [], ...served }), "Input", { catalog, ...extra });
-const READING = { slowFetch: { region: '[aria-label="Loading reference data"]' } };
+const READING = { ready: '[role="status"][aria-label="Loading reference data"]' };
 const chooseRoster = async (page: Page) => {
   await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click();
   await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster");
@@ -271,11 +271,14 @@ const REFERENCE = {
   start: reference("Start, with the chosen spreadsheet", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page); await dialog(page).locator("textarea").first().fill(RUN_DIALOG_TYPED); await press(page, "Next"); await at(page, "Start"); } }),
 } satisfies Record<ReferenceState, Story>;
 
-/** Saved onboarding rows: the spreadsheet is listed and checked, but the version behind its row list cannot be read. */
+/** Saved onboarding rows while their spreadsheet version loads or when it cannot be read. */
 const rowsFailing = (): Partial<DashboardClient> => ({ ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: async () => unreadable() });
 const SAVED_ROWS = {
+  loading: reference("Saved rows still loading", { ...RUN_DIALOG_REFERENCE_READS, workbookLibraryVersion: never }, RUN_DIALOG_SAVED_ROWS_CATALOG, {
+    then: chooseRoster, ready: '[role="status"][aria-label="Loading saved rows"]',
+  }),
   unavailable: reference("Saved rows that could not be read", rowsFailing(), RUN_DIALOG_SAVED_ROWS_CATALOG, { then: chooseRoster, ready: 'text="Couldn\'t read the rows of Roster (Reviewed): This could not load."' }),
-} satisfies Record<"unavailable", Story>;
+} satisfies Record<"loading" | "unavailable", Story>;
 
 const SEPARATIONS_FLOW = { catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS, typed: RUN_DIALOG_SEPARATIONS_TYPED } as const;
 const toggle = (page: Page, name: string) => dialog(page).getByRole("switch", { name: `Include ${name}`, exact: true }).click();
