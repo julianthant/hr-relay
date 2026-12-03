@@ -112,7 +112,7 @@ it.each([
   assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
   assert.equal(view.row(0).querySelector(".notice-title")?.textContent, "Result unconfirmed");
   assert.equal(view.row(0).querySelector(".notice-detail")?.textContent, "1 run");
-  assert.equal(view.row(0).querySelector('button[aria-label="Clear notification"]'), null);
+  assert.ok(view.row(0).querySelector('button[aria-label="Clear notification"]') === null);
   const markRead = view.row(0).querySelector<HTMLButtonElement>('button[aria-label="Mark as read"]');
   assert(markRead);
   await act(async () => markRead.click());
