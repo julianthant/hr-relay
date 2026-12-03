@@ -2,20 +2,33 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, it } from "vitest";
+import { z } from "zod";
 import { createIntakeCommandResultQuery } from "../../../../src/backend/runs/queries/intake-command-result.js";
 import { createWorkerCommandResultQuery } from "../../../../src/backend/runs/queries/worker-command-result.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { readDelegationCancellation } from "../../../../src/backend/storage/sqlite/delegation-authority.js";
 import { authenticateStartPlanRun } from "../../../../src/backend/storage/sqlite/delegation-root-authority.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { canonicalInputSamples } from "../../../../src/models/workflow/canonical-input.js";
+import { STANDARD_WORKFLOW_ACTIONS } from "../../../../src/models/workflow/presentation.js";
 import { CommandAuditRecordSchema, CommandRequestSchema, type CommandAuditRecord } from "../../../../src/rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { compileWorkflow, defineWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/module-role.js";
+import { Plan1CanonicalInput, Plan1Input, Plan1Output, plan1Leaf, plan1Stores } from "../../../support/fixtures/plan1-operation-workflows.js";
+import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { createOcrReviewWorld } from "../../../support/helpers/backend/ocr-review-world.js";
 import { createOnboardingRunWorld } from "../../../support/helpers/backend/onboarding-run-world.js";
+import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { foundationFixture } from "../../../support/helpers/database-foundation/fixtures.js";
 
 const onboarding = createOnboardingRunWorld();
 const ocr = createOcrReviewWorld();
+const executor = createRunExecutorTestWorld();
 afterEach(onboarding.cleanup);
 afterEach(ocr.cleanup);
+afterEach(executor.cleanup);
 afterAll(onboarding.close);
 
 function changeStoredAudit(database: AuthorityDatabase, path: string, commandId: string,
@@ -41,7 +54,7 @@ function foreignResult(audit: CommandAuditRecord) {
   return { ...audit, result: { ...audit.result, commandId: randomUUID() } };
 }
 
-it.each(["intake", "worker-browser"] as const)("refuses a %s receipt whose audit request names another actor", async family => {
+it.each(["intake", "worker-browser"] as const)("refuses the %s receipt whose audit request names another actor", async family => {
   const f = await foundationFixture();
   try {
     const commandId = randomUUID(), intakeSessionId = randomUUID(), now = f.clock.now().toISOString();
@@ -102,4 +115,71 @@ it("refuses a workbook row choice whose stored audit result names another comman
 
   changeStoredAudit(f.database, f.profilePath, command.commandId, foreignResult);
   assert.throws(read, { code: "WORKBOOK_STORAGE_CORRUPT" });
+});
+
+it("refuses delegation cancellation authority whose stored audit result names another command", async () => {
+  const f = await onboarding.fixture("unique", { dryRun: true });
+  const run = f.start(), runId = run.envelope.runId, commandId = randomUUID();
+  assert.equal(f.kernel.execute({ commandId, requestedAt: f.clock.now().toISOString(), requestedBy: "local-operator",
+    source: "dashboard", family: "run", type: "cancel", target: { runId, expectedVersion: run.version } }).state, "applied");
+  const read = () => f.database.withAuthorityReadSnapshot(() => readDelegationCancellation(f.database.authority, runId));
+  assert.equal(read().cancelledBy, "operator");
+
+  changeStoredAudit(f.database, f.profilePath, commandId, foreignResult);
+  assert.throws(read, { message: "delegation-operator-source-unavailable" });
+});
+
+const Approval = z.strictObject({ approved: z.boolean() });
+
+const { descriptor: approvalWorkflow } = compileWorkflow(defineWorkflow({
+  id: "fixture-delegation-audit-approval", version: 1, code: "fda", label: "Synthetic approval", icon: "Search", category: "operations",
+  input: Plan1Input, canonicalInput: Plan1CanonicalInput, inputSubject: "eid", surface: { shape: "single" },
+  enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+  identity: { matchKey: input => input.emplId }, presentation: { title: () => "Synthetic approval" },
+  scenarios: ["fixture-plan1/happy"], role: defineWorkflowRole({ kind: "standalone" }),
+  steps: ({ gate, delegate, result }) => {
+    const first = gate({ id: "first-approval", label: "First approval", result: Approval }, []);
+    const last = gate({ id: "last-approval", label: "Last approval", result: Approval }, [first]);
+    const child = delegate({ id: "child", target: { id: plan1Leaf.descriptor.id, input: Plan1Input, result: Plan1Output },
+      edgeId: "child", cardinality: "one", await: "terminal", join: "one",
+      policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } },
+    [first, last], { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "first", label: "First approval" }, [first]], [{ key: "last", label: "Last approval" }, [last]],
+      [{ key: "child", label: "Child" }, [child]]], result: result(Plan1Input, [], ({ input }) => input) };
+  },
+}));
+
+it.each(["matching", "mismatched"] as const)("checks %s approval audit results before admitting a delegated child", async audit => {
+  const descriptors = [approvalWorkflow, plan1Leaf.descriptor];
+  bindWorkflowDelegationTargets(descriptors);
+  const f = await executor.executorHarness({ descriptor: approvalWorkflow, stores: plan1Stores });
+  const { database, clock, path } = f.authority;
+  const execution = canonicalChildExecution(f.deps, database, path, id => descriptors.find(descriptor => descriptor.id === id));
+  const run = execution.start(approvalWorkflow, canonicalInputSamples(Plan1CanonicalInput)[0], { dryRun: false });
+  const runId = run.envelope.runId;
+  const resolveGate = async (gateId: "first-approval" | "last-approval") => {
+    assert.equal((await execution.step(run, executor.SIGNAL)).outcome.state, "parked-gate");
+    const parked = database.authority.runs.get(runId);
+    assert.ok(parked?.lifecycle.state === "parked-gate");
+    assert.equal(parked.lifecycle.gateId, gateId);
+    const commandId = randomUUID();
+    assert.equal(execution.kernel.execute({ commandId, requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
+      source: "dashboard", family: "gate", type: "resolve-gate", target: { runId, gateId, expectedVersion: parked.version },
+      payload: { result: { schemaHash: deriveSchemaHash(Approval, "output"), value: { approved: true } } } }).state, "applied");
+    return commandId;
+  };
+  const first = await resolveGate("first-approval");
+  await resolveGate("last-approval");
+  // The last approval authenticates the resume cursor. The first is still a prerequisite of delegation.
+  if (audit === "mismatched") changeStoredAudit(database, path, first, foreignResult);
+
+  const { outcome } = await execution.step(run, executor.SIGNAL);
+  if (audit === "matching") {
+    assert.equal(outcome.state, "yielded-delegation");
+    assert.equal(database.authority.runs.listChildren(runId).length, 1);
+  } else {
+    assert.equal(outcome.state, "failed");
+    assert.ok(database.authority.failures.listByRun(runId).some(failure => failure.summary.includes("delegation-approval-source-mismatch")));
+    assert.deepEqual(database.authority.runs.listChildren(runId), []);
+  }
 });
