@@ -91,10 +91,11 @@ _28 registered stores · 111 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 32 (22 read · 5 prepare · 5 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 33 (23 read · 5 prepare · 5 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
+| `ucpath/read-contacts-with-other-phones` | Read Emergency Contacts and Other Phone Numbers | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `contacts` | 0 (re-read every run) | bound |
 | `ucpath/read-emergency-contacts` | Read Emergency Contacts | read | read | `ucpath` (read) | — | `emplId`, `expectedName` | `contacts` | 0 (re-read every run) | bound |
 | `ucpath/stage-emergency-contact` | Stage Emergency Contact | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `contact`, `plan` | `contacts`, `stagedPageState` | — | bound |
 | `ucpath/match-emergency-contact-plan` | Probe exact Emergency Contact plan | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `contact`, `plan` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |

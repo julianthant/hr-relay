@@ -369,6 +369,11 @@ Unmatched values remain unmatched.
 
 ### 2.13 UCPath emergency contacts
 
+`ucpath/read-contacts-with-other-phones` supplies Check in UCPath with the persisted contact set
+and each saved contact's phone type, number and extension from Other Phone Numbers. It reuses the
+subject-bound contact expansion and checks the additional grid against the same subject and contacts.
+The selectors are pending live read-only verification.
+
 `read-emergency-contacts.ts`, `stage-emergency-contact.ts` and `match-emergency-contact.ts` declare complete contact reads, unambiguous addition preparation
 and fresh saved-effect comparison. The single UCPath driver exposes reads and staging through
 the shared contact-set interpreter. Preparation binds the earlier observed set fingerprint,

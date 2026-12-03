@@ -11,11 +11,11 @@ import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/s
 import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import { searchPersonOrgAssignmentsTask, searchPersonOrgTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
 import { readExactTransactionTask } from "../../../src/backend/systems/ucpath/tasks/read-exact-transaction.js";
-import { readEmergencyContactsTask } from "../../../src/backend/systems/ucpath/tasks/read-emergency-contacts.js";
+import { readContactsWithOtherPhonesTask } from "../../../src/backend/systems/ucpath/tasks/read-contacts-with-other-phones.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../src/models/events/data-observation-origin.js";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
 import { UcpathReadExactTransaction } from "../../../src/models/systems/ucpath/read-exact-transaction.js";
-import { UcpathReadEmergencyContacts } from "../../../src/models/systems/ucpath/read-emergency-contacts.js";
+import { UcpathReadContactsWithOtherPhones } from "../../../src/models/systems/ucpath/read-contacts-with-other-phones.js";
 import { SearchPersonOrg, SearchPersonOrgAssignments, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
@@ -133,7 +133,7 @@ it("ends with multiple matches when one Person Org detail contains two assignmen
   assert.deepEqual(await readUcpathCheckJobRowTask.impl.run({ input: { emplId, search }, ctx }), { state: "multiple-matches" });
 });
 
-it("ucpath-check/emergency-contacts — reads zero, one or several saved contacts and shows their fields in Logs", async () => {
+it("ucpath-check/emergency-contacts — shows persisted contacts and their additional phone numbers in Logs", async () => {
   const module = workflowModuleOf("ucpath-check");
   const { descriptor } = module;
   const input = { checkKind: "emergency-contacts", emplId: "10000001" };
@@ -151,7 +151,7 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
 
   const canonicalInput = UcpathCheckEmergencyContactsInput.parse(input);
   const search = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses === SearchPersonOrg);
-  const read = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses === UcpathReadEmergencyContacts);
+  const read = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses === UcpathReadContactsWithOtherPhones);
   assert.ok(search?.kind === "task" && search.when && read?.kind === "task" && read.when);
   assert.equal(evaluateNodeCondition(search.when, { input, outputs: {} }), true);
   assert.deepEqual(search.bind({ input, outputs: {} }), { kind: "by-eid", emplId: input.emplId });
@@ -182,7 +182,7 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
   }));
   const searchOutputs = { [search.id]: searchResult };
   assert.equal(evaluateNodeCondition(read.when, { input, outputs: searchOutputs }), true);
-  const bound = UcpathReadEmergencyContacts.input.parse(read.bind({ input, outputs: searchOutputs }));
+  const bound = UcpathReadContactsWithOtherPhones.input.parse(read.bind({ input, outputs: searchOutputs }));
   assert.deepEqual(bound, { emplId: input.emplId, expectedName: fixture.displayedName });
   assert.throws(() => read.bind({ input: { ...input, emplId: "10000002" }, outputs: searchOutputs }), /requested employee ID/u);
   const missing = { [search.id]: SearchPersonOrg.output.parse({ results: [],
@@ -203,22 +203,28 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
       path: [point.field, ...path], origin: resolveObservationOrigin({ ...searchExecution, spanPath: searchSpan }, point, path),
     }))),
   });
-  const first = { name: "Taylor Sample", relationship: "Friend", phone: { type: "Primary", number: "2025550199" }, address: { kind: "unspecified" } };
+  const first = { name: "Taylor Sample", relationship: "Friend", phone: { type: "Primary", number: "2025550199" },
+    otherPhones: [], address: { kind: "unspecified" } };
   const second = { name: "Morgan Example", relationship: "Parent", phone: { type: "Primary", number: "2025550100" },
+    otherPhones: [{ type: "Mobile", number: "202-555-0110", extension: null },
+      { type: "Work", number: "+44 20 7946 0958", extension: "12" }],
     address: { kind: "explicit", fields: emergencyContactFixture.savedRow.address } };
   const spanPath = `${execution.traceId}/${read.id}#1.1`;
   const readExecution = { ...execution, nodeId: read.id, taskId: read.uses.id };
   const origin = dataOriginViewsOf(module).find(view => view.nodeId === read.id && view.taskId === read.uses.id);
   assert.ok(origin);
-  for (const [rows, expected, expectedLogs] of [
-    [[{ ...blank, rowIndex: 0 }], { state: "no-contacts" }, []],
-    [[existing, blank], { state: "contacts-on-file", contacts: [first] },
+  for (const [rows, otherPhones, expected, expectedLogs] of [
+    [[{ ...blank, rowIndex: 0 }], [], { state: "no-contacts" }, []],
+    [[existing, blank], [first.otherPhones], { state: "contacts-on-file", contacts: [first] },
       [["Contact name", "Taylor Sample"], ["Relationship", "Friend"], ["Primary phone", "2025550199"]]],
-    [[existing, emergencyContactFixture.savedRow], { state: "contacts-on-file", contacts: [first, second] },
+    [[existing, emergencyContactFixture.savedRow], [first.otherPhones, second.otherPhones],
+      { state: "contacts-on-file", contacts: [first, second] },
       [["Contact name", "Taylor Sample"], ["Relationship", "Friend"], ["Primary phone", "2025550199"],
         ["Contact name", "Morgan Example"], ["Relationship", "Parent"], ["Primary phone", "2025550100"],
         ["Address line 1", "123 Example Street"], ["Address line 2", "Unit 4"], ["City", "Example City"],
-        ["State", "CA"], ["Postal code", "90001"], ["Country", "USA"]]],
+        ["State", "CA"], ["Postal code", "90001"], ["Country", "USA"],
+        ["Other phone type", "Mobile"], ["Other phone number", "202-555-0110"],
+        ["Other phone type", "Work"], ["Other phone number", "+44 20 7946 0958"], ["Other phone extension", "12"]]],
   ] as const) {
     const expanded = UcpathContactPageSnapshotSchema.parse({ ...fixture, rows, totalRows: rows.length });
     const paged = rows.length === 2 && rows[1].name !== "";
@@ -226,9 +232,18 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
       initial: paged ? { ...expanded, view: "paged", rows: expanded.rows.slice(0, 1) } : expanded });
     const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution: readExecution, observationSpanPath: spanPath,
       upstreamEvidence: { checkpoints: [checkpoint] }, clock: manualClock(new Date(at)), onRecord() {} });
-    const value = await readEmergencyContactsTask.impl.run({ input: bound, ctx: {
+    const driver = createDeterministicUcpathPersonOrgDriver(searchResult, undefined, page);
+    const value = await readContactsWithOtherPhonesTask.impl.run({ input: bound, ctx: {
       signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
-      driver: createDeterministicUcpathPersonOrgDriver(searchResult, undefined, page), recordData: collector.recordData,
+      driver: { ...driver, async readContactsWithOtherPhones(subject) {
+        const contacts = await driver.readEmergencyContacts(subject);
+        return UcpathReadContactsWithOtherPhones.output.shape.contacts.parse({
+          ...contacts,
+          rows: contacts.rows.map(row => row.kind === "blank" ? row : {
+            ...row, effect: { ...row.effect, otherPhones: otherPhones[row.rowIndex] },
+          }),
+        });
+      } }, recordData: collector.recordData,
       captureScreenshot: async () => {}, fail(_code: string, message: string): never { throw new Error(message); },
     } });
     assert.deepEqual(page.actions, paged ? ["snapshot", "view-all", "snapshot"] : ["snapshot"]);

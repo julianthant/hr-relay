@@ -13,7 +13,7 @@ import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { SearchPersonOrgOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
 import { deriveSchemaHash } from "../../../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../../../src/models/workflow/checkpoint.js";
-import { UcpathReadEmergencyContacts } from "../../../../../src/models/systems/ucpath/read-emergency-contacts.js";
+import { UcpathReadContactsWithOtherPhones } from "../../../../../src/models/systems/ucpath/read-contacts-with-other-phones.js";
 import { SearchPersonOrg } from "../../../../../src/models/systems/ucpath/search-person-org.js";
 import { UcpathCheckResult } from "../../../../../src/models/workflows/ucpath-check/input.js";
 import { deriveTraceId } from "../../../../../src/rules/identity/identifiers.js";
@@ -29,11 +29,12 @@ import { EXECUTOR_EID, personLookupQueuedRun } from "../../../../support/helpers
 const job = { state: 'found', jobStatus: 'terminated', terminationDate: '09/01/2026' } as const;
 const transaction = { state: 'withdrawn', status: 'Withdrawn', savedDate: '06/10/26 9:12:34.123456AM' } as const;
 const contact = { name: 'Example Contact', relationship: 'Parent', primary: true, phone: '2025550100',
+  otherPhones: [{ type: 'Work', number: '202-555-0110', extension: '12' }],
   address: { kind: 'explicit', fields: { address1: '1 Example Street', address2: null, city: 'Example', state: 'CA', postalCode: '90000', country: null } } };
 const [personExample] = SearchPersonOrg.example.results; assert.ok(personExample);
 const person = { ...personExample, emplId: EXECUTOR_EID, name: 'Example, Alex' };
 const personSearch = { results: [person], selection: { status: 'resolved', selected: person, candidateEids: [person.emplId] } };
-const persistedContacts = { ...UcpathReadEmergencyContacts.example.contacts, emplId: person.emplId,
+const persistedContacts = { ...UcpathReadContactsWithOtherPhones.example.contacts, emplId: person.emplId,
   displayedName: person.name, rows: [{ kind: 'contact', rowIndex: 0, effect: contact }] };
 
 function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, count: number) {
@@ -120,7 +121,7 @@ it.each([
   ['emergency contacts', { emplId: EXECUTOR_EID, checkKind: 'emergency-contacts' },
     'read-emergency-contacts', { 'find-contact-employee': personSearch, 'read-emergency-contacts': { contacts: persistedContacts } },
     { state: 'contacts-on-file', contacts: [{ name: contact.name, relationship: contact.relationship,
-      phone: { type: 'Primary', number: contact.phone }, address: contact.address }] }],
+      phone: { type: 'Primary', number: contact.phone }, otherPhones: contact.otherPhones, address: contact.address }] }],
 ] as const)('reads a settled UCPath %s through the served assistant', async (kind, input, nodeId, outputs, expected) => {
   await withServedAssistant(async ({ context, transport, clock, origin }) => {
     const { database } = context;

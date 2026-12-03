@@ -63,7 +63,7 @@ export function refuseUnimplementedSmartHrHalf(half: string): Pick<
 /** The Person Org operations, refused — for a Smart HR fixture to spread in. */
 function refuseUnimplementedPersonOrgHalf(half: string): Pick<
   UcpathStoreDriver,
-  "searchPersonOrg" | "searchPersonMatch" | "readJobSummary" | "readEmergencyContacts" | "stageEmergencyContact" | "saveEmergencyContact"
+  "searchPersonOrg" | "searchPersonMatch" | "readJobSummary" | "readEmergencyContacts" | "readContactsWithOtherPhones" | "stageEmergencyContact" | "saveEmergencyContact"
 > {
   return {
     ...deterministicContactOperations(),
