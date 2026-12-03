@@ -216,7 +216,8 @@ export type AssistantPlanStepState = z.infer<typeof AssistantPlanStepStateSchema
 export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
   z.strictObject({ kind: z.literal("text"), runs: z.array(AssistantInlineSchema).min(1).max(500), editId: z.uuid().optional() }),
-  z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20) }),
+  z.strictObject({ kind: z.literal("bullets"), items: z.array(z.array(AssistantInlineSchema).min(1).max(500)).min(1).max(20),
+    report: z.literal("separations-cross-check").optional() }),
   AssistantSessionPartSchema,
   z.strictObject({ kind: z.literal("answered"), attribution: AssistantCommandAttributionSchema, at: IsoInstantSchema }),
 ]);
@@ -231,11 +232,14 @@ export function assistantReplyDisplayUnits(parts: readonly AssistantReplyPart[])
   }
   return display;
 }
+const crossCheckReport = (parts: readonly AssistantReplyPart[]) => parts.some(part => part.kind === "bullets" && part.report === "separations-cross-check");
+const replyByteLimit = (parts: readonly AssistantReplyPart[]) => crossCheckReport(parts) ? 240_000 : 80_000;
 export const AssistantReplyPartsSchema = z.array(AssistantReplyPartSchema).min(1).max(40).superRefine((parts, context) => {
-  if (assistantReplyDisplayUnits(parts) > 8000 || new TextEncoder().encode(JSON.stringify(parts)).byteLength > 80_000) context.addIssue({ code: "custom", message: "assistant-reply-budget-exceeded" });
+  if (assistantReplyDisplayUnits(parts) > (crossCheckReport(parts) ? 100_000 : 8000)
+    || new TextEncoder().encode(JSON.stringify(parts)).byteLength > replyByteLimit(parts)) context.addIssue({ code: "custom", message: "assistant-reply-budget-exceeded" });
 });
 export const AssistantReplySchema = z.strictObject({ parts: AssistantReplyPartsSchema, acceptedTurn: AssistantAcceptedTurnSchema, usage: AssistantTurnUsageSchema,
-  navigation: AssistantDataTargetSchema.optional() }).refine(reply => new TextEncoder().encode(JSON.stringify(reply)).byteLength <= 80_000, "assistant-reply-budget-exceeded");
+  navigation: AssistantDataTargetSchema.optional() }).refine(reply => new TextEncoder().encode(JSON.stringify(reply)).byteLength <= replyByteLimit(reply.parts), "assistant-reply-budget-exceeded");
 const AssistantStopDescriptorSchema = ActionDescriptorWireSchema.transform((action, context) => {
   if (action.kind === "command" && action.command === "cancel") return { ...action, command: "cancel" as const };
   context.addIssue({ code: "custom", message: "assistant-session-requires-cancel-descriptor" });
@@ -261,7 +265,7 @@ export const AssistantM1MessagePayloadSchema = z.union([
     usage: z.union([z.strictObject({ state: z.literal("pending") }), AssistantTurnUsageSchema]),
   }) }),
   z.strictObject({ parts: AssistantReplyPartsSchema, recording: z.strictObject({ kind: z.literal("reply"), acceptedMessageId: z.uuid(), navigation: AssistantDataTargetSchema.optional() }) }),
-]).refine(payload => new TextEncoder().encode(JSON.stringify(payload)).byteLength <= 80_000, "assistant-message-payload-budget-exceeded");
+]).refine(payload => new TextEncoder().encode(JSON.stringify(payload)).byteLength <= replyByteLimit(payload.parts), "assistant-message-payload-budget-exceeded");
 export type AssistantM1MessagePayload = z.infer<typeof AssistantM1MessagePayloadSchema>;
 
 const { text: _m1Text, ...M1MessageFields } = AssistantMessageRecordSchema.shape;
@@ -302,6 +306,9 @@ export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSche
   sessions: z.array(AssistantSessionViewSchema).max(ASSISTANT_MESSAGES_MAX),
   chain: AssistantChainProgressSchema.optional(),
   turnQueue: AssistantTurnQueueSchema.optional(),
+  crossCheck: z.strictObject({ messageId: z.uuid(), label: ReplyLabelSchema, completed: z.number().int().nonnegative(),
+    total: z.number().int().min(1).max(200), stopping: z.boolean(),
+  }).refine(progress => progress.completed <= progress.total).optional(),
 });
 export type AssistantM1ConversationWire = z.infer<typeof AssistantM1ConversationWireSchema>;
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;

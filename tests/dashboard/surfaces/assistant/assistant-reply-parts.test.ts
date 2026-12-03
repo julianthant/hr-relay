@@ -19,11 +19,13 @@ const TARGET = { kind: "queue", query: { q: "tracker", scope: "all", facets: {} 
 const TEXT = { label: "Checking UCPath…", meta: "Person Lookup · Ortega, Lin" };
 const SESSION = AssistantReplyPartsSchema.parse([{ kind: "session", runId: ID, ...TEXT }])[0];
 
-async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>) {
+async function draw(parts: readonly AssistantReplyPart[], view?: Partial<AssistantSessionView>, crossCheck?: { stopping: boolean }) {
   const opened: AssistantDataTarget[] = [], stopped: string[] = [];
   const sessions = view && new Map([[ID, AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, ...TEXT, state: "running", stop: null, ...view })]]);
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
-  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId) })));
+  await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
+    ...(crossCheck === undefined ? {} : { crossCheck: { messageId: ID, label: "Cross-check · Separations tracker", completed: 20, total: 45,
+      stopping: crossCheck.stopping, onStop: () => stopped.push("cross-check") } }) })));
   return { host, opened, stopped };
 }
 
@@ -42,6 +44,19 @@ it("draws every inline kind in one message with its bullets", async () => {
   assert.equal(link.textContent, "Show in Queue");
   await act(async () => link.click());
   assert.deepEqual(view.opened, [TARGET]);
+});
+
+it.each([false, true])("shows one cross-check chip with 20 of 45 rows and one Stop until requested (%s)", async stopping => {
+  const view = await draw([], undefined, { stopping });
+  assert.equal(view.host.querySelectorAll(".reply-session").length, 1);
+  assert.match(view.host.querySelector("[role=status]")?.textContent ?? "", /20 of 45 rows/u);
+  const buttons = view.host.querySelectorAll("button");
+  assert.equal(buttons.length, stopping ? 0 : 1);
+  if (stopping) assert.match(view.host.textContent ?? "", /Stopping/u);
+  else {
+    await act(async () => buttons[0]?.click());
+    assert.deepEqual(view.stopped, ["cross-check"]);
+  }
 });
 
 it("names the run on a keyboard-reachable Stop and spins while the run is live", async () => {

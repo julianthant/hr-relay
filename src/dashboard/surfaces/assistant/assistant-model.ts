@@ -1,6 +1,6 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
-import type { AssistantApprovalMode, AssistantFailureCode, AssistantReplyPart, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
+import type { AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart, AssistantSessionView, AssistantTurnQueue } from "../../../models/dashboard/assistant.js";
 /** How the panel stands on the saved chat: still being read, unreadable, read with a note to show, or read clean. */
 export type AssistantHistoryState = 'loading' | 'failed' | 'notice' | 'ready';
 export function assistantHistoryState(loading: boolean, notice: string | undefined): AssistantHistoryState {
@@ -44,6 +44,7 @@ export interface AssistantState {
   /** The served view of each session chip in the chat: status and Stop. */
   readonly sessions?: readonly AssistantSessionView[];
   readonly turnQueue?: AssistantTurnQueue;
+  readonly crossCheck?: AssistantM1ConversationWire["crossCheck"];
 }
 
 export type AssistantAction =
