@@ -25,7 +25,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await expect(save).toBeEnabled();
     const release = Promise.withResolvers<void>();
     let received = false;
-    await page.route("**/api/v1/workbooks", async route => {
+    await page.route("**/api/v1/workbooks/import", async route => {
       if (route.request().method() !== "POST") { await route.fallback(); return; }
       received = true;
       await release.promise;
@@ -34,7 +34,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     try {
       await save.click();
       await expect(save).toBeDisabled();
-      await expect.poll(() => received, { message: "The local CSV reached the workbook create route" }).toBe(true);
+      await expect.poll(() => received, { message: "The local CSV reached the workbook import route" }).toBe(true);
       await expect(page.getByText(`Added ${name}`, { exact: true })).toBeHidden();
     } finally {
       release.resolve();

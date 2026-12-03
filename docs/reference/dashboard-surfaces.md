@@ -552,6 +552,10 @@ Origin-wide browser preferences are never read or adopted.
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters, pinning and named versions. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 
+Add to library saves a local workbook with its prepared columns and draft tags in one request.
+If the result is unconfirmed, choosing Add to library again retries the original request with
+the same import ID so the workbook appears only once.
+
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep
 their original values. Duplicate fields per sheet refuse. Canonical value issues show the original worksheet
