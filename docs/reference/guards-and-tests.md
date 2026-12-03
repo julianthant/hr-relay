@@ -595,7 +595,7 @@ names current test homes rather than duplicating every invariant or registered n
 | Declaration, graph, task effects and strict schemas | `tests/architecture/workflow-kit/` | `src/workflow-kit/`, `src/models/`, and registry composition under `src/backend/app/registries/`. |
 | Prepare/commit pairing, permanent key, atomic outbox, negative recovery, artifacts, receipts | `tests/architecture/runs/` | `src/backend/runtime/writes/`, `src/backend/runs/`, and `src/backend/storage/sqlite/`. |
 | Subject and identity approval, session leases, deadlines, Duo, worker teardown | `tests/architecture/runtime/` | `src/backend/runtime/{writes,gates,browser,workers,scheduling}/`. |
-| Native authority and lifecycle SQL, backups and stopped admission | `tests/architecture/storage/` | `src/backend/storage/{sqlite,admission,maintenance}/`. |
+| SQLite table ownership, transaction starts, lifecycle SQL, backups and stopped admission | `tests/architecture/storage/` | `src/backend/storage/{sqlite,admission,maintenance}/`. |
 | Semantic UI registry and UCPath identity extraction | `tests/architecture/systems/` | `src/backend/systems/<system>/driver/`. |
 | Intake mapping, canonical fields, OCR parity and provider boundaries | `tests/architecture/processing/` | `src/backend/processing/` and schema/registry owners. |
 | Served wire, component/module boundaries, counts, settings, connectivity | `tests/architecture/dashboard/` and `tests/architecture/runs/one-projection-counts.test.ts` | `src/backend/transports/http/`, `src/backend/runs/projections/`, and `src/dashboard/`. |
@@ -623,6 +623,16 @@ where relevant. A visible assertion pairs with an independent wire or authority 
 A storage statement over a table that grows with runs uses an index or a bound, which the store
 query plan guard checks. A new index lands in a forward migration that names the statement it
 serves. A whole-table read kept by design records its reason in the guard's audit.
+
+The [table SQL ownership guard](../../tests/architecture/storage/table-sql-owner.test.ts) names
+each table's schema owner. Keep table SQL in the declaring module, the migration runner
+`migrations.ts`, or the shared capture-trigger writer `authority-change-log.ts`.
+`timeline_events` and `debug_events` list both creators while the authority and log databases
+share those names. Start transactions through the authority connection owner
+`authority-database.ts`. Callers can use `withAuthorityTransaction` without taking ownership.
+The guard scans SQL strings under `src/` and pins existing cross-owner references, dynamic
+table identifiers, and outside transaction starts with reasons. Remove the corresponding pin
+when moving a use behind its owner.
 
 Focused tests establish the changed behavior, then lint and affected generated checks establish
 the candidate. Full acceptance uses the assigned final gate. Actual commands, exits, failures,
