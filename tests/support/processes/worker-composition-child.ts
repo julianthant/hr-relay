@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { statSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
 import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
-import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { receiveRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -16,6 +16,16 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { happySessionHarness, ManualScheduler } from "../helpers/phase1f-executor-harness.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
+
+const loadedParsers = new Set<string>();
+const moduleObserver = registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    const name = /\/node_modules\/(pdf-to-img|read-excel-file|write-excel-file|jszip|saxes)\//u.exec(url)?.[1];
+    if (name !== undefined) loadedParsers.add(name);
+    return loaded;
+  },
+});
 
 const root = z.string().min(1).parse(process.argv[2]), poolIndex = z.coerce.number().int().min(1).max(3).parse(process.argv[3]);
 const clock = manualClock(new Date(z.string().datetime().parse(process.argv[4])));
@@ -36,6 +46,7 @@ try {
   const run = once(process, "message");
   process.send?.({ state: "ready", detail: JSON.stringify({ pid: process.pid }) });
   assert.equal((await run)[0], "run");
+  const { composeWorkerRuntime } = await import("../../../src/backend/app/composition/worker-compose.js");
   entered = true;
   const report = await composeWorkerRuntime({ lifetimeLock, stopSignal: controller.signal, admission: machine, repoRoot: root, isolation: rebuildRuntimeIsolation, env: {}, clock,
     args: ["person-lookup", "--pool-index", String(poolIndex), "--drain"], ids: { uuid: randomUUID },
@@ -55,12 +66,14 @@ try {
   process.send?.({ state: "report", detail: JSON.stringify({ pid: process.pid, profileId: selected.profileId,
     databaseIdentity, device: identity.dev, inode: identity.ino,
     configFingerprint: active.configFingerprint, settingsRevision, workerId: report.workerId,
-    outcomes: report.outcomes.map(value => value.state), closure: report.closure, stopped: report.stopped }) });
+    outcomes: report.outcomes.map(value => value.state), closure: report.closure, stopped: report.stopped,
+    loadedParsers: [...loadedParsers].sort() }) });
 } catch (error) {
   const failureHash = createHash("sha256").update(error instanceof Error ? `${error.name}:${error.message}` : typeof error).digest("hex");
   process.send?.({ state: "failed", detail: JSON.stringify({ code: "worker-composition-child-failed", failureHash }) });
   process.exitCode = 1;
 } finally {
+  moduleObserver.deregister();
   if (!entered) { database?.close(); child?.release(); machine.release(); }
   // A worker never closes its lifetime listener; exiting after the channel drains releases it.
   if (proved || process.exitCode === 1) { process.once("disconnect", () => process.exit()); process.disconnect?.(); }
