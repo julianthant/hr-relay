@@ -333,7 +333,7 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
     const sessionId = BrowserSessionIdSchema.parse(this.#options.newSessionId());
     const exclusiveLease = input.exclusive ? await this.#acquireExclusiveSession({ workerId, workflowId: input.workflowId, sessionId, system, instance,
       ...(input.extendAcquisition === undefined ? {} : { extendAcquisition: input.extendAcquisition }), signal: input.signal, assertCurrent, ...(input.replacesSessionId === undefined ? {} : { replacesSessionId: input.replacesSessionId }), ...(input.acquisitionRemainingMs === undefined ? {} : { remainingMs: input.acquisitionRemainingMs }) }) : undefined;
-    let launchStarted = false;
+    let launch: BrowserRootLaunch | undefined;
     let reserved = false;
     let context: BrowserContext;
     try {
@@ -350,10 +350,10 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
         reserved = true;
       }
       input.signal.throwIfAborted(); assertCurrent();
-      launchStarted = true;
-      context = await this.#launchProfile(rootOwner, browserMode, input.acceptDownloads, system);
+      launch = this.#options.browserRoots.beginLaunch(rootOwner);
+      context = await this.#launchProfile(profileDirectory, launch, browserMode, input.acceptDownloads, system);
     } catch (error) {
-      if (!launchStarted && !hasUnprovedSourceClosure(error)) {
+      if (launch === undefined && !hasUnprovedSourceClosure(error)) {
         if (reserved) profileReservations.delete(profileDirectory);
         if (exclusiveLease !== undefined) {
           try { this.#options.browserOwner.database.authority.exclusiveSessionLeases.release(exclusiveLease, this.#options.clock.now().toISOString()); }
@@ -691,9 +691,9 @@ export class PlaywrightWorkerSessionFactory implements WorkerBrowserSessionFacto
       signal: new AbortController().signal }), body, owner);
   }
 
-  async #launchProfile(owner: BrowserRootLaunchInput, browserMode: BrowserPresentationMode, acceptDownloads: boolean, system: BrowserSystemId, timeoutMs?: number): Promise<BrowserContext> {
+  async #launchProfile(profileDirectory: string, launch: BrowserRootLaunch, browserMode: BrowserPresentationMode,
+    acceptDownloads: boolean, system: BrowserSystemId, timeoutMs?: number): Promise<BrowserContext> {
     const { config } = this.#options;
-    const profileDirectory = owner.profileDirectory, launch = this.#options.browserRoots.beginLaunch(owner);
     this.#launches.set(profileDirectory, launch);
     const extensionDirectory = join(profileDirectory, "relay-extension");
     try {
