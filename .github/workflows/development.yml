@@ -46,7 +46,7 @@ jobs:
     name: macOS package proof (arm64 and x64)
     needs: package-paths
     if: needs.package-paths.outputs.changed == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     permissions:
       contents: read
