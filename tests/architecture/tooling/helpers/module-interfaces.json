@@ -73,6 +73,18 @@
       "frozenImports": []
     },
     {
+      "folder": "src/backend/systems/ucpath/driver",
+      "interfaces": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
+      "private": [
+        "src/backend/systems/ucpath/driver/person-org-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-receipt-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-search-ui-registry.ts",
+        "src/backend/systems/ucpath/driver/smart-hr-template-ui-registry.ts"
+      ],
+      "privateImporters": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/assistant.ts"],
       "private": ["src/models/dashboard/assistant/*.ts"],
@@ -92,6 +104,12 @@
         "src/workflow-kit/workflow-projections.ts",
         "src/workflow-kit/workflow-terminal.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/dashboard",
+      "interfaces": ["src/models/dashboard/run-detail.ts"],
+      "private": ["src/models/dashboard/run-detail/*.ts"],
       "frozenImports": []
     },
     {
