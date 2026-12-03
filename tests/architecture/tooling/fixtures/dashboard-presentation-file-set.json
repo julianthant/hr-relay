@@ -16,6 +16,7 @@
   "src/dashboard/ds/primitives/primitives-form.tsx",
   "src/dashboard/ds/primitives/primitives-layout.tsx",
   "src/dashboard/ds/primitives/primitives-overlay.tsx",
+  "src/dashboard/ds/primitives/primitives-panel.tsx",
   "src/dashboard/ds/primitives/primitives-status.tsx",
   "src/dashboard/ds/primitives/run-list.tsx",
   "src/dashboard/ds/primitives/shadcn-badge.tsx",
