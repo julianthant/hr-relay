@@ -16,7 +16,7 @@ import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.
 import { buildRunLogsSection } from "../../../../src/backend/runs/queries/run-logs.js";
 import { personLookupModule } from "../registered-workflows.js";
 import { RUN_ID } from "../../fixtures/phase1f-run-fixtures.js";
-import type { RunLogSnapshot } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import type { RunLogSnapshot } from "../../../../src/dashboard/state/run-log-adapter.js";
 
 export async function personLookupServedProducer(person?: SearchPersonOrgOutput) {
   const world=createRunExecutorTestWorld();

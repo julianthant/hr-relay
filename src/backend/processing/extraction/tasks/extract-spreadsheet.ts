@@ -4,11 +4,7 @@ import {
   ExtractSpreadsheet,
   ExtractSpreadsheetOutputSchema,
 } from "../../../../models/processing/extraction/extract-spreadsheet.js";
-import { CANONICAL_FIELDS, CANONICAL_FIELD_IDS } from "../../../../models/fields/registry.js";
-import {
-  canonicalAliasIndex,
-  rankHeaderRows,
-} from "../../../../rules/intake/header-discovery.js";
+import { rankHeaderRows } from "../../../../rules/intake/header-discovery.js";
 import { detectColumns } from "../../../../models/intake/mapping.js";
 import {
   parseSpreadsheetGrid,
@@ -17,8 +13,6 @@ import {
 
 /** How many values per column the mapping grid previews. */
 const SAMPLE_LIMIT = 3;
-
-const ALIAS_INDEX = canonicalAliasIndex(CANONICAL_FIELD_IDS.map((id) => CANONICAL_FIELDS[id]));
 
 // Spreadsheet dates are UTC midnight; local getters could shift the calendar day.
 export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
@@ -38,7 +32,7 @@ export const extractSpreadsheetTask = defineTask(ExtractSpreadsheet, {
     const sheet = parsed.sheet;
     const grid = parsed.grid.map((row) => [...row]);
 
-    const discovery = rankHeaderRows(grid, ALIAS_INDEX);
+    const discovery = rankHeaderRows(grid);
     const chosen = input.headerRowIndex ?? discovery.headerRowIndex;
     if (input.headerRowIndex !== undefined) {
       // An explicit selection is honoured exactly or refused. Clamping it would

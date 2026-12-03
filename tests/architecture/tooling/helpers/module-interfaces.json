@@ -24,7 +24,8 @@
         "src/rules/commands/commands.ts",
         "src/rules/commands/command-groups.ts",
         "src/rules/commands/command-lifecycle.ts",
-        "src/rules/commands/lifecycle-command-id.ts"
+        "src/rules/commands/lifecycle-command-id.ts",
+        "src/rules/commands/parse-command.ts"
       ],
       "private": [
         "src/rules/commands/command-effects.ts",
@@ -40,12 +41,6 @@
       "frozenImports": []
     },
     {
-      "folder": "src/models/dashboard",
-      "interfaces": ["src/models/dashboard/assistant.ts"],
-      "private": ["src/models/dashboard/assistant/*.ts"],
-      "frozenImports": []
-    },
-    {
       "folder": "src/backend/systems/ucpath/driver",
       "interfaces": ["src/backend/systems/ucpath/driver/ui-registry.ts"],
       "private": [
@@ -58,6 +53,18 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/dashboard",
+      "interfaces": ["src/models/dashboard/assistant.ts"],
+      "private": ["src/models/dashboard/assistant/*.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/fields",
+      "interfaces": ["src/models/fields/registry.ts", "src/models/fields/field-match.ts"],
+      "private": ["src/models/fields/field-coercers.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
@@ -65,6 +72,12 @@
         "src/workflow-kit/workflow-projections.ts",
         "src/workflow-kit/workflow-terminal.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/kit",
+      "interfaces": ["src/dashboard/kit/kit-page.tsx"],
+      "private": ["src/dashboard/kit/sections/**"],
       "frozenImports": []
     }
   ],

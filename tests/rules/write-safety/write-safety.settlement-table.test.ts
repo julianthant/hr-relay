@@ -3,10 +3,12 @@ import { describe, it } from "vitest";
 import type { z } from "zod";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import {
-  deriveIdempotencyKeyDigest,
-  deriveWriteBindingProofDigest,
   evaluateNegativeSettlement,
   type RecoveryProbeVerdictSchema,
+} from "../../../src/rules/write-safety/negative-settlement.js";
+import {
+  deriveIdempotencyKeyDigest,
+  deriveWriteBindingProofDigest,
 } from "../../../src/rules/write-safety/write-safety.js";
 import {
   ABSENCE_1,
