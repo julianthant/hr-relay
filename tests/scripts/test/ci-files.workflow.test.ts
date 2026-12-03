@@ -204,7 +204,7 @@ describe("development pull requests", () => {
     expect(metadata).toMatch(/^ {4}name: PR metadata$/mu);
     expect(metadata).not.toMatch(/^\s*(?:if|needs):|npm ci|ci-plan\.ts/u);
     expect(metadata).toContain("group: ci-${{ github.workflow }}-${{ github.event.pull_request.number }}-metadata");
-    expect(metadata).toContain("cancel-in-progress: true");
+    expect(metadata).toContain("cancel-in-progress: false");
     expect(metadata).toContain("PR_BODY: ${{ github.event.pull_request.body }}");
     expect(metadata).toContain('git cat-file -e "$PR_BASE_SHA^{commit}"');
     expect(metadata).toContain('|| git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"');

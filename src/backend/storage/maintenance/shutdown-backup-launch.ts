@@ -70,16 +70,17 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
   }
 
-  /** `only` limits the backup to the people a stopping dashboard handed to its finisher. */
+  /** Returns the people whose backup was verified. `only` limits the people considered for backup. */
   async function backupRegisteredPeopleAtCleanShutdown(workspace: string, lifetime: RuntimeLifetimeLock,
-    clock: Clock = systemClock, only?: ReadonlySet<string>): Promise<void> {
+    clock: Clock = systemClock, only?: ReadonlySet<string>): Promise<ReadonlySet<string>> {
     lifetime.assertHeld();
     if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) throw new Error("shutdown-backup-installation-missing");
     try {
-      await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
+      return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
         const operation = machine.maintenanceOperation(); operation.consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
         if (ready.length !== 0) assertMaintenanceCustodyAvailable("backup");
+        const verified = new Set<string>();
         for (const row of ready) {
           if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", row.profileId))) {
             const repair = machine.admitStoppedProfileRepair(row.profileId, operation); owned.push(repair);
@@ -96,7 +97,9 @@ export function createShutdownBackupLaunch({ withStoppedMachineStorage, isStartu
           assertStoppedProfileResourcesClosed(AuthorityDatabase.readProfileMaintenanceInventory(admission));
           const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
           await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
+          verified.add(row.profileId);
         }
+        return verified;
       });
     } catch (error) {
       if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
