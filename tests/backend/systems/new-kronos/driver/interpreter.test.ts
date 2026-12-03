@@ -174,6 +174,8 @@ function emptyFrameRoot() {
 interface Script {
   readonly startField: FakeField;
   readonly endField: FakeField;
+  readonly observedEmployeeId?: string;
+  readonly recordTimecardAccess?: (surface: "range" | "grid") => void;
   readonly virtualizedGrid?: boolean;
   readonly gridHarvests?: readonly Readonly<{
     debugInfoEnabled?: boolean;
@@ -213,9 +215,14 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
       click: () => Promise.resolve(),
     }],
     ["role:option:Timecard", { count: () => Promise.resolve(1), click: () => Promise.resolve() }],
-    ["css:.emp-nav-id", { count: () => Promise.resolve(1), textContent: () => Promise.resolve(EMPLOYEE_ID) }],
+    ["css:.emp-nav-id", {
+      count: () => Promise.resolve(1), textContent: () => Promise.resolve(script.observedEmployeeId ?? EMPLOYEE_ID),
+    }],
     ["css:#combo_inptxt", { count: () => Promise.resolve(1), getAttribute: () => Promise.resolve(DISPLAY_NAME) }],
-    ["css:button.select-timeframe-button", { count: () => Promise.resolve(1), click: () => Promise.resolve() }],
+    ["css:button.select-timeframe-button", {
+      count: () => Promise.resolve(1),
+      click: () => { script.recordTimecardAccess?.("range"); return Promise.resolve(); },
+    }],
     ["role:button:Select range", { count: () => Promise.resolve(1), click: () => Promise.resolve() }],
     ["css:#_timeFrame", { count: () => Promise.resolve(1), textContent: () => Promise.resolve("06/01/2026 - 06/02/2026") }],
     ["role:button:Apply", {
@@ -283,6 +290,7 @@ function fakeTimecardPage(script: Script, clock: ReturnType<typeof manualClock>)
     frameLocator: () => emptyFrameRoot(),
     url: () => "https://ucsd-sso.prd.mykronos.com/wfd/timekeeping#/timecard",
     evaluate: (fn: () => unknown, position?: number) => {
+      script.recordTimecardAccess?.("grid");
       const scrollHeight = script.virtualizedGrid === true ? 90 : 60;
       if (position !== undefined) {
         scrollTop = Math.min(position, scrollHeight - 60);
@@ -355,6 +363,37 @@ describe("timecard grid structural completeness", () => {
   it("refuses equal-sized panes shifted by one row before attributing a punch to the previous day", async () => {
     const dataRows = [{ key: "day-2", cells: punches }, { key: "day-3", cells: empty }];
     await assert.rejects(readGrid({ headers, dateRows, dataRows }), /unpaired timecard row keys/u);
+  });
+
+  it("reports a wrong timecard subject before opening the range or reading an unreadable grid", async () => {
+    const startField = new FakeField("08/27/2026");
+    const endField = new FakeField("08/27/2026");
+    const accessed: Array<"range" | "grid"> = [];
+    const { contract, impl } = readSeparationTimecardTask;
+    const run = impl.run({
+      input: contract.input.parse({ emplId: EMPLOYEE_ID, rangeStart: "6/1/2026", rangeEnd: "6/2/2026" }),
+      ctx: {
+        driver: scriptedTimecardDriver({
+          startField, endField, observedEmployeeId: "10000002",
+          recordTimecardAccess: surface => { accessed.push(surface); },
+          gridHarvests: [{ headers, dateRows, dataRows: [{ key: "day-1", cells: punches }] }],
+        }),
+        signal: new AbortController().signal,
+        log: { info() {}, warn() {}, debug() {} },
+        fail: taskFailer(contract),
+        recordData: () => assert.fail("a wrong-subject timecard must not record output evidence"),
+        captureScreenshot: async () => undefined,
+      },
+    });
+    await assert.rejects(run, (error: unknown) => {
+      assert.ok(error instanceof TaskError);
+      assert.equal(error.code, "subject-mismatch");
+      assert.equal(error.subject, EMPLOYEE_ID);
+      return true;
+    });
+    assert.deepEqual(accessed, []);
+    assert.deepEqual(startField.log, []);
+    assert.deepEqual(endField.log, []);
   });
 
   it.each([false, true])("keeps a last-day punch when the data pane rotates (virtualized: %s)", async virtualizedGrid => {
