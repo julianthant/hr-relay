@@ -6,88 +6,50 @@ import { canonicalJsonStringify } from "../validation/canonical-json.js";
 import { deepFreeze } from "../validation/immutability.js";
 import { sha256Hex } from "../validation/sha256.js";
 import { COMMAND_ASSISTANT_METADATA, COMMAND_EFFECT_BY_ACTION, CommandEffectClassSchema } from "./command-effects.js";
-import { CommandAuditRecordSchema } from "./command-records.js";
-import {
-  BulkRunCommandAcceptanceRecordSchema,
-  BulkRunCommandOutcomeSchema,
-  BulkRunCommandRequestSchema,
-  BulkRunCommandResponseSchema,
-} from "./families/bulk.js";
+import { CommandAuditRecordSchema, CommandResultSchema } from "./command-records.js";
+import { BulkRunCommandAcceptanceRecordSchema, BulkRunCommandOutcomeSchema, BulkRunCommandRequestSchema, BulkRunCommandResponseSchema } from "./families/bulk.js";
 import { CommandEnvelopeFields } from "./families/envelope.js";
-import { GateArmAnswerRequestSchema, IdentityGateAnswerRequestSchema } from "./families/gate.js";
 import { CommandRequestSchema } from "./families/request.js";
-import {
-  MarkedProtectedSettingsCommandRequestSchema,
-  ProtectedSettingsCommandRequestSchema,
-  SettingsCommandFamilyRequestSchema,
-} from "./families/settings.js";
+import { GateArmAnswerRequestSchema, IdentityGateAnswerRequestSchema } from "./families/gate.js";
+import { MarkedProtectedSettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema, SettingsCommandFamilyRequestSchema } from "./families/settings.js";
 import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema } from "./families/worker.js";
 
 export { RunDisplayNameSchema } from "../../models/run/display-name.js";
-export {
-  COMMAND_ASSISTANT_METADATA,
-  COMMAND_EFFECT_BY_ACTION,
-  CommandEffectClassSchema,
-  commandEffectClass,
-  commandEffectIsWeaker,
-  type CommandEffectClass,
-} from "./command-effects.js";
-export {
-  AuthorityCommandAuditRecordSchema,
-  AuthorityCommandRecordSchema,
-  CommandAuditRecordSchema,
-  CommandRejectionCodeSchema,
-  CommandResultSchema,
-  CommandTargetReferenceSchema,
-  NotificationCommandReceiptSchema,
-  RunLifecycleCommandAuditRecordSchema,
-  RunLifecycleCommandFenceSchema,
-  RunLifecycleCommandOperationSchema,
-  RunLifecycleCommandRecordSchema,
-  RunLifecycleCommandResultIdentitySchema,
-  RunWorkerStartupFailureSchema,
-  commandNoChangeResultMatches,
-  type CommandResult,
-  type RunWorkerStartupFailure,
-} from "./command-records.js";
-export { ApplicationCommandRequestSchema } from "./families/application.js";
-export { AssistantModelPreferenceCommandRequestSchema } from "./families/assistant-model-preference.js";
-export {
-  BulkParentCommandRecordSchema,
-  BulkRunCommandAcceptanceRecordSchema,
-  BulkRunCommandOutcomeSchema,
-  BulkRunCommandRequestSchema,
-  BulkRunCommandResponseSchema,
-  StoredAuthorityCommandRecordSchema,
-  deriveBulkRunCommandFingerprint,
-} from "./families/bulk.js";
 export { OperatorReasonSchema } from "./families/envelope.js";
+export { CommandRequestSchema } from "./families/request.js";
+export { WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema, RunCommandRequestSchema } from "./families/run.js";
+export { IntakeCommandRequestSchema } from "./families/intake.js";
+export {
+  ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget,
+  ParkedWriteCheckResultSchema, type ParkedWriteCheckResult,
+  ParkedWriteCheckAcknowledgementSchema, type ParkedWriteCheckAcknowledgement,
+  PlannedWorkerCountSchema, WorkerBrowserCommandRequestSchema,
+} from "./families/worker.js";
+export { StartCommandRequestSchema } from "./families/start.js";
+export { AssistantModelPreferenceCommandRequestSchema } from "./families/assistant-model-preference.js";
+export { SettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema, MarkedProtectedSettingsCommandRequestSchema } from "./families/settings.js";
+export { ApplicationCommandRequestSchema } from "./families/application.js";
+export { GateCommandRequestSchema, IdentityGateAnswerRequestSchema, type IdentityGateAnswerRequest, GateArmAnswerRequestSchema, type GateArmAnswerRequest } from "./families/gate.js";
+export { OcrReviewCommandRequestSchema } from "./families/ocr-review.js";
+export { NotificationCommandRequestSchema } from "./families/notification.js";
+export { WorkflowBatchCommandRequestSchema } from "./families/workflow-batch.js";
 export { FailureResolutionCommandSchema, type FailureResolutionCommand } from "./families/failure-resolution.js";
 export {
-  GateArmAnswerRequestSchema,
-  GateCommandRequestSchema,
-  IdentityGateAnswerRequestSchema,
-  type GateArmAnswerRequest,
-  type IdentityGateAnswerRequest,
-} from "./families/gate.js";
-export { IntakeCommandRequestSchema } from "./families/intake.js";
-export { NotificationCommandRequestSchema } from "./families/notification.js";
-export { OcrReviewCommandRequestSchema } from "./families/ocr-review.js";
-export { CommandRequestSchema } from "./families/request.js";
-export { RunCommandRequestSchema, WorkbookReferenceRowChoiceTargetSchema, WorkbookRowChoiceTargetSchema } from "./families/run.js";
-export { MarkedProtectedSettingsCommandRequestSchema, ProtectedSettingsCommandRequestSchema, SettingsCommandRequestSchema } from "./families/settings.js";
-export { StartCommandRequestSchema } from "./families/start.js";
+  AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandAuditRecordSchema,
+  CommandTargetReferenceSchema, CommandRejectionCodeSchema, NotificationCommandReceiptSchema,
+  CommandResultSchema, commandNoChangeResultMatches, RunWorkerStartupFailureSchema, type RunWorkerStartupFailure,
+  RunLifecycleCommandOperationSchema, RunLifecycleCommandFenceSchema, RunLifecycleCommandRecordSchema,
+  RunLifecycleCommandResultIdentitySchema, RunLifecycleCommandAuditRecordSchema,
+} from "./command-records.js";
 export {
-  ParkedWriteCheckAcknowledgementSchema,
-  ParkedWriteCheckResultSchema,
-  ParkedWriteCheckTargetSchema,
-  PlannedWorkerCountSchema,
-  WorkerBrowserCommandRequestSchema,
-  type ParkedWriteCheckAcknowledgement,
-  type ParkedWriteCheckResult,
-  type ParkedWriteCheckTarget,
-} from "./families/worker.js";
-export { WorkflowBatchCommandRequestSchema } from "./families/workflow-batch.js";
+  BulkRunCommandRequestSchema, BulkRunCommandOutcomeSchema, BulkRunCommandResponseSchema,
+  BulkRunCommandAcceptanceRecordSchema, BulkParentCommandRecordSchema, StoredAuthorityCommandRecordSchema,
+  deriveBulkRunCommandFingerprint,
+} from "./families/bulk.js";
+export {
+  CommandEffectClassSchema, type CommandEffectClass, commandEffectClass, commandEffectIsWeaker,
+  COMMAND_EFFECT_BY_ACTION, COMMAND_ASSISTANT_METADATA,
+} from "./command-effects.js";
 
 export const CommandEnvelopeSchema = z.strictObject(CommandEnvelopeFields);
 
@@ -309,6 +271,7 @@ const QUEUEING_RUN_TYPES: ReadonlySet<string> = new Set(["resume", "retry"]);
 export function needsWorkerCapacity(request: DashboardCommandRequest): request is CapacityRequest {
   return request.family === "start" || request.family === "run" && QUEUEING_RUN_TYPES.has(request.type);
 }
+export type CommandResult = z.infer<typeof CommandResultSchema>;
 export type CommandAuditRecord = z.infer<typeof CommandAuditRecordSchema>;
 export type RunDisplayName = z.infer<typeof RunDisplayNameSchema>;
 export type BulkRunCommandRequest = z.infer<typeof BulkRunCommandRequestSchema>;

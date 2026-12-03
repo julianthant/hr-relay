@@ -6,7 +6,7 @@ import { ProtectedSettingsReceiptEntriesSchema } from "../../models/config/prote
 import { ActorIdSchema, CommandAuditIdSchema, CommandIdSchema, DependencyIdSchema, FingerprintSchema, GateIdSchema, IntakeSessionIdSchema, IsoInstantSchema, NonNegativeIntSchema, NotificationIdSchema, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, StartPlanIdSchema, WorkerIdSchema, WorkflowIdSchema } from "../identity/ids.js";
 import { JsonValueSchema, canonicalJsonStringify } from "../validation/canonical-json.js";
 import { RowRevisionSchema } from "../../models/dashboard/primitives.js";
-import type { DashboardCommandRequest } from "./commands.js";
+import type { CommandResult, DashboardCommandRequest } from "./commands.js";
 import { CommandRequestSchema } from "./families/request.js";
 import { ParkedWriteCheckAcknowledgementSchema } from "./families/worker.js";
 
@@ -176,8 +176,6 @@ export const CommandResultSchema = z.discriminatedUnion("state", [
     context.addIssue({ code: "custom", path: ["restartRequired"], message: "restart decision requires its exact settings target" });
   }
 });
-
-export type CommandResult = z.infer<typeof CommandResultSchema>;
 
 export function commandNoChangeResultMatches(request: DashboardCommandRequest, result: CommandResult): boolean {
   if (result.state !== "applied" && result.state !== "already-applied" || result.noChange === undefined) return true;
