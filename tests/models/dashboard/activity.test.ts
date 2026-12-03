@@ -27,6 +27,23 @@ describe("Analytics outcome and failure rows", () => {
     });
   });
 
+  it("counts blocked runs with an interrupted outcome as terminal", () => {
+    const { FILLED } = createActivityReportFixtures();
+    const interrupted = {
+      ...FILLED,
+      terminalRuns: 3,
+      inFlightRuns: 0,
+      statuses: FILLED.statuses.map(entry => entry.status === "running" ? { ...entry, status: "blocked" } : entry),
+      outcomes: [...FILLED.outcomes, { outcome: "interrupted", runs: 1 }],
+      durations: { ...FILLED.durations, unmeasuredRuns: 1 },
+    };
+    expect(ActivityReportWireSchema.safeParse(interrupted).success).toBe(true);
+    expect(ActivityReportWireSchema.safeParse({ ...interrupted, statuses: FILLED.statuses })).toMatchObject({
+      success: false,
+      error: { issues: [{ path: ["outcomes"] }] },
+    });
+  });
+
   it("requires assistant series to cover exactly the selected report dates in order", () => {
     const { EMPTY } = createActivityReportFixtures();
     expect(ActivityReportWireSchema.safeParse(EMPTY).success).toBe(true);

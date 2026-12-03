@@ -222,6 +222,22 @@ export const ActivityStatusTotalSchema = z.strictObject({
   sample: z.array(RunIdSchema).max(ACTIVITY_SAMPLE_LIMIT),
 });
 
+function validateActivityStatusSamples(statuses: readonly z.infer<typeof ActivityStatusTotalSchema>[], context: z.RefinementCtx): void {
+  for (const entry of statuses) {
+    const terminal = TERMINAL_QUEUE_STATUSES.has(entry.status);
+    const expected = terminal ? 0 : Math.min(entry.runs, ACTIVITY_SAMPLE_LIMIT);
+    if (entry.sample.length !== expected) {
+      context.addIssue({
+        code: "custom",
+        path: ["statuses"],
+        message: terminal
+          ? `terminal status ${entry.status} carries ${String(entry.sample.length)} sampled runs; the Who sample is for open work only`
+          : `open status ${entry.status} counts ${String(entry.runs)} runs but samples ${String(entry.sample.length)}`,
+      });
+    }
+  }
+}
+
 export const ActivityOutcomeTotalSchema = z.strictObject({
   outcome: ActivityOutcomeSchema,
   runs: z.number().int().nonnegative(),
@@ -416,12 +432,24 @@ export const ActivityReportWireSchema = z.strictObject({
   const openStatusRuns = report.statuses
     .filter((entry) => !TERMINAL_QUEUE_STATUSES.has(entry.status))
     .reduce((total, entry) => total + entry.runs, 0);
+  const statusRuns = (status: z.infer<typeof QueueStatusSchema>): number =>
+    report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
+  // Queue uses "blocked" for both parked writes and terminal interruptions.
+  const interruptedRuns = report.outcomes
+    .filter((entry) => entry.outcome === "interrupted")
+    .reduce((total, entry) => total + entry.runs, 0);
   if (report.terminalRuns + report.inFlightRuns !== report.totalRuns) {
-    context.addIssue({ code: "custom", path: ["terminalRuns"],
-      message: "terminal and in-flight runs must partition the range's runs" });
+    context.addIssue({
+      code: "custom",
+      path: ["terminalRuns"],
+      message: "terminal and in-flight runs must partition the range's runs",
+    });
   }
-  if (report.inFlightRuns !== openStatusRuns) {
-    context.addIssue({ code: "custom", path: ["inFlightRuns"], message: "in-flight runs must match open status totals" });
+  if (interruptedRuns > statusRuns("blocked")) {
+    context.addIssue({ code: "custom", path: ["outcomes"], message: "interrupted runs must have blocked status" });
+  }
+  if (report.inFlightRuns !== openStatusRuns - interruptedRuns) {
+    context.addIssue({ code: "custom", path: ["inFlightRuns"], message: "in-flight runs must match open status totals after excluding interruptions" });
   }
   if (report.durations.measuredRuns + report.durations.unmeasuredRuns !== report.terminalRuns) {
     context.addIssue({
@@ -432,8 +460,6 @@ export const ActivityReportWireSchema = z.strictObject({
   }
 
     /* The workflow rows are a CROSS-TAB of two axes this payload also reports on their own, so every disagreement below is refused rather than reconciled. */
-  const statusRuns = (status: z.infer<typeof QueueStatusSchema>): number =>
-    report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
   const completed = (completion: ActivityCompletion): number =>
     completion.readBack + completion.warnings + completion.warningsUnknown;
 
@@ -539,20 +565,7 @@ export const ActivityReportWireSchema = z.strictObject({
     });
   }
 
-    /* The Who sample is an OPEN-work affordance: exactly `min(runs, limit)` ids for a bucket the operator can still act on, and nothing at all for one they cannot. */
-  for (const entry of report.statuses) {
-    const terminal = TERMINAL_QUEUE_STATUSES.has(entry.status);
-    const expected = terminal ? 0 : Math.min(entry.runs, ACTIVITY_SAMPLE_LIMIT);
-    if (entry.sample.length !== expected) {
-      context.addIssue({
-        code: "custom",
-        path: ["statuses"],
-        message: terminal
-          ? `terminal status ${entry.status} carries ${String(entry.sample.length)} sampled runs; the Who sample is for open work only`
-          : `open status ${entry.status} counts ${String(entry.runs)} runs but samples ${String(entry.sample.length)}`,
-      });
-    }
-  }
+  validateActivityStatusSamples(report.statuses, context);
   for (const day of report.days) {
     if (day.day < report.from || day.day > report.to) {
       context.addIssue({ code: "custom", path: ["days"], message: `day ${day.day} falls outside the reported range` });
