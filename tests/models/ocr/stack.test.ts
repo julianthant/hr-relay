@@ -48,6 +48,22 @@ describe("person match key", () => {
 });
 
 describe("grouping does not assume adjacency", () => {
+  it("groups equivalent Unicode names while keeping distinct letters and marks apart", () => {
+    const grouping = groupStack(stack([
+      [1, "oath", "Māne, Avery"],
+      [2, "oath", "Avery Ma\u0304ne"],
+      [3, "oath", "Avery Mañe"],
+      [4, "oath", "Avery Maše"],
+      [5, "oath", "किरण शर्मा"],
+      [6, "oath", "शर्मा, किरण"],
+      [7, "oath", "करण शर्मा"],
+    ]), "oath");
+
+    assert.deepEqual(grouping.subjects.map(subject => subject.pages.map(page => page.sourcePage)),
+      [[1, 2], [3], [4], [5, 6], [7]]);
+    assert.deepEqual(grouping.unidentified, []);
+  });
+
   it("groups admitted page identities without inventing classification time or confidence", () => {
     const grouping = groupStack({ pages: [
       { sourcePage: 1, pageKind: "emergency-contact", subjectName: "Example, Avery" },
