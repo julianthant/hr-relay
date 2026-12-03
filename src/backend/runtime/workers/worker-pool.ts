@@ -421,7 +421,7 @@ export function createWorkerPool(deps: WorkerPoolDependencies) {
       }
       port.onExit((code, signal) => {
         if (record.state === "exited") return;
-        void onExit(record, code, signal).catch((error: unknown) => { record.stopFailures.push(error); }).finally(record.resolveSettled);
+        void onExit(record, code, signal).catch((error: unknown) => { record.stopFailures.push(error); }).finally(() => { record.resolveSettled(); });
       });
       port.onDisconnect(() => { if (record.state !== "exited") rejectPending(record, new WorkerPoolError("WORKER_EXITED")); });
       port.onError(error => { if (record.state !== "exited") fault(record, error); });
