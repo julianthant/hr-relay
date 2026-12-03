@@ -1,10 +1,11 @@
-import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildBackend } from "../../../scripts/build/backend.js";
 import { BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
 
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
+export const ELECTRON_FIXTURE_NODE_OPTIONS = "RELAY_ELECTRON_FIXTURE_NODE_OPTIONS";
 
 /**
  * A throwaway checkout for the Electron shell test: a copy of electron/main.ts beside a private backend bundle whose relay-backend
@@ -15,11 +16,20 @@ export async function electronCheckout(): Promise<{ root: string; main: string; 
   const root = mkdtempSync(join(repository, "dist", "electron-test-"));
   mkdirSync(join(root, "electron"));
   copyFileSync(join(repository, "electron", "main.ts"), join(root, "electron", "main.ts"));
+  const main = join(root, "electron", "fixture-main.mjs");
+  // Playwright clears NODE_OPTIONS at launch. Restore the preload before the shell spawns Node.
+  writeFileSync(main, `import process from "node:process";
+const options = process.env.${ELECTRON_FIXTURE_NODE_OPTIONS};
+if (!options) throw new Error("electron-fixture-node-options-missing");
+process.env.NODE_OPTIONS = options;
+delete process.env.${ELECTRON_FIXTURE_NODE_OPTIONS};
+await import("./main.ts");
+`);
   for (const name of ["src", "scripts"]) symlinkSync(join(repository, name), join(root, name), "junction");
   const outdir = join(root, "dist", "backend");
   const id = await buildBackend(outdir, { ...BACKEND_ENTRIES, "relay-backend": "tests/electron/bundle/relay-backend.ts",
     "electron-binding-probe": "tests/electron/bundle/electron-binding-probe.ts" });
-  return { root, main: join(root, "electron", "main.ts"), generation: join(outdir, id) };
+  return { root, main, generation: join(outdir, id) };
 }
 
 /** The NODE_OPTIONS preload that lets only that checkout's bundled sidecar bind the disposable workspace. */
