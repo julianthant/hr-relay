@@ -272,12 +272,12 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     kernel,
     projection,
     startWorkerCapacity,
-    ...(settingsProcesses === undefined ? {} : { async executeOrdinarySettings(command) {
+    ...(settingsProcesses === undefined ? {} : { executeOrdinarySettings(command) {
       composedAssistant.assertEffect(command.commandId, command);
-      const result = await settingsProcesses.execute(command);
-      assertCurrent();
-      if (result.state === "applied") publishSettingsChanged();
-      return result;
+      return settingsProcesses.execute(command, result => {
+        assertCurrent();
+        if (result.state === "applied") publishSettingsChanged();
+      });
     } }),
   });
 
