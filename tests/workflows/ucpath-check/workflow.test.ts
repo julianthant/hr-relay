@@ -173,13 +173,13 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
   const searchSpan = `${execution.traceId}/${search.id}#1.1`;
   const searchCollector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution: searchExecution,
     observationSpanPath: searchSpan, upstreamEvidence: { checkpoints: [] }, clock: manualClock(new Date(at)), onRecord() {} });
-  const searchResult = await searchPersonOrgTask.impl.run({
+  const searchResult = SearchPersonOrg.output.parse(await searchPersonOrgTask.impl.run({
     input: SearchPersonOrg.input.parse(search.bind({ input, outputs: {} })), ctx: {
       signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
       driver: createDeterministicUcpathPersonOrgDriver(searchFixture), recordData: searchCollector.recordData,
       captureScreenshot: async () => {}, fail(_code: string, message: string): never { throw new Error(message); },
     },
-  });
+  }));
   const searchOutputs = { [search.id]: searchResult };
   assert.equal(evaluateNodeCondition(read.when, { input, outputs: searchOutputs }), true);
   const bound = UcpathReadEmergencyContacts.input.parse(read.bind({ input, outputs: searchOutputs }));
