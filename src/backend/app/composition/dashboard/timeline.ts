@@ -34,9 +34,8 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
   pruneTimeline();
   pruneDebug();
 
-  const reportRetentionFailure = (area: string, error: unknown) => debugEvents.emit({
+  const reportRetentionFailure = (area: string) => debugEvents.emit({
     category: "boot", phase: "failed", correlationId: randomUUID(), area, reason: "purge-failed",
-    message: error instanceof Error ? error.message : String(error),
   });
   const retention = createDiagnosticRetentionSweep({ authority: database.authority, clock, lifecycle });
   const sweepDiagnostics = () => {
@@ -59,18 +58,18 @@ export function composeDashboardTimeline(input: { database: AuthorityDatabase; c
         return true;
       });
       retention.sweep(eligible);
-    } catch (error) {
-      reportRetentionFailure("diagnostic-retention", error);
+    } catch {
+      reportRetentionFailure("diagnostic-retention");
     }
   };
   sweepDiagnostics();
   const diagnosticRetentionTimer = setInterval(() => {
     try {
       if (pruneTimeline() > 0) projection.rebuildFromTimeline();
-    } catch (error) {
-      reportRetentionFailure("timeline-retention", error);
+    } catch {
+      reportRetentionFailure("timeline-retention");
     }
-    try { pruneDebug(); } catch (error) { reportRetentionFailure("debug-retention", error); }
+    try { pruneDebug(); } catch { reportRetentionFailure("debug-retention"); }
     sweepDiagnostics();
   }, RETENTION_SWEEP_MS);
   diagnosticRetentionTimer.unref();
