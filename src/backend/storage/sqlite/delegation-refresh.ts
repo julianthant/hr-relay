@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { WORKSHEET_ROW_CHOICE_GATE } from "../../../models/processing/workbooks/reference-choice.js";
+import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../../models/processing/workbooks/reference-choice.js";
+import { deriveSchemaHash, schemaBoundValueSchema } from "../../../models/validation/schema-bound-value.js";
 import { EmergencyContactCanonicalInput } from "../../../models/workflows/emergency-contact/input.js";
-import { authenticateWorkbookReferenceExecution } from "../../runs/workbooks.js";
 import { authenticateRootRun } from "./delegation-root-authority.js";
 import { RunContinuationRefusedError } from "./run-continuation.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
@@ -127,10 +127,13 @@ export function delegationAccountingGateScopeAvailable(repositories: AuthorityRe
   const requiresChoice = plan.retain.includes(WORKSHEET_ROW_CHOICE_GATE) && parent.envelope.workflow === "emergency-contact"
     && EmergencyContactCanonicalInput.parse(parent.input.parsed.value).rosterChoice === "required";
   if (!requiresChoice) return gates.length === 0 && parent.envelope.startAt === undefined;
-  if (gates.length !== 1 || gates[0]?.nodeId !== WORKSHEET_ROW_CHOICE_GATE || parent.envelope.startAt === undefined) return false;
-  // Root authority binds the resume cursor to the original worksheet gate park.
+  const gate = gates[0];
+  if (gates.length !== 1 || gate?.nodeId !== WORKSHEET_ROW_CHOICE_GATE || !("commandId" in gate)
+    || parent.envelope.startAt === undefined || repositories.commands.get(gate.commandId)?.type !== "resolve-workbook-reference-row") return false;
+  schemaBoundValueSchema(WorksheetRowChoiceSchema, deriveSchemaHash(WorksheetRowChoiceSchema, "output")).parse(gate.result);
+  // Root authority authenticates the resolution and binds the cursor to the original gate park.
   authenticateRootRun(repositories, parent);
-  return authenticateWorkbookReferenceExecution(repositories, parent)?.gate.runId === parent.envelope.runId;
+  return true;
 }
 
 export function assertDelegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined, retryNodeId?: string) {

@@ -23,6 +23,14 @@ interface WorkflowDelegationState {
   targets?: ReadonlyMap<string, AnyWorkflowDescriptor>;
 }
 
+function upstreamNodeIds(nodes: readonly RuntimeFlowNode[], join: RuntimeFlowNode) {
+  const upstream = new Set(join.dependsOn);
+  for (const node of nodes.toReversed()) {
+    if (upstream.has(node.id)) for (const dependency of node.dependsOn) upstream.add(dependency);
+  }
+  return upstream;
+}
+
 /** Delegation target binding and refresh authorization over the descriptor factory's private state. */
 export function createWorkflowDelegation(descriptorState: Readonly<{
   projectionStateOf: (descriptor: object) => WorkflowDelegationState;
@@ -171,14 +179,7 @@ export function createWorkflowDelegation(descriptorState: Readonly<{
       return target !== undefined && workflowDryRunSupport(target).state === "supported" ? [{ node, target }] : [];
     });
     const join = joins.length === 1 ? joins[0] : undefined;
-    if (join === undefined) return;
-    if (worksheetChoice !== undefined) {
-      const upstream = new Set(join.node.dependsOn);
-      for (const node of nodes.toReversed()) {
-        if (upstream.has(node.id)) for (const dependency of node.dependsOn) upstream.add(dependency);
-      }
-      if (!upstream.has(worksheetChoice.id)) return;
-    }
+    if (join === undefined || worksheetChoice !== undefined && !upstreamNodeIds(nodes, join.node).has(worksheetChoice.id)) return;
     const affected = new Set<string>([join.node.id]);
     for (const node of nodes) if (node.dependsOn.some(id => affected.has(id))) affected.add(node.id);
     const accounting = nodes.filter(node => affected.has(node.id) && node.id !== join.node.id);
