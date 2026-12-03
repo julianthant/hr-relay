@@ -16,9 +16,9 @@
       "frozenImports": []
     },
     {
-      "folder": "src/dashboard/kit",
-      "interfaces": ["src/dashboard/kit/kit-page.tsx"],
-      "private": ["src/dashboard/kit/sections/**"],
+      "folder": "src/rules/spreadsheets",
+      "interfaces": ["src/rules/spreadsheets/workbook-io.ts"],
+      "private": ["src/rules/spreadsheets/workbook-color.ts"],
       "frozenImports": []
     },
     {
@@ -35,6 +35,12 @@
         "src/workflow-kit/workflow-projections.ts",
         "src/workflow-kit/workflow-terminal.ts"
       ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/dashboard/kit",
+      "interfaces": ["src/dashboard/kit/kit-page.tsx"],
+      "private": ["src/dashboard/kit/sections/**"],
       "frozenImports": []
     }
   ],
