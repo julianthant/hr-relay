@@ -143,7 +143,7 @@ Reconstructed output must equal the example, and present-probe proof must equal 
 The reviewed policy has no entries, so that exception is unavailable.
 
 `defineTask` refuses unknown implementation keys, missing `run`, invalid sessions, a driver on a
-headless task, retry on a write task, and artifacts on a workflow task.
+headless task, retry on a write task, and task-owned screenshots outside a browser read.
 It freezes the binding and registers it in another private WeakSet.
 
 `declareDriverFor<ConcreteDriver>()` creates an invariant, factory-authenticated driver declaration.
@@ -162,7 +162,7 @@ The remaining members depend on the contract.
 | Browser commit | `driver` and `mutation`. |
 | Service read with providers | `providers`, narrowed to the declared capability keys. |
 | Read with artifacts | `artifacts: ContentAddressedArtifactWriter`. |
-| Workflow read | No browser, provider, artifact, or mutation capability. |
+| Workflow read | Common context and, when declared, a content-addressed artifact writer. |
 
 The context has no mutable workflow data bag, orchestration method, park primitive, or free-form retry.
 The driver owns raw browser operations. Tasks use its typed semantic methods.
@@ -210,9 +210,14 @@ write has stopped. [Write safety](write-safety.md) owns post-fence settlement an
 
 #### Provider and artifact capabilities
 
-Current provider IDs are `ocr.extract`, `geocode.census`, `geocode.nominatim`, and `workbooks.library`.
+The capability IDs are `ocr.extract`, `ocr.approved-snapshot`, `ocr.review`, `geocode.census`,
+`geocode.nominatim`, and `workbooks.library`.
 
-`workbooks/read-result` publishes derived local output through the run-scoped `workbooks.library` provider. Its strict command creates a workbook, appends a table to an operator-linked sheet, or imports an XLSX artifact as a new workbook or linked version. It grants no HR-system mutation or filesystem access. The provider binds `operationKey` to the executing run; each key names one immutable command. Workbook and row identities bind the command digest, and immutable library history proves replay after interruption. Linked writes use an explicit expected version; a different command under the same run/key or a changed link refuses. The shared task declares no automatic retry; unconfirmed results fail visibly and resuming the same run checks saved history. Its deadline uses the existing task timeout.
+`workbooks/read-result` publishes through the run-scoped `workbooks.library` provider. Its
+contract accepts a named table or a `patch-reference` request with a stable `writeId`, a captured
+reference digest, a lookup key, and field values. Publication returns a saved workbook or recorded
+row outcomes, with a distinct refusal arm. Reference patches resolve against the run’s authenticated
+workbook bindings. The shared task declares no automatic retry.
 
 `src/backend/processing/providers/provider-client.ts` validates the immutable config identity,
 canonical request, adapter capability, response, request ID uniqueness, abort, and deadline.
@@ -399,7 +404,7 @@ Each task family registers through its owning `task-registry.ts`.
 System drivers live in `src/backend/systems/<system>/driver/`.
 Shared browser leaf code lives in `src/backend/systems/browser-shared/`.
 Pure reusable decisions live in `src/rules/`.
-Workflows import browser-safe contracts into `workflow.ts`; their implementations remain backend-loaded.
+Workflow definition and step modules import browser-safe contracts. The backend loads the implementations.
 
 ### 3.2 Store factories
 
@@ -409,7 +414,7 @@ Workflows import browser-safe contracts into `workflow.ts`; their implementation
 | --- | --- |
 | `defineBrowserStore` | Matching system, provider, factory-authenticated driver, exact task driver identity, and OnBase exclusivity. |
 | `defineServiceStore` | Sessionless read tasks with no browser driver. |
-| `defineWorkflowStore` | Sessionless reads with no browser driver, providers, or artifacts. |
+| `defineWorkflowStore` | Sessionless reads with no browser driver or providers. |
 | `defineTaskStoreRegistry` | Factory-created stores, unique namespaces and IDs, and exact corpus membership and effects. |
 
 Store task keys are camelCase. Task IDs belong to that store's namespace and cannot repeat.
@@ -430,7 +435,7 @@ The root instructions and operating reference own copying, source provenance, an
 
 `extraction` extracts spreadsheet and PDF data. `roster` matches spreadsheet rows.
 `normalization` returns deterministic contact advice and declared Census or Nominatim observations.
-`ocr` declares the form-page extraction capability but has no connected OCR adapter.
+`ocr` includes form-page extraction through the ChatGPT OCR adapter and reads of approved OCR evidence.
 Their contracts follow the same schema, example, failure, freshness, and provenance rules as reads.
 Provider policy remains an explicit input and capability declaration.
 A provider outage stays an unavailable outcome rather than an unchanged contact value.
@@ -440,7 +445,7 @@ A provider outage stays an unavailable outcome rather than an unchanged contact 
 `src/workflows/person-lookup/task-registry.ts` and `src/workflows/separations/task-registry.ts`
 register pure workflow-specific folds and joins.
 They receive prior output through typed inputs. They cannot acquire browser sessions,
-make an external write, or declare provider or artifact capabilities.
+make a protected browser write, or declare provider capabilities.
 Reusable system operations belong to their system store. Shared pure rules have one home under `src/rules/`.
 
 ## 4. Output isolation
@@ -470,8 +475,8 @@ Declared dependencies supply provenance and freshness authority, rather than inf
 Tasks receive the semantic driver, never the worker's login handle.
 
 Session acquisition is lazy at the node that needs a driver.
-`src/backend/runtime/browser/system-bindings.ts` binds UCPath, CRM, Kuali, and New Kronos to their
-concrete drivers, login recipes, and authenticated-application verifiers.
+`src/backend/runtime/browser/system-bindings.ts` binds UCPath, CRM, I-9, OnBase, Kuali, and New Kronos
+to their concrete drivers, login recipes, and authenticated-application verifiers.
 The other browser stores have declarations without runnable system bindings.
 Missing bindings refuse rather than creating an unauthenticated substitute.
 
@@ -537,10 +542,9 @@ Their implementations in `src/backend/systems/crm/tasks/` compare requested EID,
 and output EID. A found record needs displayed-record binding. An absent query cannot produce present dates.
 Contradictions fail with `subject-mismatch`.
 
-The record retains the exact `rawStage`. The dates use `Offer Letter Sent` history for `invitedOn`,
-First Day of Service for `startsOn`, and `Completed` history for `completedOn`.
-`Date Signed` does not substitute for completion.
-Proved blanks use the declared absence arm. Missing selectors or malformed history rows fail.
+The record retains the exact `rawStage`. The dates read uses First Day of Service for
+`employmentDate` and Date Signed for `oathDate`. A blank date produces `null`.
+An extraction failure is distinct from a blank date.
 
 ### 9.2 OnBase declaration
 
