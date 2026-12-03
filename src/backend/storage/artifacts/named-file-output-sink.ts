@@ -130,7 +130,7 @@ export function createNamedFileOutputSink(options: Readonly<{
             await unlink(file.stage);
           }
         } catch (cleanup) {
-          throw new AggregateError([error, cleanup], `${String(error)} (named-file-output-stage-cleanup-failed)`, { cause: error });
+          throw new AggregateError([error, cleanup], `${String(error)} (named-file-output-stage-cleanup-failed)`, { cause: cleanup });
         }
         throw error;
       }
