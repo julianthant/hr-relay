@@ -7,7 +7,8 @@ import { PDF_PAGE_LIMIT } from "../../models/processing/extraction/extract-pdf-p
 import type { RerunValuesResponse } from "../../models/dashboard/rerun-values.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
-import { AssistantCommandAttributionSchema, CommandRequestSchema, StartCommandRequestSchema, type CommandRejectionCodeSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
+import { AssistantCommandAttributionSchema, StartCommandRequestSchema, type CommandRejectionCodeSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
+import { parseCommand } from "../../rules/commands/parse-command.js";
 import { FingerprintSchema, IsoInstantSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../rules/validation/canonical-json.js";
@@ -33,7 +34,6 @@ import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
 import { activeProposalConflict, duplicateReason, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard, type ProposalDuplicate } from "./proposal-guard.js";
 import type { RunRecord } from "../../models/run/record.js";
-
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
 /** Relay's typed yes: case, spacing and `. , !` are ignored; any other wording, `yes, but…` included, is a change request. */
@@ -533,7 +533,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const run = requireTrustRun(ports.runs, operation.runId);
       if (hasProtectedSubject(run.input.parsed.protectedBindings)) refuse();
       if (run.version !== operation.expectedVersion) refuse("ASSISTANT_READ_STALE");
-      return { command: CommandRequestSchema.parse({ ...identity, family: "run", type: operation.action, target: { runId: operation.runId, expectedVersion: operation.expectedVersion } }) };
+      return { command: parseCommand({ ...identity, family: "run", type: operation.action, target: { runId: operation.runId, expectedVersion: operation.expectedVersion } }) };
     }
     if (snapshot.options === null) refuse();
     let descriptor: AnyWorkflowDescriptor, entry: StartEntry;

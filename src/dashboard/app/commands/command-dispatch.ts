@@ -1,5 +1,5 @@
 import type { ParkedWriteDetailWire,RunDetailWire } from "../../../models/dashboard/run-detail.js";
-import { CommandRequestSchema } from "../../../rules/commands/commands.js";
+import { safeParseCommand } from "../../../rules/commands/parse-command.js";
 import type { DashboardClient } from "../../client/index.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -156,7 +156,7 @@ export function composeCommandRequest(
           && candidate.referenceDigest === answer.referenceDigest && candidate.workbookVersion === answer.workbookVersion)) {
         return { state: "refused", reason: "The roster row choice changed. Reload before choosing." };
       }
-      const parsed = CommandRequestSchema.safeParse({ ...envelope, family: "run", type: "resolve-workbook-reference-row", target: action.referenceTarget, payload: answer });
+      const parsed = safeParseCommand({ ...envelope, family: "run", type: "resolve-workbook-reference-row", target: action.referenceTarget, payload: answer });
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The roster row choice is unavailable." };
     }
     case "resolve-workbook-row": {
@@ -167,7 +167,7 @@ export function composeCommandRequest(
         || !choice.candidates.some(candidate => candidate.sheetId === answer.sheetId && candidate.rowId === answer.rowId)) {
         return { state: "refused", reason: "The workbook row choice changed. Reload before choosing." };
       }
-      const parsed = CommandRequestSchema.safeParse({ ...envelope, family: "run", type: "resolve-workbook-row", target: action.workbookTarget, payload: answer });
+      const parsed = safeParseCommand({ ...envelope, family: "run", type: "resolve-workbook-row", target: action.workbookTarget, payload: answer });
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The workbook row choice is unavailable." };
     }
     case "retry": {
@@ -238,7 +238,7 @@ export function composeCommandRequest(
         || canonicalJsonStringify(served) !== canonicalJsonStringify(action)) {
         return { state: "refused", reason: "The held check target changed. Reload before checking." };
       }
-      const parsed = CommandRequestSchema.safeParse({ ...envelope, family: "worker-browser", type: "check-parked-write", target: action.checkTarget });
+      const parsed = safeParseCommand({ ...envelope, family: "worker-browser", type: "check-parked-write", target: action.checkTarget });
       return parsed.success ? { state: "ready", request: parsed.data } : { state: "refused", reason: "The held check is unavailable." };
     }
     case "recheck-write":
@@ -254,7 +254,7 @@ export function composeCommandRequest(
         return { state: "refused", reason: "The parked write or its served action has changed. Reload before deciding." };
       }
       const { occurrenceKeyDigest, ...writeTarget } = write;
-      const parsed = CommandRequestSchema.safeParse({
+      const parsed = safeParseCommand({
         ...envelope, family: "run", type: action.command,
         target: { runId: target.runId, expectedVersion: action.expectedVersion, ...writeTarget },
         payload: { occurrenceKeyDigest, ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },

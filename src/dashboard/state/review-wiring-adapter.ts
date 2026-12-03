@@ -6,7 +6,8 @@ import type { DashboardClient } from "../client/index.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
-import { CommandRequestSchema, type CommandRequest, type DashboardCommandRequest } from "../../rules/commands/commands.js";
+import { type CommandRequest, type DashboardCommandRequest } from "../../rules/commands/commands.js";
+import { parseCommand } from "../../rules/commands/parse-command.js";
 import { OcrApprovedSnapshotSchema, ocrSnapshotDigest, operatorOcrRecordId, blankOperatorOcrFields } from "../../models/ocr/review.js";
 import { OcrApprovalReferenceSchema } from "../../models/workflows/ocr/result.js";
 import { deriveSchemaHash } from "../../models/validation/schema-bound-value.js";
@@ -230,7 +231,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     try {
       const mutation = first === undefined ? { type: include[1] ? "restore-ocr-record" : "discard-ocr-record", payload: { recordId: include[0] } }
         : { type: "correct-ocr-record", payload: correctedOcrRecord(page, first[0], first[1]) };
-      request = CommandRequestSchema.parse({ family: "ocr-review", ...mutation, commandId: crypto.randomUUID(), requestedBy: binding.scope.actorId,
+      request = parseCommand({ family: "ocr-review", ...mutation, commandId: crypto.randomUUID(), requestedBy: binding.scope.actorId,
         requestedAt: binding.authority.now(), source: "dashboard", target: { runId: page.runId, expectedRevision: review.revision.revision } });
     } catch {
       memory.attempt = { state: "refused", text: formatErrorCatalogFailure(createErrorCatalogFailure("OCR_REVIEW_REFUSED", {})).text };
@@ -273,7 +274,7 @@ export function useOcrReviewEditor(client: DashboardClient, selection: LogSelect
     const snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: page.runId, revision: review.revision.revision,
       reviewDigest: review.digest, selectedRecordIds: selected.map(record => record.recordId), records: selected,
       approvedBy: binding.scope.actorId, approvedAt: requestedAt });
-    void send(CommandRequestSchema.parse({ commandId, requestedAt, requestedBy: binding.scope.actorId, source: "dashboard", family: "gate", type: "resolve-gate",
+    void send(parseCommand({ commandId, requestedAt, requestedBy: binding.scope.actorId, source: "dashboard", family: "gate", type: "resolve-gate",
       target: review.approval, payload: { result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: {
         snapshotId: commandId, sourceRunId: page.runId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) } },
       ocrApproval: { expectedRevision: snapshot.revision, reviewDigest: review.digest, selectedRecordIds: snapshot.selectedRecordIds } } }));
