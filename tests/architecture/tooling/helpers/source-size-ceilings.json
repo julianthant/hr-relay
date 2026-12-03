@@ -55,7 +55,7 @@
     "tests/backend/storage/sqlite/storage-doctor.span-recovery.integration.test.ts": 833,
     "tests/backend/systems/browser-shared/ucsd-sso.integration.test.ts": 881,
     "tests/backend/transports/http/http-server.integration.test.ts": 886,
-    "tests/dashboard/app/dashboard-app.test.ts": 1186,
+    "tests/dashboard/app/dashboard-app.test.ts": 1171,
     "tests/dashboard/state/run-wiring-adapter.authority.test.ts": 1220,
     "tests/dashboard/state/run-wiring-adapter.test.ts": 1011,
     "tests/dashboard/surfaces/run-start/run-start.test.ts": 820,
