@@ -51,7 +51,6 @@ export const TaskExecutionIdentitySchema = z.strictObject({
   nodeId: NodeIdSchema,
   taskId: TaskIdSchema,
 });
-export type TaskExecutionIdentity = z.infer<typeof TaskExecutionIdentitySchema>;
 
 /** The immediate source a declared browser field consumed; a task-output or transformation reference never pretends an older page observation is the later value entered. */
 export const ActionValueProducerSchema = z.discriminatedUnion("kind", [
@@ -67,7 +66,6 @@ export const ActionValueProducerSchema = z.discriminatedUnion("kind", [
     })).optional() }),
   z.strictObject({ kind: z.literal("child-output"), entryId: NodeIdSchema, path: ContractFieldPathSchema, source: DeclaredActionIdentitySchema.optional(), result: OperationChildResultIdentitySchema.optional(), inputs: z.array(OperationInputLineageSchema).optional() }),
 ]);
-export type ActionValueProducer = z.infer<typeof ActionValueProducerSchema>;
 
 /** Exact local value when safe, otherwise the retained protected-source identity. */
 export const ActionConsumedValueSchema = z.discriminatedUnion("state", [
@@ -75,7 +73,6 @@ export const ActionConsumedValueSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("observed"), value: JsonValueSchema }),
   z.strictObject({ state: z.literal("redacted"), binding: ProtectedInputBindingSchema }),
 ]);
-export type ActionConsumedValue = z.infer<typeof ActionConsumedValueSchema>;
 
 export const ActionValueProvenanceSchema = z.strictObject({
   slot: OperationValueIdSchema,
@@ -83,7 +80,6 @@ export const ActionValueProvenanceSchema = z.strictObject({
   producer: ActionValueProducerSchema,
   consumed: ActionConsumedValueSchema,
 });
-export type ActionValueProvenance = z.infer<typeof ActionValueProvenanceSchema>;
 
 /** Identity for one completed declared driver gesture, self-contained so a retained note can be joined to its frozen structure without current code. */
 export const DeclaredActionOccurrenceSchema = DeclaredActionIdentitySchema.safeExtend({
