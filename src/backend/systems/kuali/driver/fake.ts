@@ -59,7 +59,7 @@ import type {
   KualiFinalizationTarget,
   KualiObservedFinalizationFields,
 } from "../../../../models/ui/kuali-separation-finalization.js";
-import { KUALI_TERMINATION_TYPE_OPTIONS } from "../../../../rules/separations/termination-type.js";
+import { KUALI_TERMINATION_TYPE_OPTIONS } from "../../../../rules/separations/index.js";
 
 
 const KUALI_FAKE_UNFINALIZED_FIELDS: KualiObservedFinalizationFields = Object.freeze({

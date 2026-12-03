@@ -1,7 +1,7 @@
 /** Freshly prove that the exact durable UCPath filing still exists before a Kuali finalization may cite it; this read never files or repairs anything. */
 import { z } from "zod";
 import { taskId, ObservationIdSchema } from "../../../rules/identity/ids.js";
-import { TerminationReceiptSchema } from "../../../rules/separations/termination-receipt.js";
+import { TerminationReceiptSchema } from "../../../rules/separations/index.js";
 import {
   UCPATH_SS_SMART_HR_DISPLAYED_NAME,
   UcpathTerminationFilingPresenceProofSchema,

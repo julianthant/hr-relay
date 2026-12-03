@@ -3,7 +3,7 @@ import {
   MatchSeparationSubjectOutputSchema,
   SeparationsMatchSeparationSubject,
 } from "../../../models/workflows/separations/match-separation-subject.js";
-import { resolveSeparationSubject } from "../../../rules/separations/separation-subject.js";
+import { resolveSeparationSubject } from "../../../rules/separations/index.js";
 
 export const matchSeparationSubjectTask = defineTask(SeparationsMatchSeparationSubject, {
   sessions: [],

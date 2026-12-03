@@ -5,7 +5,7 @@ import {
   EMPLOYMENT_SELECTION_REFUSAL_CODES,
   EmploymentRequestSchema,
   SelectedEmploymentSchema,
-} from "../../../rules/separations/employment-selection.js";
+} from "../../../rules/separations/index.js";
 import { UcpathJobSummarySchema } from "../../ui/ucpath-job-summary.js";
 import { defineTaskContract } from "../../task/task-contract.js";
 
