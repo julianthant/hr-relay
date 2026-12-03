@@ -19,7 +19,8 @@ import { readVerifiedBackupManifestAtPath } from "../sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { AuthorityBackupManifestSchema } from "../sqlite/recovery-contracts.js";
-import { createWorkbookLibraryRepository, INITIAL_WORKBOOK_TYPE } from "../sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository } from "../sqlite/workbook-library-repository.js";
+import { INITIAL_WORKBOOK_TYPE } from "../sqlite/workbook-migrations.js";
 
 export const IsolatedLibraryImportRequestSchema = z.strictObject({
   source: z.strictObject({ manifestPath: z.string().min(1), binding: ProfileDatabaseBindingSchema }),

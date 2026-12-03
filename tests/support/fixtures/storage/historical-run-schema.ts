@@ -12,7 +12,7 @@ import { predecessorRunRecordFromRow, runRecordColumns } from "../../../../src/b
 import { PredecessorRunRecordSchema, type PredecessorRunRecord } from "../../../../src/models/run/record.js";
 import { SavedWorkbookWireSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { WorkbookLibrarySnapshotSchema } from "../../../../src/models/dashboard/workbook-library.js";
-import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 /** Returns `commands` to its schema-32 table, keeping every row: `executing` allowed, state not tied to outcome, an errored bulk child held as `refused`. The schema version is left to the caller. */
 function restoreSchema32CommandTable(database: DatabaseSync): void {

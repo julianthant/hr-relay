@@ -3,7 +3,8 @@ import { afterEach, expect, it } from 'vitest';
 import { applyAuthorityMigrationsAfter } from '../../../../src/backend/storage/sqlite/authority-upgrades.js';
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from '../../../../src/backend/storage/sqlite/migrations.js';
 import { IsoInstantSchema } from '../../../../src/rules/identity/ids.js';
-import { createWorkbookLibraryRepository, validateWorkbookLibrary, WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from '../../../../src/backend/storage/sqlite/workbook-library-repository.js';
+import { WORKBOOK_LIBRARY_PIN_TAGS_MIGRATION } from '../../../../src/backend/storage/sqlite/workbook-migrations.js';
 import { regressSchema27EffortScale, removeEmptySchema26AssistantHistory, removeEmptySchema28Attachments, restoreSchema28AssistantGrants, restoreSchema29WorkbookPinTags } from '../../../support/fixtures/storage/historical-run-schema.js';
 
 const databases: DatabaseSync[] = [];
