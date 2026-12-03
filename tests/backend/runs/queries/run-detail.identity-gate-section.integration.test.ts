@@ -26,13 +26,9 @@ import { deriveStableUuid } from "../../../../src/rules/identity/identifiers.js"
 import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import {
-  ApprovedIdentitySubjectSchema,
-  IdentityApprovalResultSchema,
+  ApprovedIdentitySubjectSchema, IdentityApprovalResultSchema, type IdentityEvidencePacket,
+  buildIdentityEvidencePacket, deriveIdentityEvidenceDigest, noSeparationWritePlan,
   verifyIdentityApproval,
-  type IdentityEvidencePacket,
-  buildIdentityEvidencePacket,
-  deriveIdentityEvidenceDigest,
-  noSeparationWritePlan,
 } from "../../../../src/rules/separations/index.js";
 import { VerifyIdentityApprovalOutputSchema } from "../../../../src/models/workflows/separations/verify-identity-approval.js";
 import { IdentityGateDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
