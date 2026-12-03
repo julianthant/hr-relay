@@ -22,8 +22,7 @@ const AssistantPlannedRowSchema = z.strictObject({ title: z.string().min(1), sub
   .refine(row => row.display.kind !== "person" || row.display.name !== undefined || row.display.employeeId !== undefined, "a person row shows a name or an EID");
 
 /** What an offered tool's dispatch can do; the registry checks it against the tool kind. */
-const AssistantToolTierSchema = z.enum(["read", "session", "write-local", "leaves-machine"]);
-export type AssistantToolTier = z.infer<typeof AssistantToolTierSchema>;
+export type AssistantToolTier = "read" | "session" | "write-local" | "leaves-machine";
 
 /** One accepted turn's claim on one session start; its command is the only one the claim admits. */
 export const AssistantSessionClaimSchema = z.strictObject({
