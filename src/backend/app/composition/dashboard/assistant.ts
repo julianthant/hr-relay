@@ -110,7 +110,7 @@ export function createAssistantPluginDeps(options: Readonly<{
     search: query => current(() => options.search().search(CrossDateSearchQuerySchema.parse(query))),
     runDetail: runId => current(() => buildRunDetail(options.runDetail, runId)),
     ucpathCheckResult: (runId, expectedVersion) => current(() => options.database.withAuthorityReadSnapshot(() =>
-      readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion)))),
+      readUcpathCheckResult(options.database.authority, versionedAssistantRun(options.runs, runId, expectedVersion), ucpathCheckWorkflow))),
     notifications: actor => current(() => options.notifications().snapshot(actor)),
     workbooks: () => { const library = options.workbooks();
       return { catalog: () => current(() => library.catalog()), read: libraryId => current(() => library.read(libraryId)), types: () => current(() => library.types()) }; },
@@ -219,7 +219,7 @@ export function composeAssistant(options: Readonly<{
       read(runId) { service.owner(); return liveAssistantRun(options.starts.runs, runId); },
       result: (runId, version) => database.withAuthorityReadSnapshot(() => {
         service.owner();
-        return readCrossCheckResult(database.authority, versionedAssistantRun(options.starts.runs, runId, version));
+        return readCrossCheckResult(database.authority, versionedAssistantRun(options.starts.runs, runId, version), ucpathCheckWorkflow);
       }),
       async cancel(run) {
         service.owner();

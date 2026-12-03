@@ -3,7 +3,6 @@ import { SearchPersonOrgOutputSchema } from "../../models/systems/ucpath/search-
 import { deriveSchemaHash, schemaBoundValueSchema } from "../../models/validation/schema-bound-value.js";
 import { UcpathCheckResult } from "../../models/workflows/ucpath-check/input.js";
 import { UcpathCheckInput, UcpathCheckResultSchema } from "../../models/workflows/ucpath-check/read-job-row.js";
-import { ucpathCheckWorkflow } from "../../workflows/ucpath-check/workflow.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
 import type { AuthorityRepositories } from "../storage/sqlite/authority-repositories.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
@@ -12,10 +11,11 @@ import type { CrossCheckResult } from "./separations-cross-check.js";
 const resultSchemaHash = deriveSchemaHash(UcpathCheckResult, "output");
 const searchProof = schemaBoundValueSchema(SearchPersonOrgOutputSchema, deriveSchemaHash(SearchPersonOrgOutputSchema, "output"));
 const unavailable = () => new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
+type UcpathCheckIdentity = Readonly<{ id: string; version: number }>;
 
-export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord) {
+export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, "runResults">, run: RunRecord, workflow: UcpathCheckIdentity) {
   const { envelope, lifecycle, completion } = run;
-  if (envelope.workflow !== ucpathCheckWorkflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== ucpathCheckWorkflow.version
+  if (envelope.workflow !== workflow.id || envelope.dryRun || envelope.parent !== undefined || envelope.descriptorVersion !== workflow.version
     || hasProtectedSubject(run.input.parsed.protectedBindings)) throw unavailable();
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "done") return null;
   const result = repositories.runResults.get(envelope.runId);
@@ -29,8 +29,9 @@ export function readUcpathCheckResult(repositories: Pick<AuthorityRepositories, 
   return parsed.data;
 }
 
-export function readCrossCheckResult(repositories: Pick<AuthorityRepositories, "runResults" | "runCheckpoints">, run: RunRecord): CrossCheckResult | null {
-  const input = UcpathCheckInput.safeParse(run.input.parsed.value), settled = readUcpathCheckResult(repositories, run);
+export function readCrossCheckResult(repositories: Pick<AuthorityRepositories, "runResults" | "runCheckpoints">,
+  run: RunRecord, workflow: UcpathCheckIdentity): CrossCheckResult | null {
+  const input = UcpathCheckInput.safeParse(run.input.parsed.value), settled = readUcpathCheckResult(repositories, run, workflow);
   if (!input.success) throw unavailable();
   if (settled === null) return null;
   const parsed = UcpathCheckResultSchema.safeParse(settled);

@@ -168,7 +168,7 @@ it.each([
       } }, built.authorization).run;
     });
     assert.ok(settled.lifecycle.state === 'terminal' && settled.lifecycle.outcome === 'done');
-    if (value.state === 'found') assert.deepEqual(readCrossCheckResult(database.authority, settled),
+    if (value.state === 'found') assert.deepEqual(readCrossCheckResult(database.authority, settled, descriptor),
       { state: 'found', fields: { eid: input.emplId, name: 'Fixtureworker, Current', date: value.terminationDate } });
 
     let turns = 0;
