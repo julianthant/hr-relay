@@ -24,14 +24,14 @@ const PLAN_SCOPES = ["offline_access", "resource.invoke", "chatgpt.tokens.use.di
 type ChatGptAccountCode = Exclude<Extract<ErrorCatalogCode, `CHATGPT_${string}`>, `CHATGPT_CREDENTIAL_${string}`>;
 const ProviderErrorSchema = z.object({ code: z.string().nullish(), resets_at: z.number().int().positive().max(253_402_300_799).nullish().catch(undefined) });
 export class ChatGptAccountError extends Error {
-  constructor(readonly code: ChatGptAccountCode, readonly resetAtSeconds?: number) { super(ERROR_CATALOG[code].text); this.name = "ChatGptAccountError"; }
+  constructor(readonly code: ChatGptAccountCode, readonly resetAtSeconds?: number, options?: ErrorOptions) { super(ERROR_CATALOG[code].text, options); this.name = "ChatGptAccountError"; }
 }
 export class ChatGptResourceClosureUnprovedError extends ChatGptAccountError {
   constructor(cause: unknown) { super("CHATGPT_RESOURCE_CLOSURE_UNPROVED"); this.name = "ChatGptResourceClosureUnprovedError"; this.cause = cause; }
 }
 /** The Responses POST may have reached the provider, and neither a complete answer nor a provider refusal came back. */
 export class ChatGptDeliveryUncertainError extends ChatGptAccountError {
-  constructor(code: ChatGptAccountCode) { super(code); }
+  constructor(code: ChatGptAccountCode, options?: ErrorOptions) { super(code, undefined, options); }
 }
 const fault = (code: ChatGptAccountCode) => new ChatGptAccountError(code);
 export interface ChatGptAuthorization {
@@ -229,7 +229,7 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
         code: error instanceof ChatGptAccountError || error instanceof ChatGptCredentialError ? error.code : http?.route === "/v1/responses" ? "CHATGPT_OCR_FAILED" : "CHATGPT_AUTH_UNAVAILABLE" });
     } catch (cause) {
       if (error instanceof ChatGptResourceClosureUnprovedError) throw new ChatGptResourceClosureUnprovedError(new AggregateError([error, cause], "ChatGPT response closure and diagnostics failed"));
-      throw fault("CHATGPT_DIAGNOSTICS_UNAVAILABLE");
+      throw diagnostic.operation === "assistant" && error instanceof ChatGptDeliveryUncertainError ? new ChatGptDeliveryUncertainError(error.code, { cause }) : fault("CHATGPT_DIAGNOSTICS_UNAVAILABLE");
     }
   }
   const requests = new Set<AbortController>();
@@ -1331,9 +1331,9 @@ export function createChatGptAccountService(options: ChatGptAccountServiceOption
       });
     } catch (error) {
       if (error instanceof ChatGptResourceClosureUnprovedError) diagnostic.path = "resource-closure";
-      recordFailure(error, diagnostic, { method: "POST", route: "/v1/responses" });
-      if (posted && !definite && error instanceof ChatGptAccountError && !(error instanceof ChatGptResourceClosureUnprovedError)) throw new ChatGptDeliveryUncertainError(error.code);
-      throw error;
+      const failure = posted && !definite && error instanceof ChatGptAccountError && !(error instanceof ChatGptResourceClosureUnprovedError) ? new ChatGptDeliveryUncertainError(error.code) : error;
+      recordFailure(failure, diagnostic, { method: "POST", route: "/v1/responses" });
+      throw failure;
     } finally { if (capturedOperation === undefined) operation.close(); }
   }
   async function close(): Promise<void> {
