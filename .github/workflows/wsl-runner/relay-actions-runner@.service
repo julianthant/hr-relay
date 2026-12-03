@@ -17,6 +17,7 @@ ExecStart=/usr/local/libexec/relay-actions-runner run %i
 Restart=always
 RestartSec=30s
 CPUQuota=300%
+MemoryHigh=3G
 
 NoNewPrivileges=true
 CapabilityBoundingSet=

@@ -28,9 +28,10 @@ currently selects only hosted architecture shards.
 ## Change capacity or take the pool offline
 
 Keep slots 3 and 4 disabled. Three or four simultaneous jobs breached `windows_floor_gb`.
-To change capacity, adjust the enabled services and measure Windows available memory under load.
-To change workers per job, update both Ubuntu test steps in [checks.yml](../checks.yml) and the
-service CPU quota.
+Two slots also breached it before applying the service's 3 GiB `MemoryHigh` threshold. The soft
+threshold lets Linux reclaim the runner's file cache under load. To change capacity, adjust the
+enabled services and measure Windows available memory under load. To change workers per job,
+update both Ubuntu test steps in [checks.yml](../checks.yml) and the service CPU quota.
 
 If the pool goes offline, set `RELAY_WSL_RUNNERS` to `false`, cancel any affected queued run,
 and use the next task push. To remove the pool, keep the variable off, drain and disable the four
