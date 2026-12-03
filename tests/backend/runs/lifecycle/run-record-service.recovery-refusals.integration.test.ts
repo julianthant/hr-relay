@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { RunRecordService, requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
@@ -10,6 +10,7 @@ import { RunContinuationRefusedError } from "../../../../src/backend/storage/sql
 import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
+import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
@@ -58,15 +59,15 @@ function retryRequest(f: Fixture, run: RunRecord) {
   return { commandId: randomUUID(), ...target(run), runtimeConfig: f.runtimeConfig };
 }
 
-function sourceCommand(f: Authority, source: ReturnType<typeof target>, type: "recover-run" | "retry" = "recover-run") {
+function sourceCommand(f: Authority, source: { runId: string; expectedVersion: number }, type: "recover-run" | "retry" = "recover-run") {
   const command = CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type, target: source });
   f.database.withAuthorityTransaction(({ commands }) => commands.insert(command));
   const request = { commandId: lifecycleCommandId(`operator-${type}`, command.commandId),
     sourceCommandId: command.commandId, ...source, runtimeConfig: selectRunRuntime(f.database.authority) };
-  return { request, invoke<Result extends object>(work: () => Result) {
-    return f.database.withAuthorityTransaction(repositories => withCanonicalRunCommandScope(repositories, command, work));
-  } };
+  const invoke = <Result extends object>(work: () => Result) =>
+    f.database.withAuthorityTransaction(repositories => withCanonicalRunCommandScope(repositories, command, work));
+  return { request, invoke };
 }
 
 function interrupt(f: Authority, running: RunRecord) {
@@ -96,17 +97,19 @@ function activateDifferentConfig(f: Authority) {
   });
 }
 
-function refuseRepositoryTransition(f: Fixture, run: RunRecord) {
-  const database = f.database;
-  const withAuthorityTransaction = <Result>(work: (repositories: AuthorityRepositories) => Result) =>
-    database.withAuthorityTransaction(repositories => work({ ...repositories, runs: {
+function withRefusedRepositoryTransition(f: Fixture, run: RunRecord, check: () => void) {
+  const transact = f.database.withAuthorityTransaction.bind(f.database);
+  const fault = vi.spyOn(f.database, "withAuthorityTransaction").mockImplementationOnce(
+    <Result>(work: (repositories: AuthorityRepositories) => Result) => transact(repositories => work({ ...repositories, runs: {
       ...repositories.runs,
-      transition: () => ({ state: "conflict", currentVersion: run.version + 1, currentState: run.lifecycle.state,
-        message: "Run version changed at write admission" }),
-    } }));
-  return new RunRecordService({ database: { authority: database.authority, withAuthorityTransaction,
-    withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database) }, clock: f.clock,
-    ids: { uuid: () => assert.fail("requeue cannot mint a successor") }, publishQueued: () => assert.fail("a refused requeue cannot publish") });
+      transition: () => ({ state: "conflict", currentVersion: PositiveIntSchema.parse(run.version + 1),
+        currentState: run.lifecycle.state, message: "Run version changed at write admission" }),
+    } })));
+  try {
+    check();
+  } finally {
+    fault.mockRestore();
+  }
 }
 
 async function delegatedFixture() {
@@ -188,7 +191,9 @@ describe("requeue", () => {
     const { run, claim } = interrupt(f, running);
     const request = { commandId: randomUUID(), ...target(run), cause: "recovery" };
     withoutEffects(f, request.commandId, () => assert.deepEqual(f.service.requeue({ ...request, claim }), refused("lost")));
-    const queued = requireLifecycleApplied(f.service.requeue(request));
+    const outcome = f.service.requeue(request);
+    assert.equal(outcome.state, "applied");
+    const { run: queued } = outcome;
     assert.deepEqual(queued.envelope, run.envelope);
     assert.deepEqual(queued.lifecycle, { state: "queued", requeuedFrom: "recovery" });
     assert.equal(queued.version, run.version + 1);
@@ -197,9 +202,9 @@ describe("requeue", () => {
   it("reports the repository version when an unfenced requeue conflicts at write admission", async () => {
     const f = await world.fixture(), running = world.runningRun(f.service, f.request, f.runtimeConfig);
     const { run } = interrupt(f, running);
-    const service = refuseRepositoryTransition(f, run);
     const request = { commandId: randomUUID(), ...target(run), cause: "recovery" };
-    withoutEffects(f, request.commandId, () => assert.deepEqual(service.requeue(request), conflict(run.version + 1)));
+    withoutEffects(f, request.commandId, () => withRefusedRepositoryTransition(f, run, () =>
+      assert.deepEqual(f.service.requeue(request), conflict(run.version + 1))));
   });
 
   it("refuses loss of the claim while parking an unfinished write", async () => {
@@ -207,10 +212,10 @@ describe("requeue", () => {
     const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, run);
     const claim = runClaim(run);
     assert.ok(claim);
-    const service = refuseRepositoryTransition(f, run);
     const request = { commandId: randomUUID(), ...target(run), cause: "recovery",
       claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration } };
-    withoutEffects(f, request.commandId, () => assert.deepEqual(service.requeue(request), refused("lost")));
+    withoutEffects(f, request.commandId, () => withRefusedRepositoryTransition(f, run, () =>
+      assert.deepEqual(f.service.requeue(request), refused("lost"))));
     assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
   });
 
@@ -301,7 +306,7 @@ describe("recover", () => {
     withoutEffects(f, request.commandId, () => assert.throws(() => f.service.recover(request, descriptor), malformedVersion));
   });
 
-  it.each(["runId", "expectedVersion", "commandId"] as const)("refuses a %s outside the scoped product command", async field => {
+  it.each(["runId", "expectedVersion", "commandId"] as const)("refuses mismatched %s in the scoped product command", async field => {
     const f = await world.fixture(), run = create(f);
     const { request, invoke } = sourceCommand(f, target(run));
     const mismatch = { runId: randomUUID(), expectedVersion: run.version + 1, commandId: randomUUID() };
