@@ -213,6 +213,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/storage/upgrade-journal.ts` | Authority schema upgrade journal: the state derived from the `database_upgrades` rows and the transition table each writer checks before it appends `baseline` or `settled`. |
 | `src/rules/` | Import pure decisions from their owner, such as `runs/run-status.ts` for status or `time/clock.ts` for time. |
 | `src/rules/separations/` | Import `write-plan.ts` for the pure termination plan or `identity-evidence.ts` for identity matching. |
+| `src/rules/write-safety/` | `negative-settlement.ts` evaluates recovery probe evidence and owns the settlement schemas. `write-safety.ts` owns binding proofs, digests, and intent and attempt records. |
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |
