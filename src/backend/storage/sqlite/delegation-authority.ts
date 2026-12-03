@@ -1,4 +1,4 @@
-import { assertDelegationRefreshEligible, authenticateDelegationRefresh, authenticateDelegationRevisionRefresh } from "./delegation-refresh.js";
+import { assertDelegationRefreshEligible, authenticateDelegationRefresh, authenticateDelegationRevisionRefresh, delegationAccountingGateScopeAvailable } from "./delegation-refresh.js";
 import { readRunCheckpoint, RunContinuationRefusedError, captureRunContinuation, validateRunContinuation } from "./run-continuation.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { deriveIdempotencyKeyDigest, IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
@@ -661,7 +661,7 @@ export function delegationAccountingExecution(repositories: AuthorityRepositorie
   if (plan === undefined) return;
   const groups = retainedGroups.filter(({ group }) => group.invocation.nodeId === plan.joinNodeId);
   if (!groups.some(({ group }) => group.children.some(member => member.attempt === "retry"))) return;
-  if (groups.length !== 1 || parent.envelope.startAt !== undefined || parent.envelope.injected !== undefined
+  if (groups.length !== 1 || !delegationAccountingGateScopeAvailable(repositories, parent, plan) || parent.envelope.injected !== undefined
     || (groups.some(({ group }) => group.children.length > 1)
       && !allowsMultiChildStepOmissions(descriptor, plan.target, parent.envelope.stepOmissions)))
     throw new RunContinuationRefusedError("delegation-accounting-scope-unavailable");
@@ -971,7 +971,7 @@ export function prepareDelegationRetry(repositories: AuthorityRepositories, run:
   const refresh = request.refreshAuthorization !== undefined && continued === undefined && selectedChild.group.manifest.join !== "none"
     && (!accountingMember || parent.lifecycle.state === "terminal" || parent.lifecycle.state === "parked-gate"
       || parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined);
-  if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization);
+  if (refresh) assertDelegationRefreshEligible(repositories, parent, request.refreshAuthorization, selectedChild.group.invocation.nodeId);
   if (parent.lifecycle.state === "terminal" && continued === undefined && !refresh) {
     const independentCancellation = parent.lifecycle.outcome === "cancelled"
       && selectedChild.group.manifest.policy.cascadeCancel === "independent"

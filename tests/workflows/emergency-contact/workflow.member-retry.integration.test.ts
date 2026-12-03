@@ -138,7 +138,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   const authorization = authorizeWorkflowDelegationRefresh(f.root.descriptor, original); assert.ok(authorization);
   const plan = workflowDelegationAccounting(authorization, original); assert.ok(plan);
   assert.deepEqual(plan.recompute, ["read-result"]);
-  assert.deepEqual(plan.retain, ["read-document", "approved-records"]);
+  assert.deepEqual(plan.retain, ["worksheet-row-choice", "read-roster-choice", "read-document", "approved-records"]);
   assert.throws(() => workflowDelegationAccounting({ ...authorization }, original), /delegation-refresh-factory-authorization-unavailable/);
   assert.equal(original.lifecycle.state === "terminal" ? original.lifecycle.outcome : "active", parentFailure ? "failed" : "done");
   const originalChildren = f.children().map(child => child.envelope.runId);
