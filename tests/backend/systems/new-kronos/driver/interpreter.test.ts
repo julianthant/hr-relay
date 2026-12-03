@@ -357,33 +357,18 @@ describe("timecard grid structural completeness", () => {
     await assert.rejects(readGrid({ headers, dateRows, dataRows }), /unpaired timecard row keys/u);
   });
 
-  it("keeps a continuation punch with its date when the keyed data pane rotates by one row on repaint", async () => {
-    const continuedDates = [...dateRows, { key: "day-2-continuation", label: "" }];
-    const first = { key: "day-1", cells: empty };
-    const second = { key: "day-2", cells: empty };
-    const continuation = { key: "day-2-continuation", cells: punches };
-    const read = await readGrid(
-      { headers, dateRows: continuedDates, dataRows: [first, second, continuation] },
-      { headers, dateRows: continuedDates, dataRows: [continuation, first, second] },
-    );
-    assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
-    assert.equal(read.grid.lastPunchDate, "06/02/2026");
-  });
-
-  it("reports a last-day punch rendered only after reaching the bottom of the grid", async () => {
+  it.each([false, true])("keeps a last-day punch when the data pane rotates (virtualized: %s)", async virtualizedGrid => {
     const dataRows = dateRows.map(({ key }) => ({ key, cells: empty }));
     const opening = { headers, dateRows, dataRows };
+    const continuation = { key: "day-2-continuation", cells: punches };
+    const ordered = {
+      headers, dateRows: [...dateRows, { key: continuation.key, label: "" }], dataRows: [...dataRows, continuation],
+    };
+    const rotated = { ...ordered, dataRows: [continuation, ...dataRows] };
     const read = await driveTimecardRead({
       startField: new FakeField("08/27/2026"), endField: new FakeField("08/27/2026"),
-      virtualizedGrid: true,
-      gridHarvests: [
-        opening, opening, opening,
-        {
-          headers,
-          dateRows: [...dateRows, { key: "day-2-continuation", label: "" }],
-          dataRows: [...dataRows, { key: "day-2-continuation", cells: punches }],
-        },
-      ],
+      virtualizedGrid,
+      gridHarvests: virtualizedGrid ? [opening, opening, opening, rotated] : [ordered, rotated],
     });
     assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
     assert.equal(read.grid.lastPunchDate, "06/02/2026");
