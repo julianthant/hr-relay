@@ -91,6 +91,7 @@ import {
   RunnableTaskSchema,
   taskCtx,
   taskIndexOf,
+  type BoundedTaskInvocation,
   type BoundedTaskRecordBatch,
 } from "./write-sequencer/bounded-task.js";
 import { executeIdempotencyProbe, type RuntimeProbeVerdict } from "./write-sequencer/idempotency-probe.js";

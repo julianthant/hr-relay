@@ -71,7 +71,7 @@ type BoundedTaskSettlement =
   | Readonly<{ state: "fulfilled"; result: BoundedTaskResult }>
   | Readonly<{ state: "rejected"; error: unknown }>;
 
-interface BoundedTaskInvocation {
+export interface BoundedTaskInvocation {
   /** The ordinary deadline/cancellation race used by non-fenced task lanes. */
   readonly bounded: Promise<BoundedTaskResult>;
   /** The callback itself, including a non-cooperative tail that ignores abort. */
