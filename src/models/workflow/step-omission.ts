@@ -69,7 +69,7 @@ export function parseUsDateFact(text: string): string | undefined {
   return DateOnlySchema.safeParse(`${year}-${month}-${day}`).data;
 }
 
-const usDateCalendarCheck = z.refine((text: string) => parseUsDateFact(text) !== undefined,
+const usDateCalendarCheck = z.refine<string>((text) => parseUsDateFact(text) !== undefined,
   "a date fact must be a valid calendar date in MM/DD/YYYY");
 export const UsDateFactSchema = z.string().check(usDateCalendarCheck);
 export const IsoDateFactSchema = z.iso.date();
