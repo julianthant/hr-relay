@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { it } from "vitest";
 import { createUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/interpreter.js";
-import { SearchPersonOrgInputSchema } from "../../../../../src/models/systems/ucpath/search-person-org.js";
+import { SearchPersonOrgInputSchema, type SearchPersonOrgOutput } from "../../../../../src/models/systems/ucpath/search-person-org.js";
+import { PersonLookupInput } from "../../../../../src/models/workflows/person-lookup/input.js";
+import { derivePersonLookupOutcome, resolvePersonLookupIdentity } from "../../../../../src/rules/matching/person-lookup.js";
 import { descriptorRuntimeNodes } from "../../../../../src/workflow-kit/workflow.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 
@@ -49,15 +51,20 @@ it("submits only the Kuali Employee ID through the Person Org interpreter", asyn
   }
 });
 
-it.each(["detail", "grid"] as const)("reads the second employment instance's termination date from %s", async outcome => {
-  const eid = "10800000";
-  const instance = (section: number, grid: number, record: string, unit: string, date: string) => `
+const eid = "10800000";
+
+async function withEmploymentInstances(
+  outcome: "detail" | "grid",
+  laterStatus: "Active" | "Terminated",
+  check: (search: (retainAssignments?: true) => Promise<SearchPersonOrgOutput>) => Promise<void>,
+): Promise<void> {
+  const instance = (section: number, grid: number, record: string, unit: string, status: string, startDate: string, date: string) => `
     <table id="ACE_$ICField94$${String(section)}"><tr><td>
-      <span id="PER_INST_EMP_VW_LAST_HIRE_DT$${String(section)}">01/01/2025</span>
+      <span id="PER_INST_EMP_VW_LAST_HIRE_DT$${String(section)}">${startDate}</span>
       <span id="PER_INST_EMP_VW_TERMINATION_DT$${String(section)}">${date}</span>
-      <span id="PER_INST_EMP_VW_DESCR$${String(section)}">Appointment ended</span>
+      <span id="PER_INST_EMP_VW_DESCR$${String(section)}">${status === "Terminated" ? "Appointment ended" : ""}</span>
       <table id="tdgbrPER_ASGN_EMP_VW$${String(grid)}">
-        <tr><td>${record}</td><td>01/01/2025</td><td>Terminated</td><td>${unit}</td>
+        <tr><td>${record}</td><td>01/01/2025</td><td>${status}</td><td>${unit}</td>
           <td>40000000</td><td>100000</td><td>Library</td><td>001234</td><td>Assistant ${record}</td>
           <td></td><td>0.50</td><td>Student</td></tr>
       </table>
@@ -70,15 +77,15 @@ it.each(["detail", "grid"] as const)("reads the second employment instance's ter
   const resultsPage = `
     <div id="win0divPTS_CFG_CL_STD_RSLGP$0"><span>View All</span></div>
     <table id="tdgbrPTS_CFG_CL_STD_RSL$0">
-      <tr><td>${eid}</td><td>7</td><td>Terminated</td><td>SDCMP</td><td>001234</td><td>Assistant 7</td>
+      <tr><td>${eid}</td><td>7</td><td>${laterStatus}</td><td>SDCMP</td><td>001234</td><td>Assistant 7</td>
         <td>Example</td><td>Pat Example</td>
         <td><a id="PTS_CFG_CL_RSLT_PTS_DRILLIN$40$$IMG$0" href="/detail">Detail</a></td></tr>
     </table>`;
   const detailPage = `
     <span id="PERSON_NPC_VW_EMPLID">${eid}</span><span id="PERSON_NAME_NAME">Pat Example</span>
     <div id="win0div$ICField94GP$0"><span>View All</span></div>
-    ${instance(0, 3, "2", "LACMP", "02/01/2025")}
-    ${instance(4, 9, "7", "SDCMP", "09/01/2025")}
+    ${instance(0, 3, "2", "LACMP", "Terminated", "01/01/2025", "02/01/2025")}
+    ${instance(4, 9, "7", "SDCMP", laterStatus, "03/01/2025", laterStatus === "Active" ? "Active" : "09/01/2025")}
     <button onclick="location.href='/grid'">Return to Search</button>`;
   const pages = new Map([["/search", searchPage], ["/grid", resultsPage], ["/detail", detailPage]]);
   const browser = await chromium.launch({ headless: true });
@@ -92,13 +99,30 @@ it.each(["detail", "grid"] as const)("reads the second employment instance's ter
     }));
     const input = SearchPersonOrgInputSchema.parse({ kind: "by-eid", emplId: eid });
     const driver = createUcpathPersonOrgDriver(() => undefined, page);
-    const result = await driver.searchPersonOrg(input, true);
-    assert.deepEqual(result.results.map(row => [row.jobTitle, row.terminationDate]),
-      [["Assistant 7", "09/01/2025"]]);
-    const preferred = await driver.searchPersonOrg(input);
-    assert.deepEqual(preferred.results.map(row => [row.jobTitle, row.terminationDate]),
-      [["Assistant 7", "02/01/2025"]]);
+    await check(retainAssignments => driver.searchPersonOrg(input, retainAssignments));
   } finally {
     await browser.close();
   }
+}
+
+it.each(["detail", "grid"] as const)("reads the second employment instance's termination date from %s", async outcome => {
+  await withEmploymentInstances(outcome, "Terminated", async search => {
+    const result = await search(true);
+    assert.deepEqual(result.results.map(row => [row.jobTitle, row.terminationDate]),
+      [["Assistant 7", "09/01/2025"]]);
+    const preferred = await search();
+    assert.deepEqual(preferred.results.map(row => [row.jobTitle, row.terminationDate]),
+      [["Assistant 7", "02/01/2025"]]);
+  });
+});
+
+it.each(["detail", "grid"] as const)("reports active employment from %s when the preferred assignment is in the second instance", async outcome => {
+  await withEmploymentInstances(outcome, "Active", async search => {
+    const person = await search();
+    const input = PersonLookupInput.parse({ emplId: eid, crmCheck: false });
+    const identity = resolvePersonLookupIdentity({ input, person });
+    assert.equal(derivePersonLookupOutcome({ input, identity }).state, "active");
+    assert.deepEqual(person.results.map(row => [row.jobTitle, row.startDate, row.terminationDate, row.terminationReason]),
+      [["Assistant 7", "03/01/2025", "", ""]]);
+  });
 });
