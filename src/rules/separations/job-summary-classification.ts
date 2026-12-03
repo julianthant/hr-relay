@@ -2,11 +2,11 @@
 import { z } from "zod";
 import type { UcpathJobCell, UcpathJobRow } from "../../models/ui/ucpath-job-summary.js";
 
-export const JobStatusTierSchema = z.enum(["active", "inactive", "unknown", "not-shown"]);
-export type JobStatusTier = z.infer<typeof JobStatusTierSchema>;
+const JobStatusTierSchema = z.enum(["active", "inactive", "unknown", "not-shown"]);
+type JobStatusTier = z.infer<typeof JobStatusTierSchema>;
 
 /** The five things a whole read can say about whether this person still holds a job; every arm is a first-class outcome, and none of them is an error. */
-export const JobSummaryDispositionSchema = z.enum([
+const JobSummaryDispositionSchema = z.enum([
   /** Exactly one row is active — the ordinary separation shape. */
   "single-active-job",
   /** No active row may mean the person is fully separated. */
@@ -18,9 +18,9 @@ export const JobSummaryDispositionSchema = z.enum([
   /** UCPath opened the person's only employment record directly, which shows no status; that sole record is the job. */
   "sole-record",
 ]);
-export type JobSummaryDisposition = z.infer<typeof JobSummaryDispositionSchema>;
+type JobSummaryDisposition = z.infer<typeof JobSummaryDispositionSchema>;
 
-export const ClassifiedJobRowSchema = z.strictObject({
+const ClassifiedJobRowSchema = z.strictObject({
   rowIndex: z.number().int().nonnegative(),
   emplRecord: z.string().min(1),
   /** VERBATIM, exactly as UCPath rendered it — the operator reads this word — or why no status shows. */
@@ -31,7 +31,6 @@ export const ClassifiedJobRowSchema = z.strictObject({
   jobTitle: z.string().min(1),
   effectiveDate: z.string().min(1),
 });
-export type ClassifiedJobRow = z.infer<typeof ClassifiedJobRowSchema>;
 
 export const JobSummaryClassificationSchema = z.strictObject({
   disposition: JobSummaryDispositionSchema,

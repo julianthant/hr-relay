@@ -14,11 +14,11 @@ import { describe } from "vitest";
 import { it } from "vitest";
 
 
-import { notificationTitle, notificationWireOf } from "../../../src/models/dashboard/projection.js";
+import { notificationTitle, notificationWireOf } from "../../../src/models/dashboard/notification-wire.js";
 import { shortFailureText } from "../../../src/models/failures/error-catalog.js";
 import { projectNotificationTrigger } from "../../../src/rules/notifications/notification-triggers.js";
 import { FICTIONAL_PERSON } from "../../support/fixtures/person-lookup-presentation.js";
-import { NotificationWireSchema } from "../../../src/models/dashboard/projection.js";
+import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 
 
 

@@ -1,5 +1,5 @@
 import { StreamRowSchema, type StreamRow } from "../../../../models/dashboard/subscription.js";
-import type { NotificationWire } from "../../../../models/dashboard/projection.js";
+import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { NotificationObservationStatus } from "../../../runs/notifications/observation.js";

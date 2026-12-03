@@ -1,6 +1,6 @@
 import { AssistantActivityWireSchema, type AssistantActivityWire, type AssistantDataTarget } from "../../models/dashboard/assistant.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
-import { createActivityDatePartReader } from "../../models/dashboard/activity-volume.js";
+import { createActivityDatePartReader } from "../../rules/activity/activity-volume.js";
 import { PACIFIC_TIME_ZONE, searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import type { AssistantActionRecord } from "../../models/profiles/assistant-authorization.js";
 import type { RunRecord } from "../../models/run/record.js";

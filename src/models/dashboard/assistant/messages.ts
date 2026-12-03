@@ -17,7 +17,7 @@ import { DisplayText, FailureCode, ReplyLabelSchema } from "./shared.js";
 
 const FunctionNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/u);
 
-export const AssistantFunctionCallSchema = z.strictObject({ type: z.literal("function_call"), id: z.string().min(1).max(256).optional(),
+const AssistantFunctionCallSchema = z.strictObject({ type: z.literal("function_call"), id: z.string().min(1).max(256).optional(),
   call_id: z.string().min(1).max(256), namespace: FunctionNameSchema, name: FunctionNameSchema,
   arguments: z.string().max(32_000), status: z.literal("completed").optional(), async: z.literal(false).optional(),
   caller: z.strictObject({ type: z.literal("direct") }).nullish(),
@@ -30,8 +30,7 @@ export const AssistantResponseItemSchema = z.discriminatedUnion("type", [
     summary: z.array(z.object({ type: z.literal("summary_text"), text: z.string().max(32_000) }).passthrough()).max(32),
   }).passthrough(), AssistantMessageSchema, AssistantFunctionCallSchema,
 ]);
-export type AssistantResponseItem = z.infer<typeof AssistantResponseItemSchema>;
-export const AssistantFunctionOutputSchema = z.strictObject({ type: z.literal("function_call_output"), call_id: z.string().min(1).max(256), namespace: FunctionNameSchema, name: FunctionNameSchema,
+const AssistantFunctionOutputSchema = z.strictObject({ type: z.literal("function_call_output"), call_id: z.string().min(1).max(256), namespace: FunctionNameSchema, name: FunctionNameSchema,
   caller: z.strictObject({ type: z.literal("direct") }).nullish(), output: z.string().max(32_000) });
 
 export const AssistantInputItemSchema = z.union([
@@ -45,7 +44,7 @@ export const AssistantInferenceResultSchema = z.strictObject({ responseId: z.str
   output: z.array(AssistantResponseItemSchema).min(1).max(32), usage: AssistantCallUsageSchema,
 });
 export type AssistantInferenceResult = z.infer<typeof AssistantInferenceResultSchema>;
-export const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.literal("function"), name: FunctionNameSchema,
+const AssistantFunctionDefinitionSchema = z.strictObject({ type: z.literal("function"), name: FunctionNameSchema,
   description: z.string().min(1).max(4000), strict: z.literal(true), parameters: z.record(z.string(), JsonValueSchema).refine(value => {
     const strict = (node: unknown): boolean => {
       if (Array.isArray(node)) return node.every(strict);
@@ -104,7 +103,7 @@ const Revision = z.number().int().positive();
 const Title = z.string().trim().min(1).max(200);
 const Draft = z.string().max(4000);
 
-export const AssistantImportNoticeSchema = z.enum(["unknown", "proposal-expired"]);
+const AssistantImportNoticeSchema = z.enum(["unknown", "proposal-expired"]);
 
 export const AssistantConversationRecordSchema = z.strictObject({
   id: z.uuid(), profileId: z.uuid(), revision: Revision, selectedAt: z.iso.datetime().nullable(), title: Title, draft: Draft, composer: Draft,
@@ -123,19 +122,18 @@ export const AssistantMessageRecordSchema = z.strictObject({
 export type AssistantMessageRecord = z.infer<typeof AssistantMessageRecordSchema>;
 
 /** What the browser reads: never replay text or the selected-run reference. */
-export const AssistantChatSummarySchema = z.strictObject({ id: z.uuid(), title: Title, revision: Revision, createdAt: z.iso.datetime(), expiresAt: z.iso.datetime() });
-export const AssistantHistoryViewSchema = z.strictObject({ chats: z.array(AssistantChatSummarySchema).max(ASSISTANT_CHATS_MAX), selectedId: z.uuid().nullable() });
+const AssistantChatSummarySchema = z.strictObject({ id: z.uuid(), title: Title, revision: Revision, createdAt: z.iso.datetime(), expiresAt: z.iso.datetime() });
+const AssistantHistoryViewSchema = z.strictObject({ chats: z.array(AssistantChatSummarySchema).max(ASSISTANT_CHATS_MAX), selectedId: z.uuid().nullable() });
 export type AssistantHistoryView = z.infer<typeof AssistantHistoryViewSchema>;
 
-export const AssistantConversationViewSchema = z.strictObject({
+const AssistantConversationViewSchema = z.strictObject({
   id: z.uuid(), title: Title, revision: Revision, draft: Draft, composer: Draft,
   importTotal: z.number().int().min(0).max(ASSISTANT_MESSAGES_MAX), importNotice: AssistantImportNoticeSchema.nullable(),
   messages: z.array(AssistantStoredMessageSchema).max(ASSISTANT_MESSAGES_MAX),
 });
-export type AssistantConversationView = z.infer<typeof AssistantConversationViewSchema>;
 const Target = { conversationId: z.uuid() };
 const Cas = { ...Target, expectedRevision: Revision };
-export const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: z.enum(["operator", "assistant"]), text: DisplayText });
+const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: z.enum(["operator", "assistant"]), text: DisplayText });
 export const AssistantHistoryOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("create"), ...Target, title: Title }),
   z.strictObject({ operation: z.literal("rename"), ...Cas, title: Title }),
@@ -156,7 +154,7 @@ export const AssistantHistoryResultSchema = z.discriminatedUnion("state", [
 ]);
 export type AssistantHistoryResult = z.infer<typeof AssistantHistoryResultSchema>;
 
-export const AssistantReceiptSchema = z.strictObject({
+const AssistantReceiptSchema = z.strictObject({
   conversationId: z.uuid(), messageId: z.uuid(), ordinal: z.number().int().min(1), revision: Revision, delivery: AssistantDeliverySchema.exclude(["settled"]),
 });
 export type AssistantReceipt = z.infer<typeof AssistantReceiptSchema>;
@@ -213,7 +211,7 @@ export const AssistantInlineSchema = z.discriminatedUnion("kind", [
 export type AssistantInline = z.infer<typeof AssistantInlineSchema>;
 
 export const AssistantSessionPartSchema = z.strictObject({ kind: z.literal("session"), runId: RunIdSchema, label: ReplyLabelSchema, meta: z.string().min(1).max(500) });
-export const AssistantPlanStepStateSchema = z.enum(["pending", "running", "done", "failed", "skipped", "waiting-for-yes"]);
+const AssistantPlanStepStateSchema = z.enum(["pending", "running", "done", "failed", "skipped", "waiting-for-yes"]);
 export type AssistantPlanStepState = z.infer<typeof AssistantPlanStepStateSchema>;
 export const AssistantReplyPartSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: z.array(AssistantInlineSchema).min(1).max(50), state: AssistantPlanStepStateSchema })).min(1).max(12) }),
@@ -322,7 +320,7 @@ const AssistantM1DiagnosticSchema = z.union([
 ]);
 export const ASSISTANT_M1_READ_RETRY_FAILURES = Object.freeze(["ASSISTANT_READ_UNAVAILABLE", "ASSISTANT_CONTEXT_UNAVAILABLE", "ASSISTANT_RESPONSE_FAILED",
   "ASSISTANT_RESPONSE_INCOMPLETE", "ASSISTANT_RESPONSE_REFUSED", "ASSISTANT_USAGE_LIMIT", "CHATGPT_RATE_LIMITED", "ASSISTANT_CANCELLED"] as const);
-export const AssistantM1NoReplySchema = z.strictObject({ state: z.literal("no-reply"), reason: FailureCode, canRetry: z.boolean(),
+const AssistantM1NoReplySchema = z.strictObject({ state: z.literal("no-reply"), reason: FailureCode, canRetry: z.boolean(),
   turn: z.strictObject({ acceptedTurn: AssistantAcceptedTurnSchema, usage: AssistantTurnUsageSchema }).nullable(),
 }).refine(value => !value.canRetry || value.turn !== null && value.turn.acceptedTurn.proposalAnswer === null
   && ASSISTANT_M1_READ_RETRY_FAILURES.some(reason => reason === value.reason), "retry requires a recorded effect-free read refusal");

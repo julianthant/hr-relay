@@ -13,10 +13,9 @@ export const DEPARTMENT_OPTION_REFUSAL_CODES = [
   /** An option matched and its text cannot be staged (the blank sentinel, padding, non-ASCII). */
   "department-option-unusable",
 ] as const;
-export const DepartmentOptionRefusalCodeSchema = z.enum(DEPARTMENT_OPTION_REFUSAL_CODES);
-export type DepartmentOptionRefusalCode = z.infer<typeof DepartmentOptionRefusalCodeSchema>;
+const DepartmentOptionRefusalCodeSchema = z.enum(DEPARTMENT_OPTION_REFUSAL_CODES);
 
-export const DepartmentOptionResolutionSchema = z.discriminatedUnion("state", [
+const DepartmentOptionResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("resolved"),
     /** The option's visible text, VERBATIM — the value the driver will select. */
@@ -36,7 +35,7 @@ export const DepartmentOptionResolutionSchema = z.discriminatedUnion("state", [
     reason: z.string().min(1),
   }),
 ]);
-export type DepartmentOptionResolution = z.infer<typeof DepartmentOptionResolutionSchema>;
+type DepartmentOptionResolution = z.infer<typeof DepartmentOptionResolutionSchema>;
 
 /** An absent cell renders as its OWN reason, never as a blank: `""` and "the grid rendered this cell empty" are different facts. */
 function cellText(cell: UcpathJobCell): string {
