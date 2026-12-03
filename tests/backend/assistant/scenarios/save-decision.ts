@@ -25,8 +25,9 @@ const model = "gpt-6.1-sol";
 const identity = { id: "ucpath-check", version: 2 };
 const expectedInput = UcpathCheckInput.parse(ucpathCheckTransactionExample);
 
-function checkedRun(row: z.output<typeof RunRecordSchema>, at: string, outcome: "saved" | "no-proof" | "conflicting-proof") {
-  const input = outcome === "conflicting-proof" ? { ...expectedInput, transactionNumber: "T7654321" } : expectedInput;
+function checkedRun(row: z.output<typeof RunRecordSchema>, at: string, outcome: typeof saveDecisionScenarios[number]) {
+  const input = outcome === "conflicting-proof" ? { ...expectedInput, transactionNumber: "T7654321" }
+    : outcome === "wrong-person" ? { ...expectedInput, emplId: String(Number(expectedInput.emplId) + 1) } : expectedInput;
   const result = { schemaHash: deriveSchemaHash(UcpathCheckResult, "output"), value: UcpathCheckResult.parse(
     outcome === "no-proof" ? { state: "transaction-not-found" } : { state: "saved", status: "Pending", savedDate: "10/12/26 9:12:34.123456AM" },
   ) };
@@ -35,14 +36,18 @@ function checkedRun(row: z.output<typeof RunRecordSchema>, at: string, outcome: 
     descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint, configFingerprint: envelope.configFingerprint,
     configSnapshotId: envelope.configSnapshotId, resultSchemaHash: result.schemaHash, result, resultDigest: deriveRunResultDigest(result),
     dependencies: [], dependencyDigest: deriveTerminalDependencyDigest([]), createdAt: at });
+  const failureId = randomUUID();
+  const failed = outcome === "failed-check";
   const run = RunRecordSchema.parse({ ...row, envelope, createdAt: at, updatedAt: at, version: 2, claimGeneration: 1,
-    lifecycle: { state: "terminal", outcome: "done", endedAt: at }, completion: { schemaVersion: 1, kind: "done", expectedVersion: 1,
-      claim: { workerId: "scenario-worker", claimGeneration: 1 }, authorizedAt: at, resultDigest: proof.resultDigest },
+    lifecycle: { state: "terminal", endedAt: at, ...(failed ? { outcome: "failed", failureId } : { outcome: "done" }) },
+    completion: { schemaVersion: 1, expectedVersion: 1, claim: { workerId: "scenario-worker", claimGeneration: 1 }, authorizedAt: at,
+      ...(failed ? { kind: "failed", failureId } : { kind: "done", resultDigest: proof.resultDigest }) },
     input: { ...row.input, parsed: { ...row.input.parsed, schemaHash: deriveSchemaHash(UcpathCheckInput, "output"), value: input } } });
   return { run, proof };
 }
 
-export const saveDecisionScenarios = ["proposal", "no-proof", "conflicting-proof", "changed", "model-bypass", "approve", "chain"] as const;
+export const saveDecisionScenarios = ["proposal", "no-proof", "conflicting-proof", "unbound", "wrong-person", "failed-check",
+  "changed", "model-bypass", "approve", "chain"] as const;
 export async function assertSaveDecisionScenario(scenario: typeof saveDecisionScenarios[number]) {
   const account = await chatGptFixture();
   const at = account.clock.now().toISOString();
@@ -53,7 +58,7 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
     const writeIntentId = randomUUID(), writeAttemptId = randomUUID();
     const parked = fixture.separation("4502", { state: "parked-write", writeIntentId, intentGeneration: 1, parkedAt: at,
       code: "unknown", message: "Save outcome unknown" });
-    const checked = checkedRun(fixture.run(false), at, scenario === "no-proof" || scenario === "conflicting-proof" ? scenario : "saved");
+    const checked = checkedRun(fixture.run(false), at, scenario);
     const candidate = CommandRequestSchema.parse({ commandId: randomUUID(), requestedAt: at, requestedBy: "local-operator",
       source: "run-detail", family: "run", type: "recheck-write",
       target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId, intentGeneration: 1, writeAttemptId, bindingProofDigest: hash },
@@ -65,6 +70,7 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
     Object.assign(fixture.ports, { saveDecision: (runId: string, checkId: string) => {
       assert.equal(runId, parked.envelope.runId);
       assert.equal(checkId, checked.run.envelope.runId);
+      if (scenario === "unbound") return { state: "unbound" };
       return compareSaveDecision(changed ? { ...binding, retainedBinding: "b".repeat(64) } : binding, checked.run,
         { runResults: { get: () => checked.proof, getSettlement: () => undefined, getInitialSettlement: () => undefined, refreshedSettlementVersion: () => undefined } }, identity);
     } });
@@ -84,7 +90,7 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
         read: work => work(), mutate: (_table, work) => storage.outer(() => work().result) });
       const proposals = storage.proposals();
       Object.assign(fixture.ports, { chainStore: store, chainAnswerTurn: proposals.answerTurn });
-      chains = createAssistantChains({ store, proposals: fixture.owner, readClaim: proposals.sessions.byAction,
+      chains = createAssistantChains({ store, proposals: fixture.owner, readClaim: id => proposals.sessions.byAction(id),
         runs: { read: id => id === checked.run.envelope.runId ? { state: "present", disposition: "live", run: checked.run } : fixture.ports.runs.read(id) },
         session: { async start(_turn, request) { assert.equal(request.workflowId, identity.id); sessions++; return [checked.run]; } },
         atomic: storage.outer, clock: account.clock, plugins: () => plugins, attachment: () => undefined, label: id => id });
@@ -104,8 +110,8 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
     const script: unknown[] = [call("read_fixture_runs", { scope: "waiting" }), scenario === "model-bypass" ? call("recheck_write", {}) : operation];
     const requests: string[] = [];
     account.setResponse(init => {
-      assert.equal(typeof init.body, "string");
-      requests.push(String(init.body));
+      assert.ok(typeof init.body === "string");
+      requests.push(init.body);
       const next = script.shift();
       assert.ok(next, "Unexpected inference call");
       return new Response(completedResponseStream([next], model, randomUUID(), { input_tokens: 4, output_tokens: 2, total_tokens: 6 }),
@@ -128,9 +134,10 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
     }
     const parts = proposal.result.reply.parts.filter(part => part.kind !== "plan");
     assert.equal(parts[0]?.kind, "bullets", JSON.stringify(parts));
-    if (scenario === "no-proof" || scenario === "conflicting-proof") {
-      const text = scenario === "no-proof" ? "I don’t have a finished check that proves this record saved in UCPath."
-        : "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
+    if (scenario === "no-proof" || scenario === "conflicting-proof" || scenario === "wrong-person" || scenario === "failed-check" || scenario === "unbound") {
+      const text = scenario === "unbound" ? "I can’t prove which UCPath transaction belongs to this decision."
+        : scenario === "no-proof" || scenario === "failed-check" ? "I don’t have a finished check that proves this record saved in UCPath."
+          : "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
       assert.deepEqual(parts, [{ kind: "bullets", items: [[{ kind: "plain", text }]] }]);
       assert.equal(fixture.owner.open(conversationId), undefined);
     } else {

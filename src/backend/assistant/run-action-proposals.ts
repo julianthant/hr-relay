@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { AssistantProposalRow, AssistantRowResultSchema } from "../../models/dashboard/assistant.js";
+import type { AssistantProposalRow, AssistantReplyPart, AssistantRowResultSchema } from "../../models/dashboard/assistant.js";
 import type { RunRecord } from "../../models/run/record.js";
-import type { CommandRequest } from "../../rules/commands/commands.js";
+import type { CommandEnvelopeSchema, CommandRequest } from "../../rules/commands/commands.js";
 import { parseCommand } from "../../rules/commands/parse-command.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { hasProtectedSubject } from "../runs/start/protected-input.js";
@@ -54,7 +54,7 @@ export function prepareRunAction(input: z.output<typeof runActionParameters>, ru
   }] };
 }
 
-export function runActionCommand(identity: Pick<CommandRequest, "commandId" | "requestedAt" | "requestedBy" | "source">,
+export function runActionCommand(identity: z.input<typeof CommandEnvelopeSchema>,
   operation: RunAction, run: RunRecord, read: ReadSaveDecision | undefined): { command: CommandRequest; check?: () => void } {
   if (run.version !== operation.expectedVersion || hasProtectedSubject(run.input.parsed.protectedBindings))
     throw new AssistantToolRefusal("ASSISTANT_READ_STALE");
@@ -72,9 +72,9 @@ export function runActionCommand(identity: Pick<CommandRequest, "commandId" | "r
     payload: { occurrenceKeyDigest: proof.occurrenceKeyDigest, transactionId: proof.transactionId, assistantEvidence: proof.evidence } }), check: requireProof };
 }
 
-export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined) {
+export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined): { modelText: string; parts: AssistantReplyPart[] } {
   const text = result?.state === "applied" ? "I sent the answer for verification. It will appear in Logs once Relay verifies the save."
     : result?.state === "unknown" ? "I couldn’t confirm the answer was sent. Check the run in Logs."
       : "The save decision could no longer be verified. I left it unanswered.";
-  return { modelText: text, parts: [{ kind: "text" as const, runs: [{ kind: "plain" as const, text }] }] };
+  return { modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }] };
 }

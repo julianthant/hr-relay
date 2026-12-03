@@ -8,7 +8,6 @@ import type { RerunValuesResponse } from "../../models/dashboard/rerun-values.js
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
 import { AssistantCommandAttributionSchema, StartCommandRequestSchema, type CommandRejectionCodeSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
-import { parseCommand } from "../../rules/commands/parse-command.js";
 import { FingerprintSchema, IsoInstantSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../rules/validation/canonical-json.js";

@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { AssistantCommandAttributionSchema, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
-import { SaveCheckEvidenceSchema } from "../../../rules/commands/families/run.js";
+import { AssistantCommandAttributionSchema, SaveCheckEvidenceSchema, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
 import { CommandIdSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
