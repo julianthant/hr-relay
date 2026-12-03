@@ -1,4 +1,4 @@
-import { NotificationWireSchema, notificationSourceEventOf, notificationWireOf, type NotificationDisplayContext, type NotificationWire } from "../../../models/dashboard/projection.js";
+import { NotificationWireSchema, notificationSourceEventOf, notificationWireOf, type NotificationDisplayContext, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import { notificationStanding, type NotificationRecord, type NotificationStandingSources } from "../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema } from "../../../rules/notifications/notification-triggers.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";

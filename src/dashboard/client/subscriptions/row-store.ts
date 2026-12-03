@@ -4,7 +4,7 @@ import type { RunNotesEnvelope, RunPanel, StreamRow } from "../../../models/dash
 import type { z } from "zod";
 import type { NotificationObservationStatusSchema } from "../../../models/notifications/notifications.js";
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
-import { upsertListedRow, type NotificationWire } from "../../../models/dashboard/projection.js";
+import { upsertListedRow, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
 
 type NotificationObservationStatus = z.infer<typeof NotificationObservationStatusSchema>;
 

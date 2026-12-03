@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ActivityAssistantUsageSchema, type ActivityAssistantUsage } from "../../models/dashboard/activity.js";
-import { createActivityDatePartReader } from "../../models/dashboard/activity-volume.js";
+import { createActivityDatePartReader } from "../../rules/activity/activity-volume.js";
 import { PACIFIC_TIME_ZONE } from "../../models/dashboard/search-calendar.js";
 import type { AuthorityDatabase } from "../storage/sqlite/authority-database.js";
 import { dashboardReadSlice } from "../storage/sqlite/dashboard-read-slice.js";

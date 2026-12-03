@@ -10,7 +10,8 @@ import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-pr
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../src/dashboard/app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../../../src/dashboard/app/dashboard-app-model.js";
-import { notificationWireOf, NotificationWireSchema, UNAVAILABLE_WORKFLOW_LABEL, type NotificationWire } from "../../../src/models/dashboard/projection.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../src/models/dashboard/projection.js";
+import { notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../src/models/dashboard/notification-wire.js";
 import { NotificationRecordSchema } from "../../../src/models/notifications/notifications.js";
 import { projectNotificationTrigger } from "../../../src/rules/notifications/notification-triggers.js";
 import { NotificationTargetSchema } from "../../../src/models/notifications/notification-target.js";
