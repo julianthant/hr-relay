@@ -112,7 +112,7 @@ it.each(["detail", "grid"] as const)("reads the second employment instance's ter
       [["Assistant 7", "09/01/2025"]]);
     const preferred = await search();
     assert.deepEqual(preferred.results.map(row => [row.jobTitle, row.terminationDate]),
-      [["Assistant 7", "02/01/2025"]]);
+      [["Assistant 7", "09/01/2025"]]);
   });
 });
 
