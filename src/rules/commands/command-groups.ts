@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import { CommandRequestSchema, type BulkRunCommandRequest, type CommandRequest } from "./commands.js";
+import type { BulkRunCommandRequest, CommandRequest } from "./commands.js";
+import { parseCommand } from "./parse-command.js";
 import { sha256Hex } from "../validation/sha256.js";
 import { CommandIdSchema } from "../identity/ids.js";
 
@@ -13,7 +14,7 @@ export function deriveBulkChildCommandId(bulkCommandId: string, runId: string): 
 }
 
 export function deriveBulkChildCommand(request: BulkRunCommandRequest, target: BulkRunCommandRequest["targets"][number]): CommandRequest {
-  return CommandRequestSchema.parse({
+  return parseCommand({
     commandId: deriveBulkChildCommandId(request.bulkCommandId, target.runId),
     requestedAt: request.requestedAt,
     requestedBy: request.requestedBy,
