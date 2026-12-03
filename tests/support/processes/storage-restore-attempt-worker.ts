@@ -3,7 +3,7 @@ import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../../src/bac
 import { randomUUID } from "node:crypto";
 import { deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
 import { RunRecordService, workerRunLifecyclePort } from "../../../src/backend/runs/lifecycle/run-record-service.js";
-import { executeSequencedWriteCommit } from "../../../src/backend/runtime/writes/write-sequencer.js";
+import { executeSequencedWriteCommit } from "../../../src/backend/runtime/writes/write-sequencer/write-commit.js";
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../src/backend/runs/commands/run-queued-span.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";

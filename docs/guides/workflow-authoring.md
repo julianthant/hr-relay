@@ -66,21 +66,22 @@ For a new operator workflow:
    `workflow.ts` calls those functions and concatenates their returned tuples. Keep task, gate,
    transaction, delegation and omission wiring in the step module. A module may own related groups
    when their dependencies interleave, as Separations identity and Job Summary do.
-2. Create `index.ts` in that folder. Import the real workflow, store and step definitions, then
+2. Create `index.ts` in that folder. Import the real workflow and step definitions, then
    export `registration = deepFreeze({ ... } as const)` using `deepFreeze` from
    `src/rules/validation/immutability.ts`. Follow Person Lookup or Separations:
 
    ```ts
    export const registration = deepFreeze({
      definition: exampleWorkflow,
-     store: exampleStore,
+     loadStore: async () => (await import("./task-registry.js")).exampleStore,
      proofs: [defineStepProof(exampleWorkflow, exampleReadDefinition)],
    } as const);
    ```
 
-   Import the workflow from `./workflow.js`, the store from `./task-registry.js`, and each step
-   definition from `./steps/<step>/step.js`. Import `defineStepProof` from workflow-kit. List every
-   retained step definition exactly once.
+   Import the workflow from `./workflow.js` and each step definition from
+   `./steps/<step>/step.js`. Declare the dynamic `./task-registry.js` import in `loadStore` so the
+   worker can admit the workflow’s descriptor without loading its store. Import `defineStepProof`
+   from workflow-kit and list every retained step definition exactly once.
    The step owns its proof `id`, `order` and `build` recipe. `defineStepProof` supplies the harness
    role and validates the built graph. Use `inheritStepProof(parent)` to share ingress and
    presentation; retain a specialized proof schema through `StepProofSpec<Input, Result>` when

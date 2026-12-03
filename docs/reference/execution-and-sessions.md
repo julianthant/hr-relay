@@ -85,6 +85,11 @@ at the first idle claim result. Supervised launches additionally carry `--worker
 `--launch-command-id`, `--profile-id`, and `--session-generation`.
 `parseWorkerArgumentSyntax` validates the launch fields.
 
+The worker qualifies its workflow and delegation graph from descriptors at startup. Candidate
+preparation loads the selected workflow’s task stores before the synchronous claim transaction.
+Browser preparation and execution share that registry. OCR loads when an extraction task invokes
+its provider, and Excel retention loads when a pending workbook projection is applied.
+
 The loop handles browser controls, then reads the durable `run`, `pause`, or `stop` directive
 between runs. Pause claims nothing and keeps the process alive. Stop ends the loop after the
 current run settles. An unreadable or malformed directive fails the loop. Worker Pause also pauses
