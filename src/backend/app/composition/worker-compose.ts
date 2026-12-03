@@ -30,7 +30,7 @@ import { createWorkerChildControls } from "../../runtime/workers/worker-browser-
 import { checkParkedWrite, requireParkedWriteCheckTarget } from "../../runtime/writes/write-recovery.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { selectRunRuntime } from "../../runs/settings/run-settings.js";
-import { createRunResourcesFactory, type BrowserProfileAuthority } from "./worker/run-resources.js";
+import { createRunResourcesFactory, type BrowserProfileAuthority, type WorkerOcrAdapter } from "./worker/run-resources.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
 import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
 import { createSlowOperationEvents } from "./storage-compose.js";
@@ -75,8 +75,6 @@ import { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 export const WORKER_HEARTBEAT_INTERVAL_MS = 5_000;
 
 export { createTimeoutDeadlineScheduler };
-
-type WorkerOcrAdapter = Parameters<typeof createRunResourcesFactory>[0]["ocr"];
 
 // Worker stdout carries ids, states, codes and counts only; every other task field stays in the run log.
 const STDOUT_LOG_FIELDS: ReadonlySet<string> = new Set(["runId", "workerId", "nodeId", "taskId", "requestId", "writeIntentId", "attempt",

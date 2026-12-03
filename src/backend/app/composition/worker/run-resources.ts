@@ -39,11 +39,13 @@ import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.
 import { createOcrApprovedSnapshotAdapter } from "../../../processing/providers/ocr-approved-snapshot-adapter.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 
+export type WorkerOcrAdapter = NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
+
 export function createRunResourcesFactory(input:Readonly<{
  preflight?:RuntimePreflight;
  duo?:DuoSigningSource;
  nominatim:NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["geocode.nominatim"]> & { stop():Promise<void> };
- ocr:NonNullable<NonNullable<WorkerRunResources["providers"]>["adapters"]["ocr.extract"]>;
+ ocr:WorkerOcrAdapter;
  authority:AuthorityRepositories;artifacts:ContentAddressedArtifactWriter;clock:Clock;ids:IdFactory;
  admission:RuntimeAdmission;database:AuthorityDatabase;
  runReader?:Pick<RunRecordService,"read">;
