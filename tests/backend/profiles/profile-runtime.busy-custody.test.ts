@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { composeProfileActivity, type ProfileCommandActivity } from "../../../../src/backend/profiles/profile-runtime.js";
-import { manualClock } from "../../../../src/rules/time/clock.js";
+import { composeProfileActivity, type ProfileCommandActivity } from "../../../src/backend/profiles/profile-runtime.js";
+import { manualClock } from "../../../src/rules/time/clock.js";
 
 type Input = Parameters<typeof composeProfileActivity>[0];
 const PROFILE_ID = "10000000-0000-4000-8000-000000000001";

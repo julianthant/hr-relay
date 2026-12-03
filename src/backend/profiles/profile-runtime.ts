@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { CredentialStore } from "../../models/config/credential-store.js";
 import type { HostConfigFacts } from "../../models/config/host-display.js";
 import type { DebugEvent } from "../../models/events/timeline.js";
@@ -38,25 +38,25 @@ import { createProfileSession } from "./profile-session.js";
 
 type SlowOperationEvents = Readonly<{
   hook: SlowOperationHook;
-  attach(debugEvents: { emit(input: Omit<DebugEvent, "build" | "pid" | "pinned">): unknown }): void;
+  attach: (debugEvents: { emit(input: Omit<DebugEvent, "build" | "pid" | "pinned">): unknown }) => void;
 }>;
 
 interface ProfileStorageDependencies {
-  assertProfileBrowserRoot(admission: RuntimeAdmission, path: string): void;
-  composeProfileSettings(input: Parameters<typeof createSettingsRuntimeReader>[0] & {
+  readonly assertProfileBrowserRoot: (admission: RuntimeAdmission, path: string) => void;
+  readonly composeProfileSettings: (input: Parameters<typeof createSettingsRuntimeReader>[0] & {
     readonly database: Pick<AuthorityDatabase, "withAuthorityReadSnapshot" | "authority">;
-  }): { read(): ReturnType<ReturnType<typeof createSettingsRuntimeReader>["read"]> };
-  createSlowOperationEvents(category: "http", clock: Clock): SlowOperationEvents;
-  attachStorageSlowOperations(events: SlowOperationEvents, database: AuthorityDatabase, clock: Clock, stateRoot: string): void;
+  }) => { read(): ReturnType<ReturnType<typeof createSettingsRuntimeReader>["read"]> };
+  readonly createSlowOperationEvents: (category: "http", clock: Clock) => SlowOperationEvents;
+  readonly attachStorageSlowOperations: (events: SlowOperationEvents, database: AuthorityDatabase, clock: Clock, stateRoot: string) => void;
 }
 
 interface ProfileRuntimeDependencies extends ProfileStorageDependencies {
-  composeProfileClosureInventory(input: Readonly<{
+  readonly composeProfileClosureInventory: (input: Readonly<{
     admission: RuntimeAdmission;
     database: AuthorityDatabase;
     hostFacts: HostConfigFacts;
     clock: Clock;
-  }>): { prepare(): Promise<void>; prepareShutdown(): Promise<void> };
+  }>) => { prepare(): Promise<void>; prepareShutdown(): Promise<void> };
 }
 
 function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock): void {
