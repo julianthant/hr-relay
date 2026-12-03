@@ -10,7 +10,7 @@ import { releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../supp
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, describe, it, vi } from "vitest";
 import { z } from "zod";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { createGateSourceRuntime, type GateSourceDelivery, type GateSourceEnvelope, type GateSourcePort } from "../../../../src/backend/runtime/gates/gate-source-runtime.js";
@@ -87,9 +87,10 @@ describe("worker-loop source gate composition", () => {
           return (): void => undefined;
         },
       };
+      const lifecycle = testRunService(database, clock);
       const sourceRuntime = createGateSourceRuntime({
         database,
-        lifecycle: testRunService(database, clock),
+        lifecycle,
         descriptors: { resolve: (id) => id === WORKFLOW_ID ? descriptor : undefined },
         ports: [source],
         clock,
@@ -145,6 +146,21 @@ describe("worker-loop source gate composition", () => {
             ...(mode === "children-terminal" ? { terminal: "done" } : {}),
           },
         };
+        const deliver = dispatch;
+        const before = database.authority.timelineEvents.page({ workflow: WORKFLOW_ID });
+        assert.deepEqual(await deliver({ ...event, expectedVersion: PositiveIntSchema.parse(parked.version + 1) }), {
+          state: "refused", reason: "run is not parked at this source gate, attempt and version",
+        });
+        const transition = vi.spyOn(lifecycle, "transition").mockReturnValueOnce({ state: "applied", run: parked });
+        try {
+          await assert.rejects(async () => deliver(event), /gate settlement did not requeue/);
+        } finally {
+          transition.mockRestore();
+        }
+        assert.deepEqual(database.authority.runs.get(RUN_ID), parked);
+        assert.deepEqual(database.authority.gateResults.listByRun(RUN_ID), []);
+        assert.deepEqual(database.authority.timelineEvents.page({ workflow: WORKFLOW_ID }), before);
+
         assert.deepEqual(await dispatch(event), {
           state: "settled",
           result: {
@@ -160,6 +176,11 @@ describe("worker-loop source gate composition", () => {
         const settledRun = database.authority.runs.get(RUN_ID);
         assert.ok(settledRun?.lifecycle.state === "queued", "the exact parked run was not requeued");
         assert.equal(settledRun.version, parked.version + 1);
+        assert.deepEqual(await dispatch(event), {
+          state: "replayed",
+          result: { schemaHash: deriveSchemaHash(SOURCE_GATE_RESULT, "output"), value: { complete: true } },
+        });
+        assert.deepEqual(database.authority.runs.get(RUN_ID), settledRun);
 
         const results = database.authority.gateResults.listByRun(RUN_ID);
         assert.equal(results.length, 1);
