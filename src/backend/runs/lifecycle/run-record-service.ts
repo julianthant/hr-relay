@@ -160,6 +160,15 @@ export function requireLifecycleApplied(outcome: RunMutationOutcome | RunExisten
   throw new RunLifecycleRefusedError(outcome);
 }
 
+function requireTerminalClaim(existence: RunExistence, claim: RunClaimToken): RunRecord {
+  const run = existence.state === "present" ? existence.run : undefined;
+  const held = run === undefined ? undefined : runClaim(run);
+  if (run === undefined || held?.workerId !== claim.workerId || held.claimGeneration !== claim.claimGeneration) {
+    throw ownerLostRefusal(new WorkerControlRefusal("worker-execution-lost"));
+  }
+  return run;
+}
+
 export type RunRecoveryOutcome = RunMutationOutcome | RunExistence | Readonly<{
   state: "recovery-required"; run: RunRecord; writeIntentId: string; intentGeneration: number;
   parked: boolean; message: string;
@@ -873,25 +882,20 @@ export class RunRecordService {
   private cancelClaim(repositories: AuthorityRepositories,
     request: z.infer<typeof CanonicalCancellationTerminalizeRequestSchema>):
     Readonly<{ state: "applied"; run: RunRecord }> | Extract<RunMutationOutcome, { state: "refused" }> {
-    const current = this.read(request.runId);
-    if (current.state !== "present") return refused({ reason: "lost" });
-    const held = runClaim(current.run);
-    if (held === undefined || held.workerId !== request.claim.workerId
-      || held.claimGeneration !== request.claim.claimGeneration || current.run.version !== request.expectedVersion) {
-      return refused({ reason: "lost" });
-    }
-    if (current.run.cancelRequested !== true
-      || !["claimed", "validating", "running"].includes(current.run.lifecycle.state)
-      || repositories.writeIntents.listAttemptingByItem({ workflowId: current.run.envelope.workflow,
-        itemId: current.run.envelope.itemId }).length > 0) {
-      return refused({ reason: "illegal-transition", from: current.run.lifecycle.state, to: "terminal",
+    const run = requireTerminalClaim(this.read(request.runId), request.claim);
+    if (run.version !== request.expectedVersion) return refused({ reason: "lost" });
+    if (run.cancelRequested !== true
+      || !["claimed", "validating", "running"].includes(run.lifecycle.state)
+      || repositories.writeIntents.listAttemptingByItem({ workflowId: run.envelope.workflow,
+        itemId: run.envelope.itemId }).length > 0) {
+      return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
         message: "cancellation requires admitted intent outside an unfinished write" });
     }
     const dependencyRefusal = terminalDependencyRefusal(repositories, request.runId, "cancel", this.dependencies.clock.now().toISOString());
     if (dependencyRefusal !== undefined) return refused(dependencyRefusal);
     const outcome = repositories.runs.transition({ runId: request.runId, expectedVersion: request.expectedVersion,
       claim: request.claim, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: request.endedAt,
-        ...(current.run.cancelSummary !== undefined && { errorSummary: current.run.cancelSummary }) },
+        ...(run.cancelSummary !== undefined && { errorSummary: run.cancelSummary }) },
       now: this.dependencies.clock.now().toISOString() });
     if (outcome.state !== "applied") return refused({ reason: "lost" });
     return { state: "applied", run: outcome.run };
@@ -909,25 +913,18 @@ export class RunRecordService {
       });
       if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
       if (journal.state === "replay") return this.replayTerminalization(repositories, journal, "failed");
-      const existence = this.read(authorization.runId);
-      if (existence.state !== "present") return refused({ reason: "lost" });
-      const claim = runClaim(existence.run);
-      if (existence.run.version !== authorization.expectedVersion
-        || claim === undefined
-        || claim.workerId !== authorization.claim.workerId
-        || claim.claimGeneration !== authorization.claim.claimGeneration) {
-        return refused({ reason: "lost" });
-      }
-      if (!["claimed", "validating", "running"].includes(existence.run.lifecycle.state)) {
+      const run = requireTerminalClaim(this.read(authorization.runId), authorization.claim);
+      if (run.version !== authorization.expectedVersion) return refused({ reason: "lost" });
+      if (!["claimed", "validating", "running"].includes(run.lifecycle.state)) {
         return refused({
           reason: "illegal-transition",
-          from: existence.run.lifecycle.state,
+          from: run.lifecycle.state,
           to: "terminal",
           message: "only a claim-holding run may settle failed",
         });
       }
-      if (existence.run.cancelRequested === true) {
-        return refused({ reason: "illegal-transition", from: existence.run.lifecycle.state, to: "terminal",
+      if (run.cancelRequested === true) {
+        return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
           message: "an admitted cancellation must settle cancelled" });
       }
       const dependencyRefusal = terminalDependencyRefusal(repositories, authorization.runId, "join", this.dependencies.clock.now().toISOString());
@@ -953,25 +950,18 @@ export class RunRecordService {
       });
       if (journal.state === "divergent") return refused({ reason: "replay-divergent" });
       if (journal.state === "replay") return this.replayTerminalization(repositories, journal, "done");
-      const existence = this.read(authorization.runId);
-      if (existence.state !== "present") return refused({ reason: "lost" });
-      const claim = runClaim(existence.run);
-      if (existence.run.version !== authorization.expectedVersion
-        || claim === undefined
-        || claim.workerId !== authorization.claim.workerId
-        || claim.claimGeneration !== authorization.claim.claimGeneration) {
-        return refused({ reason: "lost" });
-      }
-      if (existence.run.lifecycle.state !== "running") {
+      const run = requireTerminalClaim(this.read(authorization.runId), authorization.claim);
+      if (run.version !== authorization.expectedVersion) return refused({ reason: "lost" });
+      if (run.lifecycle.state !== "running") {
         return refused({
           reason: "illegal-transition",
-          from: existence.run.lifecycle.state,
+          from: run.lifecycle.state,
           to: "terminal",
           message: "only a running run may settle done",
         });
       }
-      if (existence.run.cancelRequested === true) {
-        return refused({ reason: "illegal-transition", from: existence.run.lifecycle.state, to: "terminal",
+      if (run.cancelRequested === true) {
+        return refused({ reason: "illegal-transition", from: run.lifecycle.state, to: "terminal",
           message: "an admitted cancellation must settle cancelled" });
       }
       const dependencyRefusal = terminalDependencyRefusal(repositories, authorization.runId, "join", this.dependencies.clock.now().toISOString());

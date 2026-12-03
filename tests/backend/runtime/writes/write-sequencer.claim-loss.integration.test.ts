@@ -226,8 +226,9 @@ describe("write fence claim admission", () => {
     assert.equal(h.database.authority.runs.get(run.envelope.runId)?.lifecycle.state, "queued");
   });
 
-  it("unwinds a slow real fence denial with its lost refusal and no slow-operation event", async () => {
+  it.each([false, true])("unwinds a slow real fence denial with its lost refusal (outer rollback fault=%s)", async faultRollback => {
     const slowOperations: string[] = [];
+    const rollbackFault = new Error("injected outer fence rollback fault");
     let release: (() => void) | undefined;
     let slowFence = (): void => undefined;
     const h = await harness({
@@ -255,12 +256,22 @@ describe("write fence claim admission", () => {
       assert.ok(current);
       assert.equal(h.database.authority.runs.requeue({ runId: run.envelope.runId,
         expectedVersion: current.version, claim, cause: "recovery", now: WRITE_FIXTURE_NOW }).state, "applied");
+      if (faultRollback) faultNative(sql => sql === "ROLLBACK", rollbackFault);
     };
     // Over the slow-operation threshold, so a transaction that committed past the denial would report itself.
     slowFence = () => { h.clock.advanceMonotonic(51); };
 
-    await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => error instanceof RunLifecycleRefusedError
-      && !(error instanceof AggregateError) && error.outcome.state === "refused" && error.outcome.refusal.reason === "lost");
+    let caught: unknown;
+    try {
+      await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => {
+        caught = error;
+        return error instanceof RunLifecycleRefusedError && !(error instanceof AggregateError) && isOwnerLost(error);
+      });
+    } finally { vi.restoreAllMocks(); }
+    if (faultRollback) await proveHeldClosure(h.authorityPath, closure => {
+      assert.equal(closure.errors[0], caught);
+      assert.equal(closure.errors[1], rollbackFault);
+    });
     assert.equal(release, undefined);
     assert.deepEqual(slowOperations, [], "the denied fence transaction unwinds without a slow-operation event");
     assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
