@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { z } from "zod";
+import { ONBASE_EXAMPLE_INPUT } from "../../../src/models/systems/onbase/import-document.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
+import { OnbaseWorkflowInputSchema } from "../../../src/models/workflows/onbase/input.js";
 import {
 assertAuditedCanonicalInput,
 defineCanonicalInput,
 parseCanonicalInputSnapshot,
 } from "../../../src/models/workflow/canonical-input.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
+import { OnbaseCanonicalInput } from "../../../src/workflows/onbase/workflow.js";
 
 /** The ref workflow-model worked example: ingress applies two defaults, canonical does not. */
 const PersonLookupInput = z.union([
@@ -90,6 +93,36 @@ describe("canonical input snapshots", () => {
       // omits it makes the snapshot non-round-tripping.
       /does not round-trip|Unrecognized key/,
     );
+  });
+
+  it("rejects a nested overwrite even when the registration sample round-trips", () => {
+    const input = z.strictObject({ people: z.array(z.strictObject({ name: z.string() })) });
+    const canonical = z.strictObject({ people: z.array(z.strictObject({
+      name: z.string().overwrite(value => value.trim()),
+    })) });
+    const sample = { people: [{ name: "Ada" }] };
+    assert.deepEqual(canonical.parse(input.parse(sample)), sample);
+    assert.throws(
+      () => defineCanonicalInput(input, canonical, [sample]),
+      /must be transform-free.*canonicalInput\.people\[\]\.name uses overwrite/s,
+    );
+  });
+
+  it("keeps OnBase ingress trimming and rejects padded saved values under the existing hash", () => {
+    const raw = { ...ONBASE_EXAMPLE_INPUT, referenceName: " Ada ", fallback: { firstName: " Ada " } };
+    const saved = { ...ONBASE_EXAMPLE_INPUT, referenceName: "Ada", fallback: { firstName: "Ada" } };
+    const schemaHash = deriveSchemaHash(OnbaseWorkflowInputSchema, "output");
+    assert.deepEqual(OnbaseWorkflowInputSchema.parse(raw), saved);
+    assert.deepEqual(parseCanonicalInputSnapshot(OnbaseCanonicalInput, { schemaHash, value: saved }), saved);
+    for (const value of [
+      { ...saved, referenceName: raw.referenceName },
+      { ...saved, fallback: raw.fallback },
+    ]) {
+      assert.throws(
+        () => parseCanonicalInputSnapshot(OnbaseCanonicalInput, { schemaHash, value }),
+        /stored canonical input snapshot is invalid/,
+      );
+    }
   });
 
   it("rejects an ingress schema that is not boundary-safe before auditing canonical", () => {
