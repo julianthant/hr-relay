@@ -19,7 +19,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const cause = new TypeError("Quillan, Petra; fictional private record");
     cause.stack = "TypeError: private record\n    at query (/private/project/src/backend/runs/queries/run-detail.ts:42:7)";
     const h = await harness();
-    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
     vi.spyOn(h.projection, "runFold").mockImplementation(() => { throw cause; });
     const response = await h.app.request(`/api/v1/runs/${UUID_4}`);
@@ -27,7 +26,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.deepEqual(await json(response), {
       state: "error", code: "INTERNAL_FAILURE", message: ERROR_CATALOG.INTERNAL_FAILURE.text, retryable: false,
     });
-    const records = logs.debug();
+    const records = h.database.authority.timelineEvents.debugPage({ limit: 1000 });
     const diagnostics = records.flatMap(record => record.payload.kind === "debug" && record.payload.event.reason === "request-cause" ? [record.payload.event] : []);
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0]?.message, "TypeError");
@@ -39,7 +38,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
   it.each(["/api/v1/commands", "/api/v1/commands/bulk"])("returns fixed text for malformed JSON at %s and logs the private cause", async (path) => {
     const h = await harness();
-    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     const response = await h.app.request(path, {
       method: "POST", headers: OPERATOR_JSON_HEADERS, body: "fixture invalid JSON",
     });
@@ -48,7 +46,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     assert.deepEqual(await json(response), {
       state: "error", code: "INTERNAL_FAILURE", message: "The command request body must be valid JSON.", retryable: false,
     });
-    const records = logs.debug();
+    const records = h.database.authority.timelineEvents.debugPage({ limit: 1000 });
     const diagnostics = records.flatMap(record => record.payload.kind === "debug" && record.payload.event.reason === "request-cause" ? [record.payload.event] : []);
     assert.ok(diagnostics.some(event => event.message === "SyntaxError" && event.status === 500));
     assert.doesNotMatch(JSON.stringify(diagnostics), /fixture invalid JSON/u);
@@ -61,11 +59,10 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     { error: () => Object.assign(new Error("quillan-petra-123456789"), { code: "ERR_SQLITE_ERROR" }), code: "ERR_SQLITE_ERROR" },
   ])("names a request cause $code without its message's leading token", async ({ error, code }) => {
     const h = await harness();
-    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
     vi.spyOn(h.projection, "runFold").mockImplementation(() => { throw error(); });
     assert.equal((await h.app.request(`/api/v1/runs/${UUID_4}`)).status, 500);
-    const events = logs.debug()
+    const events = h.database.authority.timelineEvents.debugPage({ limit: 1000 })
       .flatMap(record => record.payload.kind === "debug" ? [record.payload.event] : []);
     assert.deepEqual(events.filter(event => event.reason === "request-cause").map(event => event.code), [code]);
     assert.equal(/quillan|petra|123456789/iu.test(JSON.stringify(events)), false);
@@ -73,19 +70,17 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
   it("answers a day read whose history snapshot moved with a retryable 503 and names the cause", async () => {
     const h = await harness();
-    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     vi.spyOn(h.projection, "buildDashboardDayWire").mockImplementation(() => { throw new AuthoritySnapshotChangedError(); });
     const response = await h.app.request(`http://localhost/events/v1?topics=dashboard-day:${DAY}`, { headers: { host: "localhost" } });
     assert.equal(response.status, 503);
     assert.deepEqual(await json(response), { state: "error", code: "STORAGE_SNAPSHOT_CHANGED", message: ERROR_CATALOG.STORAGE_SNAPSHOT_CHANGED.text, retryable: true });
-    const rows = logs.debug()
+    const rows = h.database.authority.timelineEvents.debugPage({ limit: 1000 })
       .flatMap(record => record.payload.kind === "debug" && record.payload.event.reason === "request-cause" ? [record.payload.event] : []);
     assert.deepEqual(rows.map(row => [row.code, row.message, row.status]), [["STORAGE_SNAPSHOT_CHANGED", "AuthoritySnapshotChangedError", 503]]);
   });
 
   it("logs one preflight-timeout row naming the check that missed its budget", async () => {
     const h = await harness();
-    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
     vi.spyOn(h.projection, "runFold").mockImplementation(() => {
       throw new Error("prepare refused", { cause: new PreflightRunnerTimeoutError(PreflightCheckIdSchema.parse("authority.health"), 10_000) });
@@ -93,7 +88,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
     const response = await h.app.request(`/api/v1/runs/${UUID_4}`);
     assert.equal(response.status, 409);
     assert.equal((await json(response)).code, "PREFLIGHT_TIMEOUT");
-    const rows = logs.debug()
+    const rows = h.database.authority.timelineEvents.debugPage({ limit: 1000 })
       .flatMap(record => record.payload.kind === "debug" && record.payload.event.reason === "preflight-timeout" ? [record.payload.event] : []);
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.code, "PREFLIGHT_TIMEOUT");
@@ -103,7 +98,6 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
 
   it("records a client disconnect as cancellation without claiming a delivered 500", async () => {
     const h = await harness();
-    const logs = { debug: () => faultAuthoritySnapshot(h).debug };
     h.database.authority.runs.enqueue(personLookupQueuedRun({ runId: UUID_4 }));
     const abort = new AbortController();
     vi.spyOn(h.projection, "runFold").mockImplementation(() => {
@@ -112,7 +106,7 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       throw new Error("aborted", { cause: disconnected });
     });
     await h.app.request(`/api/v1/runs/${UUID_4}`, { signal: abort.signal });
-    const events = logs.debug()
+    const events = h.database.authority.timelineEvents.debugPage({ limit: 1000 })
       .flatMap(record => record.payload.kind === "debug" && record.payload.event.category === "http" ? [record.payload.event] : []);
     assert.deepEqual(events.filter(event => event.reason === "request-cause").map(event => [event.message, event.status]),
       [["Error", undefined], ["DashboardClientDisconnectedError", undefined]]);

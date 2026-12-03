@@ -79,11 +79,11 @@ and the aggregate failure names the systems that could not close.
 ## 3. Worker loop and lease lifecycle
 
 `composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot,
-binds its exact process custody, starts its lease, and runs `runWorkerLoop`. The dashboard
-launches `worker <workflow-id> --pool-index <positive-int>` over parent IPC. A standalone command
-without launch IPC refuses before claiming a run. `--drain` exits at the first idle claim result.
-The launch includes `--worker-id`, `--ordinal`, `--membership-revision`, and `--launch-command-id`.
-`admitSupervisedWorker` verifies those values against the executing Spawn reservation.
+binds its exact process custody, starts its lease, and runs `runWorkerLoop`. CLI parsing requires
+`worker <workflow-id> --pool-index <positive-int>` with a positive integer index. `--drain` exits
+at the first idle claim result. Supervised launches additionally carry `--worker-id`, `--ordinal`,
+`--membership-revision`, and `--launch-command-id`; `admitSupervisedWorker` verifies those values
+against the executing Spawn reservation before admitting the child.
 
 The loop handles browser controls, then reads the durable `run`, `pause`, or `stop` directive
 between runs. Pause claims nothing and keeps the process alive. Stop ends the loop after the
