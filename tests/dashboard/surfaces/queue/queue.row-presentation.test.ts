@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
-import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue.js';
+import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
 import type { ActionDescriptorWire } from '../../../../src/models/dashboard/actions.js';
 import { seedMockRuns } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';

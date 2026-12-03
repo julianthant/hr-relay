@@ -48,9 +48,9 @@ projects prepare and commit child steps under one graph node.
 
 `identity.matchKey` declares the durable natural key. The start service derives the item identity
 from the workflow and match key. Changing a match key changes item identity; it is not a display
-edit. Descriptor `version` is a positive integer. `contractFingerprint` is computed by `compileWorkflow`
-(`src/workflow-kit/fingerprints.ts`) from the kit version, id, version, declared schemas, entry graph
-and task contracts; it reads no source, so line endings and shared code edits never move it. Authors
+edit. Descriptor `version` is a positive integer. `compileWorkflow` uses `workflowContractFingerprint`
+(`src/workflow-kit/fingerprints.ts`) to hash the kit version, workflow identity and version,
+declared schemas, graph, task contracts, and workbook declarations. Authors
 do not supply it to `defineWorkflow`. Each run envelope also carries the app `buildId` that approved
 it (a delegated child carries its parent's); a transaction refuses to derive its key, fence or click
 under a different build, and a parked-write resolution treats equal contracts as identical code only
@@ -129,9 +129,9 @@ receipt. A completed run with pending canonical roster input requires an effecti
 choice. Continued gate rows enter receipt derivation separately from own-run rows, bound to the
 exact native continuation tuple and row digest. Their `continued-gate-result` observations retain the
 original `sourceRunId`, command, operator and resolution time; the decision names the original run.
-No workbook patch or write receipt is created by a read choice. Hire writes remain unavailable.
-The current Onboarding graph is read-only and contains no transaction node. Its derived
-`supportsDryRun` is false, so its launcher has no Dry run switch; row selection does not activate hire writes.
+The read choice creates no workbook patch or write receipt. Onboarding’s hire-review step declares
+protected I-9 profile and remote-record creation plus separate UCPath new-hire and concurrent-hire
+branches. Those transactions declare `stop-after-prepare` for dry runs.
 
 `workbooks/read-reference` resolves keys learned during execution through the existing run-bound
 `workbooks.library` provider. The caller supplies only a captured type and lookup keys. Runs checks
@@ -175,12 +175,13 @@ Trace identity uses the code; a presentation label is not a substitute.
 
 Definitions and task contracts are browser-safe. Backend task implementations are bound separately.
 Each workflow's `index.ts` declares its definition, workflow task store and step proofs.
-`src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order
-and `CHILD_ONLY_WORKFLOWS` for workflows admitted only through declared delegation edges.
+`src/workflows/registry.ts` lists the registrations by hand: `PUBLIC_WORKFLOWS` in Run picker order,
+`ASSISTANT_ONLY_WORKFLOWS` for Assistant starts, and `CHILD_ONLY_WORKFLOWS` for workflows admitted
+through declared delegation edges.
 `src/backend/app/registries/workflow-registry.ts` composes each entry against the shared task-store
 inventory, so a missing or unbound store or contract fails at startup.
 
-`WORKFLOW_MODULES` contains public workflows. It derives `DESCRIPTORS`,
+`WORKFLOW_MODULES` contains public and Assistant-only standalone workflows. It derives `DESCRIPTORS`,
 `SERVER_REGISTRY`, `WORKFLOW_DEFINITIONS`, `INTAKE_PROJECTIONS`, and `WORKFLOW_ROLES`.
 `workflowModuleOf` refuses child-only and unregistered workflows. `CHILD_ONLY_WORKFLOW_MODULES`
 admits children through declared parent edges using `childWorkflowModuleOf`; the worker uses that
@@ -292,15 +293,14 @@ and required checks live in [guards and tests](guards-and-tests.md).
 
 ### 1.5 Labels
 
-`runtimeNodeLabel` in `src/workflow-kit/workflow.ts` resolves a task label from `node.label`, then
+`runtimeNodeLabel` in `src/workflow-kit/workflow-projections.ts` resolves a task label from `node.label`, then
 its contract `title`. A transaction uses its label, then its commit contract title. A gate owns its
-label. The workflow tuples own group labels. There is no implemented
-`config/workflow-presentation/<id>.json` label override reader.
+label. The workflow tuples own group labels.
 
 ### 1.6 Definition and compilation
 
-The workflow author exposes `task`, `parallel`, `delegate`, `gate`, `transaction`, `group`, and
-`result`. Entry identities carry stable ids, policies, contracts, and optional labels. A shared
+The workflow author exposes `task`, `parallel`, `delegate`, `gate`, `transaction`, `branch`,
+`group`, and `result`. Entry identities carry stable ids, policies, contracts, and optional labels. A shared
 identity created by `defineStepEntries` belongs to the exact step object, not merely an equal key.
 
 `validateSteps` rejects empty groups, duplicate keys or labels, repeated entry objects or ids,
@@ -309,8 +309,8 @@ cannot also appear in a tuple. Result references pass the same exact-object reso
 
 `compileWorkflow` topologically orders entries and compiles them through `flow`. It derives the
 explicit timeline only when groups differ from the one-entry default or carry omissions. It
-resolves the fingerprint from the build manifest and memoizes one compiled value per definition
-object and manifest. Compiling that object under another manifest refuses.
+derives the contract fingerprint from the compiled declaration and memoizes one compiled value per
+definition object.
 
 `CompiledWorkflow` contains `definition`, `descriptor`, `contracts`, and `storeNamespaces`.
 `composeWorkflowModule` drops unused stores, resolves required stores, places browser stores first,
@@ -325,12 +325,12 @@ and returns `descriptor`, `stores`, `role`, `intake`, and `definition`.
 | `delegate` | `child-run` | Typed target and explicit cardinality, await, join, and policy |
 | `gate` | `gate` | Author produces operator gates with typed results |
 | `transaction` | `transaction` | Prepare and commit contracts, stable binds, dry-run and probe policy |
+| `branch` | `branch` | A typed choice among the declared case keys |
 
 The compiler refuses `parallel` with `join: "all-settled"`. Parallel leaves are tasks or delegates
 and cannot be shared across branches. A delegate cohort admits every fan-out before yielding;
 its leaves cannot depend on sibling results. The compiler orders all external prerequisites before
-the cohort. Task-only parallel entries retain their independent checkpoint replay. The low-level graph vocabulary also contains `branch`; the
-workflow author does not expose a separate branch entry.
+the cohort. Task-only parallel entries retain their independent checkpoint replay.
 
 #### 1.6.4 Result dependencies
 
@@ -416,8 +416,8 @@ settle until the filing is retried or the run is stopped.
 
 For a transaction preview, `executeClaimedRun` traverses the declared graph and stores
 `RunDryRunPreviewResult`, independently of the authored terminal derive. A parent aggregating
-delegated preparation stores `RunDelegatedDryRunPreviewResult` with a distinct kind and schema hash.
-A graph with a publication boundary stores `RunPublicationDryRunPreviewResult`
+delegated preparation stores a result governed by `RunDelegatedDryRunPreviewResultSchema`.
+A graph with a publication boundary stores a result governed by `RunPublicationDryRunPreviewResultSchema`
 (`publication-dry-run-preview`), and cannot combine it with a delegated preview.
 Every node has exercised, transaction-preview, delegation-preview, publication-preview, unavailable
 or not-run accounting.
@@ -460,7 +460,7 @@ inventing child preparation. Previews never supply Saved output or write complet
 
 `src/models/workflow/graph.ts` owns runtime nodes and typed outcomes.
 `src/workflow-kit/flow.ts` accumulates typed outputs, conditionality, contracts, and node tuples.
-Each bind reads only its declared dependencies and returns the producing contract's input type.
+Each bind reads from the declared dependency scope and returns the consumer contract’s input type.
 Conditional outputs include `undefined`; `requireFact` refuses a missing required fact by name.
 
 `executeClaimedRun` reparses task inputs and outputs, collects provenance, persists checkpoints,
@@ -811,7 +811,7 @@ resolves. The table lists the authored search and status nodes in declaration or
 | Cross-check identity (`crmCheck=true`) | `cross-verify` | `crm/search-onboarding-records` | `search-identity`, `searching`, `matching` | `checkpoint`; `search-identity.shouldCheckCrm` is true |
 | Cross-check identity (`crmCheck=true`) | `crm-identity` | `workflow:person-lookup/read-resolved-identity` | `search-identity`, `cross-verify`, `searching`, `matching` | `always-rerun`; same condition as `cross-verify` |
 | Cross-check identity (`crmCheck=true`) | `crm-selected-record` | `crm/verify-onboarding-record` | `crm-identity` | `checkpoint`; `crm-identity.crmRecord` is present |
-| Cross-check identity (`crmCheck=true`) | `crm-results` | `crm/read-onboarding-results` | `search-identity`, `cross-verify`, `crm-identity`, `searching`, `matching` | `checkpoint`; `crm-identity.unselectedCrmRecords` is present |
+| Cross-check identity (`crmCheck=true`) | `crm-results` | `crm/read-onboarding-results` | `search-identity`, `crm-identity`, `searching`, `matching` | `checkpoint`; `crm-identity.unselectedCrmRecords` is present |
 | Read employment status | `crm-only-recovery` | `ucpath/search-person-org` | `crm-identity`, `crm-selected-record`, `crm-results` | `checkpoint`; `crm-identity.recoveryEid` is present |
 | Read employment status | `active-status` | `workflow:person-lookup/read-active-status` | `search-identity`, `crm-identity`, `crm-only-recovery`, `crm-selected-record`, `crm-results` | `always-rerun`; `mode = "search"` |
 | Read CRM dates (`includeCrmDates=true`) | `crm-dates` | `crm/read-onboarding-dates` | `active-status` | `checkpoint`; `active-status.datesEid` is present |
@@ -836,13 +836,13 @@ Every browser task that executes requires its own task-point screenshot, even wh
 
 These workflow captures are required even when `captureBrowserScreenshots` is false. A failed or unavailable required capture prevents the task checkpoint. Checkpoint replay restores task output and does not invoke capture or create a new Screenshot action.
 
-The workflow has no transaction, gate, parallel, or delegation node. Its dry-run preview refuses because the graph contains no transaction. Its declaration is not evidence of a current live run or completed dashboard wiring.
+Person Lookup declares no transaction or publication preview boundary. Its optional workbook
+reference check can open a review gate.
 
 ## Not built yet
 
-- The wiring base must consume served descriptor projections through existing dashboard components, retaining explicit loading, empty, failure, refusal, and uncertain states.
-- Each workflow switches to served data, one at a time, after a dry run where supported and operator sign-off. [Dashboard ready on the Mac](https://github.com/users/julianthant/projects/5) owns that sequence.
-- A workflow that first uses child-run execution must verify its registered targets, durable fan-out and recovery behavior through worker composition.
+- Adding or changing a delegation requires verification of its registered targets, durable fan-out,
+  and recovery behavior through worker composition.
 
 
 Workflow timeline groups may declare a default `system` and ordered `operatorFields`. Each field owns its operator label, optional fictional display-string `example` and exact node/input-or-output path sources. An optional `visibility: "logs"` limits a field to retained observations, excluding it from Explorer examples. Groups may also declare operator `description` text. The compiler checks that every source belongs to the group and resolves through its task contract; collection paths address all members, without selecting a candidate. Logs preserves member order and keeps each member’s declared fields together. Logs uses these declarations to project classified observations and eligible frozen action values. Unlisted paths remain in Run data and diagnostics. Explorer projects declared fields and examples in group order, with explicit definition-preview copy; an undeclared example is reported as unavailable rather than replaced by a run value.
