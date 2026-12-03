@@ -28,8 +28,11 @@ const expectedInput = UcpathCheckInput.parse(ucpathCheckTransactionExample);
 function checkedRun(row: z.output<typeof RunRecordSchema>, at: string, outcome: typeof saveDecisionScenarios[number]) {
   const input = outcome === "conflicting-proof" ? { ...expectedInput, transactionNumber: "T7654321" }
     : outcome === "wrong-person" ? { ...expectedInput, emplId: String(Number(expectedInput.emplId) + 1) } : expectedInput;
+  const savedDate = "10/12/26 9:12:34.123456AM";
   const result = { schemaHash: deriveSchemaHash(UcpathCheckResult, "output"), value: UcpathCheckResult.parse(
-    outcome === "no-proof" ? { state: "transaction-not-found" } : { state: "saved", status: "Pending", savedDate: "10/12/26 9:12:34.123456AM" },
+    outcome === "no-proof" ? { state: "transaction-not-found" }
+      : outcome === "Error" || outcome === "Pushed Back" ? { state: "not-saved", status: outcome, savedDate }
+        : { state: "saved", status: "Pending", savedDate },
   ) };
   const envelope = { ...row.envelope, workflow: identity.id, descriptorVersion: identity.version, enqueuedAt: at };
   const proof = RunResultRecordSchema.parse({ runId: envelope.runId, workflowId: envelope.workflow, attempt: envelope.attempt,
@@ -46,7 +49,7 @@ function checkedRun(row: z.output<typeof RunRecordSchema>, at: string, outcome: 
   return { run, proof };
 }
 
-export const saveDecisionScenarios = ["proposal", "no-proof", "conflicting-proof", "unbound", "wrong-person", "failed-check",
+export const saveDecisionScenarios = ["proposal", "no-proof", "conflicting-proof", "Error", "Pushed Back", "unbound", "wrong-person", "failed-check",
   "changed", "model-bypass", "approve", "chain"] as const;
 export async function assertSaveDecisionScenario(scenario: typeof saveDecisionScenarios[number]) {
   const account = await chatGptFixture();
@@ -134,7 +137,8 @@ export async function assertSaveDecisionScenario(scenario: typeof saveDecisionSc
     }
     const parts = proposal.result.reply.parts.filter(part => part.kind !== "plan");
     assert.equal(parts[0]?.kind, "bullets", JSON.stringify(parts));
-    if (scenario === "no-proof" || scenario === "conflicting-proof" || scenario === "wrong-person" || scenario === "failed-check" || scenario === "unbound") {
+    if (scenario === "no-proof" || scenario === "conflicting-proof" || scenario === "Error" || scenario === "Pushed Back"
+        || scenario === "wrong-person" || scenario === "failed-check" || scenario === "unbound") {
       const text = scenario === "unbound" ? "I can’t prove which UCPath transaction belongs to this decision."
         : scenario === "no-proof" || scenario === "failed-check" ? "I don’t have a finished check that proves this record saved in UCPath."
           : "The UCPath check conflicts with the waiting record. I left the decision unanswered.";

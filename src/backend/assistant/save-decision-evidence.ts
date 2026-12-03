@@ -68,9 +68,26 @@ export function compareSaveDecision(binding: BoundSaveDecision, check: RunRecord
   try { result = readUcpathCheckResult(repositories, check, workflow); }
   catch (error) { if (error instanceof AssistantToolRefusal) return { state: "no-proof" }; throw error; }
   if (result === null || completion?.kind !== "done") return { state: "no-proof" };
-  if (checkInput.data.emplId !== binding.input.emplId || checkInput.data.transactionNumber !== binding.input.transactionNumber
-    || result.state === "denied" || result.state === "withdrawn") return { state: "conflict" };
-  if (result.state !== "saved") return { state: "no-proof" };
+  if (checkInput.data.emplId !== binding.input.emplId || checkInput.data.transactionNumber !== binding.input.transactionNumber)
+    return { state: "conflict" };
+  const { state } = result;
+  switch (state) {
+    case "denied":
+    case "withdrawn":
+    case "not-saved":
+      return { state: "conflict" };
+    case "transaction-not-found":
+    case "found":
+    case "not-found":
+    case "multiple-matches":
+    case "contacts-on-file":
+    case "no-contacts":
+      return { state: "no-proof" };
+    case "saved":
+      break;
+    default:
+      throw new Error(`UCPath save decision received an unhandled check state: ${String(state satisfies never)}`);
+  }
   const evidence: Saved["evidence"] = { runId: envelope.runId, version: check.version,
     day: LocalDateSchema.parse(searchPartitionDay(new Date(envelope.enqueuedAt))), resultDigest: completion.resultDigest };
   return { state: "saved", reviewed: FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ binding, evidence }))),
