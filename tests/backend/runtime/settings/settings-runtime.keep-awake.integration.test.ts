@@ -3,7 +3,7 @@ import { ChildProcess, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
-import { composeProfileActivity } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { startSettingsKeepAwake } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { settingsFixture } from "../../../support/helpers/backend/settings-activation-fixture.js";

@@ -56,7 +56,7 @@ async function seed(workspace: string): Promise<void> {
   const { createWorkbookLibraryService } = await import("../../../../src/backend/workbooks/workbook-library-service.js");
   const { admitCommandBrowser, commandProfileDirectory, createBrowserRoots } = await import("../../../../src/backend/storage/browser-roots.js");
   const { backupRegisteredPeopleAtCleanShutdown } = await import("../../../../src/backend/app/composition/shutdown-backup.js");
-  const { composeSelectedProfileStorage } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeSelectedProfileStorage } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const profile = await createBoundProfileFixture({ workspace });
   const clock = manualClock(systemClock.now());
   const now = clock.nowMs();
