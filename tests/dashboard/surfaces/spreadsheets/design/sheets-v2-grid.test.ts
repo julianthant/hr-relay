@@ -6,15 +6,6 @@ import { expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { MappingGrid } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.js';
 
-function readText(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(blob);
-  });
-}
-
 it('copies the selected filtered cells and clears their selection when the search is cleared', async () => {
   const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
   vi.stubGlobal('ClipboardItem', class {
@@ -63,8 +54,8 @@ it('copies the selected filtered cells and clears their selection when the searc
     expect(write).toHaveBeenCalledTimes(1);
     const item = write.mock.calls[0]?.[0][0];
     assert.ok(item);
-    expect(await readText(item.formats['text/plain'])).toBe('Maple\tM-2');
-    expect(await readText(item.formats['text/html'])).toBe('<table><tr><td style="">Maple</td><td style="">M-2</td></tr></table>');
+    expect(await item.formats['text/plain'].text()).toBe('Maple\tM-2');
+    expect(await item.formats['text/html'].text()).toBe('<table><tr><td style="">Maple</td><td style="">M-2</td></tr></table>');
 
     await act(async () => {
       search.focus();
