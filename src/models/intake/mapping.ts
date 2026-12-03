@@ -12,7 +12,8 @@ import {
   type SourceColumnId,
 } from "../../rules/identity/ids.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import { CanonicalFieldIdSchema, normalizeHeader } from "../fields/registry.js";
+import { CanonicalFieldIdSchema } from "../fields/registry.js";
+import { normalizeHeader } from "../fields/header.js";
 import type { IntakeProjection } from "./projection.js";
 
 /** A column the extraction task detected, before any operator decision. */
