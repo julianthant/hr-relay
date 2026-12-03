@@ -89,7 +89,12 @@ const probe = `
   assert.ok(executable.startsWith(join(process.cwd(), "node_modules/playwright-core/.local-browsers/")));
   assert.ok(executable.includes("/chromium-" + pinned.revision + "/"));
   assert.ok(executable.includes("/chrome-mac-" + process.arch + "/"));
-  const browser = await chromium.launch({ channel: "chromium", headless: true, args: ["--use-mock-keychain"] });
+  const args = ["--use-mock-keychain"];
+  // Keep the translated GitHub CI probe on the CPU graphics path.
+  if (process.env.GITHUB_ACTIONS === "true" && process.arch === "x64") {
+    args.push("--disable-gpu", "--disable-software-rasterizer");
+  }
+  const browser = await chromium.launch({ channel: "chromium", headless: true, args });
   try {
     const page = await browser.newPage();
     await page.goto("data:text/html,<title>Relay package proof</title>");
