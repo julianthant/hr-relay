@@ -15,7 +15,7 @@ export function sessionsPlugin(): AssistantPlugin {
     parameters, output: AssistantSessionOutputSchema, privacy: [],
     request(value, context) {
       const { workflow, entries } = parameters.parse(value);
-      return { workflowId: workflow, entries: entries.map(entry => context.references.expandArgument(entry, ["E", "P"])) };
+      return { workflowId: workflow, entries: entries.map(entry => context.references.expandArgument(entry, ["E", "P", "X"])) };
     },
   }] };
 }

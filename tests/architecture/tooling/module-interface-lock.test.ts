@@ -18,6 +18,7 @@ const manifestSchema = z.strictObject({
     folder: z.string(),
     interfaces: z.array(z.string()).min(1),
     private: z.array(z.string()).min(1),
+    privateImporters: z.array(z.string()).min(1).optional(),
     frozenImports: z.array(z.strictObject({ importer: z.string(), target: z.string() })),
   })),
   frozenReexportFiles: z.array(z.string()),
@@ -124,9 +125,9 @@ function auditSources(manifest: Manifest, sources: Sources): string[] {
       const target = resolveImport(importer, specifier, sources);
       if (target === undefined) continue;
       for (const module of privateOwners.get(target) ?? []) {
-        if (importer.startsWith(`${module.folder}/`)) continue;
+        if (module.privateImporters?.includes(importer) ?? importer.startsWith(`${module.folder}/`)) continue;
         const key = importKey(importer, target);
-        if (frozenImports.get(module)?.has(key)) used.add(key);
+        if (module.privateImporters === undefined && frozenImports.get(module)?.has(key)) used.add(key);
         else importViolations.add(`${importer}: imports private ${target}; import ${module.interfaces.join(" or ")} instead.`);
       }
     }
@@ -270,6 +271,15 @@ describe("module interface lock", () => {
     ]);
     const frozen = { ...KIT, frozenImports: [{ importer: "tests/kit/helper.test.ts", target: "src/kit/helper.ts" }] };
     assert.deepEqual(fixture({ "tests/kit/helper.test.ts": mirrored }, frozen), []);
+  });
+
+  it("allows only the listed importer when private imports are restricted", () => {
+    const module = { ...KIT, privateImporters: ["src/kit/kit.ts"] };
+    const privateImport = fixtureText("outside-private").replace("./kit/helper.js", "./helper.js");
+    assert.deepEqual(fixture({ "src/kit/kit.ts": privateImport }, module), []);
+    assert.deepEqual(fixture({ "src/kit/kit.ts": privateImport, "src/kit/other.ts": privateImport }, module), [
+      "src/kit/other.ts: imports private src/kit/helper.ts; import src/kit/kit.ts instead.",
+    ]);
   });
 
   it("admits an exactly frozen outside import and rejects a stale one", () => {

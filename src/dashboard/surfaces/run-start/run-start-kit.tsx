@@ -456,7 +456,7 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
     if (onWorksheets !== undefined && unpicked && worksheetsState === "ready" && newest !== undefined) onWorksheets([newest.sheetId]);
   }, [unpicked, worksheetsState, worksheets, onWorksheets]);
   const title = "References";
-  const description = reference === undefined ? "Optional." : `Needs ${reference.requiredLabel}.`;
+  const description = reference === undefined ? "Optional." : "";
   if (catalogError) return <div className="flex min-w-0 flex-col gap-3"><RunSection title={title} description={description}><ReferenceFailure locked={locked} onRefresh={onRefresh} /></RunSection></div>;
   const addsCheck = check !== undefined && (reference === undefined || chosen !== undefined);
   const referenceOptions = reference === undefined ? [] : reference.sheets.map((sheet): PickerOption => {
