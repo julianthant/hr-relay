@@ -115,7 +115,6 @@
     "src/backend/runtime/execution/run-execution-task.ts#createTaskExecution.invokeTask": 327,
     "src/backend/runtime/execution/run-execution-walk.ts#walkRunPlan": 803,
     "src/backend/runtime/execution/run-executor.ts#executeClaimedRun": 445,
-    "src/backend/runtime/gates/gate-source-runtime.ts#createGateSourceRuntime": 214,
     "src/backend/runtime/workers/worker-loop.ts#runWorkerLoop": 331,
     "src/backend/runtime/workers/worker-pool.ts#createWorkerPool": 346,
     "src/backend/runtime/writes/write-sequencer.ts#createWriteSequencer": 1911,
