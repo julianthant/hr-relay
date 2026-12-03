@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { CANONICAL_FIELDS } from "../../../../src/models/fields/registry.js";
-import { buildIntakeManifest } from "../../../../src/models/intake/manifest.js";
+import { buildIntakeManifest } from "../../../../src/rules/intake/manifest-build.js";
 import { confirmBinding, detectColumns, headerFingerprint } from "../../../../src/models/intake/mapping.js";
 import { defineIntakeProjection } from "../../../../src/models/intake/projection.js";
 import { validateIntakeRows } from "../../../../src/models/intake/validate.js";

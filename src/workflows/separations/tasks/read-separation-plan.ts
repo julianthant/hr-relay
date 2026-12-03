@@ -3,13 +3,13 @@ import {
   ReadSeparationPlanOutputSchema,
   SeparationsReadSeparationPlan,
 } from "../../../models/workflows/separations/read-separation-plan.js";
-import { planSeparation } from "../../../rules/separations/separation-dates.js";
+import { planSeparationDates } from "../../../rules/separations/separation-dates.js";
 
 /** The document's own facts, validated, executed. Nothing decides here — the fold does; every refusal reaches its own durable code the operator can query. */
 export const readSeparationPlanTask = defineTask(SeparationsReadSeparationPlan, {
   sessions: [],
   async run({ input, ctx }) {
-    const resolution = planSeparation({
+    const resolution = planSeparationDates({
       documentNumber: input.documentNumber,
       employeeName: input.employeeName,
       lastDayWorked: input.lastDayWorked,
