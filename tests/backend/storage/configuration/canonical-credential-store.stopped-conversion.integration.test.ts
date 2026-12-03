@@ -24,6 +24,7 @@ import { writeStoppedProfileControlPredecessor } from "../../../support/fixtures
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
 
+// Admit only fixture adapters that stand in for a stopped control inventory grant.
 const adaptedAdmissions = vi.hoisted(() => new WeakSet<RuntimeAdmission>());
 vi.mock("../../../../src/backend/storage/admission/admission-identity.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/storage/admission/admission-identity.js")>();
@@ -250,6 +251,20 @@ it("refuses malformed, digest-mismatched and foreign conversion plans before rea
       refused(f.paths, () => inspectStoppedCanonicalConversion(f.admission, f.claim, candidate), unavailable);
     }
     assert.deepEqual(contents(f.paths), before);
+  } finally { await f.close(); }
+});
+
+it("refuses a conversion plan that repeats Protected and omits Duo", async () => {
+  const f = await legacyFixture();
+  try {
+    const plan = f.prepare();
+    const protectedFile = plan.operation.files.find(file => file.kind === "protected");
+    const chatgptFile = plan.operation.files.find(file => file.kind === "chatgpt");
+    assert.ok(protectedFile);
+    assert.ok(chatgptFile);
+    const missingDuo = changedPlan(plan, { files: [protectedFile, protectedFile, chatgptFile] });
+    grantPlan(f, missingDuo);
+    refused(f.paths, () => inspectStoppedCanonicalConversion(f.admission, f.claim, missingDuo), unavailable);
   } finally { await f.close(); }
 });
 
