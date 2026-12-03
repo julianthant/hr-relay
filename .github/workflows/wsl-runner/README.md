@@ -33,7 +33,8 @@ threshold lets Linux reclaim the runner's file cache under load. To change capac
 enabled services and measure Windows available memory under load. To change workers per job,
 update both Ubuntu test steps in [checks.yml](../checks.yml) and the service CPU quota.
 
-If the pool goes offline, set `RELAY_WSL_RUNNERS` to `false`, cancel any affected queued run,
-and use the next task push. To remove the pool, keep the variable off, drain and disable the four
-services, and remove their registrations in GitHub Actions settings. Then remove the service,
-helper, operator file, slot data, and dedicated accounts.
+If the pool goes offline or a run drops Windows available memory below `windows_floor_gb`, set
+`RELAY_WSL_RUNNERS` to `false`, cancel affected runs, and use the next task push. Stop the services
+when the host is under memory pressure. To remove the pool, keep the variable off, drain and
+disable the four services, and remove their registrations in GitHub Actions settings. Then remove
+the service, helper, operator file, slot data, and dedicated accounts.
