@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { createWorkerLogChannel } from "../../../../src/backend/runtime/workers/worker-child-channel.js";
 import { createWorkerLogReceiver } from "../../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { WorkerLogMessageSchema } from "../../../../src/backend/runtime/workers/worker-messages.js";
@@ -12,6 +12,7 @@ import { startLogWriter } from "../../../../src/backend/storage/events/log-write
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { DebugTimelineAppendSchema } from "../../../../src/backend/storage/events/log-mutations.js";
 import { withStagedHistory } from "../../../../src/backend/storage/maintenance/isolated-history-import.js";
+import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveItemId } from "../../../../src/rules/identity/identifiers.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
@@ -27,6 +28,92 @@ function ssePair() {
     payload: { kind: "debug", event: { category: "sse", phase, correlationId: connectionId, build: "fixture", pid: 1 } },
   }));
 }
+
+function stalledWriter() {
+  const thread = new Worker('require("node:worker_threads").parentPort.on("message", () => {});', { eval: true, execArgv: [] });
+  const exit = thread.terminate.bind(thread);
+  const terminate = vi.spyOn(thread, "terminate").mockResolvedValue(1);
+  const faults: Error[] = [];
+  const createWorker = vi.fn(() => thread);
+  const writer = startLogWriter({ statePath: "unused.db", root: ".", createWorker, onFault: error => faults.push(error) });
+  return { writer, thread, terminate, exit, createWorker, faults };
+}
+
+it.each(["startup", "flush"] as const)("reports a stalled log writer during %s before thread exit", async phase => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, terminate, exit, createWorker, faults } = stalledWriter();
+  try {
+    if (phase === "flush") thread.emit("message", { kind: "ready" });
+    const result = (phase === "startup" ? writer.ready : writer.flush()).catch((error: unknown) => error);
+    const pending = writer.waitForPending().catch((error: unknown) => error);
+    const published = Promise.withResolvers<Error | undefined>();
+    writer.publish({ kind: "remove", table: "timeline_events", cursors: [1] }, published.resolve);
+    await vi.advanceTimersByTimeAsync(31_000);
+    assert.equal(faults.length, 1);
+    assert.equal(faults[0].message, `log-writer-${phase === "startup" ? "startup" : "commit"}-timeout`);
+    assert.equal(await result, faults[0]);
+    assert.equal(await pending, faults[0]);
+    assert.equal(await published.promise, faults[0]);
+    assert.equal(terminate.mock.calls.length, 1);
+
+    const closing = writer.close().catch((error: unknown) => error);
+    await exit();
+    assert.equal(await closing, faults[0]);
+    assert.equal(createWorker.mock.calls.length, 1);
+    assert.equal(faults.length, 1);
+  } finally {
+    vi.useRealTimers();
+    await exit();
+  }
+});
+
+it("releases a stalled state-version sample so shutdown can drain its reader", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, exit, faults } = stalledWriter();
+  try {
+    thread.emit("message", { kind: "ready" });
+    const sample = writer.sampleStateVersion();
+    await vi.advanceTimersByTimeAsync(30_000);
+    assert.equal(faults.length, 1);
+    assert.equal(faults[0].message, "log-writer-state-version-timeout");
+    assert.equal(await sample, undefined);
+    const close = writer.close();
+    const rejected = assert.rejects(close, error => error === faults[0]);
+    await exit();
+    await rejected;
+  } finally {
+    vi.useRealTimers();
+    await exit();
+  }
+});
+
+it.each(["unacknowledged", "acknowledged"])("retains custody when %s shutdown has no observed thread exit", async state => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { writer, thread, terminate, exit, createWorker, faults } = stalledWriter();
+  try {
+    thread.emit("message", { kind: "ready" });
+    const close = writer.close();
+    let outcome: unknown;
+    const settled = close.then(() => { outcome = "closed"; }, (error: unknown) => { outcome = error; });
+    if (state === "acknowledged") thread.emit("message", { kind: "committed", through: 1, debug: [], notes: [] });
+    await vi.advanceTimersByTimeAsync(31_000);
+    assert.equal(faults.length, 1);
+    assert.equal(faults[0].message, "log-writer-shutdown-timeout");
+    assert.equal(terminate.mock.calls.length, 1);
+    assert.equal(outcome, undefined);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    assert.ok(hasUnprovedSourceClosure(outcome));
+    assert.ok(outcome instanceof Error);
+    assert.equal(outcome.cause, faults[0]);
+    assert.equal(writer.close(), close);
+    assert.equal(createWorker.mock.calls.length, 1);
+    await settled;
+  } finally {
+    vi.useRealTimers();
+    await exit();
+  }
+});
 
 it("accepts BFF debug events while state is locked and drains exact rows in emission order", async () => {
   const { database, path, stateRoot, dispose } = await openAuthorityHarness();

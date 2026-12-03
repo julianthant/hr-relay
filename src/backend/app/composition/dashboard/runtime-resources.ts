@@ -190,7 +190,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     unbindLogPublisher();
     return logWriter.close();
   };
-  startupCleanups.push(stopLogWriter);
+  startupCleanups.push(() => stopLogWriter().catch((error: unknown) => { if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error); throw error; }));
   // Read lanes start while the writer reconciles the log files.
   const readLanes = (() => {
     try { return createComposedDashboardReadHost({ admission, database, clock }); }
