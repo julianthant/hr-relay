@@ -59,6 +59,7 @@ import { WorkbookLibraryError } from "../../../workbooks/workbook-library-error.
 import { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS,READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 import { RuntimeCustodyUncertainError } from "../../../storage/maintenance/startup-person-stores.js";
+
 import { composeActivity } from "./activity.js";
 import { composeDataQueries } from "./data.js";
 import { composeExplorer } from "./explorer.js";
@@ -89,7 +90,6 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   const staticBundle = frontend === "built-bundle"
     ? await openStaticBundle(join(repoRoot, "dist", "dashboard"), repoRoot, input.frontendBuildScript)
     : undefined;
-
 
   let wakeForWork: (workflowId: string) => void = () => undefined;
   const resources = prepareDashboardRuntime(input, startupCleanups, custody, environment, staticBundle, workflowId => wakeForWork(workflowId));

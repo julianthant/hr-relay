@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { act,createElement,type ReactNode } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import { afterEach,describe,it } from "vitest";
@@ -85,14 +85,17 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
 
 describe("Intake uses the desktop control sizes", () => {
   it("forces no touch-size control, no semibold weight and no fixed table width", () => {
-    const source = readFileSync("src/dashboard/surfaces/intake/intake.tsx", "utf8");
-    assert.doesNotMatch(source, /\b(?:min-h|size)-\[44px\]/);
-    assert.doesNotMatch(source, /font-semibold/);
-    assert.doesNotMatch(source, /min-w-\[\d+rem\]/);
+    const intakeDirectory = "src/dashboard/surfaces/intake";
+    for (const file of readdirSync(intakeDirectory).filter((name) => name.endsWith(".tsx"))) {
+      const source = readFileSync(`${intakeDirectory}/${file}`, "utf8");
+      assert.doesNotMatch(source, /\b(?:min-h|size)-\[44px\]/);
+      assert.doesNotMatch(source, /font-semibold/);
+      assert.doesNotMatch(source, /min-w-\[\d+rem\]/);
+    }
   });
 
   it("keeps each parsed value on one line, truncated, with the full value as its title", () => {
-    const source = readFileSync("src/dashboard/surfaces/intake/intake.tsx", "utf8");
+    const source = readFileSync("src/dashboard/surfaces/intake/manifest.tsx", "utf8");
     assert.match(source, /className="min-w-0 flex-1 truncate" title=\{row\.parsedInput\}>\{row\.parsedInput\}/);
   });
 });

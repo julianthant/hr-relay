@@ -296,6 +296,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/emergency-contact/read-result.ts",
       "src/models/workflows/i9-check-start/read-people.ts",
       "src/models/workflows/i9-check-start/read-publication.ts",
+      "src/models/workflows/i9-check-start/read-reference-conflicts.ts",
       "src/models/workflows/i9-check-start/read-requests.ts",
       "src/models/workflows/i9-check-start/read-rows.ts",
       "src/models/workflows/i9-check/read-employment-candidates.ts",

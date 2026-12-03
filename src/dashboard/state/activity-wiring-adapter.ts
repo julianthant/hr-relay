@@ -4,7 +4,7 @@ import { systemClock } from "../../rules/time/clock.js";
 import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ActivityPopulationBrowseSchema, type ActivityPopulationSelection, type ActivityPopulationBrowseResult, type ActivityPopulationRun } from "../../models/dashboard/activity-population.js";
-import { activityWorkflowLabel } from "../../models/dashboard/activity.js";
+import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";

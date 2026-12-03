@@ -23,7 +23,6 @@ import { populateGlobal } from "vitest/runtime";
 import { DashboardApp } from "../../../../../src/dashboard/app/dashboard-app.js";
 import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
 import * as workerCapacity from "../../../../../src/backend/runs/commands/run-worker-capacity.js";
-
 import * as assistantComposition from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import { attributionOwnsCommand } from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
@@ -148,11 +147,9 @@ it('serves the read tools through authenticated composition without private prov
     assert.equal(response.status, 200, wire);
     const detail = RunDetailWireSchema.parse(JSON.parse(wire));
     assert.equal(detail.timeline.events.length, 12, wire);
-
     const mainRunDetail = pluginComposition.mock.lastCall?.[0].runDetail;
     assert.ok(mainRunDetail);
     await vi.waitFor(() => assert.equal(buildRunDetail(mainRunDetail, run.envelope.runId).timeline.events.length, 12));
-
     const ask = (message: string, selected?: string) => send(clientDoor(client), { message, ...(selected === undefined ? {} : { subjectRef: selected }) });
     const outputs: unknown[] = [];
     let turns = 0;

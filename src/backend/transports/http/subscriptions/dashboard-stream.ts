@@ -15,7 +15,7 @@ import type { RunQueueProjectionChange } from "../../../runs/projections/run-que
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID, ProjectionCursorSchema, type RunId } from "../../../../rules/identity/ids.js";
 import type { NotificationInbox, NotificationPublication } from "../../../runs/notifications/inbox.js";
 import type { NotificationTarget } from "../../../../models/notifications/notification-target.js";
-import type { NotificationWire } from "../../../../models/dashboard/projection.js";
+import type { NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import type { BackfillGapNotifier } from "../../../runs/notifications/backfill-gap.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import {

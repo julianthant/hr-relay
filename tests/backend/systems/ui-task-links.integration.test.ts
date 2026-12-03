@@ -28,6 +28,18 @@ describe("Explorer registered graph and service acceptance", () => {
         { state: "resolved", path: "src/models/processing/workbooks/reference-fields.ts" });
       assert.deepEqual(referenceFields?.implSource,
         { state: "resolved", path: "src/backend/processing/workbooks/tasks/compare-reference-fields.ts" });
+      const referenceConflicts = wire.workflows.find(workflow => workflow.id === "i9-check-start")
+        ?.nodes.flatMap(node => node.tasks).find(task => task.taskId === "workflow:i9-check-start/read-reference-conflicts");
+      assert.deepEqual(referenceConflicts?.contractSource,
+        { state: "resolved", path: "src/models/workflows/i9-check-start/read-reference-conflicts.ts" });
+      assert.deepEqual(referenceConflicts?.implSource,
+        { state: "resolved", path: "src/workflows/i9-check-start/tasks/read-reference-conflicts.ts" });
+      const rosterChoice = wire.workflows.find(workflow => workflow.id === "emergency-contact")
+        ?.nodes.flatMap(node => node.tasks).find(task => task.taskId === "workbooks/read-worksheet-row-choice");
+      assert.deepEqual(rosterChoice?.contractSource,
+        { state: "resolved", path: "src/models/processing/workbooks/read-reference.ts" });
+      assert.deepEqual(rosterChoice?.implSource,
+        { state: "resolved", path: "src/backend/processing/workbooks/tasks/read-reference.ts" });
       for (const module of query.modules) {
         const served = wire.workflows.find(w => w.id === module.descriptor.id);
         assert.ok(served);

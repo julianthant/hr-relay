@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ActivityPopulationRangeSchema, ActivityPopulationSelectionSchema, ActivityPopulationSelectedRequestSchema, ActivityPopulationBrowseSchema } from "../../../src/models/dashboard/activity-population.js";
-import { buildActivityVolumeBoundarySkeleton } from "../../../src/models/dashboard/activity-volume.js";
+import { buildActivityVolumeBoundarySkeleton } from "../../../src/rules/activity/activity-volume.js";
 import { createActivityReportFixtures } from "../../support/helpers/dashboard/activity-report-fixtures.js";
 
 function selection() {

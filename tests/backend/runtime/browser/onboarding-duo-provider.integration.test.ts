@@ -543,7 +543,6 @@ it("keeps headed evidence independent of native window size and gives resizing b
       ...(sampleLabels === undefined ? {} : { sampleLabels }),
       mask: frame => [frame.locator("[data-mask]")], afterCapture: async () => {},
     });
-
     const opening = await page.evaluate(() => ({ width: window.outerWidth, height: window.outerHeight,
       workWidth: screen.availWidth, workHeight: screen.availHeight }));
     assert.ok(opening.width <= opening.workWidth && opening.height <= opening.workHeight);
@@ -567,13 +566,11 @@ it("keeps headed evidence independent of native window size and gives resizing b
     };
     assert.equal(page.viewportSize(), null);
     await expect.poll(dimensions).toEqual(small);
-
     await resize(850, 650);
     await expect.poll(async () => (await dimensions()).width).toBeGreaterThan(small.width);
     const large = await dimensions();
     await matchesBaseline();
     await expect.poll(dimensions).toEqual(large);
-
     const connect = context.newCDPSession.bind(context);
     let resized = false, disturbMask = false;
     context.newCDPSession = async target => {
