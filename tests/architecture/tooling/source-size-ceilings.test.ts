@@ -6,11 +6,10 @@ import { dirname, join } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { developmentRatchetBase, DEVELOPMENT_REF, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const ROOTS = ["src", "scripts", "tests"];
 const BASELINE_PATH = "tests/architecture/tooling/helpers/source-size-ceilings.json";
-const DEVELOPMENT = "refs/remotes/origin/development";
 const KINDS = ["files", "functions", "classes"] as const;
 type Kind = typeof KINDS[number];
 const UNITS = { files: "lines", functions: "lines", classes: "methods" };
@@ -193,17 +192,14 @@ function* sourceAt(commit: string, readGit: typeof git): Generator<[string, stri
     const newline = data.indexOf(10, offset);
     const header = data.toString("utf8", offset, newline).match(/^(\S+) blob (\d+)$/u);
     const end = newline + 1 + Number(header?.[2]);
-    if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${DEVELOPMENT}`);
+    if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${commit}`);
     yield [path, data.toString("utf8", newline + 1, end)];
     offset = end + 1;
   }
 }
 
 function developmentBaseline(readGit = git): Baseline {
-  const branch = readGit(["rev-parse", "--symbolic-full-name", "HEAD"]).toString("utf8").trim();
-  const commit = readGit(branch === "refs/heads/development"
-    ? ["rev-parse", "--verify", "HEAD^1"]
-    : ["merge-base", "HEAD", DEVELOPMENT]).toString("utf8").trim();
+  const commit = developmentRatchetBase(readGit);
   if (readGit(["ls-tree", "--name-only", commit, "--", BASELINE_PATH]).length > 0) {
     return baselineSchema.parse(JSON.parse(readGit(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8")));
   }
@@ -350,7 +346,7 @@ describe("source-size ceilings", () => {
       mkdirSync(dirname(baselinePath), { recursive: true });
       commit(base);
       commit(lowered);
-      readGit(["update-ref", DEVELOPMENT, "HEAD"]);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
       readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
       commit(task);
       assert.deepEqual(auditRatchet(task, lowered), [
@@ -366,7 +362,7 @@ describe("source-size ceilings", () => {
 
       readGit(["switch", "-q", "development"]);
       commit(developmentRaise);
-      readGit(["update-ref", DEVELOPMENT, "HEAD"]);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
       assert.deepEqual(auditRatchet(developmentRaise, developmentBaseline(readGit)), [
         `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
