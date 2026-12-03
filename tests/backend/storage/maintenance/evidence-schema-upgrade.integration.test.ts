@@ -25,7 +25,7 @@ const CLOCK = manualClock(new Date("2026-08-14T10:00:00.000Z"));
 const tables = ["runs", "run_results", "run_checkpoints", "write_intents", "write_attempts", "gate_results", "run_delegations", "commands", "command_audits", "run_receipts", "timeline_events", "delegation_dependencies", "run_failures"] as const;
 async function assertConversionRefused(workspace: string, lifetime: RuntimeLifetimeLock) {
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock: CLOCK, hostFacts: { primaryDisplay: null } });
   try {
@@ -61,7 +61,7 @@ for (const interrupted of [false, true]) it(`upgrades real retained predecessor 
   assert.ok(f.writes.some(intent => intent.status === "committed"));
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createReceiptService } = await import("../../../../src/backend/runs/trust/receipt-service.js");
@@ -152,7 +152,7 @@ it("opens certified predecessor Separations Rerun after backed startup and deriv
   const f = await predecessorSeparationsRerun();
   const { RuntimeLifetimeLock } = await import("../../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../../src/backend/storage/admission/bootstrap-admission.js");
-  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime } = await import("../../../../src/backend/app/composition/profile-runtime.js");
   const { initializeRegisteredPersonStores } = await import("../../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../../src/backend/storage/sqlite/authority-database.js");
   const { createCredentialStore } = await import("../../../../src/backend/storage/configuration/credential-store.js");

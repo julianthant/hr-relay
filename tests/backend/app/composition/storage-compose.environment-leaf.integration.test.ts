@@ -1,7 +1,7 @@
 import { PREFERENCES_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runtimeLifetimeLock } from "../../../support/helpers/backend/runtime-lifetime.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime, composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 import { readSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { fixtureAdmission, createBoundProfileFixture, boundProfileCredentials, releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../support/helpers/admission-fixture.js";
