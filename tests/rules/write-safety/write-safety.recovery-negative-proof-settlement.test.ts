@@ -4,7 +4,7 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import {
   NegativeSettlementEvaluationInputSchema,
   evaluateNegativeSettlement,
-} from "../../../src/rules/write-safety/write-safety.js";
+} from "../../../src/rules/write-safety/negative-settlement.js";
 import {
   ABSENCE_1,
   ABSENCE_2,
