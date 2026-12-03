@@ -62,10 +62,14 @@ export function runsPlugin(deps: AssistantPluginDeps, workflowLabel: (id: string
         return JsonValueSchema.parse({ runs: page.results.map(result => runRow(result, context, workflowLabel)), more: page.totalMatches > page.results.length });
       } },
     { kind: "read", tier: "read", name: "read_run",
-      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns the lookup outcome and, when present, job status and termination date or transaction status and saved date.",
+      description: "Read run status, attempt, gate, outcome and failure. Check in UCPath also returns job, transaction or emergency contact results.",
       parameters: runParameters, output: ReadRun,
       privacy: [{ path: "gate.label", origin: "repository-authored" }, { path: "gate.reason", origin: "repository-authored" },
-        { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" }],
+        { path: "outcome.reason", origin: "repository-authored" }, { path: "failure.text", origin: "repository-authored" },
+        ...["name", "relationship", "phone.number", "address.fields.address1", "address.fields.address2", "address.fields.city",
+          "address.fields.state", "address.fields.postalCode", "address.fields.country"].map(path => ({
+          path: `ucpathCheck.contacts[].${path}`, origin: "captured-hr-value" as const,
+        }))],
       async invoke(value, context) {
         const { id, detail } = currentDetail(runParameters.parse(value).run, context), result = indexed(id);
         const ucpathCheck = detail.header.workflowId === "ucpath-check" ? deps.ucpathCheckResult(id, detail.rowRevision) : null;

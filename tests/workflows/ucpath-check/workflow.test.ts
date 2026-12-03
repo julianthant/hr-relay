@@ -6,22 +6,29 @@ import { assistantWorkflowRunMode } from "../../../src/backend/assistant/plugins
 import { redactObservedDataPoints } from "../../../src/backend/logs/observed-data.js";
 import { createTaskProvenanceCollector } from "../../../src/backend/runs/provenance/task-provenance.js";
 import { projectObservedOperatorFields } from "../../../src/backend/runs/queries/run-logs.js";
+import { createDeterministicUcpathContactPage } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import { searchPersonOrgAssignmentsTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
 import { readExactTransactionTask } from "../../../src/backend/systems/ucpath/tasks/read-exact-transaction.js";
+import { readEmergencyContactsTask } from "../../../src/backend/systems/ucpath/tasks/read-emergency-contacts.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../src/models/events/data-observation-origin.js";
 import { SpanEventWireSchema } from "../../../src/models/events/types.js";
 import { UcpathReadExactTransaction } from "../../../src/models/systems/ucpath/read-exact-transaction.js";
-import { SearchPersonOrgAssignments, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
+import { UcpathReadEmergencyContacts } from "../../../src/models/systems/ucpath/read-emergency-contacts.js";
+import { SearchPersonOrg, SearchPersonOrgAssignments, SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
+import { UcpathContactPageSnapshotSchema } from "../../../src/models/ui/ucpath-emergency-contact.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { RunCheckpointRecordSchema } from "../../../src/models/workflow/checkpoint.js";
 import { parseInputRunText, toRawSubmission } from "../../../src/models/workflow/ingress.js";
-import { UcpathCheckTransactionInput } from "../../../src/models/workflows/ucpath-check/input.js";
+import { evaluateNodeCondition } from "../../../src/models/workflow/node-condition.js";
+import { UcpathCheckEmergencyContactsInput, UcpathCheckTransactionInput } from "../../../src/models/workflows/ucpath-check/input.js";
 import { UcpathCheckInput } from "../../../src/models/workflows/ucpath-check/read-job-row.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { descriptorRuntimeNodes, workflowProjections } from "../../../src/workflow-kit/workflow.js";
 import { readUcpathCheckJobRowTask } from "../../../src/workflows/ucpath-check/tasks/read-job-row.js";
+import { ucpathCheckWorkflow } from "../../../src/workflows/ucpath-check/workflow.js";
+import emergencyContactFixture from "../../support/fixtures/ui/ucpath/emergency-contact.fixture.json";
 
 it("starts a job-row check from an employee ID using Person Lookup's read-only UCPath search", () => {
   const { descriptor } = workflowModuleOf("ucpath-check");
@@ -124,6 +131,99 @@ it("ends with multiple matches when one Person Org detail contains two assignmen
     input: { kind: "by-eid", emplId }, ctx: { ...ctx, driver, captureScreenshot: async () => {} },
   }));
   assert.deepEqual(await readUcpathCheckJobRowTask.impl.run({ input: { emplId, search }, ctx }), { state: "multiple-matches" });
+});
+
+it("ucpath-check/emergency-contacts — reads zero, one or several saved contacts and shows their fields in Logs", async () => {
+  const module = workflowModuleOf("ucpath-check");
+  const { descriptor } = module;
+  const input = { checkKind: "emergency-contacts", emplId: "10000001" };
+  const parser = descriptor.surfaces.inputRun?.parser;
+  assert.ok(parser);
+
+  assert.deepEqual(descriptor.input.parse(input), input);
+  assert.deepEqual(descriptor.canonicalInput.parse(input), input);
+  assert.deepEqual(parseInputRunText(parser, "10000001 emergency-contacts").map(toRawSubmission), [input]);
+  assert.throws(() => parseInputRunText(parser, "invalid emergency-contacts"));
+  assert.equal(descriptor.input.safeParse({ ...input, emplId: "invalid" }).success, false);
+  assert.equal(assistantWorkflowRunMode(descriptor), "live-read");
+  assert.ok(descriptorRuntimeNodes(descriptor).every(node => node.kind !== "transaction"));
+  assert.ok(workflowProjections(descriptor).contracts.every(contract => contract.effect === "read"));
+
+  const canonicalInput = UcpathCheckEmergencyContactsInput.parse(input);
+  const search = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses === SearchPersonOrg);
+  const read = descriptorRuntimeNodes(descriptor).find(node => node.kind === "task" && node.uses === UcpathReadEmergencyContacts);
+  assert.ok(search?.kind === "task" && search.when && read?.kind === "task" && read.when);
+  assert.equal(evaluateNodeCondition(search.when, { input, outputs: {} }), true);
+  assert.deepEqual(search.bind({ input, outputs: {} }), { kind: "by-eid", emplId: input.emplId });
+  assert.equal(evaluateNodeCondition(search.when, { input: { ...input, checkKind: "job-row" }, outputs: {} }), false);
+  assert.equal(evaluateNodeCondition(read.when, { input, outputs: {} }), false);
+
+  const fixture = UcpathContactPageSnapshotSchema.parse(emergencyContactFixture.page);
+  const [existing, blank] = fixture.rows;
+  assert.ok(existing && blank);
+  const [exampleCandidate] = SearchPersonOrg.example.results;
+  assert.ok(exampleCandidate);
+  const candidate = { ...exampleCandidate, emplId: canonicalInput.emplId, name: fixture.displayedName };
+  const searchResult = SearchPersonOrg.output.parse({ results: [candidate],
+    selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] } });
+  const searchOutputs = { [search.id]: searchResult };
+  assert.equal(evaluateNodeCondition(read.when, { input, outputs: searchOutputs }), true);
+  const bound = UcpathReadEmergencyContacts.input.parse(read.bind({ input, outputs: searchOutputs }));
+  assert.deepEqual(bound, { emplId: input.emplId, expectedName: fixture.displayedName });
+  assert.throws(() => read.bind({ input: { ...input, emplId: "10000002" }, outputs: searchOutputs }), /requested employee ID/u);
+  const missing = { [search.id]: SearchPersonOrg.output.parse({ results: [],
+    selection: { status: "not-found", selected: null, candidateEids: [], searchName: input.emplId } }) };
+  assert.equal(evaluateNodeCondition(read.when, { input, outputs: missing }), false);
+  const derive = (outputs: Readonly<Record<string, unknown>>) => ucpathCheckWorkflow.result.derive({ input: canonicalInput, outputs });
+  assert.deepEqual(derive(missing), { state: "not-found" });
+
+  const at = fixture.observedAt;
+  const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
+    attempt: 1, traceId: "uc-080000-2222", nodeId: read.id, taskId: read.uses.id };
+  const checkpoint = RunCheckpointRecordSchema.parse({
+    workflowId: execution.workflowId, runId: execution.runId, attempt: execution.attempt,
+    nodeId: search.id, itemId: "33333333-3333-4333-8333-333333333333", claimGeneration: 1,
+    output: { schemaHash: deriveSchemaHash(SearchPersonOrg.output, "output"), value: searchResult },
+    descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
+    implFingerprint: "a".repeat(64), writtenAt: at,
+    provenance: ["results", "selection"].map(path => ({ path, source: "live", observedAt: at, originalObservedAt: at })),
+  });
+  const first = { name: "Taylor Sample", relationship: "Friend", phone: { type: "Primary", number: "2025550199" }, address: { kind: "unspecified" } };
+  const second = { name: "Morgan Example", relationship: "Parent", phone: { type: "Primary", number: "2025550100" },
+    address: { kind: "explicit", fields: emergencyContactFixture.savedRow.address } };
+  const spanPath = `${execution.traceId}/${read.id}#1.1`;
+  const origin = dataOriginViewsOf(module).find(view => view.nodeId === read.id && view.taskId === read.uses.id);
+  assert.ok(origin);
+  for (const [rows, expected, expectedLogs] of [
+    [[{ ...blank, rowIndex: 0 }], { state: "no-contacts" }, []],
+    [[existing, blank], { state: "contacts-on-file", contacts: [first] },
+      [["Contact name", "Taylor Sample"], ["Relationship", "Friend"], ["Primary phone", "2025550199"]]],
+    [[existing, emergencyContactFixture.savedRow], { state: "contacts-on-file", contacts: [first, second] },
+      [["Contact name", "Taylor Sample"], ["Relationship", "Friend"], ["Primary phone", "2025550199"],
+        ["Contact name", "Morgan Example"], ["Relationship", "Parent"], ["Primary phone", "2025550100"],
+        ["Address line 1", "123 Example Street"], ["Address line 2", "Unit 4"], ["City", "Example City"],
+        ["State", "CA"], ["Postal code", "90001"], ["Country", "USA"]]],
+  ] as const) {
+    const expanded = UcpathContactPageSnapshotSchema.parse({ ...fixture, rows, totalRows: rows.length });
+    const paged = rows.length === 2 && rows[1].name !== "";
+    const page = createDeterministicUcpathContactPage({ expanded,
+      initial: paged ? { ...expanded, view: "paged", rows: expanded.rows.slice(0, 1) } : expanded });
+    const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution, observationSpanPath: spanPath,
+      upstreamEvidence: { checkpoints: [checkpoint] }, clock: manualClock(new Date(at)), onRecord() {} });
+    const value = await readEmergencyContactsTask.impl.run({ input: bound, ctx: {
+      signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
+      driver: createDeterministicUcpathPersonOrgDriver(searchResult, undefined, page), recordData: collector.recordData,
+      captureScreenshot: async () => {}, fail(_code: string, message: string): never { throw new Error(message); },
+    } });
+    assert.deepEqual(page.actions, paged ? ["snapshot", "view-all", "snapshot"] : ["snapshot"]);
+    assert.deepEqual(derive({ ...searchOutputs, [read.id]: value }), expected);
+    const event = SpanEventWireSchema.parse({ t: "data.observed", ts: at, observedAt: at, pid: 1,
+      workflow: descriptor.id, runId: execution.runId, attempt: execution.attempt, traceId: execution.traceId,
+      nodeId: execution.nodeId, taskId: execution.taskId, spanPath,
+      points: redactObservedDataPoints(execution.taskId, collector.finalizeRead(value).points) });
+    assert.equal(event.t, "data.observed");
+    assert.deepEqual(projectObservedOperatorFields(event, origin.operatorFields).map(({ label, value }) => [label, value]), expectedLogs);
+  }
 });
 
 it("ucpath-check/transaction — admits an exact transaction and projects its recorded status and date to Logs", async () => {

@@ -15,8 +15,8 @@ import { FailureRecordSchema } from "../../../src/models/trust/failure.js";
 import { LedgerEntrySchema } from "../../../src/rules/runs/ledger.js";
 import { LEDGER_OUTBOX_PAYLOAD, UUID_1, UUID_6 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { REPO_ROOT } from "../support/helpers/guard-files.js";
-import { assistantToolEgress } from "./helpers/assistant-tool-egress.js";
-import { ALL_CANARY_NAMES, ASSISTANT_PART_LEAF_ORIGINS, EGRESS_DECISION_LEAVES, auditD331ServedLeafDispositions, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, D331_SERVED_LEAF_DISPOSITIONS, REDACTED_NAME_WAIVERS, REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS, scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
+import { assertAssistantEgressOrigins, assistantToolEgress } from "./helpers/assistant-tool-egress.js";
+import { ALL_CANARY_NAMES, ASSISTANT_PART_LEAF_ORIGINS, auditD331ServedLeafDispositions, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, D331_SERVED_LEAF_DISPOSITIONS, REDACTED_NAME_WAIVERS, REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS, scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 
 /* ── the modules whose exported wire schemas must be covered ─────────────── */
@@ -228,16 +228,13 @@ describe("redaction surface scan — the declaration audit", () => {
     assert.deepEqual(egress.map(surface => surface.id).sort(), ["egress/assistant-user-message", "egress/assistant-replay", ...assistantToolEgress().surfaces.map(surface => surface.id)].sort());
     assert.ok(egress.length > 8);
     const origins = SURFACE_LEAF_ORIGINS.filter(entry => egress.some(surface => surface.id === entry.surface));
-    assert.deepEqual(origins.filter(entry => entry.origin !== "repository-authored" && entry.origin !== "declared-redacted").map(entry => `${entry.surface}|${entry.path}|${entry.origin}`),
-      ["egress/assistant-user-message|content|operator-authored", "egress/assistant-replay|answer|external-text"]);
+    assertAssistantEgressOrigins(origins);
     for (const origin of ["captured-hr-value", "external-text", "local-filesystem-name", "protected-value"] as const) {
       const leaked = SURFACE_LEAF_ORIGINS.map(entry => entry.surface === "egress/assistant-tool/read_run" && entry.path === "gate.label" ? { ...entry, origin } : entry);
       assert.ok(auditSurfaceOrigins(REDACTION_SURFACES, leaked).some(problem => problem.includes('egress/assistant-tool/read_run (process-egress) leaf "gate.label"') && problem.includes("may not carry at all")), origin);
     }
     const unexcepted = SURFACE_LEAF_ORIGINS.map(entry => entry.surface === "egress/assistant-user-message" ? { surface: entry.surface, path: entry.path, origin: entry.origin } : entry);
     assert.ok(auditSurfaceOrigins(REDACTION_SURFACES, unexcepted).some(problem => problem.includes("needs a written exception")));
-    assert.deepEqual([...EGRESS_DECISION_LEAVES], [["egress/assistant-user-message|content", { egress: "process-egress", origin: "operator-authored" }],
-      ["egress/assistant-replay|answer", { egress: "process-egress", origin: "external-text" }]]);
     for (const origin of ["captured-hr-value", "external-text", "local-filesystem-name", "protected-value"] as const) {
       const reclassified = SURFACE_LEAF_ORIGINS.map(entry => entry.surface === "egress/assistant-user-message" ? { ...entry, origin } : entry);
       assert.ok(auditSurfaceOrigins(REDACTION_SURFACES, reclassified).some(problem => problem.includes('egress/assistant-user-message (process-egress) leaf "content"') && problem.includes("may not carry at all")), origin);

@@ -92,7 +92,7 @@ const gateResult = (workflowId: string, gateId: string): EvidenceValueScope => (
 });
 const writeProof = (id: string): EvidenceValueScope =>
   ({ kind: "write-proof", taskId: TaskIdSchema.parse(id) });
-const ucpathReadEvidence = declareUcpathReadEvidence({ open, person, population, workflowInput, workflowResult, taskOutput });
+const ucpathReadEvidence = declareUcpathReadEvidence({ open, person, population, privateHr: ocrPrivateLeaves, workflowInput, workflowResult, taskOutput });
 
 const PERSON_LOOKUP_INPUT = workflowInput("person-lookup");
 const PERSON_LOOKUP_RESULT = workflowResult("person-lookup");
