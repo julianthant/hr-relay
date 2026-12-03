@@ -222,6 +222,20 @@ it("keeps the accepted selection and refuses invalid PDFs before planning or upl
   await attach([new File(["wrong"], "wrong.txt", { type: "text/plain" })]);
   expect(uploads).toBe(1); expect(dialog.text()).not.toContain("PDF selection refused"); expect(dialog.text()).toContain("Choose valid PDF files.");
   expect(dialog.text()).toContain("accepted.pdf"); expect(dialog.disabled("Next")).toBe(true);
+
+  const valid = pdf("valid.pdf", "%PDF valid");
+  await attach([valid, new File(["wrong"], "wrong.txt", { type: "text/plain" })]);
+  expect(uploads).toBe(1);
+  expect(dialog.text()).toContain("Choose valid PDF files.");
+  expect(dialog.text()).toContain("accepted.pdf");
+  expect(dialog.text()).not.toContain("valid.pdf");
+
+  await attach([valid, pdf("empty.pdf", "")]);
+  expect(uploads).toBe(1);
+  expectFailureStrip(ERROR_CATALOG.OCR_SOURCE_REFUSED.text);
+  expect(dialog.text()).toContain("accepted.pdf");
+  expect(dialog.text()).not.toContain("valid.pdf");
+
   await dialog.press("Remove accepted.pdf");
   expect(dialog.text()).toContain("No PDFs selected"); expect(dialog.disabled("Next")).toBe(true);
 });

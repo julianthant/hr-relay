@@ -118,12 +118,14 @@ export function usePdfRunInput(client: DashboardClient, binding: DashboardComman
     if (owner === undefined || owner.scope.client !== client || surface.pdfInput === undefined || current.current !== null) return;
     const operation = new AbortController(); current.current = operation; failed.current = null; setLoading(true); setError(null);
     try {
-      const uploaded: Pdf[] = [];
+      const accepted = surface.accepts.find(accept => accept.mediaType === "application/pdf");
       for (const file of files) {
-        const accepted = surface.accepts.find(accept => accept.mediaType === "application/pdf");
         if (accepted === undefined || !accepted.extensions.some(extension => file.name.toLowerCase().endsWith(extension))
           || file.type !== "" && file.type !== "application/pdf") throw new WrongPdfType();
         if (file.size === 0 || file.size > accepted.maxBytes) throw refused();
+      }
+      const uploaded: Pdf[] = [];
+      for (const file of files) {
         const source = OcrSourceUploadSchema.parse(await client.uploadOcrSource({ fileName: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }, operation.signal));
         if (source.uploadedBy !== owner.scope.actorId || source.fileName !== file.name || source.artifact.bytes !== file.size) throw refused();
         uploaded.push({ source, readingId: crypto.randomUUID() });
