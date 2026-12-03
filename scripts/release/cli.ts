@@ -36,8 +36,7 @@ try {
       stopIdleDashboard: () => production.stopIdleDashboard(),
       publish: () => gh.publish(),
       syncStaging: () => gh.syncStaging(),
-      deploy: () => production.deploy(gh.target()),
-      restartDashboard: () => production.restartDashboard(gh.target(), production.lookupPerson, checkPersonLookupCanaryUnderReleaseLock),
+      deployAndRestartDashboard: () => production.deployAndRestartDashboard(gh.target(), production.lookupPerson, checkPersonLookupCanaryUnderReleaseLock),
     });
   } finally {
     await production.close();
