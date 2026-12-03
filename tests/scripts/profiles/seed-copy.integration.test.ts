@@ -22,7 +22,8 @@ import { createTransactionHistory } from "../../../src/backend/storage/sqlite/tr
 import { CommandExecutor } from "../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient, createRowStore } from "../../../src/dashboard/client/index.js";
 import { RunStateChips } from "../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
-import { projectRunLogs, runPanelSnapshot } from "../../../src/dashboard/state/run-wiring-adapter.js";
+import { runPanelSnapshot } from "../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { NEEDS_DUO_LABEL, isNeedsDuo, isStarting, queueBatches } from "../../../src/dashboard/surfaces/queue/queue-model.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { createSessionPreviewPort } from "../../../src/dashboard/surfaces/sessions/session-preview-command-model.js";
