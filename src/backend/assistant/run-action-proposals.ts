@@ -44,7 +44,8 @@ export function prepareRunAction(input: z.output<typeof runActionParameters>, ru
   if (proof?.state === "ineligible") return refusal("I can only answer a waiting UCPath save decision.");
   if (proof?.state === "unbound") return refusal("I can’t prove which UCPath transaction belongs to this decision.");
   if (proof?.state === "conflict") return refusal(conflict);
-  if (proof?.state !== "saved" || proof.target.expectedVersion !== expectedVersion || check?.version !== proof.evidence.version) return refusal(noProof);
+  if (proof?.state !== "saved" || check === null || proof.target.expectedVersion !== expectedVersion
+    || (check.version !== undefined && check.version !== proof.evidence.version)) return refusal(noProof);
   return { ...base, label: "Saved in UCPath", effect: "Relay will verify the original write.", reply: [{ kind: "bullets", items: [[
     { kind: "plain", text: `UCPath shows ${proof.transactionId} saved ${proof.date}. ` },
     assistantSkippedRunLink(proof.checkRun, "Check in UCPath"),

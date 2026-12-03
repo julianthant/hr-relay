@@ -331,3 +331,15 @@ it("gives a no-proof reply without opening a save-decision proposal", async () =
   assert.deepEqual(draft.rows, []);
   assert.equal(w.f.submitted.length, 0);
 });
+
+it.each(["identity-approval", "record-review"])("refuses a waiting %s as a save decision", async gateId => {
+  const w = world();
+  const run = w.f.separation("4502", { state: "parked-gate", gateId, resumeAt: gateId, parkedAt: "2026-10-12T12:00:00.000Z" });
+  const token = w.table.issue("R", run.envelope.runId, "Separation", run.envelope.runId, run.version);
+  const draft = await w.tool("propose_run_action").prepare({ run: token, action: "answer-save", check: null }, w.context());
+  assert.deepEqual(assistantProposalParts(draft), [{ kind: "bullets", items: [[{
+    kind: "plain", text: "I can only answer a waiting UCPath save decision.",
+  }]] }]);
+  assert.deepEqual(draft.rows, []);
+  assert.equal(w.f.submitted.length, 0);
+});
