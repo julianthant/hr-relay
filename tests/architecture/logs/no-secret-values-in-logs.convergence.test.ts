@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { it } from "vitest";
-import { findSecretInterpolations } from "./no-secret-values-in-logs.test.js";
+import { findSecretInterpolations } from "./helpers/log-secret-scanner.js";
 
 function assertFinding(path: string, source: readonly string[], expected: string): void {
   runInNewContext("check()", {
