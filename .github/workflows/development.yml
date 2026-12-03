@@ -43,13 +43,23 @@ jobs:
               - 'tests/electron/**'
 
   mac-package:
-    name: macOS package proof (arm64 and x64)
+    name: macOS package proof (${{ matrix.arch }})
     needs: package-paths
     if: needs.package-paths.outputs.changed == 'true'
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x64
+            runner: macos-26-intel
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      PACKAGE_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,32 +68,21 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Prepare Rosetta for the x64 probe
-        run: |
-          if ! /usr/bin/arch -x86_64 /usr/bin/true; then
-            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
-          fi
-          /usr/bin/arch -x86_64 /usr/bin/true
       - run: npm ci
-      - name: Build both macOS packages
-        run: npm run app:package:mac
-      - name: Verify both DMGs and run native probes from both ZIPs
+      - name: Build the macOS package
+        run: npm run app:package:mac -- "$PACKAGE_ARCH"
+      - name: Verify the DMG and run native probes from the ZIP
         shell: bash
         run: |
           version=$(node -p 'require("./package.json").version')
           proof_root=$(mktemp -d)
           trap 'rm -rf -- "$proof_root"' EXIT
-          for arch in arm64 x64; do
-            package="dist/mac-package/Relay-${version}-mac-${arch}"
-            echo "::group::${arch} package proof"
-            hdiutil verify "${package}.dmg"
-            ditto -x -k "${package}.zip" "$proof_root/$arch"
-            app="$proof_root/$arch/Relay.app"
-            node tests/electron/mac-package-proof.mjs "$app" "$arch"
-            du -sk "$app"
-            stat -f '%z bytes %N' "${package}.dmg" "${package}.zip"
-            echo "::endgroup::"
-          done
+          package="dist/mac-package/Relay-${version}-mac-${PACKAGE_ARCH}"
+          hdiutil verify "${package}.dmg"
+          ditto -x -k "${package}.zip" "$proof_root"
+          node tests/electron/mac-package-proof.mjs "$proof_root/Relay.app" "$PACKAGE_ARCH"
+          du -sk "$proof_root/Relay.app"
+          stat -f '%z bytes %N' "${package}.dmg" "${package}.zip"
 
   development:
     name: ${{ startsWith(github.ref_name, 'task/') && 'development' || 'Task branch gate' }}

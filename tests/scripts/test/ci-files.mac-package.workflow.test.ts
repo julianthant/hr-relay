@@ -6,6 +6,8 @@ import { expect, it } from "vitest";
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
 const gate = workflow.split("\n  development:\n")[1];
 assert.ok(gate, "Missing Development gate");
+const mac = workflow.match(/^ {2}mac-package:\n([\s\S]+?)^ {2}development:\n/mu)?.[1];
+assert.ok(mac, "Missing macOS package job");
 
 it("selects the macOS package proof only for packaging paths on task pushes", () => {
   const paths = workflow.match(/^ {2}package-paths:\n([\s\S]+?)^ {2}mac-package:\n/mu)?.[1];
@@ -18,9 +20,18 @@ it("selects the macOS package proof only for packaging paths on task pushes", ()
   expect([...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern)).toEqual([
     "electron/**", "scripts/build/**", "package.json", "package-lock.json", "tests/electron/**",
   ]);
-  const mac = workflow.match(/^ {2}mac-package:\n([\s\S]+?)^ {2}development:\n/mu)?.[1];
   expect(mac).toContain("needs: package-paths");
   expect(mac).toContain("if: needs.package-paths.outputs.changed == 'true'");
+});
+
+it("builds and verifies each package on a native macOS runner", () => {
+  expect(mac).toContain("runs-on: ${{ matrix.runner }}");
+  const runners = [...mac.matchAll(/^ {10}- arch: (\S+)\n {12}runner: (\S+)$/gmu)].map(([, arch, runner]) => [arch, runner]);
+  expect(runners).toEqual([["arm64", "macos-26"], ["x64", "macos-26-intel"]]);
+  expect(mac).toContain("PACKAGE_ARCH: ${{ matrix.arch }}");
+  expect(mac).toContain('npm run app:package:mac -- "$PACKAGE_ARCH"');
+  expect(mac).toContain('hdiutil verify "${package}.dmg"');
+  expect(mac).toContain('node tests/electron/mac-package-proof.mjs "$proof_root/Relay.app" "$PACKAGE_ARCH"');
 });
 
 it.each([
