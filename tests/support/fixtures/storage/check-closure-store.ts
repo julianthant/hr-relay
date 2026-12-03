@@ -150,7 +150,7 @@ export async function seedCheckClosureStore(options: Readonly<{ activeRuns?: boo
   await mutate("run_delegations");
   await mutate("delegation_dependencies");
   for (const [table, nth] of [["dryrun_results", 0], ["artifacts", 0], ["artifacts", 1], ["artifacts", 2], ["notifications", 0],
-    ["notification_states", 0], ["run_evidence", 0],
+    ["notification_states", 0], ["timeline_events", 0], ["timeline_events", 1],
     ["assistant_conversations", 0], ["assistant_model_preference", 0]] as const) await mutate(table, nth);
   for (const table of ["assistant_proposal_rows", "assistant_session_claims"] as const) {
     caseFor(table).prepare?.(database);
