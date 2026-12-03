@@ -32,7 +32,7 @@ function authenticateOperatorSource(repositories: AuthorityRepositories, source:
     assertCanonicalRunCommandScope(repositories, source);
     return;
   }
-  if (audit.result.state !== "applied" || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) {
+  if (audit.result.state !== "applied" || audit.result.commandId !== source.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(source)) {
     throw new Error("delegation-operator-source-unavailable");
   }
   return audit;

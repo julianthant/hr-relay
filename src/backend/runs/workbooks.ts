@@ -358,7 +358,7 @@ export function authenticateOnboardingRosterChoice(repositories: AuthorityReposi
     || row.binding.rowKey.email !== binding.rowKey.email
     || row.binding.workbookVersion !== (command.payload.workbookVersion ?? command.target.workbookVersion)
     || row.binding.capturedAt !== gate.resolvedAt || row.binding.sheetId !== command.payload.sheetId || row.binding.rowId !== command.payload.rowId
-    || audit?.result.state !== "applied" || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) {
+    || audit?.result.state !== "applied" || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) {
     throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   }
   return { row, native: referenceNative(run, recorded) };
@@ -398,7 +398,7 @@ function authenticateBatchReferenceChoice(repositories: AuthorityRepositories, r
     || command?.family !== "run" || command.type !== "resolve-workbook-reference-row"
     || command.target.runId !== gate.runId || command.target.gateId !== gate.gateId || command.target.expectedVersion !== gate.expectedVersion
     || command.requestedBy !== gate.resolvedBy || audit?.result.state !== "applied" || audit.completedAt !== gate.resolvedAt
-    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
+    || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
     || event === undefined || event.gate !== gate.gateId || event.ts !== gate.resolvedAt
     || event.resultHash !== sha256Hex(`hrauto:gate-resolved-span:v1\0${canonicalJsonStringify(gate.result)}`) || recorded === undefined) {
     throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
@@ -456,7 +456,7 @@ function batchReferenceSelections(repositories: AuthorityRepositories, run: RunR
       || (command.payload.referenceDigest === undefined) !== (data.sources.length === 1)
       || (command.payload.workbookVersion ?? (data.sources.length === 1 ? source.value.snapshot.version : undefined)) !== source.value.snapshot.version
       || command.payload.sheetId !== event.sheetId || command.payload.rowId !== event.rowId
-      || audit?.result.state !== "applied" || audit.completedAt !== event.at || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
+      || audit?.result.state !== "applied" || audit.completedAt !== event.at || audit.result.commandId !== command.commandId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
       || candidate === undefined || selections.has(event.key)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
     selections.set(event.key, { candidate, record });
   }
