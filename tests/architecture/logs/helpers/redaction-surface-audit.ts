@@ -167,6 +167,7 @@ function asNode(value: unknown): JsonSchemaNode | undefined {
     : undefined;
 }
 
+// Capture declaration identity before JSON conversion erases it.
 const DECLARED_REDACTION_SCHEMAS = new Set<z.core.$ZodType>([
   RedactedFieldSchema, RedactedValueSchema,
   ObservedDataPointWireSchema.shape.values.element, RedactedContactValueSchema,
