@@ -4,9 +4,10 @@ The mounted dashboard uses a typed client facade for served data and commands. A
 
 Run and item Pause/Resume, exact-membership Pause all, and confirmed Pause all and quit use the
 canonical typed command facade. The application lifecycle query supplies runtime generation,
-current target versions and update availability. Application pause commands refresh every affected
-run in the served projection before quit notification. Queue producers retain the orthogonal pause
-state and available pause command. Rerun accepts done, failed, interrupted and cancelled sources.
+current target versions and update availability. Application pause commands attempt to refresh every
+affected Queue run before handing off a committed quit. The backend reports refresh faults and the
+quit observer still checks the active quit hold and run readiness. Queue producers retain the
+orthogonal pause state and available pause command. Rerun accepts done, failed, interrupted and cancelled sources.
 An interrupted source opens the Rerun dialog with unfinished steps selected. The Start plan
 authenticates the retained work and refuses uncertain writes. Readback verifies the new attempt.
 The command journal can still read recorded Recover outcomes. Host updater installation has no
@@ -314,8 +315,9 @@ adds more. The start command consumes the accepted plan without a worker field.
 Pool admission and replay follow [execution and sessions](execution-and-sessions.md#113-capacity-for-a-submitted-start).
 
 Bulk commands preserve a parent request and per-run child outcomes rather than claiming all-or-none
-success. A refused or unknown child cannot become an applied count. Deletion uses the actual
-parent boundary and exact target revision; confirmed deletion clears selection before readback.
+success. A refused or unknown child cannot become an applied count. Queue publication faults after
+commit are reported separately and the response retains the recorded child outcome. Deletion uses
+the actual parent boundary and exact target revision; confirmed deletion clears selection before readback.
 
 Settings distinguishes persisted and active revisions. Ordinary saves debounce 700 ms, credentials
 1200 ms, or flush when focus leaves the whole field. Pending attempts lock controls. Only matching
