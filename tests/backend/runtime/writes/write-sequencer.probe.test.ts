@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { executeIdempotencyProbe } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { executeIdempotencyProbe } from "../../../../src/backend/runtime/writes/write-sequencer/idempotency-probe.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { createDeterministicUcpathSmartHrDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { UcpathCreateTermination } from "../../../../src/models/systems/ucpath/create-termination.js";

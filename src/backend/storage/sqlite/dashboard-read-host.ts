@@ -18,7 +18,6 @@ import type { AuthorityDatabase } from "./authority-database.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { admitReadLane, openReadLane, prepareReadLaneStart, readLaneLogSources, ReadLaneNameSchema, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 
-
 const LANE_BUSY_TIMEOUT_MS = 250;
 const LANE_TRANSACTION_EXIT_CODE = 70;
 const LANE_FAILURE_EXIT_CODE = 71;
@@ -218,7 +217,7 @@ export interface WalCheckpointAttempt {
 }
 
 export interface DashboardReadLanes {
-  /** Settles when every lane has opened once; reads queue until their lane is ready. */
+  /** Resolves once every lane has opened, or rejects if a lane permanently fails or the host closes first. */
   readonly ready: Promise<void>;
   read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: DashboardReadOptions): Promise<DashboardReadReply>;
   /** bootMs: each lane start, first or restart, from creating its worker to its ready reply. */
@@ -255,6 +254,7 @@ interface LaneReadRequest {
 interface Lane {
   readonly name: ReadLaneName;
   readonly index: number;
+  readonly initialReady: PromiseWithResolvers<void>;
   worker: Worker | undefined;
   ready: boolean;
   readonly held: LaneReadRequest[];
@@ -297,9 +297,8 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   let closing = false, checkpointing = false;
   let closure: Promise<void> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined, retryDelayMs = policy.minRetryMs;
-  const readyWaits: Promise<void>[] = [];
   let releaseCustody: (() => void) | undefined, walWatch: FSWatcher | undefined;
-  const deferred = new Map<Lane, PromiseWithResolvers<void>>();
+  const deferred = new Set<Lane>();
 
   const admit = (start: ReadLaneStart) => withOperationProof(() => {
     owner.assertProfileRuntime();
@@ -460,28 +459,27 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   };
 
   function startDeferredLanes() {
-    for (const [lane, started] of deferred) {
+    if (closing) return;
+    for (const lane of deferred) {
       deferred.delete(lane);
-      if (closing) { started.reject(new ReadLaneClosedError()); continue; }
-      try { started.resolve(launch(lane)); }
-      catch (error) { failDeferredLane(lane, started, error); }
+      try {
+        launch(lane);
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error("read-lane-start-failed", { cause: error });
+        failLane(lane, failure);
+      }
     }
-  }
-  function failDeferredLane(lane: Lane, started: PromiseWithResolvers<void>, error: unknown) {
-    const failure = error instanceof Error ? error : new Error("read-lane-start-failed", { cause: error });
-    failLane(lane, failure);
-    started.reject(failure);
   }
   /** A navigation lane that never comes up takes the lanes waiting to boot after it down with it. */
   function failDeferredLanes(failure: Error) {
-    for (const [lane, started] of deferred) {
+    for (const lane of deferred) {
       deferred.delete(lane);
       failLane(lane, failure);
-      started.reject(failure);
     }
   }
   const failLane = (lane: Lane, failure: Error) => {
     lane.failure = failure;
+    lane.initialReady.reject(failure);
     if (lane.name === "navigation") { returnCheckpointCustody(); failDeferredLanes(failure); }
     for (const request of lane.held.splice(0)) settleRequest(request, { error: failure });
   };
@@ -522,7 +520,6 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     } catch (error) { releaseSource(); throw error; }
     lane.worker = worker;
     lane.ready = false;
-    const ready = Promise.withResolvers<void>();
     const bootStartedAt = clock.nowMs();
     let booted = false;
     let failure: Error | undefined;
@@ -538,7 +535,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
         if (lane.ready && !booted) {
           booted = true;
           bootMs.push(clock.nowMs() - bootStartedAt);
-          ready.resolve();
+          lane.initialReady.resolve();
         }
       } catch (error) { fail(error); }
     });
@@ -549,19 +546,21 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
       lane.worker = undefined;
       lane.ready = false;
       const cause = failure ?? new Error(`read-lane-exited: ${String(code)}`);
-      ready.reject(cause);
       recoverExited(lane, cause);
       resolve();
       if (closing) return;
       lane.consecutiveFailures += 1;
-      if (lane.consecutiveFailures > LANE_RESTART_LIMIT) { failLane(lane, cause); return; }
+      if (lane.consecutiveFailures > LANE_RESTART_LIMIT) {
+        failLane(lane, cause);
+        return;
+      }
       restarts += 1;
-      try { void launch(lane); }
-      catch (error) { failLane(lane, error instanceof Error ? error : new Error("read-lane-restart-failed", { cause: error })); }
+      try {
+        launch(lane);
+      } catch (error) {
+        failLane(lane, error instanceof Error ? error : new Error("read-lane-restart-failed", { cause: error }));
+      }
     }));
-    // A restarted lane's readiness has no awaiting caller; its failure reaches waiters through the lane.
-    ready.promise.catch(() => {});
-    return ready.promise;
   };
 
   const abandonStart = (error: unknown): never => {
@@ -572,19 +571,20 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   try {
     for (const name of names) {
       const lane: Lane = { name, index: laneIndex(name), worker: undefined, ready: false, held: [], sent: new Map(), checkpoint: undefined,
+        initialReady: Promise.withResolvers(),
         consecutiveFailures: 0, failure: undefined, exited: Promise.resolve() };
       lanes.set(name, lane);
     }
-    const startNow = (lane: Lane) => lane.name === "navigation" || input.start === "parallel";
     for (const lane of lanes.values()) {
-      if (startNow(lane)) { readyWaits.push(launch(lane)); continue; }
-      const started = Promise.withResolvers<void>();
-      deferred.set(lane, started);
-      readyWaits.push(started.promise);
+      if (lane.name === "navigation" || input.start === "parallel") {
+        launch(lane);
+      } else {
+        deferred.add(lane);
+      }
     }
   } catch (error) { abandonStart(error); }
 
-  const ready = Promise.all(readyWaits).then(() => undefined);
+  const ready = Promise.all([...lanes.values()].map(lane => lane.initialReady.promise)).then(() => undefined);
   // A lane that never boots fails its reads through lane.failure; ready only reports it to a caller that awaits it.
   ready.catch(() => {});
   return Object.freeze({
@@ -625,8 +625,8 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
     close(onForcedExit?: (error: Error) => void): Promise<void> {
       return closure ??= (async () => {
         closing = true;
+        for (const lane of lanes.values()) lane.initialReady.reject(new ReadLaneClosedError());
         returnCheckpointCustody();
-        for (const started of deferred.values()) started.reject(new ReadLaneClosedError());
         deferred.clear();
         if (retryTimer !== undefined) clearTimeout(retryTimer);
         retryTimer = undefined;
