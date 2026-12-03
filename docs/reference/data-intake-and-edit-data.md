@@ -95,7 +95,7 @@ At this edge, date-formatted XLSX cells use UTC calendar components, numbers bec
 
 The registered `extraction/extract-spreadsheet` task uses the same grid edge. It returns columns, rows, header candidates, sheets, and `skippedRows`, with at most three samples per column. Its explicit header selection additionally refuses blank rows and rows without data beneath them as `invalid-header-selection`.
 
-`extraction/extract-pdf-pages` in `src/backend/processing/extraction/tasks/extract-pdf-pages.ts` rasterizes content-addressed PDF bytes to content-addressed PNG pages at scale 2. It copies input bytes for each `pdf-to-img` render and resolves the installed `pdfjs-dist` wasm directory. Errors are `unreadable-pdf`, `empty-document`, and `page-out-of-range`. A requested page window is never clamped. `pageCount` describes the whole document; `sourcePage` retains the original one-based page number. This task does not read AcroForm fields.
+`extraction/extract-pdf-pages` in `src/backend/processing/extraction/tasks/extract-pdf-pages.ts` rasterizes content-addressed PDF bytes to content-addressed PNG pages at scale 2. It passes a copy of the input bytes to `pdf-to-img`, which resolves the WASM decoder from its installed PDF.js dependency. Errors are `unreadable-pdf`, `empty-document`, and `page-out-of-range`. A requested page window is never clamped. `pageCount` describes the whole document; `sourcePage` retains the original one-based page number. This task does not read AcroForm fields.
 
 ## 4. OCR, roster matching, and generated records
 
