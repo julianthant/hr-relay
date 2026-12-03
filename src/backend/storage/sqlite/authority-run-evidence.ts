@@ -18,7 +18,7 @@ import { deletedRunFromRow } from "./deleted-run-row.js";
 import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
 import { predecessorCommandFromRow, predecessorCustodyRunFromRow, predecessorCustodyRunRow, predecessorLifecycleRequest } from "./worker-custody-predecessor.js";
 import { predecessorRunRecordFromRow, requireTimelineRunOwner, runRecordFromRow } from "./run-record-row.js";
-import { timelineEventFromRow } from "./timeline-repository.js";
+import { runEvidenceTable, timelineEventFromRow } from "./timeline-repository.js";
 import { RecoveryActivitySchema, recoveryActivitySpanPath } from "../../../models/run/recovery-activity.js";
 import { createWorkbookLibraryRepository } from "./workbook-library-repository.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
@@ -77,7 +77,7 @@ export function authenticatedPublicationDeletion(database: DatabaseSync, runId: 
     || receipt.traceId !== facts.traceId || receipt.attempt < facts.attempt || receipt.deletedAt < facts.confirmedAt
     || receipt.removed.find(entry=>entry.table === "runs")?.rows !== 1
     || !receipt.removed.some(entry=>entry.table === "run_checkpoints" && entry.rows > 0)
-    || !receipt.removed.some(entry=>entry.table === "timeline_events" && entry.rows > 0)
+    || !receipt.removed.some(entry=>(entry.table === "run_evidence" || entry.table === "timeline_events") && entry.rows > 0)
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)
     || z.object({state:z.literal("succeeded"),outcome_json:z.string()}).parse(commandRaw).outcome_json !== canonicalJsonStringify(audit)
     || !settledRunDeletionIds(audit)?.includes(runId)) throw new Error("confirmed-publication-deletion-settlement-mismatch");
@@ -100,7 +100,7 @@ export function assertConfirmationPublication(database:DatabaseSync,id:string,re
   if (deleted && !authenticatedPublicationDeletion(database,publication.ledger.runId,publication,read)) throw authorityIntegrityError("confirmed-publication-deletion-unverified");
   const evidence = timelineEvidenceRepositories(database,read);
   reconstructConfirmedOperation(evidence,publication.timeline);
-  const raw = database.prepare("SELECT * FROM timeline_events WHERE id=?").get(publication.timeline.eventId);
+  const raw = database.prepare(`SELECT * FROM ${runEvidenceTable(database)} WHERE id=?`).get(publication.timeline.eventId);
   if (raw === undefined) {
     if (!authenticatedPublicationDeletion(database,publication.ledger.runId,publication,read)) throw authorityIntegrityError("confirmed-publication-timeline-missing");
     if (readTimelineRun(database,publication.ledger.runId,read) !== undefined) throw authorityIntegrityError("confirmed-publication-deleted-run-still-present");
@@ -173,13 +173,13 @@ export function assertTimelineOwner(database: DatabaseSync, record: TimelineAppe
       }
     }
     const recoveryStart = (activityId: string) => {
-      const row = database.prepare("SELECT * FROM timeline_events WHERE id=?").get(activityId);
+      const row = database.prepare(`SELECT * FROM ${runEvidenceTable(database)} WHERE id=?`).get(activityId);
       const start = row === undefined ? undefined : timelineEventFromRow(row);
       if (start?.payload.kind !== "recovery-activity-started") throw refuse("recovery-activity-start-missing");
       return RecoveryActivitySchema.strip().parse(start.payload);
     };
     const recoveryEnd = (activityId: string) => {
-      const row = database.prepare("SELECT * FROM timeline_events WHERE id=?").get(deriveStableUuid("recovery-activity-ended", activityId));
+      const row = database.prepare(`SELECT * FROM ${runEvidenceTable(database)} WHERE id=?`).get(deriveStableUuid("recovery-activity-ended", activityId));
       const end = row === undefined ? undefined : timelineEventFromRow(row);
       if (end !== undefined && end.payload.kind !== "recovery-activity-ended") throw refuse("recovery-activity-end-invalid");
       return end?.payload.kind === "recovery-activity-ended" ? end.payload : undefined;

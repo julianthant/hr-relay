@@ -2,6 +2,7 @@ import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,it,vi } from "vitest";
@@ -16,6 +17,9 @@ import { createStartPlanService } from "../../../../src/backend/runs/commands/st
 import { RunRecordService,requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { OfflineSpanRootRepairService } from "../../../../src/backend/runs/recovery/span-root-repair.js";
 import { admitFixtureSlot } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { timelineEventFromRow } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
+import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { SpanEventWireSchema } from "../../../../src/models/events/types.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { StartPlanRecordSchema,derivePlannedInputFingerprint } from "../../../../src/models/run/start-plan.js";
@@ -52,6 +56,7 @@ async function fixture(ambiguous=false) {
     busyTimeoutMs: 500,
     migrationOwner: "span-root-repair-test",
   }, clock, undefined, undefined, undefined, boundProfileCredentials(profile.admission));
+  bindFixtureLogQueue(database);
   cleanups.push(() => { database.close(); });
   const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock, profile.admission);
   database.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint,
@@ -162,7 +167,7 @@ describe("offline missing run.queued recovery", () => {
       throw new Error("timeline root repair did not append its marked run.queued event");
     }
     assert.equal(appended.pid, process.pid);
-    assert.equal(appended.repair.priorCursor, before.at(-1)?.cursor);
+    assert.equal(appended.repair.priorCursor, before.at(-1)?.cursor ?? 0);
     assert.equal(appended.title, f.plan.planned[0]?.title);
     const replay=await f.service.repair({ runId:f.run.envelope.runId }, f.issueOperation());
     assert.equal(replay.state,"already-repaired");assert.deepEqual(read(),after);
@@ -177,6 +182,46 @@ describe("offline missing run.queued recovery", () => {
     assert.equal(doctor.spanAuthority.state, "reconciled");
   });
 
+  it("replays a committed marked root after its timeline insertion fails", async () => {
+    const blockerId = "0b7f3d2e-5c1a-4e8b-9f60-2a4d8c1e7b35";
+    const f = await fixture();
+    const logs = openLogDatabases(f.authorityPath, f.stateRoot);
+    try { logs.reconcile(); } finally { logs.close(); }
+    {
+      assert.ok(existsSync(join(f.stateRoot, "timeline.db")));
+      assert.ok(existsSync(join(f.stateRoot, "dashboard.db")));
+      // A row already at the next cursor refuses the insert while the file keeps its exact schema.
+      using timeline = new DatabaseSync(join(f.stateRoot, "timeline.db"));
+      timeline.exec(`INSERT INTO timeline_events(cursor,id,occurred_at,recorded_at,retention_date,payload_json,kind,retention_class)
+        SELECT cursor+1,'${blockerId}','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z','2026-01-01','{}','note','ordinary'
+        FROM log_position WHERE id=1`);
+    }
+    const readRoots = (path: string, table: "run_evidence" | "timeline_events") => {
+      using db = new DatabaseSync(path, { readOnly: true });
+      return db.prepare(`SELECT * FROM ${table} WHERE run_id=? AND kind='run.queued' ORDER BY cursor`)
+        .all(f.run.envelope.runId).map(timelineEventFromRow).map(({ cursor: _cursor, ...record }) => record);
+    };
+    const timelinePath = join(f.stateRoot, "timeline.db");
+    await assert.rejects(() => f.service.repair({ runId: f.run.envelope.runId }, f.operation), /log-database-row-collision/u);
+    const marked = readRoots(f.authorityPath, "run_evidence");
+    assert.equal(marked.length, 1);
+    const root = marked[0];
+    assert.ok(root);
+    assert.equal(root.payload.kind, "span");
+    if (root.payload.kind !== "span" || root.payload.event.t !== "run.queued") throw new Error("marked root required");
+    assert.equal(root.payload.event.repair?.kind, "timeline-authority-reconstruction");
+    assert.deepEqual(readRoots(timelinePath, "timeline_events"), []);
+    {
+      using timeline = new DatabaseSync(timelinePath);
+      timeline.prepare("DELETE FROM timeline_events WHERE id=?").run(blockerId);
+    }
+    const replay = await f.service.repair({ runId: f.run.envelope.runId }, f.issueOperation());
+    assert.equal(replay.state, "already-repaired");
+    assert.equal(replay.eventId, root.eventId);
+    assert.deepEqual(readRoots(f.authorityPath, "run_evidence"), marked);
+    assert.deepEqual(readRoots(timelinePath, "timeline_events"), marked);
+  });
+
   it("refuses multiple exact admitted candidates without publishing a root",async()=>{
     const f=await fixture(true);
     const database=AuthorityDatabase.open(f.admission,{path:f.authorityPath,busyTimeoutMs:500,migrationOwner:"repair-ambiguity-verifier"},f.clock);
@@ -188,14 +233,14 @@ describe("offline missing run.queued recovery", () => {
 
   it.each(["input-mismatch","audit-mismatch"])("refuses altered current %s without publishing a root",async fault=>{
     const f=await fixture(),raw=new DatabaseSync(f.authorityPath);
-    const before=raw.prepare("SELECT * FROM timeline_events ORDER BY cursor").all();
+    const before=raw.prepare("SELECT * FROM run_evidence ORDER BY cursor").all();
     try {
       if(fault==="input-mismatch")raw.prepare("UPDATE runs SET lifecycle_json=json_set(lifecycle_json,'$.input.raw.eid',?,'$.input.parsed.value.eid',?) WHERE id=?").run("10812346","10812346",f.run.envelope.runId);
       else raw.prepare("UPDATE commands SET request_digest=? WHERE id=?").run("a".repeat(64),UUID_1);
     }finally{raw.close();}
     await assert.rejects(()=>f.service.repair({ runId:f.run.envelope.runId }, f.operation),/0 matching planned entries|identity-mismatch/u);
     const reopened=new DatabaseSync(f.authorityPath,{readOnly:true});
-    try{assert.deepEqual(reopened.prepare("SELECT * FROM timeline_events ORDER BY cursor").all(),before);}finally{reopened.close();}
+    try{assert.deepEqual(reopened.prepare("SELECT * FROM run_evidence ORDER BY cursor").all(),before);}finally{reopened.close();}
   });
 
   it("refuses when a required start-plan authority binding is absent", async () => {

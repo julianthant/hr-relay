@@ -37,6 +37,8 @@ const PRIVATE_SQLITE_ADAPTERS = [
   "src/backend/storage/sqlite/generated-artifacts.ts",
   "src/backend/storage/sqlite/imported-artifacts.ts",
   "src/backend/storage/sqlite/isolated-history-store.ts",
+  "src/backend/storage/sqlite/log-database-maintenance.ts",
+  "src/backend/storage/sqlite/log-database-reconcile.ts",
   "src/backend/storage/sqlite/native-run-deletion.ts",
   "src/backend/storage/sqlite/notification-publications.ts",
   "src/backend/storage/sqlite/pre-build-run-deletion.ts",
@@ -59,29 +61,33 @@ const PRIVATE_SQLITE_ADAPTERS = [
 const ADAPTER_PATH = "src/backend/storage/sqlite/authority-database.ts";
 const DASHBOARD_LOG_COMPOSITION = "src/backend/app/composition/dashboard/runtime-resources.ts";
 const SIDECAR_WRITERS: Readonly<Record<string, readonly string[]>> = {
-  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts"],
-  restoreLogDatabases: ["src/backend/storage/sqlite/offline-restore.ts", "src/backend/storage/sqlite/backup-inspection-worker.ts"],
+  openLogDatabases: ["src/backend/storage/events/log-writer-thread.ts", "src/backend/storage/sqlite/log-database-maintenance.ts"],
+  openSidecar: ["src/backend/storage/sqlite/log-database-maintenance.ts"],
+  initializeLogDatabases: ["src/backend/storage/sqlite/authority-database.ts"],
+  applyStoppedLogAppends: ["src/backend/storage/sqlite/authority-database.ts"],
+  copyStoppedSpanRoot: ["src/backend/runs/recovery/span-root-repair.ts"],
 };
 
 function assertQueuedDashboardDebugWrites(source: string) {
   assert.match(source, /createDebugEventWriter\(\{\s*enqueue:\s*logWriter\.appendDebug\b/u);
   assert.match(source, /bindLogPublisher\(logWriter\.publish, "writer-thread"\)/u);
-  assert.doesNotMatch(source, /\bimportLocalDebugLog\(/u);
+  assert.match(source, /importAvailableBootDiagnostics\(stateRoot, logWriter\.appendDebug\)/u);
+  assert.match(source, /importAvailableBootDiagnostics\(machineAdmission\.stateRoot, logWriter\.appendDebug\)/u);
 }
 
 it("requires the BFF debug emitter and boot import to hand off to the log writer", () => {
   const composition = readFileSync(join(REPO_ROOT, DASHBOARD_LOG_COMPOSITION), "utf8");
   assertQueuedDashboardDebugWrites(composition);
-  assert.match(composition, /importLocalDebugLogViaWriter\(stateRoot, logWriter\.appendDebug\)/u);
   assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("enqueue: logWriter.appendDebug", "repository: database.authority.timelineEvents")));
-  assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("importLocalDebugLogViaWriter(", "importLocalDebugLog(")));
+  assert.throws(() => assertQueuedDashboardDebugWrites(composition.replace("importAvailableBootDiagnostics(", "importLocalDebugLog(")));
 });
 
 function assertSidecarWriterOwnership(file: string, source: string) {
-  if (!source.includes("profile-local-databases")) return;
+  const sidecarModule = /(?:^|\/)(?:profile-local-databases|log-database-maintenance)(?:\.[cm]?[jt]s)?$/u;
+  if (!/profile-local-databases|log-database-maintenance/u.test(source)) return;
   const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   function visit(node: ts.Node) {
-    if (ts.isStringLiteralLike(node) && /(?:^|\/)profile-local-databases(?:\.[cm]?[jt]s)?$/u.test(node.text)) {
+    if (ts.isStringLiteralLike(node) && sidecarModule.test(node.text)) {
       assert.ok(ts.isImportDeclaration(node.parent) && node.parent.moduleSpecifier === node, `${file} must use named profile-local database imports`);
       const bindings = node.parent.importClause?.namedBindings;
       assert.ok(bindings !== undefined && ts.isNamedImports(bindings), `${file} must use named profile-local database imports`);
@@ -104,7 +110,8 @@ it("limits writable log sidecars to the log writer thread and offline restore ow
   const source = readFileSync(join(REPO_ROOT, file), "utf8");
   const adapter = "../../../storage/sqlite/profile-local-databases.js";
   assert.throws(() => assertSidecarWriterOwnership(file, `import { openLogDatabases } from "${adapter}";\n${source}\nopenLogDatabases(statePath, root).reconcile();`), /cannot import writable sidecar API openLogDatabases/u);
-  assert.throws(() => assertSidecarWriterOwnership(file, `import { restoreLogDatabases as restore } from "${adapter}";`), /cannot import writable sidecar API restoreLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, `import { initializeLogDatabases as initialize } from "${adapter}";`), /cannot import writable sidecar API initializeLogDatabases/u);
+  assert.throws(() => assertSidecarWriterOwnership(file, 'import { applyStoppedLogAppends } from "../../../storage/sqlite/log-database-maintenance.js";'), /cannot import writable sidecar API applyStoppedLogAppends/u);
   assert.throws(() => assertSidecarWriterOwnership(file, `import * as stores from "${adapter}";`), /must use named profile-local database imports/u);
 });
 
