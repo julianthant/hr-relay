@@ -35,7 +35,8 @@ type Fixture = Awaited<ReturnType<typeof world.fixture>>;
 let fixture: Fixture;
 beforeEach(async context => {
   const failedBeforeCheckpoint = context.task.name === "retries a member whose first approved-record read failed before a checkpoint";
-  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint, failures: failedBeforeCheckpoint ? 0
+  fixture = await world.fixture({ failApprovedRecordOnce: failedBeforeCheckpoint,
+    rosterSheets: context.task.name.startsWith("retries a settled done") ? "conflicting" : undefined, failures: failedBeforeCheckpoint ? 0
     : context.task.name.startsWith("retries a settled") || context.task.name.endsWith("old accounting in a continuation")
       || context.task.name.endsWith("at typed refusal failure admission") ? 2 : 1 });
 });
@@ -128,11 +129,12 @@ function assertAccounting(f: Fixture, expectedIds: readonly string[], previousGe
   return { result, accounting };
 }
 
-for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable readable receipts and fresh accounting`, async () => {
+for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure ? "failed" : "done"} parent through manual Resume with immutable receipts, retained choices and fresh accounting`, async () => {
   const f = fixture, logs = captureLogs(fixture.database);
   f.control.failAccounting = parentFailure;
   await f.canonical.execute(f.parentRun, signal());
-  const original = f.current(); assert.ok(original.completion);
+  const original = f.current(), originalChoices = f.database.authority.gateResults.listByRun(original.envelope.runId); assert.ok(original.completion);
+  assert.deepEqual(originalChoices.map(gate => gate.nodeId), parentFailure ? [] : ["worksheet-row-choice"]);
   const authorization = authorizeWorkflowDelegationRefresh(f.root.descriptor, original); assert.ok(authorization);
   const plan = workflowDelegationAccounting(authorization, original); assert.ok(plan);
   assert.deepEqual(plan.recompute, ["read-result"]);
@@ -140,10 +142,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   assert.throws(() => workflowDelegationAccounting({ ...authorization }, original), /delegation-refresh-factory-authorization-unavailable/);
   assert.equal(original.lifecycle.state === "terminal" ? original.lifecycle.outcome : "active", parentFailure ? "failed" : "done");
   const originalChildren = f.children().map(child => child.envelope.runId);
-  const memberAuthority = () => f.database.authority.dependencies.groups(original.envelope.runId)
-    .map(({ manifest, group }) => ({ manifestId: manifest.manifestId, invocationCommandId: group.invocation.commandId,
-      members: group.children.map(member => ({ dependencyId: member.dependency.dependencyId, originalRunId: member.original.envelope.runId })) }));
-  const originalAuthority = memberAuthority();
+  const originalAuthority = delegationAuthorityIds(f);
   const originalVersion = original.completion.expectedVersion + 1;
   const receipt = trust(f).ensureReceipt(original.envelope.runId);
   const originalRows = originalBytes(f);
@@ -186,7 +185,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
     ? JSON.stringify(f.database.authority.failures.get(refreshed.outcome.failureId)) : JSON.stringify(refreshed.outcome));
   assert.equal(heartbeats, 1);
   assert.equal(f.control.snapshotReads, snapshotReads + 1);
-  assert.deepEqual(memberAuthority(), originalAuthority);
+  assert.deepEqual(delegationAuthorityIds(f), originalAuthority);
   assert.deepEqual(f.children().map(child => child.envelope.runId).sort(), [...originalChildren, first.envelope.runId].sort());
   const firstAccounting = assertAccounting(f, [successful.envelope.runId, first.envelope.runId], original.claimGeneration);
   assert.deepEqual(EmergencyContactResultSchema.parse(firstAccounting.result.result.value).members.map(member => member.state), ["done", "failed"]);
@@ -205,7 +204,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
     ? JSON.stringify(f.database.authority.failures.get(refreshedAgain.outcome.failureId)) : JSON.stringify(refreshedAgain.outcome));
   assert.equal(heartbeats, 2);
   assert.equal(f.control.snapshotReads, snapshotReads + 2);
-  assert.deepEqual(memberAuthority(), originalAuthority);
+  assert.deepEqual(delegationAuthorityIds(f), originalAuthority);
   assert.deepEqual(f.children().map(child => child.envelope.runId).sort(), [...originalChildren, first.envelope.runId, second.envelope.runId].sort());
   const secondAccounting = assertAccounting(f, [successful.envelope.runId, second.envelope.runId], firstAccounting.accounting.claimGeneration);
   assert.notEqual(secondAccounting.result.resultDigest, firstAccounting.result.resultDigest);
@@ -218,6 +217,7 @@ for (const parentFailure of [false, true]) it(`retries a settled ${parentFailure
   assert.deepEqual([...f.persistence.values()].map(value => value.submissions.length), [1, 1]);
   readOld();
   assert.deepEqual(f.current().envelope, original.envelope);
+  assert.deepEqual(f.database.authority.gateResults.listByRun(original.envelope.runId), originalChoices);
   assert.ok(f.database.authority.evidenceReceipts.listByRun(original.envelope.runId).length >= 2);
   assert.deepEqual(f.database.authority.evidenceReceipts.get(nextReceipt.receiptId), nextReceipt);
   const finalRows = originalBytes(f);
