@@ -17,8 +17,7 @@ Workflow-owned task implementations live in `tasks/` with `task-registry.ts`; on
 composition loads them. A step definition lives at
 `src/workflows/<composition>/steps/<step>/step.ts`; the kit derives its chunk harness.
 
-Every workflow has `tasks/` and `steps/`. Steps group tasks into the checkpoints on the run
-timeline; hovering a checkpoint shows its tasks. Reused system operations stay in their system
+Organize workflow-owned tasks under `tasks/` and step definitions under `steps/`. Steps group tasks for the run timeline. Reused system operations stay in their system
 store, and a thin workflow-owned task retains their typed result through declared dependencies.
 
 `src/workflow-kit/workflow-definition.ts` owns `defineWorkflow` (validation), `compileWorkflow`
@@ -88,9 +87,7 @@ For a new operator workflow:
    presentation; retain a specialized proof schema through `StepProofSpec<Input, Result>` when
    the proof takes different inputs. Reference typed build results directly, never search the
    parent graph by group key or entry id. Declare proof result dependencies in the step module.
-3. Add one line to `src/workflows/registry.ts`: put the registration in `PUBLIC_WORKFLOWS` (in Run
-   picker order) or, for a workflow admitted only through declared delegation edges, in
-   `CHILD_ONLY_WORKFLOWS`. `src/backend/app/registries/workflow-registry.ts` composes each entry
+3. Add one line to `src/workflows/registry.ts`: put operator-started registrations in `PUBLIC_WORKFLOWS` in Run picker order. Use `ASSISTANT_ONLY_WORKFLOWS` for Assistant-only entries and `CHILD_ONLY_WORKFLOWS` for workflows admitted through delegation. `src/backend/app/registries/workflow-registry.ts` composes each entry
    against the task-store inventory; a store or contract that does not bind fails at startup.
 4. Add the workflow's failure codes to `src/models/failures/error-catalog.ts`.
 5. Record copied source provenance, acceptance evidence and unfinished checks in the brief's
@@ -118,8 +115,7 @@ workflows. Remove a pending entry when its implementation exists. Pending record
 Use the current `WorkflowDefinitionSpec` in `src/workflow-kit/workflow-definition.ts`. It combines
 `WorkflowDescriptorSpec` presentation fields with `input`, `role`, optional `intake` and `steps`. Explorer is generated from the registered definition: give each
 timeline group a `description` and `operatorFields` with fictional examples, and declare
-`nodePurposes` only for nodes in groups without a description. Do not supply compiler-owned `flow`, `timeline` or
-`contractFingerprint`.
+`nodePurposes` only for nodes in groups without a description. The compiler supplies `flow`, `timeline`, and `contractFingerprint`.
 
 - Apply defaults in the ingress `input` schema. Use `defineCanonicalInput` from
   `src/models/workflow/canonical-input.ts` for the complete stored input without defaults.
@@ -145,7 +141,7 @@ of `[group, entries[]]`. Tuple order controls presentation. References control e
 | `parallel(identity, branches)` | Explicit branches with task or delegate leaves; see §8. |
 | `delegate(identity, references, { bind, deriveChildItemId })` | Typed child-run target and policy; see §8. |
 | `result(schema, references, derive)` | Terminal result schema, references and pure derivation. |
-| `group(step, { omission, description, system, operatorFields, review })` | Whole-step omission declaration (see §7), plus the step's description, system, operator fields and Explorer review (see §4.4). |
+| `group(step, { manual, locked, description, system, operatorFields, review })` | Manual values and locking policy (see §7), plus description, system, operator fields, and Explorer review (see §4.4). |
 
 Binds receive `input`, referenced `outputs`, optional `protectedInputBindings` and optional `dryRun`.
 Declare all dependencies. For required nullable facts, use `requireFact(value, nodeId, path)` from
@@ -214,10 +210,7 @@ read groups needed by its target step and reuses the exact input, canonical sche
 
 ## 6 · Separations: shared steps, gates and transactions
 
-Read `src/workflows/separations/workflow.ts` for the composition. It declares six timeline groups:
-`kuali-extraction`, `identity-check`, `job-summary`, `kronos-timecard`, `ucpath-transaction` and
-`kuali-finalization`. The five retained harnesses live under `steps/`; `job-summary` has no harness
-folder.
+Read `src/workflows/separations/workflow.ts` for the composition. It builds Kuali extraction, identity and Job Summary, timecard, identity review, pending-termination cleanup, UCPath termination, and Kuali finalization. Job Summary is wired in the identity-check step module. The six proofs in `src/workflows/separations/index.ts` include Reference check.
 
 ### 6.1 Shared step identities
 
@@ -253,15 +246,13 @@ retry an UNKNOWN submit through generic retry.
 
 ## 7 · Omissions
 
-Declare `StepOmissionDeclaration` from `src/models/workflow/step-omission.ts` beside the step's
-identities, then wrap the tuple group with `group(step, { omission })`.
+Declare `StepManualDeclaration` from `src/models/workflow/step-omission.ts` beside the step identities. Pass it as `manual` to `group(step, { manual })`.
 
-- `form.fields` uses the closed vocabulary: `text`, `us-date`, `eid`, `integer`, `boolean`, `enum`
-  and `text-list`. Every declared fact is required; empty forms are allowed.
+- `form.fields` uses the closed vocabulary: `text`, `us-date`, `eid`, `integer`, `boolean`,
+  `enum`, `iso-date`, and `text-list`. Fields are required unless marked optional.
 - `produces` maps that step's task entry IDs to pure functions of `{ facts, scope, assertedAt }`.
   Each function returns the task's complete schema-valid output.
-- Omission executes no entry in the group. A gate inside the group is omitted too. Transactions
-  produce no transaction outcome.
+- The manual declaration can replace task output through `produces` or skip nodes through `skips`. Gates and transactions require explicit `skipsGatesAndTransactions` authority. Nodes with neither a replacement nor a skip still run.
 - The compiler refuses producers for another step or for a non-task entry. It also refuses an
   outside entry that reads an omitted member not rebuilt by `produces`.
 - Place a mandatory verifier outside the omittable step. Rebuild needed facts from the form, move
@@ -342,8 +333,7 @@ when their inputs change.
 
 ## 10 · Verify the change
 
-Select focused tests for the changed behavior, run `npm run lint`, and run affected static and
-generated checks. Tests mirror source under `tests/`, dropping `src/`; integration files use
+Select focused tests for the changed behavior. Use CI for tests, lint, and typecheck. Check affected generated output. Tests mirror source under `tests/`, dropping `src/`; integration files use
 `.integration.test.ts`. Shared fixtures and helpers live under `tests/support/`.
 
 Inspect these existing tests for the affected seam:
@@ -359,10 +349,7 @@ Inspect these existing tests for the affected seam:
 Check `auditImplBindings`
 consumers when their inputs change.
 
-Before proposing integration, run `npm run typecheck`, `npm run lint`, `npm run web:build`,
-then `npm run test:coverage` alone. Coverage runs unit, integration and
-architecture suites. Preserve assertions, membership, isolation, coverage floors and timeouts.
-Follow the assigned brief's additional checks and resource limits.
+Follow the assigned brief and [test schedule](../../AGENTS.md#testing-instructions). Preserve assertions, membership, isolation, coverage floors, and timeouts.
 
 Use the signed-in dashboard Run surface for workflow execution. Select Dry Run only where the
 registered workflow graph supports local or delegated preparation; graphs containing only reads use their ordinary mode.
@@ -390,7 +377,7 @@ pass, an old live receipt or a declared scenario as current external-state proof
 
 | Change | Owner |
 | --- | --- |
-| Groups, options, omission forms or binds | Main `workflow.ts` |
+| Groups, options, manual forms or binds | The owning `step.ts` and its composition in `workflow.ts` |
 | Shared harness identities | Composition `workflow.ts` and affected `step.ts` binds |
 | Selectors or page interpretation | System driver/UI registry |
 | Operation input/output/effect | Task contract, implementation and consumers |
@@ -406,5 +393,4 @@ products. Do not add per-workflow adapters, checkpoint writers, screenshot hooks
 
 - Workflow wiring connects Run, Rerun, Queue, Logs, Explorer, applicable OCR/Records, notifications
   and Analytics through existing components; Explorer timelines come from registered definitions.
-- Each workflow switches from mock to served data through one static switch; served failures show
-  failure states, and completion requires a dry run and operator sign-off.
+- The [static source policy](../../config/dashboard-workflow-sources.json) lists served entry points. Workflow activation requires the applicable live verification and operator sign-off.
