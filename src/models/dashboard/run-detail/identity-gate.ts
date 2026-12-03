@@ -6,7 +6,7 @@ import { IsoInstantSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { refineDecisionActions } from "./decision-actions.js";
 
 /** The identity review: display text and opaque refs only; the evidence packet, digests and node ids stay server-side. */
-export const IdentityGateOptionWireSchema = z.strictObject({
+const IdentityGateOptionWireSchema = z.strictObject({
   /** Opaque; an `answer-identity-gate` command names the candidate by this ref. */
   ref: z.uuid(),
   displayName: z.string().min(1),
