@@ -118,14 +118,14 @@ it("withdraws historical publication but retains the draft when browser cleanup 
   const resumedMachine = acquireEntrypointAdmission(f.root, "exclusive", f.lifetime), profile = composeProfileRuntime({ admission: resumedMachine,
      hostFacts: { primaryDisplay: null }, clock: systemClock });
   const operationBytes = readFileSync(f.operationPath);
-  await assert.rejects(profile.session.recoverOnboarding(), error => error instanceof Error && error.name === "NativeBrowserClosureUnprovedError");
+  await assert.rejects(profile.storage.session.recoverOnboarding(), error => error instanceof Error && error.name === "NativeBrowserClosureUnprovedError");
   assert.equal(existsSync(f.profileRoot), true);
   assert.deepEqual(readFileSync(f.operationPath), operationBytes);
   assert.deepEqual(readFileSync(f.keyPath), f.keyBytes);
   assert.deepEqual(readFileSync(f.protectedPath), f.protectedBytes);
   assert.deepEqual(readFileSync(f.databasePath), f.databaseBytes);
   assert.equal(resumedMachine.readProfileRegistry().profiles.length, 0);
-  await profile.close(); resumedMachine.release(); await f.close();
+  await profile.logout.close(); resumedMachine.release(); await f.close();
 });
 
 for (const boundary of ["intent", "operation", "verifier", "registry", "continuity", "unlink"] as const) {

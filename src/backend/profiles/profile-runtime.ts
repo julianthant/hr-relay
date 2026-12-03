@@ -288,6 +288,30 @@ export function composeSelectedProfileStorage({ assertProfileBrowserRoot, compos
 }
 
 type Context = ReturnType<typeof composeSelectedProfileStorage>;
+
+export interface ProfileRuntimeStorage {
+  readonly session: ReturnType<typeof createProfileSession>;
+  assertMachineOwner(admission: RuntimeAdmission): void;
+  assertCurrent(token: string): void;
+  selectedContext(token: string): Context;
+}
+
+export interface ProfileRuntimeActivity {
+  registerCommandActivity(token: string, activity: ProfileCommandActivity): void;
+  beginSupervisorConstruction(token: string): void;
+  bindSupervisor(token: string, supervisor: ProfileWorkerPool): void;
+  workerExited(owner: RuntimeAdmission, member: WorkerPoolMember): void;
+}
+
+export interface ProfileRuntimeLogout {
+  beginClose(purpose?: "logout" | "shutdown"): void;
+  busyCounts(profileId: string): ProfileBusyCounts | undefined;
+  logoutHeld(profileId: string): boolean;
+  drainForLogout(token: string): Promise<void>;
+  awaitClosurePreparation(profileId: string): Promise<void>;
+  close(purpose?: "logout" | "shutdown"): Promise<void>;
+}
+
 type Preparation = { state: "pending"; completion: Promise<void> } | { state: "ready" } | { state: "failed"; error: unknown };
 type LogoutDrain = { epoch: number } & ({ state: "pending"; completion: Promise<void> }
   | { state: "ready"; commandId: string; custody: ReturnType<AuthorityDatabase["readProfileResourceCustody"]> }
@@ -397,12 +421,13 @@ export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, 
     activity: logout.activity,
     closeStorage: logout.closeStorage,
   });
-  return Object.freeze({ session, beginClose: logout.beginClose, busyCounts: logout.busyCounts,
-    logoutHeld: logout.logoutHeld,
-    drainForLogout: logout.drainForLogout,
+  const storage = Object.freeze<ProfileRuntimeStorage>({
+    session,
     assertMachineOwner(admission: RuntimeAdmission): void { if (admission !== machine) throw new Error("profile-machine-owner-mismatch"); machine.assertLive(); },
     assertCurrent,
     selectedContext(token: string): Context { assertCurrent(token); return contextFor(); },
+  });
+  const activity = Object.freeze<ProfileRuntimeActivity>({
     registerCommandActivity(token: string, activity: ProfileCommandActivity): void {
       assertCurrent(token);
       const entry = resources.get(contextFor().admission.profileBinding.profileId)?.ordinary;
@@ -440,7 +465,17 @@ export function composeProfileRuntime(dependencies: ProfileRuntimeDependencies, 
         lifecycle: new RunRecordService({ database: entry.context.database, clock: input.clock, ids: { uuid: randomUUID }, publishQueued: () => { throw new Error("profile custody cannot enqueue runs"); } }),
         clock: input.clock, workerId: member.workerId, lock: lifetime });
     },
-    awaitClosurePreparation: logout.awaitClosurePreparation,
-    close: logout.close,
+  });
+  return Object.freeze({
+    storage,
+    activity,
+    logout: Object.freeze<ProfileRuntimeLogout>({
+      beginClose: logout.beginClose,
+      busyCounts: logout.busyCounts,
+      logoutHeld: logout.logoutHeld,
+      drainForLogout: logout.drainForLogout,
+      awaitClosurePreparation: logout.awaitClosurePreparation,
+      close: logout.close,
+    }),
   });
 }

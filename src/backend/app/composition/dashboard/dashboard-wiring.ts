@@ -110,7 +110,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     }
     assertCurrent();
-    if (profile.runtime.selectedContext(profile.token) !== context) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
+    if (profile.runtime.storage.selectedContext(profile.token) !== context) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     context.assertCurrent();
     return { commandId: request.commandId };
   };
@@ -146,7 +146,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       reason: error instanceof RuntimeCustodyUncertainError ? "custody-unproved" : "transfer-failed" });
   };
   const assertAssistantEffect = (commandId: string): void => { composedAssistant.assertEffect(commandId); };
-  profile.runtime.beginSupervisorConstruction(profile.token);
+  profile.runtime.activity.beginSupervisorConstruction(profile.token);
   const nominatim = createNominatimGeocodeAdapter({clock});
   const spawnWorker = realWorkerProcessSpawner(input.lifetimeLock, nominatim, logWriter);
   const workers = composeWorkerPool({
@@ -159,7 +159,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     ids,
     launch: input.workerProcess?.launch ?? productionWorkerLaunch(repoRoot, env, frontend === "vite-dev"),
     spawn: request => input.workerProcess?.spawn?.(request, spawnWorker) ?? spawnWorker(request),
-    settleExit: member => { profile.runtime.workerExited(admission, WorkerPoolMemberSchema.parse(member)); },
+    settleExit: member => { profile.runtime.activity.workerExited(admission, WorkerPoolMemberSchema.parse(member)); },
     onChange: () => { projection.reconcileWorkerAuthority(); },
     onFault: reportSupervisorFault,
     onStopChannelClosed: error => { void debugEvents.emit({ category: "worker", phase: "settled", correlationId: randomUUID(), area: "supervisor",
@@ -169,7 +169,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
   });
   snapshotWorkers = () => workers.pool.snapshot();
   wakeForWork = workers.pool.wakeForWork;
-  profile.runtime.bindSupervisor(profile.token, workers.pool);
+  profile.runtime.activity.bindSupervisor(profile.token, workers.pool);
   const stopWorkerControl = requiredClosure(async () => {
     try {
       requireStoppedPool(await workers.pool.stopAll("shutdown"));
@@ -398,7 +398,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
       void debugEvents.emit({ category: "session", phase: "acquired", correlationId: randomUUID(), area: "workbook-sync",
         code: "sharepoint-authenticated", reason: "account-verified" });
     } });
-  profile.runtime.registerCommandActivity(profile.token, workbookCommands);
+  profile.runtime.activity.registerCommandActivity(profile.token, workbookCommands);
   startupCleanups.push(requiredClosure(async () => {
     workbookCommands.requestCancellation(selected);
     await workbookCommands.awaitCancellation();
@@ -411,7 +411,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
         identity: canonicalJsonStringify(activeSettingsRuntimeIdentity(database.authority)) }));
       return { config: captured.config, assertCurrent: () => {
         assertCurrent();
-        if (profile.runtime.selectedContext(profile.token) !== context || context.profileEpoch !== selectedModelEpoch
+        if (profile.runtime.storage.selectedContext(profile.token) !== context || context.profileEpoch !== selectedModelEpoch
           || canonicalJsonStringify(activeSettingsRuntimeIdentity(database.authority)) !== captured.identity)
           throw new WorkbookLibraryError("WORKBOOK_SYNC_CONTEXT_CHANGED");
         context.assertCurrent();

@@ -197,7 +197,7 @@ it("clears the retention timer when the composed dashboard shuts down normally",
   const profile = composeProfileRuntime({ admission: fixture.machine, clock, hostFacts: { primaryDisplay: null } });
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
   try {
-    const active = profile.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+    const active = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
     assert.equal(active.state, "active");
     if (active.state !== "active") throw new Error("synthetic active profile required");
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -216,7 +216,7 @@ it("clears the retention timer when the composed dashboard shuts down normally",
   } finally {
     if (dashboard !== undefined) await dashboard.stop();
     vi.useRealTimers();
-    await profile.close();
+    await profile.logout.close();
     await fixture.close();
   }
 });

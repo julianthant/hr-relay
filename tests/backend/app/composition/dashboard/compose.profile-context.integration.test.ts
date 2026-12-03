@@ -28,7 +28,7 @@ async function fixture() {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-10-21T12:00:00.000Z"));
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.workspace, name));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-  const signIn = () => runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const signIn = () => runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   const active = signIn(); assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("synthetic active profile required");
   const input = { lifetimeLock: f.lifetime, admission: f.machine, profile: { runtime, token: active.token }, repoRoot: f.workspace, clock,
@@ -39,7 +39,7 @@ async function fixture() {
 
 it("refuses another profile controller before opening dashboard storage or changing its current context", async () => {
   const f = await fixture(), other = await fixture();
-  const context = f.runtime.selectedContext(f.active.token), generation = context.database.getMeta().authorityGeneration;
+  const context = f.runtime.storage.selectedContext(f.active.token), generation = context.database.getMeta().authorityGeneration;
   const before = context.database.readProfileResourceCustody();
   const open = vi.spyOn(AuthorityDatabase, "open");
   try {
@@ -49,7 +49,7 @@ it("refuses another profile controller before opening dashboard storage or chang
     assert.equal(context.database.getMeta().authorityGeneration, generation);
     assert.deepEqual(context.database.readProfileResourceCustody(), before);
     f.lifetime.assertHeld(); other.lifetime.assertHeld();
-  } finally { open.mockRestore(); await f.runtime.close(); await other.runtime.close(); await f.close(); await other.close(); }
+  } finally { open.mockRestore(); await f.runtime.logout.close(); await other.runtime.logout.close(); await f.close(); await other.close(); }
 });
 
 it("starts the actual dashboard from the same token-owned context and proves resource/child/process/parent shutdown", async () => {
@@ -58,14 +58,14 @@ it("starts the actual dashboard from the same token-owned context and proves res
   const kernelFactory = vi.spyOn(kernel, "createCommandKernel");
   try {
     dashboard = await composeDashboardRuntime(f.input);
-    const context = f.runtime.selectedContext(f.active.token);
+    const context = f.runtime.storage.selectedContext(f.active.token);
     assert.equal(context.database.getMeta().profileId, f.active.profileId);
     assert.equal(context.admission.stateRoot, f.stateRoot);
     const client = createDashboardClient({ baseUrl: `http://127.0.0.1:${String(dashboard.port)}` });
     const readPreference = client.assistantModelPreference?.bind(client); assert.ok(readPreference);
     const preference = await readPreference();
     assert.deepEqual({ profileId: preference.profileId, epoch: preference.epoch }, { profileId: f.active.profileId, epoch: context.profileEpoch });
-    assert.throws(() => f.runtime.bindSupervisor(f.active.token, { snapshot: () => [], stopAll: async () => [] }), /owner-mismatch/u);
+    assert.throws(() => f.runtime.activity.bindSupervisor(f.active.token, { snapshot: () => [], stopAll: async () => [] }), /owner-mismatch/u);
     await dashboard.stop(); dashboard = undefined;
     assert.throws(() => context.database.getMeta(), /closed/u);
     assert.throws(() => context.admission.assertLive());
@@ -80,10 +80,10 @@ for (const problem of ["absent", "stale", "foreign", "logged-out"] as const) it(
   try {
     if (problem === "stale") assert.equal(f.signIn().state, "active");
     if (problem === "logged-out") {
-      await f.runtime.drainForLogout(f.active.token);
-      const logout = f.runtime.session.logOut(f.active.token, { at: f.clock.now().toISOString() });
+      await f.runtime.logout.drainForLogout(f.active.token);
+      const logout = f.runtime.storage.session.logOut(f.active.token, { at: f.clock.now().toISOString() });
       assert.equal(logout.state, "cancelling");
-      await f.runtime.awaitClosurePreparation(f.active.profileId);
+      await f.runtime.logout.awaitClosurePreparation(f.active.profileId);
     }
     const open = vi.spyOn(AuthorityDatabase, "open");
     await assert.rejects(composeDashboardRuntime({ ...f.input,
@@ -92,8 +92,8 @@ for (const problem of ["absent", "stale", "foreign", "logged-out"] as const) it(
     open.mockRestore();
   } finally {
     vi.restoreAllMocks();
-    await f.runtime.close(); await f.close();
-    if (other !== undefined) { await other.runtime.close(); await other.close(); }
+    await f.runtime.logout.close(); await f.close();
+    if (other !== undefined) { await other.runtime.logout.close(); await other.close(); }
   }
 });
 
@@ -110,12 +110,12 @@ it("revokes runtime, command and retained producer authority before held actual 
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined, stopping: Promise<void> | undefined;
   try {
     dashboard = await composeDashboardRuntime(f.input);
-    const context = f.runtime.selectedContext(f.active.token), epoch = f.machine.readProfileRegistry().sessionGeneration;
+    const context = f.runtime.storage.selectedContext(f.active.token), epoch = f.machine.readProfileRegistry().sessionGeneration;
     const protectedBefore = readFileSync(join(f.stateRoot, "credentials", "protected.json"));
     stopping = dashboard.stop();
     await closing;
     assert.equal(f.machine.readProfileRegistry().sessionGeneration, epoch);
-    assert.throws(() => f.runtime.selectedContext(f.active.token), ProfileSessionRefusedError);
+    assert.throws(() => f.runtime.storage.selectedContext(f.active.token), ProfileSessionRefusedError);
     assert.throws(() => context.protectedSecrets.read(), ProfileSessionRefusedError);
     assert.throws(() => context.settings.read(), ProfileSessionRefusedError);
     await assert.rejects(context.accountAuthority.readAuthority(), ProfileSessionRefusedError);
@@ -143,10 +143,10 @@ for (const failure of ["account", "database"] as const) it(`retains exact dashbo
   const createAccount = accounts.createChatGptAccountService;
   const factory = vi.spyOn(accounts, "createChatGptAccountService").mockImplementation(options => ({ ...createAccount(options) }));
   let dashboard: Awaited<ReturnType<typeof composeDashboardRuntime>> | undefined;
-  let context: ReturnType<typeof f.runtime.selectedContext> | undefined;
+  let context: ReturnType<typeof f.runtime.storage.selectedContext> | undefined;
   try {
     dashboard = await composeDashboardRuntime(f.input);
-    context = f.runtime.selectedContext(f.active.token);
+    context = f.runtime.storage.selectedContext(f.active.token);
     const before = readFileSync(join(f.stateRoot, "credentials", "protected.json"));
     const failing = failure === "account" ? vi.spyOn(context.account, "close").mockRejectedValue(primary)
       : vi.spyOn(context.database, "close").mockImplementation(() => { throw primary; });
@@ -155,7 +155,7 @@ for (const failure of ["account", "database"] as const) it(`retains exact dashbo
     assert.equal(readFileSync(join(f.stateRoot, "credentials", "protected.json")).equals(before), true);
     f.machine.assertLive(); context.admission.assertLive();
     assert.equal(context.database.getMeta().profileId, f.active.profileId);
-    assert.throws(() => f.runtime.selectedContext(f.active.token), ProfileSessionRefusedError);
+    assert.throws(() => f.runtime.storage.selectedContext(f.active.token), ProfileSessionRefusedError);
     assert.throws(() => context?.protectedSecrets.read(), ProfileSessionRefusedError);
     assert.equal(f.signIn().state, "refused");
     f.lifetime.assertHeld();
@@ -168,7 +168,7 @@ for (const failure of ["account", "database"] as const) it(`retains exact dashbo
 });
 
 for (const failure of ["http", "http-and-feed"] as const) it(`unwinds actual startup with ${failure} failure without releasing unproved producer custody`, async () => {
-  const f = await fixture(), context = f.runtime.selectedContext(f.active.token);
+  const f = await fixture(), context = f.runtime.storage.selectedContext(f.active.token);
   const primary = new Error("synthetic actual HTTP starter rejection"), feedFailure = new Error("synthetic actual feed closure failure");
   const createHub = streams.createDashboardStreamHub;
   let closeFeed: (() => void) | undefined;
@@ -192,7 +192,7 @@ for (const failure of ["http", "http-and-feed"] as const) it(`unwinds actual sta
       return true;
     });
     assert.ok(closeFeed);
-    assert.throws(() => f.runtime.selectedContext(f.active.token), ProfileSessionRefusedError);
+    assert.throws(() => f.runtime.storage.selectedContext(f.active.token), ProfileSessionRefusedError);
     f.lifetime.assertHeld();
     await assert.rejects(RuntimeLifetimeLock.acquire(f.lifetime.port), RuntimeAlreadyRunningError);
     if (failure === "http-and-feed") {
@@ -204,13 +204,13 @@ for (const failure of ["http", "http-and-feed"] as const) it(`unwinds actual sta
     }
   } finally {
     hubFactory.mockRestore(); closeFeed?.();
-    await f.runtime.close(); await f.close();
+    await f.runtime.logout.close(); await f.close();
   }
 });
 
 
 it("settles actual artifact initialization before releasing startup database and profile custody after a constructor failure", async () => {
-  const f = await fixture(), context = f.runtime.selectedContext(f.active.token);
+  const f = await fixture(), context = f.runtime.storage.selectedContext(f.active.token);
   const primary = new Error("synthetic Explorer constructor failure");
   let release!: () => void, entered!: () => void, readyObserved!: () => void, databaseClosing!: () => void;
   const barrier = new Promise<void>(resolve => { release = resolve; });
@@ -256,12 +256,12 @@ it("settles actual artifact initialization before releasing startup database and
   } finally {
     release(); await boot; await observation;
     filesystemProbe.mockRestore(); readerFactory.mockRestore(); constructor.mockRestore(); databaseClose.mockRestore();
-    await f.runtime.close(); await f.close();
+    await f.runtime.logout.close(); await f.close();
   }
 });
 
 it("keeps live runs for the next start when the profile's dashboard startup fails", async () => {
-  const f = await fixture(), context = f.runtime.selectedContext(f.active.token);
+  const f = await fixture(), context = f.runtime.storage.selectedContext(f.active.token);
   const primary = new Error("synthetic Explorer constructor failure");
   const constructor = vi.spyOn(explorerComposition, "composeExplorer").mockImplementation(() => {
     const runtime = context.database.authority.runtimeConfig.get(); assert.ok(runtime);
@@ -280,6 +280,6 @@ it("keeps live runs for the next start when the profile's dashboard startup fail
     assert.ok(atClose.pause);
   } finally {
     constructor.mockRestore(); databaseClose.mockRestore();
-    await f.runtime.close(); await f.close();
+    await f.runtime.logout.close(); await f.close();
   }
 });

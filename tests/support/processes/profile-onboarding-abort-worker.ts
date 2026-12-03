@@ -50,6 +50,6 @@ syncBuiltinESMExports();
 process.on("message", (message: unknown) => {
   if (message !== "cancel" || armed) process.exit(96);
   armed = true;
-  void profile.session.recoverOnboarding().then(() => process.exit(96), () => process.exit(96));
+  void profile.storage.session.recoverOnboarding().then(() => process.exit(96), () => process.exit(96));
 });
 process.send({ type: "ready", pid: process.pid, keychain: FakeKeyringEntry.snapshot() });

@@ -12,16 +12,16 @@ type Custody = ReturnType<AuthorityDatabase["readProfileResourceCustody"]>;
 async function shutdownWith(closureReading: (reading: Custody, index: number) => Custody) {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-16T08:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: f.machine, clock, hostFacts: { primaryDisplay: null } });
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   if (active.state !== "active") throw new Error("genuine session required");
-  const database = runtime.selectedContext(active.token).database;
+  const database = runtime.storage.selectedContext(active.token).database;
   const read = database.readProfileResourceCustody.bind(database), readings = { all: 0, closure: 0 };
   vi.spyOn(database, "readProfileResourceCustody").mockImplementation(() => {
     readings.all++;
     if (!(new Error().stack ?? "").includes("prepareCurrent")) return read();
     return closureReading(read(), readings.closure++);
   });
-  const outcome = await runtime.close("shutdown").then(() => undefined, (error: unknown) => error);
+  const outcome = await runtime.logout.close("shutdown").then(() => undefined, (error: unknown) => error);
   vi.restoreAllMocks();
   if (outcome !== undefined) database.close();
   await f.close();

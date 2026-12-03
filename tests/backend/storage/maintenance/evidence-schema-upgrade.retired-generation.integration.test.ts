@@ -80,7 +80,7 @@ it("admits a store written by the pre-initials build as retired history without 
       const machine = acquireEntrypointAdmission(f.workspace, "exclusive", lifetime);
       const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: CLOCK });
       try {
-        const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
+        const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
         assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
         const admission = machine.admitProfile(active.profileId);
         const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
@@ -95,7 +95,7 @@ it("admits a store written by the pre-initials build as retired history without 
           assert.deepEqual(createReceiptService({ database, runReader: testRunService(database, CLOCK), descriptors: [descriptor] }).ensureReceipt(f.run.envelope.runId), f.receipt);
           assert.deepEqual(frozenRows(f.path), before);
         } finally { database.close(); admission.release(); }
-      } finally { await runtime.close(); machine.release(); }
+      } finally { await runtime.logout.close(); machine.release(); }
     } finally { await lifetime.close(); }
   } finally { await f.cleanup(); }
 });
@@ -143,13 +143,13 @@ async function readBack(f: PredecessorStore, check: (database: AuthorityDatabase
     const machine = acquireEntrypointAdmission(f.workspace, "exclusive", lifetime);
     const runtime = composeProfileRuntime({ admission: machine, hostFacts: { primaryDisplay: null }, clock: CLOCK });
     try {
-      const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
+      const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: CLOCK.now().toISOString() });
       assert.equal(active.state, "active"); if (active.state !== "active") throw new Error("retired-evidence-sign-in-refused");
       const admission = machine.admitProfile(active.profileId);
       const database = AuthorityDatabase.open(admission, { path: f.path, migrationOwner: "retired-evidence-readback", busyTimeoutMs: 250 }, CLOCK,
         undefined, undefined, undefined, createCredentialStore({ admission, stateRoot: admission.stateRoot }));
       try { await check(database, admission); } finally { database.close(); admission.release(); }
-    } finally { await runtime.close(); machine.release(); }
+    } finally { await runtime.logout.close(); machine.release(); }
   } finally { await lifetime.close(); }
 }
 

@@ -45,9 +45,9 @@ function selectedProfile(fixture: Awaited<ReturnType<typeof createBoundProfileFi
   const clock = manualClock(new Date("2026-08-28T12:00:00.000Z"));
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
   const storage: { admission?: RuntimeAdmission } = {};
-  const cleanup = async () => { await runtime.close(); storage.admission?.release(); machine.release(); };
+  const cleanup = async () => { await runtime.logout.close(); storage.admission?.release(); machine.release(); };
   cleanups.push(cleanup);
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.equal(active.state, "active");
   if (active.state !== "active") throw new Error("startup fixture sign-in refused");
   const admission = machine.admitProfile(active.profileId);
@@ -242,7 +242,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     assert.equal(existsSync(join(stateRoot, "state.db")), false);
     assert.deepEqual(storageTree(stateRoot), before);
     const selected = readyProfiles.get(repoRoot)?.selected; assert.ok(selected);
-    await selected.runtime.close();
+    await selected.runtime.logout.close();
     assert.deepEqual(storageTree(stateRoot), before);
     const retained = statSync(evidencePath);
     for (const key of ["dev", "ino", "mode"] as const) assert.equal(retained[key], planted[key]);
@@ -276,7 +276,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     await assertRuntimeLifetimeHeld(controllerLock);
     assert.equal(existsSync(join(stateRoot, "state.db")), false);
     assert.deepEqual(storageTree(stateRoot), before);
-    await selected.runtime.close();
+    await selected.runtime.logout.close();
     assert.deepEqual(storageTree(stateRoot), before);
     const retained = statSync(legacyPath);
     for (const key of ["dev", "ino", "mode"] as const) assert.equal(retained[key], planted[key]);
@@ -288,7 +288,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
     const controllerLock = await runtimeLifetimeLock();
     const repoRoot = await readyRoot(controllerLock), stateRoot = profileStateRoot(repoRoot);
     const selected = readyProfiles.get(repoRoot)?.selected; assert.ok(selected);
-    const context = selected.runtime.selectedContext(selected.token);
+    const context = selected.runtime.storage.selectedContext(selected.token);
     assert.equal(context.database.getMeta().profileId, selected.admission.profileBinding.profileId);
     const path = join(stateRoot, kind === "file" ? "retained-evidence" : "settings");
     if (kind === "file") writeFileSync(path, "evidence", { mode: 0o600 });
@@ -311,7 +311,7 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       assert.deepEqual(readdirSync(path), []);
       rmdirSync(path);
     }
-    await selected.runtime.close();
+    await selected.runtime.logout.close();
     const descriptors = spawnSync("lsof", ["-nP", "-a", "-p", String(process.pid), "-Fn"], { encoding: "utf8" });
     assert.equal(descriptors.status, 0); assert.equal(descriptors.stderr, "");
     const sourcePath = join(stateRoot, "state.db");
@@ -448,8 +448,8 @@ describe("composed dashboard runtime over an owned loopback socket", () => {
       const clock = manualClock(new Date("2026-10-22T12:00:00.000Z"));
       const profile = composeProfileRuntime({ admission: owner.machine, clock, hostFacts: { primaryDisplay: null } });
       const storage: { admission?: RuntimeAdmission } = {};
-      cleanups.push(async () => { await profile.close(); storage.admission?.release(); });
-      const signedIn = profile.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password",
+      cleanups.push(async () => { await profile.logout.close(); storage.admission?.release(); });
+      const signedIn = profile.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password",
         at: clock.now().toISOString() });
       assert.equal(signedIn.state, "active");
       if (signedIn.state !== "active") throw new Error("corruption-fixture-signin-refused");

@@ -243,7 +243,7 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
   const profile = composeProfileRuntime({ admission: machine,  hostFacts: { primaryDisplay: null }, clock: systemClock });
   const fields = { ...historicalIncompleteProfileFields, createdAt: new Date().toISOString() };
   const signup = { ...fields, ucpathUsername: fields.email, ucpathPassword: fields.password };
-  const draft = profile.session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
+  const draft = profile.storage.session.signUp(signup); if (draft.state !== "onboarding") throw new Error("fixture genuine Details required");
   const stateRoot = machine.stateRoot, profileRoot = join(stateRoot, "profiles", draft.profileId), machineRoot = join(stateRoot, "machine");
   const operationPath = join(machineRoot, "operations", `${draft.operationId}.json`), registryPath = join(machineRoot, "profiles.json"), verifierPath = join(machineRoot, "profile-verifiers.json");
   const operation = SignUpOperationSchema.parse(JSON.parse(readFileSync(operationPath, "utf8")));
@@ -260,7 +260,7 @@ export async function createHistoricalIncompleteProfileFixture(options: { keyFor
   const nativeKey = FakeKeyringEntry.snapshot().find(([storedAccount]) => storedAccount === `Relay:${account}`);
   assert.ok(nativeKey); const secret = nativeKey[1], key = Buffer.from(secret, "base64");
   assert.equal(key.length, 32); assert.equal(createHash("sha256").update(key).digest("hex"), head.key.keyDigest);
-  admission.release(); await profile.close(); machine.release();
+  admission.release(); await profile.logout.close(); machine.release();
   assertClosedWorkspace(root);
 
   const priorRegistry = ProfileRegistryDocumentSchema.parse(JSON.parse(readFileSync(registryPath, "utf8")));

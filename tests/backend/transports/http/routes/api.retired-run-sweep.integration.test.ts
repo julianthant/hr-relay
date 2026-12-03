@@ -207,7 +207,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   assert.ok(app, "the runtime composes its dashboard app");
   assert.ok(inbox, "the runtime composes its notification inbox");
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database } = owner.selectedContext(token);
+  const { database } = owner.storage.selectedContext(token);
   const config = database.authority.runtimeConfig.get();
   assert.ok(config);
   const { registered, retired, ended } = seedMixedRuns(database, clock, config);

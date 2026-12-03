@@ -27,7 +27,7 @@ const fields = (email: string, clock: TestClock) => ({ email, password: "disposa
 function signIn(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock, email: string) {
   const machine = acquireEntrypointAdmission(workspace, "shared", lifetime);
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  return { attempt: () => runtime.session.signIn(fields(email, clock)), async close() { await runtime.close("shutdown"); machine.release(); } };
+  return { attempt: () => runtime.storage.session.signIn(fields(email, clock)), async close() { await runtime.logout.close("shutdown"); machine.release(); } };
 }
 
 async function assertHeld(workspace: string, lifetime: RuntimeLifetimeLock, clock: TestClock, email: string, code: string): Promise<void> {

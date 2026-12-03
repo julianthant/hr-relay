@@ -37,50 +37,50 @@ async function stagedRuntime() {
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
   let closed = false;
-  const close = async () => { if (closed) return; closed = true; try { await runtime.close("shutdown"); } finally { machine.release(); } };
+  const close = async () => { if (closed) return; closed = true; try { await runtime.logout.close("shutdown"); } finally { machine.release(); } };
   cleanups.push(async () => { try { await close(); } finally { rmSync(workspace, { recursive: true, force: true }); } });
   const fields = { firstName: "Synthetic", lastName: "Operator", email: "fence@ucsd.edu", password: "synthetic-fence-password", createdAt: AT };
-  const active = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath(fields)));
+  const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath(fields)));
   if (active.state !== "active") throw new Error("synthetic sign-up refused");
-  const context = runtime.selectedContext(active.token);
+  const context = runtime.storage.selectedContext(active.token);
   const duo = () => {
     const owner = machine.admitProfile(active.profileId);
     try { const store = createDuoCredentialStore(owner, clock); return { identity: store.identity(), ready: store.credentials().map(row => row.credentialId) }; }
     finally { owner.release(); }
   };
   const before = duo();
-  const opened = runtime.session.beginDuoReenrol(active.token);
-  const started = await runtime.session.startDuoReenrol(active.token, opened.operationId, "key");
+  const opened = runtime.storage.session.beginDuoReenrol(active.token);
+  const started = await runtime.storage.session.startDuoReenrol(active.token, opened.operationId, "key");
   const attemptId: string | undefined = started.methods.key.attemptId;
   assert.ok(attemptId);
-  runtime.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
-  assert.equal(runtime.session.readDuoReenrol(active.token, opened.operationId).step, "ready");
+  runtime.storage.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
+  assert.equal(runtime.storage.session.readDuoReenrol(active.token, opened.operationId).step, "ready");
   const lifecycle = new RunRecordService({ database: context.database, clock, ids: { uuid: randomUUID }, publishQueued: () => undefined });
   /** A run start the way the dashboard writes one: inside a transaction that checks the session before and after. */
   const startRun = () => context.database.withAuthorityTransaction(repositories => {
-    runtime.assertCurrent(active.token);
+    runtime.storage.assertCurrent(active.token);
     const config = repositories.runtimeConfig.get(); assert.ok(config);
     repositories.runs.enqueue(RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId: randomUUID(),
       configSnapshotId: config.configSnapshotId, configFingerprint: config.configFingerprint } }));
-    runtime.assertCurrent(active.token);
+    runtime.storage.assertCurrent(active.token);
   });
-  const commit = () => runtime.session.commitDuoReenrol(active.token, opened.operationId);
+  const commit = () => runtime.storage.session.commitDuoReenrol(active.token, opened.operationId);
   return { workspace, lifetime, clock, machine, runtime, active, context, duo, before, operationId: opened.operationId, lifecycle, startRun, commit, close,
     recordFile: join(machine.stateRoot, "machine", "duo-credentials", `${active.profileId}.json`) };
 }
 type Staged = Awaited<ReturnType<typeof stagedRuntime>>;
 
 function assertCommittable(f: Staged) {
-  assert.equal(f.runtime.session.readDuoReenrol(f.active.token, f.operationId).step, "ready");
-  assert.equal(f.runtime.session.prepareCurrentStorage(f.active.token).state, "available");
+  assert.equal(f.runtime.storage.session.readDuoReenrol(f.active.token, f.operationId).step, "ready");
+  assert.equal(f.runtime.storage.session.prepareCurrentStorage(f.active.token).state, "available");
   assert.deepEqual(f.duo(), f.before);
 }
 
 it("lets runs start while setup is open, refuses commit while one is unsettled, and commits the idle profile", async () => {
   const f = await stagedRuntime();
   let stopped = false;
-  f.runtime.beginSupervisorConstruction(f.active.token);
-  f.runtime.bindSupervisor(f.active.token, { snapshot: () => stopped ? [] : [idleWorker], stopAll: async () => { stopped = true; return []; } });
+  f.runtime.activity.beginSupervisorConstruction(f.active.token);
+  f.runtime.activity.bindSupervisor(f.active.token, { snapshot: () => stopped ? [] : [idleWorker], stopAll: async () => { stopped = true; return []; } });
   f.startRun();
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: { runs: 1, writes: 0, duo: 0, artifacts: 0, children: 0, commands: 0 } });
   assertCommittable(f);
@@ -90,7 +90,7 @@ it("lets runs start while setup is open, refuses commit while one is unsettled, 
   }
   assert.deepEqual(await f.commit(), { state: "active", token: f.active.token, epoch: f.active.epoch, profileId: f.active.profileId });
   assert.notEqual(f.duo().identity, f.before.identity);
-  assert.equal(f.runtime.selectedContext(f.active.token), f.context);
+  assert.equal(f.runtime.storage.selectedContext(f.active.token), f.context);
 });
 
 const idleWorker: WorkerMemberView = { member: { workflowId: "person-lookup", workerId: "person-lookup-worker-1", ordinal: 1, poolIndex: 1 },
@@ -103,12 +103,12 @@ it("refuses commit with PROFILE_DUO_REENROL_BUSY while a worker holds a run or a
     let liveHold = true;
     if (hold === "child") {
       let stopped = false;
-      f.runtime.beginSupervisorConstruction(f.active.token);
+      f.runtime.activity.beginSupervisorConstruction(f.active.token);
       const claimed: WorkerMemberView = { ...idleWorker, activity: { state: "waiting", runId: RunIdSchema.parse(QUEUED_RUN.envelope.runId), waiting: "closing" } };
-      f.runtime.bindSupervisor(f.active.token, { snapshot: () => stopped ? [] : [liveHold ? claimed : idleWorker], stopAll: async () => { stopped = true; return []; } });
+      f.runtime.activity.bindSupervisor(f.active.token, { snapshot: () => stopped ? [] : [liveHold ? claimed : idleWorker], stopAll: async () => { stopped = true; return []; } });
     } else {
       const command: ProfileCommandActivity = { hasUnquiescedWork: () => liveHold, requestCancellation() {}, awaitCancellation: () => Promise.resolve() };
-      f.runtime.registerCommandActivity(f.active.token, command);
+      f.runtime.activity.registerCommandActivity(f.active.token, command);
     }
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY" }, hold);
     assertCommittable(f);
@@ -141,7 +141,7 @@ it("refuses commit with the retryable PROFILE_DUO_REENROL_BUSY while another wri
     });
     await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_BUSY", busyCounts: undefined }, `check ${String(check)}`);
     assertCommittable(f);
-    assert.equal(f.runtime.session.duoReenrolCommitHeld(f.active.profileId), false);
+    assert.equal(f.runtime.storage.session.duoReenrolCommitHeld(f.active.profileId), false);
     assert.deepEqual(await f.commit(), { state: "active", token: f.active.token, epoch: f.active.epoch, profileId: f.active.profileId });
     spy.mockRestore();
     assert.notEqual(f.duo().identity, f.before.identity);
@@ -158,13 +158,13 @@ it("holds the profile closed after an unsettled commit effect: the selected cont
   syncBuiltinESMExports();
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
-  assert.equal(f.runtime.session.duoReenrolCommitHeld(f.active.profileId), true);
-  assert.throws(() => f.runtime.selectedContext(f.active.token), { code: "PROFILE_SESSION_STALE" });
-  assert.throws(() => f.runtime.assertCurrent(f.active.token), { code: "PROFILE_SESSION_STALE" });
+  assert.equal(f.runtime.storage.session.duoReenrolCommitHeld(f.active.profileId), true);
+  assert.throws(() => f.runtime.storage.selectedContext(f.active.token), { code: "PROFILE_SESSION_STALE" });
+  assert.throws(() => f.runtime.storage.assertCurrent(f.active.token), { code: "PROFILE_SESSION_STALE" });
   const runs = f.context.database.readProfileResourceCustody().runs.length;
   assert.throws(() => f.startRun(), { code: "PROFILE_SESSION_STALE" });
   assert.equal(f.context.database.readProfileResourceCustody().runs.length, runs);
-  assert.equal((await f.runtime.session.readCurrentAuthority(f.active.token)).state, "refused");
+  assert.equal((await f.runtime.storage.session.readCurrentAuthority(f.active.token)).state, "refused");
   // The failed publication left a re-enrolment stage, which keeps the credential store unreadable until boot removes it.
   await assert.rejects(f.close(), { code: "RUNTIME_CUSTODY_UNCERTAIN" });
 });
@@ -180,7 +180,7 @@ it("boot rolls a recorded commit forward under stopped custody before any sessio
   syncBuiltinESMExports();
   await assert.rejects(f.commit(), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
-  assert.equal(f.runtime.session.duoReenrolCommitHeld(f.active.profileId), true);
+  assert.equal(f.runtime.storage.session.duoReenrolCommitHeld(f.active.profileId), true);
   // Shutdown cannot prove the store closed while the failed write's stage lingers; the process ends and boot settles it.
   await assert.rejects(f.close(), { code: "RUNTIME_CUSTODY_UNCERTAIN" });
 
@@ -189,12 +189,12 @@ it("boot rolls a recorded commit forward under stopped custody before any sessio
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
   try {
     assert.deepEqual(machine.readDuoReenrolCommitProfileIds(), []);
-    const resumed = runtime.session.resumeSignedInProfile({ at: AT });
+    const resumed = runtime.storage.session.resumeSignedInProfile({ at: AT });
     assert.equal(resumed.state, "active");
-    if (resumed.state === "active") assert.equal(runtime.session.prepareCurrentStorage(resumed.token).state, "available");
+    if (resumed.state === "active") assert.equal(runtime.storage.session.prepareCurrentStorage(resumed.token).state, "available");
     const owner = machine.admitProfile(f.active.profileId);
     try { assert.notEqual(createDuoCredentialStore(owner, f.clock).identity(), f.before.identity); } finally { owner.release(); }
-  } finally { await runtime.close("shutdown"); machine.release(); }
+  } finally { await runtime.logout.close("shutdown"); machine.release(); }
 });
 
 it("boot holds only that person when the recorded commit cannot be proved", async () => {
@@ -217,8 +217,8 @@ it("boot holds only that person when the recorded commit cannot be proved", asyn
   try {
     assert.deepEqual(machine.readDuoReenrolCommitProfileIds(), [f.active.profileId]);
     assert.equal(machine.readProfileRegistry().activeProfileId, null);
-    assert.throws(() => runtime.session.signIn({ email: "fence@ucsd.edu", password: "synthetic-fence-password", at: AT }), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
-  } finally { await runtime.close("shutdown"); machine.release(); }
+    assert.throws(() => runtime.storage.session.signIn({ email: "fence@ucsd.edu", password: "synthetic-fence-password", at: AT }), { code: "PROFILE_DUO_REENROL_UNCERTAIN" });
+  } finally { await runtime.logout.close("shutdown"); machine.release(); }
 });
 
 /** A signed-up profile whose re-enrolment a process left at `stage`, quitting cleanly or crashing. */
@@ -231,7 +231,7 @@ async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash
   mkdirSync(join(workspace, rebuildRuntimeIsolation.processLockRoot), { recursive: true, mode: 0o700 });
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
   const fields = { firstName: "Synthetic", lastName: "Operator", email: "boot@ucsd.edu", password: "synthetic-boot-password", createdAt: AT };
-  const active = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath(fields)));
+  const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath(fields)));
   if (active.state !== "active") throw new Error("synthetic sign-up refused");
   const duo = (admission: typeof machine) => {
     const owner = admission.admitProfile(active.profileId);
@@ -239,12 +239,12 @@ async function leftoverDraft(stage: "pending" | "proved", quit: "clean" | "crash
     finally { owner.release(); }
   };
   const before = duo(machine);
-  const opened = runtime.session.beginDuoReenrol(active.token);
-  const started = await runtime.session.startDuoReenrol(active.token, opened.operationId, "key");
+  const opened = runtime.storage.session.beginDuoReenrol(active.token);
+  const started = await runtime.storage.session.startDuoReenrol(active.token, opened.operationId, "key");
   const attemptId: string | undefined = started.methods.key.attemptId;
   assert.ok(attemptId);
-  if (stage === "proved") runtime.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
-  if (quit === "clean") await runtime.close("shutdown");
+  if (stage === "proved") runtime.storage.session.confirmDuoReenrol(active.token, opened.operationId, "key", attemptId);
+  if (quit === "clean") await runtime.logout.close("shutdown");
   const stateRoot = machine.stateRoot;
   machine.release();
   const operationFile = join(stateRoot, "machine", "operations", `${opened.operationId}.json`);
@@ -261,9 +261,9 @@ async function boot(f: Leftover) {
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock: f.clock, hostFacts: { primaryDisplay: null } });
   const selected = machine.readProfileRegistry().activeProfileId;
   let closed = false;
-  const close = async () => { if (closed) return; closed = true; try { await runtime.close("shutdown"); } finally { machine.release(); } };
+  const close = async () => { if (closed) return; closed = true; try { await runtime.logout.close("shutdown"); } finally { machine.release(); } };
   cleanups.push(close);
-  await runtime.session.recoverOnboarding();
+  await runtime.storage.session.recoverOnboarding();
   return { machine, runtime, selected, close };
 }
 
@@ -278,9 +278,9 @@ for (const [stage, quit] of [["pending", "clean"], ["proved", "clean"], ["proved
     const booted = await boot(f);
     assert.equal(booted.selected, f.active.profileId);
     assert.equal(f.operation(), undefined);
-    const resumed = booted.runtime.session.resumeSignedInProfile({ at: AT });
+    const resumed = booted.runtime.storage.session.resumeSignedInProfile({ at: AT });
     assert.equal(resumed.state, "active");
-    if (resumed.state === "active") assert.equal(booted.runtime.session.prepareCurrentStorage(resumed.token).state, "available");
+    if (resumed.state === "active") assert.equal(booted.runtime.storage.session.prepareCurrentStorage(resumed.token).state, "available");
     assert.deepEqual(f.duo(booted.machine), f.before);
   });
 }
@@ -294,12 +294,12 @@ it("boot aborts a deselected person's leftover re-enrolment without holding them
     assert.ok(operation?.abort !== undefined);
     assert.equal(operation.draft.attempts.every(attempt => attempt.providerClosedAt !== undefined), true);
     if (index === 0) { await booted.close(); continue; }
-    const signedIn = booted.runtime.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT });
+    const signedIn = booted.runtime.storage.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT });
     assert.ok(signedIn.state === "active");
     assert.equal(f.operation(), undefined);
     assert.deepEqual(f.duo(booted.machine), f.before);
-    assert.throws(() => booted.runtime.session.readDuoReenrol(signedIn.token, f.operationId), { code: "PROFILE_SESSION_STALE" });
-    const fresh = booted.runtime.session.beginDuoReenrol(signedIn.token);
+    assert.throws(() => booted.runtime.storage.session.readDuoReenrol(signedIn.token, f.operationId), { code: "PROFILE_SESSION_STALE" });
+    const fresh = booted.runtime.storage.session.beginDuoReenrol(signedIn.token);
     assert.deepEqual([fresh.operationId !== f.operationId, fresh.methods.key.state], [true, "idle"]);
   }
 });
@@ -314,12 +314,12 @@ it("a sign-in whose leftover discard fails stays signed out with the draft abort
     return rename(source, destination);
   });
   syncBuiltinESMExports();
-  assert.throws(() => booted.runtime.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }), { code: "DUO_CREDENTIAL_UNCERTAIN" });
+  assert.throws(() => booted.runtime.storage.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }), { code: "DUO_CREDENTIAL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
   assert.equal(booted.machine.readProfileRegistry().activeProfileId, null);
   assert.ok(f.operation()?.abort !== undefined);
 
-  assert.equal(booted.runtime.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }).state, "active");
+  assert.equal(booted.runtime.storage.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }).state, "active");
   assert.equal(f.operation(), undefined);
   assert.deepEqual(f.duo(booted.machine), f.before);
 });
@@ -349,13 +349,13 @@ it("a sign-in resumes a leftover discard stopped after its head publish on a rec
     return rename(source, destination);
   });
   syncBuiltinESMExports();
-  assert.throws(() => booted.runtime.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }), { code: "DUO_CREDENTIAL_UNCERTAIN" });
+  assert.throws(() => booted.runtime.storage.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }), { code: "DUO_CREDENTIAL_UNCERTAIN" });
   vi.restoreAllMocks(); syncBuiltinESMExports();
   const head = z.looseObject({ retired: z.array(z.string()) }).parse(JSON.parse(fs.readFileSync(join(dirname(dirname(f.recordFile)), "credential-keys", `${f.active.profileId}.json`), "utf8")));
   assert.ok(head.retired.includes(platformId));
   assert.ok(f.operation()?.abort !== undefined);
 
-  assert.equal(booted.runtime.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }).state, "active");
+  assert.equal(booted.runtime.storage.session.signIn({ email: f.fields.email, password: f.fields.password, at: AT }).state, "active");
   assert.equal(f.operation(), undefined);
   assert.deepEqual(f.duo(booted.machine), f.before);
 });

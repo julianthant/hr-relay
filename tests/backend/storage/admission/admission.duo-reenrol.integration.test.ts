@@ -26,11 +26,11 @@ it("lets a stopped repair claim a profile whose re-enrolment is uncommitted, and
   const runtime = composeProfileRuntime({ onboardingDuo: syntheticOnboardingDuo(), admission: machine, clock, hostFacts: { primaryDisplay: null } });
   let opened: { operationId: string; profileId: string };
   try {
-    const active = await finishProfileOnboarding(runtime.session, runtime.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator",
+    const active = await finishProfileOnboarding(runtime.storage.session, runtime.storage.session.signUp(withFixtureUcpath({ firstName: "Synthetic", lastName: "Operator",
       email: "repair@ucsd.edu", password: "synthetic-repair-password", createdAt: AT })));
     assert.ok(active.state === "active");
-    opened = runtime.session.beginDuoReenrol(active.token);
-  } finally { await runtime.close("shutdown"); machine.release(); }
+    opened = runtime.storage.session.beginDuoReenrol(active.token);
+  } finally { await runtime.logout.close("shutdown"); machine.release(); }
 
   const repairClaim = () => {
     const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);

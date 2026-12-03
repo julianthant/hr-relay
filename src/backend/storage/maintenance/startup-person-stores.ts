@@ -138,12 +138,16 @@ interface StartupPersonStoreDependencies {
     clock: Clock; lock: RuntimeLifetimeLock }) => void;
   readonly StartupCrashRecoveryRefusedError: new (cause: unknown) => Error;
   readonly composeProfileRuntime: (input: { admission: RuntimeAdmission; hostFacts: HostConfigFacts; clock: Clock }) => {
-    readonly session: {
-      logoutOperations(): readonly { readonly operationId: string; readonly profileId: string; readonly phase: string }[];
-      resumeLogout(operationId: string): unknown;
+    readonly storage: {
+      readonly session: {
+        logoutOperations(): readonly { readonly operationId: string; readonly profileId: string; readonly phase: string }[];
+        resumeLogout(operationId: string): unknown;
+      };
     };
-    awaitClosurePreparation(profileId: string): Promise<void>;
-    close(): Promise<void>;
+    readonly logout: {
+      awaitClosurePreparation(profileId: string): Promise<void>;
+      close(): Promise<void>;
+    };
   };
   readonly createProfileSession: (input: { machineRoot: string; admission: RuntimeAdmission; clock: Clock }) => {
     recoverOnboarding(options: { deferActivation: boolean; finishOnly: boolean; registrationProofs: readonly StartupRegistrationProof[] }): Promise<void>;
@@ -401,15 +405,15 @@ async function prepareRegisteredPersonStores(dependencies: StartupPersonStoreDep
       let logoutFailure: { error: unknown } | undefined;
       try {
         logoutRuntime = composeProfileRuntime({ admission: logoutMachine, hostFacts, clock });
-        for (const operation of logoutRuntime.session.logoutOperations()) {
+        for (const operation of logoutRuntime.storage.session.logoutOperations()) {
           if (operation.phase === "complete" || isStartupHeld(standings, operation.profileId)) continue;
-          logoutRuntime.session.resumeLogout(operation.operationId);
-          await logoutRuntime.awaitClosurePreparation(operation.profileId);
-          logoutRuntime.session.resumeLogout(operation.operationId);
+          logoutRuntime.storage.session.resumeLogout(operation.operationId);
+          await logoutRuntime.logout.awaitClosurePreparation(operation.profileId);
+          logoutRuntime.storage.session.resumeLogout(operation.operationId);
         }
       } catch (error) { logoutFailure = { error }; }
       if (logoutFailure !== undefined && hasUnprovedSourceClosure(logoutFailure.error)) throw retainAuthoritySourceClosure([logoutFailure.error], { admission: { logoutMachine, logoutRuntime } });
-      try { await logoutRuntime?.close(); logoutMachine.release(); }
+      try { await logoutRuntime?.logout.close(); logoutMachine.release(); }
       catch (error) { throw retainAuthoritySourceClosure(logoutFailure === undefined ? [error] : [logoutFailure.error, error], { admission: { logoutMachine, logoutRuntime } }); }
       if (logoutFailure !== undefined) throw logoutFailure.error;
     }

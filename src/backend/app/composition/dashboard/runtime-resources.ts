@@ -63,9 +63,9 @@ export function prepareDashboardEnvironment(input: DashboardComposeInput, custod
   if (installation === undefined) throw new Error("profile-application-installation-required");
   const profile = input.profile;
   if (profile === undefined) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
-  profile.runtime.assertMachineOwner(machineAdmission);
-  profile.runtime.assertCurrent(profile.token);
-  const assertCurrent = () => profile.runtime.assertCurrent(profile.token);
+  profile.runtime.storage.assertMachineOwner(machineAdmission);
+  profile.runtime.storage.assertCurrent(profile.token);
+  const assertCurrent = () => profile.runtime.storage.assertCurrent(profile.token);
   const selected = machineAdmission.readProfileRegistry().activeProfileId;
   if (selected === null) throw new Error("PROFILE_AUTHORITY_UNAVAILABLE");
   const stateRoot = join(machineAdmission.stateRoot, "profiles", selected);
@@ -133,14 +133,14 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     }
   });
   const context = (() => {
-    try { return profile.runtime.selectedContext(profile.token); }
+    try { return profile.runtime.storage.selectedContext(profile.token); }
     catch (error) { if (error instanceof RuntimeCustodyUncertainError) databaseClosed = false; throw error; }
   })();
   const { database, admission, account: chatGptAccount } = context;
   const selectedModelProfileId = admission.profileBinding.profileId, selectedModelEpoch = context.profileEpoch;
   const assertSelectedModelContext = (): true => {
     assertCurrent();
-    if (profile.runtime.selectedContext(profile.token) !== context || context.profileEpoch !== selectedModelEpoch
+    if (profile.runtime.storage.selectedContext(profile.token) !== context || context.profileEpoch !== selectedModelEpoch
       || admission.profileBinding.profileId !== selectedModelProfileId) throw new Error('assistant-model-context-changed');
     context.assertCurrent();
     return true;
@@ -164,18 +164,18 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
 
   // A failed startup is no logout: keep live runs for the next start, as a shutdown does.
-  custody.revoke = () => profile.runtime.beginClose("shutdown");
+  custody.revoke = () => profile.runtime.logout.beginClose("shutdown");
   databaseClosed = false;
   const prepareRuntimeClosure = (): Promise<void> => {
-    profile.runtime.beginClose("shutdown");
-    return profile.runtime.awaitClosurePreparation(admission.profileBinding.profileId);
+    profile.runtime.logout.beginClose("shutdown");
+    return profile.runtime.logout.awaitClosurePreparation(admission.profileBinding.profileId);
   };
   startupCleanups.push(async () => {
     requireProducerClosure();
     if (!custody.transportClosed) throw new RuntimeCustodyUncertainError([new Error("dashboard HTTP closure is unproved")]);
     await prepareRuntimeClosure();
     await custody.closeWorkerControl?.();
-    await profile.runtime.close();
+    await profile.runtime.logout.close();
     databaseClosed = true;
   });
   const statePath = join(stateRoot, "state.db");
@@ -291,7 +291,7 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     if (error instanceof AuthoritySourceClosureUnprovedError) custody.failedClosures.push(error);
     throw error;
   }
-  profile.runtime.registerCommandActivity(profile.token, startSettingsKeepAwake({ database, debugEvents }));
+  profile.runtime.activity.registerCommandActivity(profile.token, startSettingsKeepAwake({ database, debugEvents }));
   const { backfillGapNotifier, inbox: notificationInbox, observer: notificationObserver } = createTrustNotifications({
     admission, database, clock, ids, reader: lifecycle, readLanes, stateRoot, sampleLogWriterState: logWriter.sampleStateVersion,
   });

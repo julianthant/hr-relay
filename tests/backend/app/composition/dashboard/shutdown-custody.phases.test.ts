@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { composeApplicationStop, composeDashboardShutdown } from "../../../../../src/backend/app/composition/dashboard/shutdown-custody.js";
 import type { DashboardComposeInput, DashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/runtime-contracts.js";
-import { type composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import type { RuntimeAdmission } from "../../../../../src/backend/storage/admission/admission.js";
 import type { DashboardHttpListener } from "../../../../../src/backend/transports/http/http-server.js";
@@ -30,10 +29,9 @@ it("writes one timestamped line per shutdown phase, each before its work", async
   const stop = composeApplicationStop({
     input: { lifetimeLock: {} } as unknown as DashboardComposeInput,
     profileRuntime: {
-      beginClose: () => undefined,
-      session: { closeOnboarding: async () => undefined },
-      close: async () => { events.push("store.close"); },
-    } as unknown as ReturnType<typeof composeProfileRuntime>,
+      storage: { session: { closeOnboarding: async () => undefined } },
+      logout: { beginClose: () => undefined, close: async () => { events.push("store.close"); } },
+    },
     listener: { close: async () => { events.push("transport.close"); } } as unknown as DashboardHttpListener,
     machine: { release: () => { events.push("machine.release"); } } as unknown as RuntimeAdmission,
     installation: { workspace: {} } as unknown as NonNullable<ReturnType<RuntimeAdmission["readInstallationContext"]>>,
@@ -50,10 +48,12 @@ it("writes one timestamped line per shutdown phase, each before its work", async
 function dashboardShutdown(closeLanes: () => Promise<void>) {
   return composeDashboardShutdown({
     profile: { token: "profile-token", runtime: {
-      registerCommandActivity: () => undefined,
-      beginClose: () => { events.push("beginClose"); },
-      awaitClosurePreparation: async () => { events.push("closurePreparation"); },
-      close: async () => { events.push("store.close"); },
+      activity: { registerCommandActivity: () => undefined },
+      logout: {
+        beginClose: () => { events.push("beginClose"); },
+        awaitClosurePreparation: async () => { events.push("closurePreparation"); },
+        close: async () => { events.push("store.close"); },
+      },
     } },
     selected: {}, requireProducerClosure: () => undefined,
     notificationObserver: { stop: async () => { events.push("notifications.stop"); }, status: () => undefined },

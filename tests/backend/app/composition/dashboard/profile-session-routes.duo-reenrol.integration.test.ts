@@ -56,11 +56,11 @@ it("refuses every Duo re-enrolment route without the session credential or the m
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const profile = compose(input);
-    return { ...profile, selectedContext(token) {
-      const context = profile.selectedContext(token);
+    return { ...profile, storage: { ...profile.storage, selectedContext(token) {
+      const context = profile.storage.selectedContext(token);
       database = context.database;
       return context;
-    } };
+    } } };
   });
   const synthetic = syntheticOnboardingDuo();
   const started = await boot({ ...synthetic,
@@ -186,7 +186,7 @@ it("serves a writer-lock commit refusal as the typed busy wait without a fault, 
   const compose = storageCompose.composeProfileRuntime;
   using _profileFactory = vi.spyOn(storageCompose, "composeProfileRuntime").mockImplementation(input => {
     const profile = compose(input);
-    return { ...profile, selectedContext(token) { const context = profile.selectedContext(token); database = context.database; return context; } };
+    return { ...profile, storage: { ...profile.storage, selectedContext(token) { const context = profile.storage.selectedContext(token); database = context.database; return context; } } };
   });
   const started = await boot();
   try {

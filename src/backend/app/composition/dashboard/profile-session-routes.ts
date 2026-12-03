@@ -97,9 +97,9 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         clock, copySignin: input.copySignin, ...(input.copySignin === undefined ? {} : copySigninFixtureBrowser()), closeProofMs: ConfigSchema.shape.browser.parse(undefined).closeProofMs });
     }
     const profile = composeProfileRuntime({ admission: machine, clock, hostFacts: facts,  onboardingDuo });
-    try { await profile.session.recoverOnboarding(); }
+    try { await profile.storage.session.recoverOnboarding(); }
     catch (error) {
-      try { await profile.close(); }
+      try { await profile.logout.close(); }
       catch (cleanup) { throw new RuntimeCustodyUncertainError([error, cleanup]); }
       throw error;
     }
@@ -168,15 +168,15 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   const current = (request: Request): Selection => {
     const selected = authenticatedSelection(request);
-    profileRuntime.assertCurrent(selected.token);
+    profileRuntime.storage.assertCurrent(selected.token);
     return selected;
   };
   const currentOnboarding = (request: Request, operationId: string, abort = false) => {
     const draft = onboardingSelection;
     if (!loopback(request) || transitioning || draft === undefined || draft.operationId !== operationId
       || !carries(request, draft.sessionId, "draft")) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-    if (abort) profileRuntime.session.assertOnboardingAbort(draft.token, operationId);
-    else profileRuntime.session.readOnboarding(draft.token, operationId);
+    if (abort) profileRuntime.storage.session.assertOnboardingAbort(draft.token, operationId);
+    else profileRuntime.storage.session.readOnboarding(draft.token, operationId);
     return draft;
   };
   const selectedPath = (request: Request): boolean => {
@@ -186,7 +186,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   /** The pending log out state of the session this request's credential belongs to, if any. */
   const pendingState = (request: Request): { state: ProfilePendingState; profileId: string } | undefined => {
     if (selection !== undefined && carries(request, selection.sessionId)) {
-      const state = transitioning ? "logout-draining" : profileRuntime.logoutHeld(selection.profileId) ? "logout-held" : undefined;
+      const state = transitioning ? "logout-draining" : profileRuntime.logout.logoutHeld(selection.profileId) ? "logout-held" : undefined;
       return state === undefined ? undefined : { state, profileId: selection.profileId };
     }
     return pending !== undefined && transitioning && carries(request, pending.sessionId) ? { state: "logout-resuming", profileId: pending.profileId } : undefined;
@@ -197,7 +197,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (held === undefined) return;
     const replies: Partial<Record<ProfileRequestKind, "PROFILE_LOGOUT_BLOCKED" | "PROFILE_TRANSITION_BLOCKED">> = PROFILE_PENDING_REPLIES[held.state];
     const code = replies[ask];
-    if (code !== undefined) throw new ProfileSessionRefusedError(code, { busyCounts: profileRuntime.busyCounts(held.profileId) });
+    if (code !== undefined) throw new ProfileSessionRefusedError(code, { busyCounts: profileRuntime.logout.busyCounts(held.profileId) });
   };
   /** An expected wait returned as a value is still a 409. */
   const waitStatus = (state: PublicProfileState): 200 | 409 => state.state === "refused" && PROFILE_WAIT_CODES.has(state.code) ? 409 : 200;
@@ -243,10 +243,10 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     c.header("cache-control", "no-store");
     waitThrough(c.req.raw, "read");
     if (selection === undefined && onboardingSelection !== undefined && carries(c.req.raw, onboardingSelection.sessionId, "draft")) {
-      return c.json(profileRuntime.session.readOnboarding(onboardingSelection.token, onboardingSelection.operationId));
+      return c.json(profileRuntime.storage.session.readOnboarding(onboardingSelection.token, onboardingSelection.operationId));
     }
     if (selection === undefined && pending !== undefined && carries(c.req.raw, pending.sessionId)) {
-      const busyCounts = profileRuntime.busyCounts(pending.profileId);
+      const busyCounts = profileRuntime.logout.busyCounts(pending.profileId);
       return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts }));
     }
     const resumeState = (registry: ReturnType<typeof machine.readProfileRegistry>) =>
@@ -255,13 +255,13 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       const registry = machine.readProfileRegistry();
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: registry.profiles.length === 0,
         ...resumeState(registry),
-        ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } }));
+        ...(registry.profiles.some(row => row.lifecycle === "cancelling") || profileRuntime.storage.session.logoutOperations().some(operation => operation.phase !== "complete")) && { logoutIncomplete: true } }));
     }
     const mounted = selection;
     const state = await machine.withDashboardRegistryProof(() => {
       if (transitioning || selection !== mounted) return undefined;
       if (!carries(c.req.raw, mounted.sessionId)) {
-        profileRuntime.assertCurrent(mounted.token);
+        profileRuntime.storage.assertCurrent(mounted.token);
         return PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: false, ...resumeState(machine.readProfileRegistry()) });
       }
       const active = current(c.req.raw);
@@ -288,7 +288,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const row = registry.profiles.find(value => value.profileId === profileId);
     if (row === undefined) throw new ProfileSessionRefusedError("PROFILE_AUTHORITY_UNAVAILABLE");
     return { state: "active" as const, profileId, epoch, duoState: row.duoState,
-      account: profileRuntime.session.account(row) };
+      account: profileRuntime.storage.session.account(row) };
   };
   const mountActive = async (result: ActiveProfileSession, onInitialPreflight = input.onInitialPreflight): Promise<PublicProfileState> => {
     const row = machine.readProfileRegistry().profiles.find(value => value.profileId === result.profileId);
@@ -310,7 +310,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
         }
         await machine.withDashboardRegistryProof(() => {
           if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-          profileRuntime.assertCurrent(selected.token);
+          profileRuntime.storage.assertCurrent(selected.token);
         });
         if (transitioning || selection !== selected) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       } catch (error) {
@@ -337,34 +337,34 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const activate = async (request: Request, mode: "signup" | "signin" | "resume", expected?: ResumeBinding, login?: unknown): Promise<PublicProfileState> => {
     if (transitioning || pending !== undefined) {
       const incumbent = selection ?? pending;
-      const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.busyCounts(incumbent.profileId) : undefined;
+      const busyCounts = mode === "signin" && incumbent !== undefined && carries(request, incumbent.sessionId) ? profileRuntime.logout.busyCounts(incumbent.profileId) : undefined;
       throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", { busyCounts });
     }
     if (selection !== undefined) {
       const mounted = selection;
       if (mode === "signin") {
         const fields = ProfileLoginRequestSchema.parse(login);
-        const result = profileRuntime.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
+        const result = profileRuntime.storage.session.signIn({ ...fields, at: clock.now().toISOString() }, mounted.token, carries(request, mounted.sessionId));
         if (result.state !== "active") return { state: "refused", code: result.state === "refused" ? result.code : "PROFILE_TRANSITION_BLOCKED", busyCounts: result.busyCounts };
         // A held log out keeps the session until it settles, so the proved owner waits, from any tab and whenever its body arrived.
-        if (profileRuntime.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.busyCounts(mounted.profileId) };
+        if (profileRuntime.logout.logoutHeld(mounted.profileId)) return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED", busyCounts: profileRuntime.logout.busyCounts(mounted.profileId) };
       } else if (mode !== "resume") throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
       const { token, profileId, epoch } = selection;
-      profileRuntime.assertCurrent(token);
+      profileRuntime.storage.assertCurrent(token);
       return PublicProfileStateSchema.parse(activeState(profileId, epoch));
     }
     transitioning = true;
     try {
       const result = await (async () => {
-        if (mode === "signup") return profileRuntime.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() });
+        if (mode === "signup") return profileRuntime.storage.session.signUp({ ...ProfileSignUpRequestSchema.parse(await request.json()), createdAt: clock.now().toISOString() });
         if (mode === "resume") {
           if (expected === undefined) throw new ProfileSessionRefusedError("PROFILE_SIGN_IN_REFUSED");
-          return profileRuntime.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });
+          return profileRuntime.storage.session.resumeSignedInProfile({ at: clock.now().toISOString(), expected });
         }
         const fields = { ...ProfileLoginRequestSchema.parse(login), at: clock.now().toISOString() };
-        const signed = profileRuntime.session.signIn(fields);
+        const signed = profileRuntime.storage.session.signIn(fields);
         if (signed.state !== "cancelling") return signed;
-        const continuation = profileRuntime.session.authorizeLogoutContinuation(fields);
+        const continuation = profileRuntime.storage.session.authorizeLogoutContinuation(fields);
         if (continuation.state !== "authorized") return continuation;
         return continuation.resume();
       })();
@@ -401,7 +401,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const operation = pending, mounted = selection, moving = transitioning;
     const authorized = operation !== undefined && carries(c.req.raw, operation.sessionId);
     if (operation !== undefined && (moving || operation.deleting || !authorized)) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED", {
-      busyCounts: authorized ? profileRuntime.busyCounts(operation.profileId) : undefined,
+      busyCounts: authorized ? profileRuntime.logout.busyCounts(operation.profileId) : undefined,
     });
     // A sign-in that meets a transition is refused below without its body.
     const arrived: unknown = moving || body !== undefined ? undefined : await c.req.json();
@@ -409,7 +409,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     // The lifecycle can move while the body arrives, so the sign-in is classified again before it runs.
     if (transitioning !== moving || pending !== operation || selection !== mounted) return signIn(c, read);
     if (operation !== undefined) {
-      profileRuntime.session.confirmPendingLogoutLogin({ ...ProfileLoginRequestSchema.parse(read?.login), at: clock.now().toISOString() }, operation);
+      profileRuntime.storage.session.confirmPendingLogoutLogin({ ...ProfileLoginRequestSchema.parse(read?.login), at: clock.now().toISOString() }, operation);
       return endSession(c, false);
     }
     const admitted = await admitProfile("signin", c.req.raw, read?.login);
@@ -433,33 +433,33 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   });
   app.post("/api/v1/profile/onboarding/duo/browser", async c => {
     const request = CompleteProfileOnboardingRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(await profileRuntime.session.showOnboardingBrowser(draft.token, request.operationId));
+    return c.json(await profileRuntime.storage.session.showOnboardingBrowser(draft.token, request.operationId));
   });
   app.post("/api/v1/profile/onboarding/duo/reopen", async c => {
     const request = ReopenProfileOnboardingBrowserRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(await profileRuntime.session.reopenOnboardingBrowser(draft.token, request.operationId, request.generation));
+    return c.json(await profileRuntime.storage.session.reopenOnboardingBrowser(draft.token, request.operationId, request.generation));
   });
   app.post("/api/v1/profile/onboarding/duo/portal", async c => {
     const request = CompleteProfileOnboardingRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(await profileRuntime.session.openOnboardingPortal(draft.token, request.operationId));
+    return c.json(await profileRuntime.storage.session.openOnboardingPortal(draft.token, request.operationId));
   });
   app.post("/api/v1/profile/onboarding/duo/start", async c => {
     const request = StartProfileOnboardingDuoRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(await profileRuntime.session.startOnboardingDuo(draft.token, request.operationId, request.method));
+    return c.json(await profileRuntime.storage.session.startOnboardingDuo(draft.token, request.operationId, request.method));
   });
   app.post("/api/v1/profile/onboarding/duo/confirm", async c => {
     const request = ConfirmProfileOnboardingDuoRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(profileRuntime.session.confirmOnboardingDuo(draft.token, request.operationId, request.method, request.attemptId));
+    return c.json(profileRuntime.storage.session.confirmOnboardingDuo(draft.token, request.operationId, request.method, request.attemptId));
   });
   app.post("/api/v1/profile/onboarding/duo/cancel", async c => {
     const request = CancelProfileOnboardingDuoRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId);
-    return c.json(await profileRuntime.session.cancelOnboardingDuo(draft.token, request.operationId, request.method, request.attemptId));
+    return c.json(await profileRuntime.storage.session.cancelOnboardingDuo(draft.token, request.operationId, request.method, request.attemptId));
   });
   app.post("/api/v1/profile/onboarding/cancel", async c => {
     const request = CancelProfileOnboardingRequestSchema.parse(await c.req.json()), draft = currentOnboarding(c.req.raw, request.operationId, true);
     transitioning = true;
     try {
-      const result = await profileRuntime.session.cancelOnboarding(draft.token, request.operationId);
+      const result = await profileRuntime.storage.session.cancelOnboarding(draft.token, request.operationId);
       onboardingSelection = undefined;
 
       return c.json(PublicProfileStateSchema.parse(result));
@@ -473,7 +473,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       if (transitioning || registry.activeProfileId !== completed.profileId || registry.sessionGeneration !== completed.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
       if (completed.response.body.state === "active") {
         if (selection === undefined || selection.sessionId !== completed.activeSessionId || selection.profileId !== completed.profileId || selection.epoch !== completed.epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
-        profileRuntime.assertCurrent(selection.token);
+        profileRuntime.storage.assertCurrent(selection.token);
         const { account } = activeState(completed.profileId, completed.epoch, registry);
         issue(c, selection);
         return c.json({ ...completed.response.body, account }, completed.response.status);
@@ -483,7 +483,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     const draft = currentOnboarding(c.req.raw, request.operationId);
     transitioning = true;
     try {
-      const active = await profileRuntime.session.completeOnboarding(draft.token, request.operationId);
+      const active = await profileRuntime.storage.session.completeOnboarding(draft.token, request.operationId);
       onboardingSelection = undefined;
       let initialReport: Parameters<NonNullable<DashboardComposeInput["onInitialPreflight"]>>[0] | undefined;
       const firstRunCheck = () => ProfileFirstRunCheckSchema.parse({ scope: "local-startup", profileId: active.profileId, epoch: active.epoch,
@@ -513,7 +513,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (active === undefined && (pending === undefined || !carries(c.req.raw, pending.sessionId))) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     // A repeated log out joins the pending one: its caller gets the same operation and current counts, not a refusal.
     if (transitioning && active === undefined && !deleting && pending?.deleting === false) {
-      return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts: profileRuntime.busyCounts(pending.profileId) }));
+      return c.json(PublicProfileStateSchema.parse({ state: "cancelling", operationId: pending.operationId, busyCounts: profileRuntime.logout.busyCounts(pending.profileId) }));
     }
     if (transitioning) throw new ProfileSessionRefusedError("PROFILE_TRANSITION_BLOCKED");
     if (deletion !== undefined) {
@@ -528,14 +528,14 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       if (active !== undefined) {
         // Abandon an open re-enrolment before revocation. An unproved close throws and leaves the session in place.
         // A switch draining the same draft in another tab makes the log out wait, so the dashboard asks it again.
-        await profileRuntime.session.closeDuoReenrol(active.profileId).catch((error: unknown) => {
+        await profileRuntime.storage.session.closeDuoReenrol(active.profileId).catch((error: unknown) => {
           if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_DUO_REENROL_BUSY") {
-            throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.busyCounts(active.profileId) });
+            throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", { busyCounts: profileRuntime.logout.busyCounts(active.profileId) });
           }
           throw error;
         });
         await active.runtime.drainForLogout();
-        const result = profileRuntime.session.logOut(active.token, { at: clock.now().toISOString() });
+        const result = profileRuntime.storage.session.logOut(active.token, { at: clock.now().toISOString() });
         if (result.state !== "cancelling" || result.operationId === undefined) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED", {
           busyCounts: result.state === "signed-out" ? undefined : result.busyCounts,
         });
@@ -545,21 +545,21 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
       const operation = pending;
       if (operation === undefined || operation.deleting !== deleting) throw new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED");
       await operation.runtime.detach();
-      await profileRuntime.awaitClosurePreparation(operation.profileId);
-      const result = profileRuntime.session.resumeLogout(operation.operationId);
+      await profileRuntime.logout.awaitClosurePreparation(operation.profileId);
+      const result = profileRuntime.storage.session.resumeLogout(operation.operationId);
       if (result.state !== "signed-out") {
         const unsettled = PublicProfileStateSchema.parse({ busyCounts: result.busyCounts, ...(result.state === "refused"
           ? { state: "refused", code: result.code } : { state: "cancelling", operationId: operation.operationId }) });
         return c.json(unsettled, waitStatus(unsettled));
       }
-      if (operation.deleting) profileRuntime.session.deleteLoggedOutAccount(operation.operationId);
+      if (operation.deleting) profileRuntime.storage.session.deleteLoggedOutAccount(operation.operationId);
       pending = undefined;
 
       return c.json(PublicProfileStateSchema.parse({ state: "signed-out", signUpRequired: machine.readProfileRegistry().profiles.length === 0 }));
     } finally { transitioning = false; }
   };
   // A landed change whose flush or closure failed is reported as changed, and an unreadable outcome as unknown; each failure is logged and any custody retained here.
-  const changeLogin = (c: Context, change: (token: string, at: string) => ReturnType<typeof profileRuntime.session.changePassword>) => {
+  const changeLogin = (c: Context, change: (token: string, at: string) => ReturnType<typeof profileRuntime.storage.session.changePassword>) => {
     const result = change(current(c.req.raw).token, clock.now().toISOString());
     if (result.state === "refused") return c.json(ProfileLoginChangeResultSchema.parse({ state: "refused", code: result.code }));
     // Custody is retained before the fault is written; a fault that cannot be written is reported beside the settled outcome.
@@ -573,21 +573,21 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   app.post("/api/v1/profile/account/password", async c => {
     const request = ProfilePasswordChangeRequestSchema.parse(await c.req.json());
-    return changeLogin(c, (token, at) => profileRuntime.session.changePassword(token, { ...request, at }));
+    return changeLogin(c, (token, at) => profileRuntime.storage.session.changePassword(token, { ...request, at }));
   });
   app.post("/api/v1/profile/account/username", async c => {
     const request = ProfileUsernameChangeRequestSchema.parse(await c.req.json());
-    return changeLogin(c, (token, at) => profileRuntime.session.changeUsername(token, { ...request, at }));
+    return changeLogin(c, (token, at) => profileRuntime.storage.session.changeUsername(token, { ...request, at }));
   });
   app.post("/api/v1/profile/account/details", async c => {
     const request = ProfileDetailsChangeRequestSchema.parse(await c.req.json());
-    const result = profileRuntime.session.changeDetails(current(c.req.raw).token, request);
+    const result = profileRuntime.storage.session.changeDetails(current(c.req.raw).token, request);
     return c.json(ProfileDetailsChangeResultSchema.parse(result.state === "changed" ? result : { state: "refused", code: result.code }));
   });
   app.get("/api/v1/profile/account/duo-keys", c => {
     const { token, profileId, epoch } = current(c.req.raw);
     c.header("cache-control", "no-store");
-    return c.json(ProfileDuoKeysReadSchema.parse({ profileId, epoch, snapshot: profileRuntime.session.readDuoKeys(token) }));
+    return c.json(ProfileDuoKeysReadSchema.parse({ profileId, epoch, snapshot: profileRuntime.storage.session.readDuoKeys(token) }));
   });
   app.post("/api/v1/profile/account/duo-keys", async c => {
     const { token, profileId, epoch } = current(c.req.raw);
@@ -595,7 +595,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
     if (request.profileId !== profileId || request.epoch !== epoch) throw new ProfileSessionRefusedError("PROFILE_SESSION_STALE");
     c.header("cache-control", "no-store");
     return c.json(ProfileDuoKeyChangeResponseSchema.parse({ profileId, epoch, commandId: request.change.commandId,
-      result: profileRuntime.session.changeDuoKey(token, request.change) }));
+      result: profileRuntime.storage.session.changeDuoKey(token, request.change) }));
   });
   const serveDuoReenrol = async (c: Context, respond: (token: string, body: unknown) => unknown) => {
     // The session's own Duo calls wait through a log out in flight; any other credential stays stale.
@@ -608,44 +608,44 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   };
   app.post("/api/v1/profile/duo/reenrol/begin", c => serveDuoReenrol(c, (token, body) => {
     z.strictObject({}).parse(body);
-    return DuoReenrolStateSchema.parse(profileRuntime.session.beginDuoReenrol(token));
+    return DuoReenrolStateSchema.parse(profileRuntime.storage.session.beginDuoReenrol(token));
   }));
   app.post("/api/v1/profile/duo/reenrol/read", c => serveDuoReenrol(c, (token, body) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(profileRuntime.session.readDuoReenrol(token, request.operationId));
+    return DuoReenrolStateSchema.parse(profileRuntime.storage.session.readDuoReenrol(token, request.operationId));
   }));
   app.post("/api/v1/profile/duo/reenrol/browser", c => serveDuoReenrol(c, async (token, body) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.session.showDuoReenrolBrowser(token, request.operationId));
+    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.showDuoReenrolBrowser(token, request.operationId));
   }));
   app.post("/api/v1/profile/duo/reenrol/reopen", c => serveDuoReenrol(c, async (token, body) => {
     const request = ReopenProfileOnboardingBrowserRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.session.reopenDuoReenrolBrowser(token, request.operationId, request.generation));
+    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.reopenDuoReenrolBrowser(token, request.operationId, request.generation));
   }));
   app.post("/api/v1/profile/duo/reenrol/portal", c => serveDuoReenrol(c, async (token, body) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.session.openDuoReenrolPortal(token, request.operationId));
+    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.openDuoReenrolPortal(token, request.operationId));
   }));
   app.post("/api/v1/profile/duo/reenrol/start", c => serveDuoReenrol(c, async (token, body) => {
     const request = StartProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.session.startDuoReenrol(token, request.operationId, request.method));
+    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.startDuoReenrol(token, request.operationId, request.method));
   }));
   app.post("/api/v1/profile/duo/reenrol/confirm", c => serveDuoReenrol(c, (token, body) => {
     const request = ConfirmProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(profileRuntime.session.confirmDuoReenrol(token, request.operationId, request.method, request.attemptId));
+    return DuoReenrolStateSchema.parse(profileRuntime.storage.session.confirmDuoReenrol(token, request.operationId, request.method, request.attemptId));
   }));
   app.post("/api/v1/profile/duo/reenrol/cancel-attempt", c => serveDuoReenrol(c, async (token, body) => {
     const request = CancelProfileOnboardingDuoRequestSchema.parse(body);
-    return DuoReenrolStateSchema.parse(await profileRuntime.session.cancelDuoReenrolAttempt(token, request.operationId, request.method, request.attemptId));
+    return DuoReenrolStateSchema.parse(await profileRuntime.storage.session.cancelDuoReenrolAttempt(token, request.operationId, request.method, request.attemptId));
   }));
   app.post("/api/v1/profile/duo/reenrol/cancel", c => serveDuoReenrol(c, async (token, body) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    const result = await profileRuntime.session.cancelDuoReenrol(token, request.operationId);
+    const result = await profileRuntime.storage.session.cancelDuoReenrol(token, request.operationId);
     return PublicProfileStateSchema.parse(activeState(result.profileId, result.epoch));
   }));
   app.post("/api/v1/profile/duo/reenrol/commit", c => serveDuoReenrol(c, async (token, body) => {
     const request = CompleteProfileOnboardingRequestSchema.parse(body);
-    const result = await profileRuntime.session.commitDuoReenrol(token, request.operationId);
+    const result = await profileRuntime.storage.session.commitDuoReenrol(token, request.operationId);
     return PublicProfileStateSchema.parse(activeState(result.profileId, result.epoch));
   }));
   app.post("/api/v1/profile/logout", c => endSession(c, false));
@@ -655,7 +655,7 @@ export async function composeDashboardApplication(input: DashboardComposeInput):
   const listener = await (async () => {
     try { return await startDashboardHttpServer({ app, port: input.backendPortOverride ?? input.isolation.backendPort }); }
     catch (error) {
-      try { await profileRuntime?.close(); } catch (cleanup) { throw new RuntimeCustodyUncertainError([error, cleanup]); }
+      try { await profileRuntime?.logout.close(); } catch (cleanup) { throw new RuntimeCustodyUncertainError([error, cleanup]); }
       throw error;
     }
   })();

@@ -67,8 +67,8 @@ async function openSeededDashboard(workspace: string, clock: Clock) {
   cleanups.push(() => machine.release());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
   const runtime = composeProfileRuntime({ admission: machine, clock, hostFacts: { primaryDisplay: null } });
-  cleanups.push(() => runtime.close());
-  const active = runtime.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
+  cleanups.push(() => runtime.logout.close());
+  const active = runtime.storage.session.signIn({ email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: clock.now().toISOString() });
   assert.ok(active.state === "active");
   const realFetch = globalThis.fetch, outbound: string[] = [];
   vi.stubGlobal("fetch", ((url, options) => {
