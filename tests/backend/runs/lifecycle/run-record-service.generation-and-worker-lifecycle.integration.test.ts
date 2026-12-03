@@ -479,7 +479,7 @@ it("competing connections cannot accept conflicting failure settlements", async 
     if (accepted.type !== "result") throw new Error("winning settlement missing");
     assert.equal(accepted.outcome.state, "applied");
     await second.release(); second.run();
-    assert.deepEqual(await second.next(), { type: "result", outcome: { state: "refused", refusal: { reason: "lost" } } });
+    assert.deepEqual(await second.next(), { type: "error", message: "run lifecycle lost" });
     assert.equal(f.database.authority.failures.listByRun(running.envelope.runId).length, 1);
     assert.equal(f.database.authority.failures.get(UUID_5), undefined);
     assert.equal(f.database.authority.lifecycleJournal.getCommand(secondRequest.commandId), undefined);

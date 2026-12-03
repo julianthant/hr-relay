@@ -248,6 +248,7 @@ export async function executeClaimedRun(
       }
     }
     let disposed = false;
+    let claimLost = false;
     try {
     const bound = prepared === undefined ? failure
       : FailureRecordSchema.parse({ ...failure, diagnosticBundleId: prepared.bundleId });
@@ -297,8 +298,7 @@ export async function executeClaimedRun(
       code: bound.code, correlationId: bound.failureId }, { kind: "run", runId }, envelope.workflow), deps.log);
     return RunExecutionOutcomeSchema.parse({ state: "failed", runId, failureId: bound.failureId });
     } catch (error) {
-      const claimLost = confirmedOwnerLoss(error);
-      if (claimLost) captureFailure = undefined;
+      claimLost = confirmedOwnerLoss(error);
       if (!disposed && prepared !== undefined && capture !== undefined) {
         try { capture.discard(prepared); } catch (cleanup) {
           // The capture service keeps the undiscarded bundle; a lost owner's refusal still goes on unchanged.
@@ -308,7 +308,7 @@ export async function executeClaimedRun(
       }
       throw error;
     } finally {
-      if (captureFailure !== undefined) {
+      if (captureFailure !== undefined && !claimLost) {
         const { cause } = captureFailure;
         deliverSettlementDiagnostic(() => deps.log.warn("Failure diagnostic capture failed.", {
           failureId: failure.failureId,
