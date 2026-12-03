@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ReadWorkbookReference } from "../../../../models/processing/workbooks/read-reference.js";
-import { ReadI9CheckReferenceConflicts, ReadI9CheckRequests } from "../../../../models/workflows/i9-check-start/read-requests.js";
+import { ReadI9CheckReferenceConflicts } from "../../../../models/workflows/i9-check-start/read-reference-conflicts.js";
+import { ReadI9CheckRequests } from "../../../../models/workflows/i9-check-start/read-requests.js";
 import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../../../models/processing/workbooks/reference-choice.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../models/workflows/i9-check/start.js";
 import { PERSON_LOOKUP_EXAMPLE_EID } from "../../../../models/workflows/person-lookup/input.js";
