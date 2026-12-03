@@ -867,7 +867,8 @@ export class WorkerSessionManager {
       // A pending login's context is closed instead of awaited, so the login ends and closure is proved.
       for (const system of systems) this.#session(system).stopLogin?.(reason);
       for (const system of systems) {
-        const session = this.#session(system), starting = session.acquisition;
+        const session = this.#session(system);
+        const starting = session.acquisition;
         try {
           await this.#withSystemTurn(
             system,
@@ -988,14 +989,11 @@ export class WorkerSessionManager {
 
   #abandonAcquisition(system: BrowserSystemId, pending: PendingAcquisition): void {
     const session = this.#session(system);
-    void pending.result.then(async () => {
+    void pending.result.catch(observeAbandonedAcquisition).then(async () => {
       await session.turn;
       if (session.acquisition !== pending) return;
       const signal = new AbortController().signal;
       await this.#withSystemTurn(system, signal, () => this.#closeAbandonedAcquisition(system, pending, signal));
-    }, () => {
-      if (session.acquisition === pending) session.acquisition = undefined;
-      this.#onFailure?.({ system, reason: "abandoned-acquisition-failed" });
     });
   }
 
@@ -1004,18 +1002,17 @@ export class WorkerSessionManager {
     const session = this.#session(system);
     if (session.acquisition !== pending) return;
 
-    let resource: WorkerBrowserResource;
-    try {
-      resource = await waitForAcquisition(pending.result, signal, system);
-    } catch (error) {
+    const resource = await waitForAcquisition(pending.result, signal, system).catch(error => {
       if (signal.aborted) throw error;
-      return;
-    }
+      // A failed start report can leave the owning acquisition's browser authenticated.
+      return session.state.state === "authenticated" ? heldResource(session) : undefined;
+    });
     try {
-      if (heldResource(session) === resource) await this.#closeSystem(system, "poisoned");
-    } catch (error) {
-      observeAbandonedAcquisition(error);
-      this.#onFailure?.({ system, reason: "abandoned-session-close-failed", sessionId: resource.sessionId });
+      if (resource === undefined || heldResource(session) !== resource) return;
+      await this.#closeSystem(system, "poisoned").catch(error => {
+        observeAbandonedAcquisition(error);
+        this.#onFailure?.({ system, reason: "abandoned-session-close-failed", sessionId: resource.sessionId });
+      });
     } finally {
       session.acquisition = undefined;
     }
@@ -1063,6 +1060,9 @@ export class WorkerSessionManager {
       if (error instanceof DuoCeremonyReleaseFailedError) this.#loseCustody(need.system, { type: "ceremony-release-failed" }, error);
       else if (error instanceof BrowserSessionClosureUnprovedError && heldResource(session) === undefined) {
         this.#loseCustody(need.system, { type: "launch-uncertain" }, error);
+      }
+      if (signal.aborted) {
+        this.#onFailure?.({ system: need.system, reason: "abandoned-acquisition-failed" });
       }
       throw error;
     }
