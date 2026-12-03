@@ -13,7 +13,7 @@ const dismiss = async (page: Page): Promise<void> => { await page.getByRole("but
 
 const REFUSAL = "run 1a000000-0000-4000-8000-000000000001 is already terminal; there is nothing to cancel";
 const ENTRY: CommandResultFeedEntry = {
-  id: "refused-1", targetRunId: "1a000000-0000-4000-8000-000000000001", expectedVersion: 3, subject: "Jordan Reyes", workflowLabel: "Separations",
+  id: "refused-1", targetRunId: "1a000000-0000-4000-8000-000000000001", partitionDay: "2026-08-03", expectedVersion: 3, subject: "Jordan Reyes", workflowLabel: "Separations",
   actionLabel: "Cancel run", clock: "9:41 AM", actorId: "actor-1",
   settlement: { kind: "refused", reason: "rejected", problem: REFUSAL, message: REFUSAL, code: "invalid-state" },
 };

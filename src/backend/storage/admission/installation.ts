@@ -681,18 +681,9 @@ function equalLocator(left: RuntimeLocator, right: RuntimeLocator): boolean {
     && equalPair(left, right) && canonicalJsonStringify(epochsOf(left)) === canonicalJsonStringify(epochsOf(right));
 }
 function restoreFileBinding(path: string): z.infer<typeof RestoreFileBindingSchema> {
-  const custody = fileStatus(path);
-  if (!custody.isFile() || custody.isSymbolicLink() || privateFileNumber(custody.nlink) !== 1
-    || privatePathRejects(path, custody, "group-write")) fail("unsafe restore data file");
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const before = descriptorStatus(fd), bytes = readFileSync(fd), after = descriptorStatus(fd), current = fileStatus(path);
-    if (before.dev !== after.dev || before.ino !== after.ino || privateFileNumber(before.size) !== bytes.length
-      || after.size !== before.size || fileModified(after) !== fileModified(before)
-      || current.dev !== before.dev || current.ino !== before.ino) fail("restore file custody changed");
-    return RestoreFileBindingSchema.parse({ byteSize: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex") });
-  } finally { closeSync(fd); }
+  const file = digestPrivateAuthorityFile(path);
+  if (file === undefined) fail("restore data file is missing");
+  return RestoreFileBindingSchema.parse({ byteSize: privateFileNumber(file.stat.size), sha256: file.digest });
 }
 function sameRestoreFile(path: string, expected: z.infer<typeof RestoreFileBindingSchema>): void {
   if (canonicalJsonStringify(restoreFileBinding(path)) !== canonicalJsonStringify(expected)) fail("restore file binding mismatch");

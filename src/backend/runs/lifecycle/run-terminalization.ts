@@ -8,10 +8,10 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import {
-  CanonicalFailureTerminalizeRequestSchema,
-  CanonicalSuccessTerminalizeRequestSchema,
   CanonicalTerminalizeRequestSchema,
   type CanonicalCancellationTerminalizeRequestSchema,
+  type CanonicalFailureTerminalizeRequestSchema,
+  type CanonicalSuccessTerminalizeRequestSchema,
 } from "../../storage/sqlite/run-store-contracts.js";
 import { journalRun, refused } from "./run-lifecycle-outcome.js";
 import type { RunMutationOutcome, RunRecordOperationPort, RunRecordServiceDependencies } from "./run-record-service.js";
@@ -86,10 +86,9 @@ export function cancelClaim(
 function terminalizeFailure(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
-  input: unknown,
+  request: z.infer<typeof CanonicalFailureTerminalizeRequestSchema>,
   descriptor: AnyWorkflowDescriptor,
 ): RunMutationOutcome {
-  const request = CanonicalFailureTerminalizeRequestSchema.parse(input);
   const { authorization } = request.terminal;
   return dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
     const journal = port.inspectJournal(repositories, "terminalize", request, {
@@ -125,10 +124,9 @@ function terminalizeFailure(
 function terminalizeSuccess(
   dependencies: TerminalizationDependencies,
   port: TerminalizationPort,
-  input: unknown,
+  request: z.infer<typeof CanonicalSuccessTerminalizeRequestSchema>,
   factoryAuthorization?: object,
 ): RunMutationOutcome {
-  const request = CanonicalSuccessTerminalizeRequestSchema.parse(input);
   const { authorization } = request.terminal;
   return dependencies.database.withAuthorityTransaction((repositories): RunMutationOutcome => {
     const journal = port.inspectJournal(repositories, "terminalize", request, {

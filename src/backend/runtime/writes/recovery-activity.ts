@@ -18,8 +18,8 @@ import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js"
 import { WorkerSessionClosureUnprovedError } from "../workers/worker-sessions.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
 import { DuoCeremonyReleaseFailedError } from "../gates/duo-ceremony-gate.js";
-import { beginBoundedTask } from "./write-sequencer/bounded-task.js";
-import { executeIdempotencyProbe, type ProbeReadDeps } from "./write-sequencer/idempotency-probe.js";
+import { beginBoundedTask } from "./bounded-task.js";
+import { executeIdempotencyProbe, type ProbeReadDeps } from "./idempotency-probe.js";
 import type { TransactionSessionHost } from "./write-sequencer.js";
 import type { TransactionRuntimeNode } from "./write-resolution-binding.js";
 import { UcpathReadTransactionFindings } from "../../../models/systems/ucpath/read-transaction-findings.js";

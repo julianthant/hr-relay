@@ -1,6 +1,16 @@
 {
   "modules": [
     {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": [
+        "src/backend/runs/lifecycle/run-recovery.ts",
+        "src/backend/runs/lifecycle/run-terminalization.ts"
+      ],
+      "privateImporters": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/*.ts"],
@@ -12,6 +22,35 @@
         "src/backend/storage/sqlite/authority-repositories/run-sessions.ts",
         "src/backend/storage/sqlite/authority-repositories/start-plans.ts",
         "src/backend/storage/sqlite/authority-repositories/worker-pools.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/**"],
+      "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/bounded-task.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/idempotency-probe.ts",
+        "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-sequencer.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/idempotency-probe.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/recovery-activity.ts",
+        "src/backend/runtime/writes/write-recovery.ts",
+        "src/backend/runtime/writes/write-sequencer.ts"
       ],
       "frozenImports": []
     },

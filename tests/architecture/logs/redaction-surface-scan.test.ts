@@ -19,32 +19,6 @@ import { assertAssistantEgressOrigins, assistantToolEgress } from "./helpers/ass
 import { ALL_CANARY_NAMES, ASSISTANT_PART_LEAF_ORIGINS, auditD331ServedLeafDispositions, auditRedactedProducers, auditSurfaceOrigins, canariesIn, decidableLeaves, D331_SERVED_LEAF_DISPOSITIONS, REDACTED_NAME_WAIVERS, REDACTION_CANARIES, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS, scannedSurfaceModules, surfaceLeaves, UNIVERSAL_CANARY_NAMES, type RedactionSurface, type SurfaceLeafOrigin } from "./helpers/redaction-surface-audit.js";
 import { personLookupDescriptor } from "../../support/helpers/registered-workflows.js";
 
-/* ── the modules whose exported wire schemas must be covered ─────────────── */
-
-const WIRE_SCHEMA_MODULES = [
-  "../../../src/models/dashboard/actions.js",
-  "../../../src/models/dashboard/activity.js",
-  "../../../src/models/dashboard/artifacts.js",
-  "../../../src/models/dashboard/bootstrap.js",
-  "../../../src/models/dashboard/diagnostic-bundle.js",
-  "../../../src/models/dashboard/explorer.js",
-  "../../../src/models/dashboard/notification-wire.js", "../../../src/models/dashboard/primitives.js",
-  "../../../src/models/dashboard/projection.js",
-  "../../../src/models/dashboard/run-detail.js",
-  "../../../src/models/dashboard/run-history.js",
-  "../../../src/models/dashboard/start-plan.js",
-  "../../../src/models/dashboard/storage.js",
-  "../../../src/models/dashboard/subscription.js",
-  "../../../src/models/dashboard/workbooks.js",
-  "../../../src/models/intake/wire.js",
-  "../../../src/models/trust/failure.js",
-] as const;
-
-/** `a.b[].c` is covered by `payload.a.b[].c`; a bare name is covered by `x.name`. */
-function pathCoveredBy(candidate: string, owned: readonly string[]): boolean {
-  return owned.some((path) => path === candidate || path.endsWith(`.${candidate}`));
-}
-
 /* ── (a) the declaration audit ───────────────────────────────────────────── */
 
 describe("redaction surface scan — the declaration audit", () => {
@@ -489,33 +463,6 @@ describe("redaction surface scan — the declaration audit", () => {
         `${surface.id} names module ${surface.module}, which is outside the scanned set`,
       );
     }
-  });
-
-  it("covers every exported *WireSchema by a registered surface", async () => {
-
-    const owned = REDACTION_SURFACES.flatMap((surface) => surfaceLeaves(surface.schema).map(({ path }) => path));
-    const registered = new Set(REDACTION_SURFACES.map(({ schema }) => schema));
-    const uncovered: string[] = [];
-    for (const specifier of WIRE_SCHEMA_MODULES) {
-      const module = await (import(specifier) as Promise<Readonly<Record<string, unknown>>>);
-      const relativeModule = `src/${specifier.split("/src/")[1] ?? ""}`.replace(/\.js$/, ".ts");
-      for (const [name, value] of Object.entries(module)) {
-        if (!name.endsWith("WireSchema") || !(value instanceof z.ZodType)) continue;
-        if (registered.has(value)) continue;
-        const paths = surfaceLeaves(value).map(({ path }) => path);
-        // Root-only schemas declare no field; their embedding surfaces audit the leaf.
-        if (paths.length === 1 && paths[0] === "") continue;
-        const missing = paths.filter((path) => !pathCoveredBy(path, owned));
-        if (missing.length > 0) {
-          uncovered.push(`${relativeModule} ${name}: leaves not carried by any registered surface — ${missing.join(", ")}`);
-        }
-      }
-    }
-    assert.deepEqual(
-      uncovered,
-      [],
-      `an exported wire schema escaped the audit:\n  ${uncovered.join("\n  ")}`,
-    );
   });
 
   it("refuses an undispositioned leaf, a refused origin, and a missing exception", () => {

@@ -178,6 +178,7 @@ afterEach_m0(_afterEachFixture0);
     const feed = commandResultFeedEntry_m0({
       settlement,
       targetRunId: runId,
+      partitionDay: "2026-08-03",
       expectedVersion: 1,
       commandId: result.commandId,
       subject: "Test Run",

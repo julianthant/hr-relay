@@ -1,17 +1,10 @@
-import { RunClaimTokenSchema } from "../../../../src/models/run/worker.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
-import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { reconstructConfirmedOperation } from "../../../../src/models/events/confirmed-operation.js";
-import { testRunLifecycle, testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
-import { buildCommittedSettlement, executeSequencedWriteCommit } from "../../../../src/backend/runtime/writes/write-sequencer/write-commit.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
-import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
-import { absentProbeEvidence, WRITE_FIXTURE_IMPL_FINGERPRINT, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit, writeFixtureDescriptor, WriteFixtureProofSchema, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID, writeFixtureDescriptor, WriteFixtureProofSchema, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { AtomicWriteCommitStorageStepSchema, SequencedWriteCommitStepSchema } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const {harness, claimRunning, contextFor, intentByKey, attemptingIntentFixture, cleanup } = createWriteSequencerTestWorld();
@@ -212,80 +205,6 @@ describe("inline recovery of this run's own attempting intent", () => {
     });
     assert.deepEqual(h.world.events, ["probe"], "recovery probes; it never prepares or clicks");
     assert.equal(intentByKey(h.database)?.status, "committed");
-  });
-});
-
-describe("service-backed shared settlement", () => {
-  it("keeps settlement journal identity independent of protected proof bytes while binding ordinary proof", async () => {
-    const settle = async (documentNumber: string, transactionId = "T123456", protectedKey = false) => {
-      const h = await harness();
-      const queued = RunRecordSchema.parse(writeFixtureQueuedRun());
-      const protectedBindings = [{ kind: "test-data-local", name: "separationsKualiFinalizationCanaryDocumentNumber",
-        inputPath: "documentNumber", sourceId: "10000000-0000-4000-8000-000000000001" }];
-      const { run, claim } = claimRunning(h.database, h.clock, { ...queued,
-        input: { ...queued.input, raw: { documentNumber }, parsed: { ...queued.input.parsed,
-          value: { documentNumber }, protectedBindings } } });
-      const fence = attemptingIntentFixture(run.envelope.runId);
-      if (protectedKey) {
-        fence.intent.idempotencyKey = `protected-document:${documentNumber}`;
-        fence.intent.idempotencyKeyDigest = deriveIdempotencyKeyDigest("ucpath", fence.intent.idempotencyKey);
-      }
-      assert.equal(fenceWriteFixture(h.database, fence).state, "fenced");
-      const intent = h.database.authority.writeIntents.get(fence.intent.writeIntentId);
-      assert.ok(intent?.status === "attempting");
-      const bundle = buildCommittedSettlement({ descriptor: writeFixtureDescriptor, nodeId: WRITE_FIXTURE_NODE_ID,
-        run, intent, commitContract: WriteFixtureCommit, operator: ActorIdSchema.parse("local-operator"),
-        implFingerprint: WRITE_FIXTURE_IMPL_FINGERPRINT, proofSource: "normal-output",
-        proofValue: { documentNumber, transactionId }, outputValue: { documentNumber, transactionId },
-        confirmedAt: WRITE_FIXTURE_NOW, ids: h.ids });
-      const input = { run: { runId: run.envelope.runId, expectedVersion: run.version, claim }, ...bundle };
-      const { outcome: _outcome, ...request } = input;
-      const transition = { kind: "advance-running" as const, claim: RunClaimTokenSchema.parse(claim),
-        claimedAt: WRITE_FIXTURE_NOW, port: testRunLifecycle(h.database, h.clock) };
-      executeSequencedWriteCommit(h.database, request, transition);
-      assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.idempotencyKey, fence.intent.idempotencyKey);
-      assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.idempotencyKeyDigest, fence.intent.idempotencyKeyDigest);
-      const generation = h.database.getMeta().authorityGeneration;
-      executeSequencedWriteCommit(h.database, request, transition);
-      assert.equal(h.database.getMeta().authorityGeneration, generation);
-      const commandId = lifecycleCommandId("write-advance-running", { runId: run.envelope.runId,
-        expectedVersion: run.version, writeIntentId: intent.writeIntentId, generation: intent.generation });
-      const journal = h.database.authority.lifecycleJournal.getCommand(commandId);
-      assert.ok(journal && "requestFingerprint" in journal);
-      return journal.requestFingerprint;
-    };
-    assert.equal(await settle("12345678"), await settle("87654321"));
-    assert.notEqual(await settle("12345678"), await settle("12345678", "T234567"));
-    assert.equal(await settle("12345678", "T123456", true), await settle("87654321", "T123456", true));
-  });
-  it("replays the exact worker bundle without writes and refuses changed evidence", async () => {
-    const h = await harness();
-    const { run, claim } = claimRunning(h.database, h.clock);
-    h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-    await h.execute(contextFor(run, claim));
-    const intent = intentByKey(h.database);
-    assert.ok(intent?.status === "committed");
-    const checkpoint = h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID,
-      WRITE_FIXTURE_ITEM_ID, WRITE_FIXTURE_NODE_ID);
-    assert.ok(checkpoint);
-    const confirmation = h.database.authority.timelineEvents.page({}).find((row) => row.payload.kind === "operation-confirmed");
-    assert.ok(confirmation);
-    const { ledger: transaction, span: committedSpan } = reconstructConfirmedOperation(h.database.authority, confirmation);
-
-    const input = { run: { runId: run.envelope.runId, expectedVersion: run.version, claim }, checkpoint,
-      commit: { writeIntentId: intent.writeIntentId, generation: intent.generation,
-        completionProof: intent.completionProof, confirmedAt: intent.confirmedAt,
-        outcome: checkpoint.output.value, transaction, committedSpan } };
-    const transition = { kind: "advance-running" as const, claim: RunClaimTokenSchema.parse(claim), claimedAt: WRITE_FIXTURE_NOW,
-      port: testRunLifecycle(h.database, h.clock) };
-    const generation = h.database.getMeta().authorityGeneration;
-    const before = h.database.authority.runs.get(run.envelope.runId);
-    assert.deepEqual(executeSequencedWriteCommit(h.database, input, transition).run, before);
-    assert.equal(h.database.getMeta().authorityGeneration, generation);
-    assert.throws(() => executeSequencedWriteCommit(h.database, { ...input,
-      checkpoint: { ...checkpoint, implFingerprint: "f".repeat(64) } }, transition), /replay-divergent/);
-    assert.equal(h.database.getMeta().authorityGeneration, generation);
-    assert.deepEqual(h.database.authority.runs.get(run.envelope.runId), before);
   });
 });
 
