@@ -602,7 +602,8 @@ export async function readExactTransactionOnPage(
     const detail = await openFindingDetail(assertCurrent, page, match);
     const { status, requested } = await readTransactionDisplay(assertCurrent, page);
     await detail.assertIdentity();
-    const state = status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
+    const state = status === "Error" || status === "Pushed Back" ? "not-saved"
+      : status === "Withdrawn" ? "withdrawn" : status === "Denied" ? "denied" : "saved";
     const parsed = UcpathExactTransactionResult.safeParse({ state, status, savedDate: requested });
     if (parsed.success) return parsed.data;
     return unreadable(parsed.error.issues.some(issue => issue.path[0] === "status")
