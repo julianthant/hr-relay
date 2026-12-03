@@ -234,3 +234,41 @@ it("opens with one page request and reads the next only when asked", async () =>
   await act(async () => { data?.more?.(); data?.more?.(); });
   assert.equal(requests.length, 2); assert.equal(data?.results.length, 2); assert.equal(data?.more, undefined);
 });
+
+it.each(["responds", "fails"] as const)("keeps the active cursor guarded when a superseded page %s", async outcome => {
+  const oldPage = Promise.withResolvers<ReturnType<typeof page>>();
+  const activePage = Promise.withResolvers<ReturnType<typeof page>>();
+  const requests: (string | undefined)[][] = [];
+  const client = {
+    ...createDashboardClient({ baseUrl: "http://fixture.test" }),
+    searchRuns: async ({ q, cursor: requestedCursor }: CrossDateSearchQueryInput) => {
+      requests.push([q, requestedCursor]);
+      if (requestedCursor === undefined) return page(q === "old" ? 1 : 3, true);
+      return q === "old" ? oldPage.promise : activePage.promise;
+    },
+  };
+  const epoch = {}, workflows: Parameters<typeof workspaceSearchQuery>[1] = [];
+  let data: NavbarData | undefined;
+  function Probe({ query }: { query: string }) {
+    data = useSearchWiring({ client, enabled: true, query, today: "2026-08-03", epoch, workflows });
+    return null;
+  }
+  root = createRoot(document.createElement("div"));
+  for (const query of ["old", "active"]) {
+    await act(async () => root?.render(createElement(Probe, { query })));
+    await pause();
+    await act(async () => { assert.ok(data?.more); data.more(); });
+  }
+  const expected = [["old", undefined], ["old", cursor], ["active", undefined], ["active", cursor]];
+  assert.deepEqual(requests, expected);
+  await act(async () => {
+    if (outcome === "responds") oldPage.resolve(page(2));
+    else oldPage.reject(new Error("old page failed"));
+  });
+  assert.deepEqual(data?.results.map(row => row.id), [result(3).runId]);
+  await act(async () => { assert.ok(data?.more); data.more(); });
+  assert.deepEqual(requests, expected);
+  await act(async () => activePage.resolve(page(4)));
+  assert.deepEqual(data?.results.map(row => row.id), [result(3).runId, result(4).runId]);
+  assert.equal(data?.more, undefined);
+});

@@ -112,6 +112,13 @@
       "folder": "src/models/trust",
       "interfaces": ["src/models/trust/evidence-classification.ts"],
       "private": ["src/models/trust/evidence-classification/*.ts"],
+      "privateImporters": ["src/models/trust/evidence-classification.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/models/trust",
+      "interfaces": ["src/models/trust/evidence-classification.ts"],
+      "private": ["src/models/trust/evidence-classification/support/**/*.ts"],
       "frozenImports": []
     },
     {

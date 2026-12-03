@@ -7,13 +7,18 @@ import { manualClock } from "../../../src/rules/time/clock.js";
 import { createChatGptCredentialRepository } from "../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { createBoundProfileFixture, type BoundProfileStorageFixture } from "./admission-fixture.js";
 
-export async function chatGptFixture(ownedAdmission?: RuntimeAdmission, profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture) {
+export function createChatGptFixtureSigningKeys() {
+  return generateKeyPairSync("rsa", { modulusLength: 2048 });
+}
+
+export async function chatGptFixture(ownedAdmission?: RuntimeAdmission,
+  profileFixture: () => Promise<BoundProfileStorageFixture> = createBoundProfileFixture, signingKeys = createChatGptFixtureSigningKeys) {
   const profile = ownedAdmission === undefined ? await profileFixture() : undefined;
   const admission = ownedAdmission ?? profile?.admission;
   if (admission === undefined) throw new Error("actual profile fixture admission required");
   const root = admission.stateRoot;
   const clock = manualClock(new Date("2026-10-12T12:00:00.000Z"));
-  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const keys = signingKeys();
   const jwk = { ...keys.publicKey.export({ format: "jwk" }), kid: "fixture-key", alg: "RS256", use: "sig" };
   let nonce = "", count = 0;
   const calls: { url: string; init: RequestInit }[] = [];

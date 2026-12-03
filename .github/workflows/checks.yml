@@ -58,18 +58,30 @@ jobs:
             const policy = (command, payload) => JSON.parse(execFileSync('node', [
               '--import', 'tsx', 'scripts/test/ci-plan.ts', command, JSON.stringify(payload),
             ], { encoding: 'utf8' }));
-            const registered = await github.paginate(github.rest.actions.listRepoWorkflows, { ...context.repo, per_page: 100 });
+            const lookup = async (name, request) => {
+              try {
+                return await request();
+              } catch {
+                core.warning(`Could not look up ${name}; using committed file timings.`);
+                return null;
+              }
+            };
+            const registered = await lookup('registered workflows', () =>
+              github.paginate(github.rest.actions.listRepoWorkflows, { ...context.repo, per_page: 100 }));
+            if (registered === null) return;
             const workflows = policy('workflows', registered.map(({ id, path }) => ({ id, path })));
-            const histories = await Promise.all(workflows.map(async workflow_id => {
-              const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
+            const histories = await lookup('workflow history', () =>
+              Promise.all(workflows.map(workflow_id => github.rest.actions.listWorkflowRuns({
                 ...context.repo, workflow_id, status: 'success', per_page: 100,
-              });
-              return workflow_runs.map(({ id, created_at, conclusion }) => ({ id, created_at, conclusion }));
-            }));
-            for (const run_id of policy('history', { currentRunId: context.runId, runs: histories.flat() })) {
-              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              }))));
+            if (histories === null) return;
+            const runs = histories.flatMap(({ data: { workflow_runs } }) =>
+              workflow_runs.map(({ id, created_at, conclusion }) => ({ id, created_at, conclusion })));
+            for (const run_id of policy('history', { currentRunId: context.runId, runs })) {
+              const artifacts = await lookup('run artifacts', () => github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
                 ...context.repo, run_id, per_page: 100,
-              });
+              }));
+              if (artifacts === null) return;
               if (policy('artifact', artifacts.map(({ name, expired }) => ({ name, expired })))) {
                 core.setOutput('run', String(run_id));
                 core.info(`Balancing from successful CI run ${run_id}`);
