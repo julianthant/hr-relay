@@ -120,6 +120,96 @@ it('maps a draft\'s columns in the side panel, copies them to the worksheets wit
   assert.ok(host.querySelector('li[aria-label="Roster.xlsx"]'), 'back on the library');
 });
 
+it('bounds a large preview while reaching, finding, mapping and copying rows outside its first view', async () => {
+  const rowCount = 3_000;
+  const rows = [{ id: 'header', cells: [{ value: 'Contact' }, { value: 'Note' }] }, ...Array.from({ length: rowCount }, (_, index) => ({
+    id: `row-${index}`, cells: [{ value: `Contact ${index + 1}` }, { value: index === rowCount - 1 ? 'Last result' : 'Example' }],
+  }))];
+  const inactiveValue = vi.fn(() => 'Archive only');
+  wiring.read = async () => ({ name: 'Large.xlsx', themes: [], hasFormulas: false, sheets: [
+    { id: 'current', name: 'Current', width: 2, hidden: [], rows },
+    { id: 'archive', name: 'Archive', width: 2, hidden: [], rows: [...rows.slice(0, -1), { id: 'archive-row', cells: [{ get value() { return inactiveValue(); } }, { value: 'Archived' }] }] },
+  ] });
+  wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
+  await render();
+  await pick('Large.xlsx');
+  const table = host.querySelector('section[aria-label="Preview"] table');
+  assert.ok(table);
+  assert.ok(table.querySelectorAll('tbody tr').length < 100, 'only a bounded window mounts');
+  assert.doesNotMatch(table.textContent ?? '', /Last result/u);
+  assert.equal(inactiveValue.mock.calls.length, 0, 'worksheet labels use headers and bindings');
+
+  const scroller = table.parentElement;
+  assert.ok(scroller);
+  await act(async () => {
+    scroller.scrollTop = 1_600;
+    scroller.dispatchEvent(new Event('scroll'));
+  });
+  const firstVisibleNumber = table.querySelector('tbody tr:not([aria-hidden]) td:first-child')?.textContent;
+  assert.ok(Number(firstVisibleNumber) > 1, 'scrolling advances the window');
+  assert.ok(table.querySelectorAll('tbody tr').length < 100);
+
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+  assert.ok(search);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'last result');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.equal(scroller.scrollTop, 0);
+  const match = [...table.querySelectorAll('tbody tr')].find(row => row.textContent?.includes('Last result'));
+  assert.equal(match?.textContent, '3000Contact 3000Last result');
+
+  await click(host.querySelector('button[aria-label="Email column, not mapped"]'));
+  await click([...document.body.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent?.startsWith('Contact')));
+  assert.equal(table.querySelector('th[data-marked]')?.textContent, 'Contact');
+  await click(button('Use for all 2 worksheets'));
+  await click(host.querySelector('button[aria-label="Worksheet"]'));
+  assert.deepEqual([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].map(node => node.textContent), ['Current1 of 1', 'Archive1 of 1']);
+  assert.equal(inactiveValue.mock.calls.length, 0, 'applying mappings does not format inactive rows');
+
+  const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
+  vi.stubGlobal('ClipboardItem', class { constructor(readonly formats: Record<string, Blob>) {} });
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write } });
+  try {
+    const [contact, note] = table.querySelectorAll('tbody td:not(:first-child)');
+    assert.ok(contact && note);
+    await act(async () => {
+      contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    await act(async () => {
+      note.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
+      window.dispatchEvent(new MouseEvent('mouseup'));
+    });
+    await click(button('Copy'));
+    assert.equal(write.mock.calls.length, 1);
+    assert.equal(await write.mock.calls[0][0][0].formats['text/plain'].text(), 'Contact 3000\tLast result');
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('brings a mapped column outside a wide preview window into view', async () => {
+  const width = 80;
+  wiring.read = async () => ({ name: 'Wide.xlsx', themes: [], hasFormulas: false, sheets: [{ id: 'wide', name: 'Wide', width, hidden: [], rows: [
+    { id: 'header', cells: Array.from({ length: width }, (_, column) => ({ value: `Heading ${column + 1}` })) },
+    { id: 'sample', cells: Array.from({ length: width }, (_, column) => ({ value: `Value ${column + 1}` })) },
+  ] }] });
+  wiring.compatibility = { workflows: [{ requiredWorkbookFields: ['email'] }] };
+  await render();
+  await pick('Wide.xlsx');
+  const table = host.querySelector('section[aria-label="Preview"] table');
+  assert.ok(table);
+  assert.ok(table.querySelectorAll('thead th').length < 30);
+  assert.doesNotMatch(table.textContent ?? '', /Heading 80/u);
+  await click(host.querySelector('button[aria-label="Email column, not mapped"]'));
+  await click([...document.body.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent?.startsWith('Heading 80')));
+  assert.equal(table.querySelector('th[data-marked]')?.textContent, 'Heading 80');
+  assert.equal(table.querySelector('td[data-marked]')?.textContent, 'Value 80');
+  assert.ok(table.querySelectorAll('thead th').length < 30);
+});
+
 it('locks Discard while Add saves, and adds the next file as itself after an unconfirmed add was discarded', async () => {
   const sheet = { id: 'people', name: 'People', width: 1, hidden: [], rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] };
   wiring.read = async () => ({ name: 'file', themes: [], hasFormulas: false, sheets: [sheet] });
