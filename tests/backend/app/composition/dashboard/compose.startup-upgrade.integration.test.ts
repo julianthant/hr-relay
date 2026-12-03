@@ -14,7 +14,7 @@ import { composeDashboardApplication,composeDashboardRuntime } from "../../../..
 import * as notificationHealthOwner from "../../../../../src/backend/app/composition/dashboard/notification-health.js";
 import * as notificationOwner from "../../../../../src/backend/app/composition/dashboard/notifications.js";
 import * as credentialInventoryOwner from "../../../../../src/backend/app/composition/profile-credential-inventory.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { prepareApplicationDataWorkspace } from "../../../../../src/backend/app/composition/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSession } from "../../../../../src/backend/profiles/profile-session.js";

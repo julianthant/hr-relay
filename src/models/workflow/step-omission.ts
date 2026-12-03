@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { JsonObject, JsonValue } from "../../rules/validation/canonical-json.js";
 import { JsonValueSchema } from "../../rules/validation/canonical-json.js";
-import { EID_PATTERN, type IsoInstant } from "../../rules/identity/ids.js";
+import { DateOnlySchema, EID_PATTERN, type IsoInstant } from "../../rules/identity/ids.js";
 import { I9ReadSection2Signer, I9SignerOutputSchema, manualI9Signer } from "../systems/i9/read-section2-signer.js";
 import { CRM_MANUAL_RECORDS_EXAMPLE, crmManualRecordsIssue } from "../workflows/crm-doc-download/manual-records.js";
 import { OCR_MANUAL_DOCUMENT_EXAMPLE, OCR_MANUAL_PAGE_EXAMPLE, parseManualOcrDocumentValues, parseManualOcrPageValues } from "../workflows/ocr-page/input.js";
@@ -61,7 +61,17 @@ export const StepOmissionFormSchema = z.strictObject({
 export type StepOmissionForm = z.infer<typeof StepOmissionFormSchema>;
 
 const US_DATE_PATTERN = /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/u;
-export const UsDateFactSchema = z.string().regex(US_DATE_PATTERN, "a date fact must be MM/DD/YYYY");
+
+/** The operator's MM/DD/YYYY as an ISO date, or undefined for an invalid date. */
+export function parseUsDateFact(text: string): string | undefined {
+  if (!US_DATE_PATTERN.test(text)) return undefined;
+  const [month, day, year] = text.split("/");
+  return DateOnlySchema.safeParse(`${year}-${month}-${day}`).data;
+}
+
+const usDateCalendarCheck = z.refine<string>((text) => parseUsDateFact(text) !== undefined,
+  "a date fact must be a valid calendar date in MM/DD/YYYY");
+export const UsDateFactSchema = z.string().check(usDateCalendarCheck);
 export const IsoDateFactSchema = z.iso.date();
 export const EidFactSchema = z.string().regex(EID_PATTERN, "an employee id fact must be eight digits beginning with 10");
 
@@ -169,7 +179,8 @@ function impliedStringCheck(facts: TextFacts, check: z.core.$ZodCheckDef): boole
 function stringLeafTakes(facts: TextFacts, leaf: z.core.$ZodString): boolean {
   const def: z.core.$ZodStringDef & Partial<z.core.$ZodCheckStringFormatDef> = leaf._zod.def;
   if (def.check === "string_format" && def.format !== undefined && !impliedStringFormat(facts, def.format, def.pattern)) return false;
-  return (def.checks ?? []).every((check) => impliedStringCheck(facts, check._zod.def));
+  return (def.checks ?? []).every((check) =>
+    (facts.pattern === US_DATE_PATTERN && check === usDateCalendarCheck) || impliedStringCheck(facts, check._zod.def));
 }
 
 function integerLeafTakes(min: number | undefined, leaf: z.core.$ZodNumber): boolean {

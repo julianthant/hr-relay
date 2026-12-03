@@ -29,14 +29,6 @@ const ALLOWLIST: Readonly<Record<string, string>> = {
     "Credential inventory scans every migration table of a profile store; moves to a storage repository.",
   "src/backend/app/composition/profile-credential-inventory.ts#composeStoppedControlCredentialInventory.assess.observe sql":
     "Stopped-control inventory scans every migration table of a source store; moves to a storage repository.",
-  "src/backend/app/composition/storage-compose.ts#composeProfileActivity.requestShutdown transaction":
-    "Shutdown holds run admission and settles active runs in one transaction.",
-  "src/backend/app/composition/storage-compose.ts#composeSelectedProfileStorage transaction":
-    "Selected-profile boot seeds the runtime config snapshot when none exists.",
-  "src/backend/app/composition/storage-compose.ts#composeProfileRuntime.session.idleFence.withIdleProfile transaction":
-    "Duo re-enrolment checks the profile switch is idle inside the same transaction.",
-  "src/backend/app/composition/storage-compose.ts#composeProfileRuntime.drainForLogout.completion transaction":
-    "Logout holds run admission against the current runtime generation.",
   "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime.bound.workerId transaction":
     "Worker slot lookup checks runtime currency and the slot's pool before binding.",
   "src/backend/app/composition/worker-compose.ts#composeOwnedWorkerRuntime transaction":

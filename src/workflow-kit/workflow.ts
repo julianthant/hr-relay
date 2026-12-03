@@ -45,7 +45,7 @@ import {
   CoordinatorPolicySchema,
 } from "../models/workflow/completion.js";
 import type { GraphNodeBase, RuntimeFlowNode } from "../models/workflow/graph.js";
-import { WorkflowSurfacesSchema, parseInputRunText, toRawSubmission } from "../models/workflow/ingress.js";
+import { WorkflowSurfacesSchema, entryRuleFields, parseInputRunText, toRawSubmission } from "../models/workflow/ingress.js";
 import type { InputRunSurface, WorkflowSurfaces } from "../models/workflow/ingress.js";
 import {
   ArtifactSinkIdSchema,
@@ -611,17 +611,16 @@ function assertInputRunExamples(id: string, input: z.ZodType, inputRun: InputRun
 function assertSurfaceFields(id: string, input: z.ZodType, surfaces: WorkflowSurfaces, protectedInputs: readonly ProtectedInputDeclaration[]): void {
   const inputRun = surfaces.inputRun;
   if (inputRun !== undefined) {
-    for (const rule of inputRun.parser.rules) {
-      assertSchemaOffersPath(input, rule.emit, `${id}: input-run parser rule`);
-    }
-    for (const constant of inputRun.parser.constants ?? []) {
+    const ruleFields = inputRun.parser.rules.flatMap(entryRuleFields);
+    const constants = [...inputRun.parser.constants ?? [], ...inputRun.parser.rules.flatMap(rule => rule.constants ?? [])];
+    for (const field of ruleFields) assertSchemaOffersPath(input, field, `${id}: input-run parser rule`);
+    for (const constant of constants) {
       assertSchemaOffersPath(input, constant.field, `${id}: input-run parser constant`);
     }
     for (const declaration of protectedInputs) {
       for (const inputPath of protectedDeclarationPaths(declaration)) {
         assertSchemaOffersPath(input, inputPath, `${id}: protected input`);
-        if (inputRun.parser.rules.some((rule) => rule.emit === inputPath)
-          || inputRun.parser.constants?.some((constant) => constant.field === inputPath)) {
+        if (ruleFields.includes(inputPath) || constants.some((constant) => constant.field === inputPath)) {
           throw new Error(`${id}: protected input ${inputPath} cannot be supplied by the browser parser`);
         }
       }

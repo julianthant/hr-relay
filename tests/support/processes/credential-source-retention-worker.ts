@@ -181,7 +181,7 @@ async function runWorkerNativeOpening() {
   const { DatabaseSync } = await import("node:sqlite");
   const { createBoundProfileFixture, boundProfileCredentials } = await import("../helpers/admission-fixture.js");
   const { composeWorkerRuntime } = await import("../../../src/backend/app/composition/worker-compose.js");
-  const { composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/profile-runtime.js");
   const { RuntimeCustodyUncertainError } = await import("../../../src/backend/storage/maintenance/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../src/backend/storage/sqlite/authority-database.js");
   const { AuthoritySourceClosureUnprovedError } = await import("../../../src/backend/storage/source-closure.js");
@@ -398,7 +398,7 @@ async function runLogout(): Promise<void> {
   const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
   const { acquireEntrypointAdmission } = await import("../../../src/backend/storage/admission/bootstrap-admission.js");
   const { OldBuildRuntimeArtifactsError } = await import("../../../src/backend/storage/admission/process-root.js");
-  const { composeProfileRuntime, composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/storage-compose.js");
+  const { composeProfileRuntime, composeSelectedProfileStorage } = await import("../../../src/backend/app/composition/profile-runtime.js");
   const { initializeRegisteredPersonStores } = await import("../../../src/backend/app/composition/startup-person-stores.js");
   const { AuthorityDatabase } = await import("../../../src/backend/storage/sqlite/authority-database.js");
   const { LogoutOperationSchema, LogoutSettlementSchema } = await import("../../../src/models/profiles/profile.js");

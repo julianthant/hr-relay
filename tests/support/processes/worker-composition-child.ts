@@ -5,7 +5,7 @@ import { statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { z } from "zod";
 import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
-import { captureSelectedProfileStorage } from "../../../src/backend/app/composition/storage-compose.js";
+import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";

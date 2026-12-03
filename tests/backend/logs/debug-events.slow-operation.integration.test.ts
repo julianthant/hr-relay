@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "vitest";
-import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";

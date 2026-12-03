@@ -3,6 +3,9 @@ import { ASSISTANT_START_ROWS_MAX } from "../../../../models/dashboard/assistant
 import { referenceSchema, type AssistantPlugin } from "../plugin.js";
 
 export const AssistantSessionOutputSchema = z.strictObject({ runs: z.array(referenceSchema("R")).min(1).max(ASSISTANT_START_ROWS_MAX) });
+export const SeparationsCrossCheckArguments = z.strictObject({
+  workflow: z.literal("separations-cross-check"), entries: z.tuple([referenceSchema("S")]),
+});
 
 export function sessionsPlugin(): AssistantPlugin {
   const parameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX) });
@@ -12,7 +15,7 @@ export function sessionsPlugin(): AssistantPlugin {
     parameters, output: AssistantSessionOutputSchema, privacy: [],
     request(value, context) {
       const { workflow, entries } = parameters.parse(value);
-      return { workflowId: workflow, entries: entries.map(entry => context.references.expandArgument(entry, ["E", "P"])) };
+      return { workflowId: workflow, entries: entries.map(entry => context.references.expandArgument(entry, ["E", "P", "X"])) };
     },
   }] };
 }

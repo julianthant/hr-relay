@@ -1,5 +1,4 @@
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
-import { DateOnlySchema, ScenarioIdSchema } from "../../../../rules/identity/ids.js";
 import {
   UCPATH_SMART_HR_CONTINUE_BUTTON,
   UCPATH_SMART_HR_CREATE_TRANSACTION_BUTTON,
@@ -21,9 +20,13 @@ import {
   UCPATH_SMART_HR_TRANSACTION_COMMENTS_FIELD,
   UCPATH_SMART_HR_TRANSACTION_DATE_INPUT,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import {
+  SMART_HR_FIXTURE_EVIDENCE,
+  SMART_HR_LIVE_EVIDENCE,
+  SS_EMPLID_PORT_KEY,
+  terminationVerification,
+} from "./smart-hr-verification.js";
 
-export const SMART_HR_FIXTURE_EVIDENCE = "tests/support/fixtures/ui/ucpath/smart-hr-termination.fixture.json";
-export const SMART_HR_LIVE_EVIDENCE = "tests/support/fixtures/ui/ucpath/smart-hr-termination.live.json";
 const WIZARD_SCENARIO = "ui/ucpath-smart-hr-termination-wizard";
 const SWEEP_SCENARIO = "ui/ucpath-smart-hr-pending-sweep";
 const TEMPLATE_PORT_KEY = "smartHR.templateInput()";
@@ -37,17 +40,6 @@ const OVERRIDE_LDW_PORT_KEY = "termination.overrideLastDateWorkedCheckbox()";
 const LAST_DATE_WORKED_PORT_KEY = "termination.lastDateWorkedInput()";
 const INITIATOR_COMMENTS_PORT_KEY = "comments.commentsTextarea()";
 const TRANSACTION_COMMENTS_PORT_KEY = "comments.initiatorCommentsTextarea()";
-export const SS_EMPLID_PORT_KEY = "ssSmartHRTransactions.emplIdInput()";
-
-export function terminationVerification(scenario: string, legacyKey: string) {
-  return {
-    verifiedAt: DateOnlySchema.parse("2026-08-14"),
-    fixtureEvidenceRef: SMART_HR_FIXTURE_EVIDENCE,
-    liveReadOnlyEvidenceRef: SMART_HR_LIVE_EVIDENCE,
-    scenarios: [ScenarioIdSchema.parse(scenario)],
-    portMapRows: [{ system: "ucpath" as const, legacyKey }],
-  };
-}
 
 export const UCPATH_SMART_HR_TEMPLATE_ROWS = deepFreeze({
   screens: [
