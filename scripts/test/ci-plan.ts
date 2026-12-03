@@ -2,8 +2,9 @@ import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
 
 const suiteNames = ["unit", "integration", "architecture"] as const;
+const workflowSchema = z.enum(["fast", "feasibility", "portable", "release", "full"]);
 const contextSchema = z.object({
-  workflow: z.enum(["fast", "portable", "release", "full"]), event: z.enum(["pull_request", "push", "workflow_dispatch", "schedule"]),
+  workflow: workflowSchema, event: z.enum(["pull_request", "push", "workflow_dispatch", "schedule"]),
   base: z.string(), head: z.string(), draft: z.boolean(), filters: z.record(z.string(), z.string()),
   affected: z.object({ core: z.boolean(), shardCount: z.number().int().nonnegative(),
     shards: z.array(z.array(z.string().startsWith("tests/")).min(1)) }).optional(),
@@ -14,7 +15,7 @@ const matrixSchema = z.object({ include: z.array(z.object({
   files: z.array(z.string().startsWith("tests/")).min(1).optional(),
 })) });
 export const ciPlanSchema = z.object({
-  workflow: z.enum(["fast", "portable", "release", "full"]), fullRelease: z.boolean(),
+  workflow: workflowSchema, fullRelease: z.boolean(),
   lint: z.boolean(), perf: z.boolean(), smoke: z.boolean(),
   unit: z.boolean(), integration: z.boolean(), architecture: z.boolean(),
   ubuntu: matrixSchema, macos: matrixSchema,
@@ -25,6 +26,18 @@ export type CiPlan = z.infer<typeof ciPlanSchema>;
 
 export function createCiPlan(input: unknown): CiPlan {
   const context = contextSchema.parse(input);
+  const jobs = (suite: z.infer<typeof matrixSchema>["include"][number]["suite"], shards: number) =>
+    Array.from({ length: shards }, (_, i) => ({ suite, shard: i + 1, shards }));
+  if (context.workflow === "feasibility") {
+    if (context.event !== "push" || !context.head.startsWith("feasibility/") || context.affected !== undefined) {
+      throw new Error("Feasibility CI requires a push to a feasibility branch without affected-test selection.");
+    }
+    const ubuntu = jobs("architecture", 2);
+    return ciPlanSchema.parse({ workflow: context.workflow, fullRelease: false,
+      lint: false, perf: false, smoke: false, unit: false, integration: false, architecture: true,
+      ubuntu: { include: ubuntu }, macos: { include: [] }, testJobs: ubuntu.length,
+    });
+  }
   const manual = context.event === "workflow_dispatch";
   const fast = context.workflow === "fast";
   const full = context.workflow === "full";
@@ -61,8 +74,6 @@ export function createCiPlan(input: unknown): CiPlan {
     selected.integration = false;
     selected.architecture = false;
   }
-  const jobs = (suite: z.infer<typeof matrixSchema>["include"][number]["suite"], shards: number) =>
-    Array.from({ length: shards }, (_, i) => ({ suite, shard: i + 1, shards }));
   const ubuntu = [
     ...(selected.unit ? jobs("unit", 3) : []),
     ...(selected.architecture ? jobs("architecture", 2) : []),

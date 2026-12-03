@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { WORKSHEET_ROW_CHOICE_GATE, WorksheetRowChoiceSchema } from "../../../models/processing/workbooks/reference-choice.js";
+import { deriveSchemaHash, schemaBoundValueSchema } from "../../../models/validation/schema-bound-value.js";
+import { EmergencyContactCanonicalInput } from "../../../models/workflows/emergency-contact/input.js";
+import { authenticateRootRun } from "./delegation-root-authority.js";
 import { RunContinuationRefusedError } from "./run-continuation.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -9,7 +13,7 @@ import { RunLifecycleCommandRecordSchema } from "../../../rules/commands/command
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
-import { assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
+import { assertWorkflowDelegationRefreshAuthorization, workflowDelegationAccounting, type DelegationAccountingPlan } from "../../../workflow-kit/workflow.js";
 
 type RefreshEvidenceRepositories = Readonly<{
   lifecycleJournal: Pick<AuthorityRepositories["lifecycleJournal"], "getCommand" | "findAuditByCommand" | "listDelegationRefreshes">;
@@ -118,17 +122,33 @@ export function authenticateDelegationRevisionRefresh(repositories: RefreshEvide
       phase: "settled", retryCommandIds: settled.request.retryCommandIds } }));
 }
 
-export function assertDelegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined) {
-  if (!delegationRefreshEligible(repositories, parent, authorization)) throw new RunContinuationRefusedError("delegation-refresh-owner-ineligible");
+export function delegationAccountingGateScopeAvailable(repositories: AuthorityRepositories, parent: RunRecord, plan: DelegationAccountingPlan): boolean {
+  const gates = repositories.gateResults.listByRun(parent.envelope.runId);
+  const requiresChoice = plan.retain.includes(WORKSHEET_ROW_CHOICE_GATE) && parent.envelope.workflow === "emergency-contact"
+    && EmergencyContactCanonicalInput.parse(parent.input.parsed.value).rosterChoice === "required";
+  if (!requiresChoice) return gates.length === 0 && parent.envelope.startAt === undefined;
+  const gate = gates[0];
+  if (gates.length !== 1 || gate?.nodeId !== WORKSHEET_ROW_CHOICE_GATE || !("commandId" in gate)
+    || parent.envelope.startAt === undefined || repositories.commands.get(gate.commandId)?.type !== "resolve-workbook-reference-row") return false;
+  schemaBoundValueSchema(WorksheetRowChoiceSchema, deriveSchemaHash(WorksheetRowChoiceSchema, "output")).parse(gate.result);
+  // Root authority authenticates the resolution and binds the cursor to the original gate park.
+  authenticateRootRun(repositories, parent);
+  return true;
 }
 
-export function delegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined): boolean {
+export function assertDelegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined, retryNodeId?: string) {
+  if (!delegationRefreshEligible(repositories, parent, authorization, retryNodeId)) throw new RunContinuationRefusedError("delegation-refresh-owner-ineligible");
+}
+
+export function delegationRefreshEligible(repositories: AuthorityRepositories, parent: RunRecord, authorization: object | undefined, retryNodeId?: string): boolean {
   assertWorkflowDelegationRefreshAuthorization(authorization, parent);
   const accounting = authorization === undefined ? undefined : workflowDelegationAccounting(authorization, parent);
+  const retryAccounting = retryNodeId === undefined || retryNodeId === accounting?.joinNodeId ? accounting : undefined;
   authenticateDelegationRefresh(repositories, parent);
   if (repositories.ocrReviews.snapshots(parent.envelope.runId).length !== 0 || parent.cancelRequested === true
     || repositories.writeIntents.listByRun(parent.envelope.runId).length !== 0
-    || repositories.gateResults.listByRun(parent.envelope.runId).length !== 0) return false;
+    || (retryAccounting === undefined ? repositories.gateResults.listByRun(parent.envelope.runId).length !== 0
+      : !delegationAccountingGateScopeAvailable(repositories, parent, retryAccounting))) return false;
   if (parent.lifecycle.state === "queued" && parent.delegationRefresh !== undefined) return true;
   if (parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done" && parent.completion?.kind === "done") {
     const result = repositories.runResults.get(parent.envelope.runId);
@@ -158,12 +178,12 @@ export function admitDelegationRefresh(repositories: AuthorityRepositories, retr
   const manifest = repositories.delegationManifests.get(retry.manifestId);
   const parent = manifest === undefined ? undefined : repositories.runs.get(manifest.parentRunId);
   if (parent === undefined || parent.version !== retry.parentVersion) throw new Error("delegation-refresh-owner-stale");
-  assertDelegationRefreshEligible(repositories, parent, authorization);
   retryCommand(repositories, retry.commandId, parent);
   const pending = parent.delegationRefresh?.phase === "waiting" ? parent.delegationRefresh : undefined;
   const nodeId = repositories.lifecycleJournal.getCommand(retry.invocationCommandId);
   if (nodeId === undefined || !("kind" in nodeId) || nodeId.kind !== "run-lifecycle") throw new Error("delegation-refresh-invocation-unavailable");
   const invocation = z.object({ nodeId: z.string() }).parse(nodeId.request);
+  assertDelegationRefreshEligible(repositories, parent, authorization, invocation.nodeId);
   const base = { runId: parent.envelope.runId, expectedVersion: parent.version,
     definitionFingerprint: parent.envelope.contractFingerprint, claimGeneration: parent.claimGeneration };
   let request: RefreshRequest;
