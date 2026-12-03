@@ -111,7 +111,6 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
     if (current === undefined || !respawnOpen || view.state !== "exited" || view.exit?.outcome !== "crashed" || view.exit.settlement !== "settled") return;
     if (respawned.has(view.member.workerId) || !queuedWork(view.member.workflowId)) return;
     respawned.add(view.member.workerId);
-    // onChange runs only after settleExit, so the replacement starts against a settled crash.
     void current.start(view.member).catch((error: unknown) => { input.onFault(fault(error), { workerId: view.member.workerId }); });
   };
   const pool = createWorkerPool({
@@ -275,7 +274,8 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
 }
 
 // Spawn absolute argv without a shell; inherited stderr keeps bootstrap failures visible.
-export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>, logWriter?: LogWriter): WorkerProcessSpawner {
+export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
+  logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
     const child = spawnChildProcess(request.command, [...request.args], {
@@ -284,7 +284,7 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       stdio: ["inherit", "inherit", "inherit", "ipc"],
     });
     let workerMessage: (message: unknown) => void = () => undefined;
-    let exitReconciliation = Promise.resolve();
+    let reconcileExit: WorkerProcessPort["reconcileExit"];
     if (child.pid !== undefined) {
       let logEnabled = false;
       const failLog = (error: unknown) => {
@@ -316,11 +316,11 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
         workerMessage(message);
       });
       nominatim.attach(child, router);
-      child.once("exit", (code, signal) => {
-        if (logWriter !== undefined && (!logReceiver?.drained || code !== 0 || signal !== null)) {
-          exitReconciliation = logWriter.reconcile().catch(logWriter.reportFault);
-        }
-      });
+      if (logWriter !== undefined) reconcileExit = async ({ code, signal }) => {
+        if (logReceiver?.drained && code === 0 && signal === null) return;
+        try { await logWriter.reconcile(); }
+        catch (error) { logWriter.reportFault(error); throw error; }
+      };
       child.once("close", () => router.close());
       let transfer: Promise<void>;
       try { transfer = lock.share(child); lock.observeOwnedChildClosure(child); }
@@ -337,7 +337,8 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       kill: signal => signal === undefined ? child.kill() : child.kill(signal),
       disconnect: () => { if (child.connected) child.disconnect(); },
       onDisconnect: listener => { child.on("disconnect", listener); },
-      onExit: listener => { child.on("exit", (code, signal) => { void exitReconciliation.then(() => listener(code, signal)); }); },
+      onExit: listener => { child.once("exit", listener); },
+      ...(reconcileExit === undefined ? {} : { reconcileExit }),
       onError: listener => { child.on("error", listener); },
       onWorkerMessage: listener => { workerMessage = listener; },
     };
