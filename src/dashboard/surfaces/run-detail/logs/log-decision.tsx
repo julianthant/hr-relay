@@ -4,6 +4,7 @@ import { useContext, useEffect, useState } from "react";
 import { Check, ImageOff } from "lucide-react";
 import { Badge, Table, THead, TBody, TR, TH, TD, Button, DateInput, Field, Input } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
+import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice } from "./decision-card.js";
 import { answeredOutcome, choiceOptions, decisionAnswerValid, recommendedOption, ServedDraftsContext, TYPED_ROW, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
@@ -33,8 +34,13 @@ function Compare({ rows }: { rows: NonNullable<LogDecision["comparison"]> }) {
   </Table>;
 }
 
-const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecision["answered"]> }) => ({ ...answeredOutcome(decision), time: formatTime(decision.answered.at),
-  by: decision.answered.actor.kind === "person" ? decision.answered.actor.name : `assistant on behalf of ${decision.answered.actor.onBehalfOf.name}` });
+const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecision["answered"]> }) => {
+  const { at, actor, evidence } = decision.answered;
+  return { ...answeredOutcome(decision), time: formatTime(at),
+    by: actor.kind === "person" ? actor.name : `assistant on behalf of ${actor.onBehalfOf.name}`,
+    evidenceHref: evidence && routeToSearch({ day: evidence.day, run: evidence.runId, section: "logs", start: false }),
+  };
+};
 
 // The served context line names what is asked; without one, the write outcome is the caution, or the footer note on a failure.
 const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
