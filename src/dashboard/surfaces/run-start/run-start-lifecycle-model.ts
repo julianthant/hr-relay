@@ -5,7 +5,7 @@ import { useViewNavigation, useViewState } from "../../app/navigation/view-route
 import { useToasts } from "../../ds/ui.js";
 import { useDashboardCommandBinding, useDashboardClient } from "../../state/client-context.js";
 import { servedLaunchWorkflows, type WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
-import { heldFingerprint, shownRepeatWarning, useRunDialogMachine, visibleRunDialog, type AuthorityCheck, type LaunchRecovery } from "./run-dialog-model.js";
+import { heldFingerprint, useRunDialogMachine, visibleRunDialog, type AuthorityCheck, type LaunchRecovery } from "./run-dialog-model.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { LaunchDraft } from "./run-launch-draft-model.js";
 import { createRunLaunchService, type RerunLaunchSource } from "./run-launch-model.js";
@@ -239,14 +239,12 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   const fingerprint = heldFingerprint(machine, requestFingerprint);
   const view = visibleRunDialog(machine, fingerprint);
   const plan = view.shown?.plan ?? null;
-  const expiredPlan = view.shown?.expired ?? false;
   const recovery = view.recovery.state === "retained" ? view.recovery.command : null;
   const recoveryError = view.recovery.state === "unreadable" ? view.recovery.message : null;
   const readback = view.recovery.state === "retained" && view.recovery.answer !== undefined;
   const load = view.source.kind === "rerun" ? view.source.load : undefined;
   const snapshot = load?.state === "ready" ? load.snapshot : null;
   const sourceError = load?.state === "failed" ? load.message : null;
-  const warning = shownRepeatWarning(view, fingerprint) ?? null;
   const acknowledgment = load?.state === "ready" ? load.acknowledgment : undefined;
   const busy = view.activity.kind !== "idle";
   const error = requestProblem ?? view.problem ?? null;
@@ -353,7 +351,7 @@ export function useRunStartLifecycle(options: RunStartLifecycleOptions, submitRe
   }, [catalog, selectWorkflow, send, sending, selectedWorkflowRef, lastOpenedWorkflow]);
 
   return {
-    ...form, setRequestProblem, authority, send, fingerprint, view, plan, expiredPlan, recovery, recoveryError,
-    readback, snapshot, sourceError, warning, acknowledgment, busy, error, sending, drawn, draftKept, closeAndReset, pickWorkflow,
+    ...form, setRequestProblem, authority, send, fingerprint, view, plan, recovery, recoveryError,
+    readback, snapshot, sourceError, acknowledgment, busy, error, sending, drawn, draftKept, closeAndReset, pickWorkflow,
   };
 }
