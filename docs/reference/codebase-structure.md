@@ -332,6 +332,7 @@ sit beside their owning families. Shared packages and renderer code do not load 
 | `tests/architecture/logs/helpers/` | Log guards import `redaction-surface-audit.ts` for scanner probes and `assistant-tool-egress.ts` for assistant output checks. |
 | `tests/architecture/runs/` | Run invariants include `operator-mutation-admission.test.ts` for command ingress and `atomic-write-outbox.test.ts` for settlement. |
 | `tests/architecture/runtime/` | Runtime guards include `driver-lease-boundary.test.ts` for driver access and `bounded-task-deadline.test.ts` for execution budgets. |
+| `tests/architecture/storage/` | Storage guards cover SQLite table and transaction ownership, authority boundaries, lifecycle SQL, and recovery. Start with `table-sql-owner.test.ts` for table and transaction ownership. |
 | `tests/architecture/tooling/` | Repository tooling guards include `guard-manifest.test.ts` for coverage and `folder-guides.test.ts` for navigation. |
 | `tests/architecture/workflow-kit/` | Workflow definition guards include `descriptor-coverage.test.ts` and `strict-boundary-schemas.test.ts`. |
 
