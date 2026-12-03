@@ -6,7 +6,6 @@ import {
   AssistantModelPreferenceCommandRequestSchema,
   BulkRunCommandRequestSchema,
   BulkRunCommandResponseSchema,
-  CommandRequestSchema,
   CommandResultSchema,
   needsWorkerCapacity,
   type BulkRunCommandOutcome,
@@ -16,6 +15,7 @@ import {
   type CommandResult,
   type RunWorkerStartupFailure,
 } from "../../../rules/commands/commands.js";
+import { parseCommand, safeParseCommand } from "../../../rules/commands/parse-command.js";
 import type { CommandKernel } from "./command-kernel.js";
 import type { RunQueueProjection } from "../projections/run-queue-projection.js";
 import { errorText } from "../lifecycle/support.js";
@@ -64,7 +64,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
       if (result.state !== "applied") return;
       // The kernel already validated the request exhaustively; this re-parse
       // only recovers the typed view the emission step dispatches on.
-      const request = CommandRequestSchema.parse(input);
+      const request = parseCommand(input);
       if (request.family === "application") {
         for (const target of request.payload.targets) deps.projection.refreshRun(target.runId);
         return;
@@ -129,7 +129,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
     if (WorkerBrowserSniffSchema.safeParse(input).success) {
       return deps.kernel.executeWorkerPool(input);
     }
-    const parsed = CommandRequestSchema.safeParse(input);
+    const parsed = safeParseCommand(input);
     if (parsed.success && parsed.data.family === "application") {
       const result = executeOne(input);
       if (result.state === "applied" && parsed.data.type === "pause-all-and-quit") deps.quitAccepted?.();
@@ -195,7 +195,7 @@ export function createDashboardCommandService(deps: DashboardCommandServiceDeps)
         let result: CommandResult;
         try {
           result = executeOne(child, request.bulkCommandId);
-          const typed = CommandRequestSchema.parse(child);
+          const typed = parseCommand(child);
           if (deps.startWorkerCapacity !== undefined && (result.state === "applied" || result.state === "already-applied") && needsWorkerCapacity(typed)) {
             const workflow = deps.startWorkerCapacity.workflowOf(typed);
             if (workflow !== undefined) {

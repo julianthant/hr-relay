@@ -215,10 +215,11 @@ Paths in this table are relative to `src/backend/`.
 | `src/rules/storage/restore-eligibility.ts` | Whether one verified backup is restorable: its schema must be one automatic restore opens, the current authority must be inspectable and the backup must prove the current person. `backend/storage/sqlite/storage-doctor.ts` asks it per candidate. |
 | `src/rules/storage/upgrade-journal.ts` | Authority schema upgrade journal: the state derived from the `database_upgrades` rows and the transition table each writer checks before it appends `baseline` or `settled`. |
 | `src/rules/` | Import pure decisions from their owner, such as `runs/run-status.ts` for status or `time/clock.ts` for time. |
-| `src/rules/commands/` | Import request schemas, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-records.ts` holds records and results shared across families, and `command-effects.ts` classifies command effects. |
+| `src/rules/commands/` | Parse command requests through `parse-command.ts`. Import schemas for composition and type inference, records, results, and effects through `commands.ts`. Private `families/` files hold the request schemas and union, `command-records.ts` holds records and results shared across families, and `command-effects.ts` classifies command effects. |
 | `src/rules/separations/` | Import `write-plan.ts` for the pure termination plan or `identity-evidence.ts` for identity matching. |
 | `src/rules/separations/separation-dates.ts` | Separation planning, timecard windows, and date reconciliation. |
 | `src/rules/time/separation-calendar.ts` | Separation date format validation, UTC calendar arithmetic, and Pacific calendar days. |
+| `src/rules/write-safety/` | `negative-settlement.ts` evaluates recovery probe evidence and owns the settlement schemas. `write-safety.ts` owns binding proofs, digests, and intent and attempt records. |
 | `src/workflow-kit/` | Import `workflow-definition.ts` to define or compile a workflow and `task.ts` to declare a task. |
 | `src/workflow-kit/workflow-definition.ts` | `defineWorkflow` and `compileWorkflow`. |
 | `src/workflow-kit/workflow-projections.ts` | Private descriptor helpers for runtime nodes, steps, omissions, start rows, timelines, purposes, and gates. |

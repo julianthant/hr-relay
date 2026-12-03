@@ -4,7 +4,7 @@ import { emitFaultWithCauses, emitOptionalDiagnostic } from "../../../logs/debug
 import { join } from "node:path";
 import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
 import { AssistantModelPreferenceSchema } from "../../../../models/config/assistant-model-preference.js";
-import { CommandRequestSchema } from "../../../../rules/commands/commands.js";
+import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import type { ClearRunHistoryRequest } from "../../../../models/dashboard/run-history.js";
 import { parseDashboardWorkflowSources, servesWorkflowRuns } from "../../../../models/config/dashboard-workflow-sources.js";
 import { createOcrStartReadiness } from "../../../runs/start/ocr-readiness.js";
@@ -496,7 +496,7 @@ export async function composeDashboardRuntimeStartup(input: DashboardComposeInpu
     commands: { ...commands, async submit(command) {
       const result = await commands.submit(command);
       if (result.state === "applied") {
-        const accepted = CommandRequestSchema.parse(command);
+        const accepted = parseCommand(command);
         if (accepted.family === "run" && accepted.type === "cancel") {
           const { runId } = accepted.target;
           if (result.affectedTargets.some(target => target.family === "run" && target.runId === runId)) composedAssistant.chains?.stopRun(runId);
