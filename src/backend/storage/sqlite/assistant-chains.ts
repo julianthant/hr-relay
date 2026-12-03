@@ -37,12 +37,16 @@ export const AssistantChainTextSchema = z.array(z.union([z.string().min(1).max(5
 const entries = z.array(AssistantChainTextSchema).min(1).max(20);
 const workflow = z.string().min(1).max(80);
 const action = z.enum(["pause", "resume", "cancel"]);
+const RunActionFields = { kind: z.literal("action"), run: ChainReferenceSchema.safeExtend({ kind: z.literal("R") }) };
 export const AssistantChainOperationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("lookup"), query: AssistantChainTextSchema }),
   z.strictObject({ kind: z.literal("session"), workflow, entries: entries.max(1) }),
   z.strictObject({ kind: z.literal("start"), workflow, entries: z.union([entries, z.strictObject({ peopleFrom: PositiveIntSchema.max(MAX_STEPS) })]), dryRun: z.boolean() }),
   z.strictObject({ kind: z.literal("rerun"), run: ChainReferenceSchema.safeExtend({ kind: z.literal("R") }), dryRun: z.boolean() }),
-  z.strictObject({ kind: z.literal("action"), run: ChainReferenceSchema.safeExtend({ kind: z.literal("R") }), action }),
+  z.discriminatedUnion("action", [
+    z.strictObject({ ...RunActionFields, action }),
+    z.strictObject({ ...RunActionFields, action: z.literal("answer-save"), checkFrom: PositiveIntSchema.max(MAX_STEPS) }),
+  ]),
 ]);
 export type AssistantChainOperation = z.infer<typeof AssistantChainOperationSchema>;
 export const assistantChainStepKind = (operation: AssistantChainOperation): "read-only" | "saving" =>

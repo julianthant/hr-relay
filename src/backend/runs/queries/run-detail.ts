@@ -6,6 +6,7 @@ import type { NativeRunEventWire } from "../../../models/dashboard/run-detail.js
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { RunDecisionWire } from "../../../models/dashboard/run-decision.js";
 import { projectDecision, rowActionOption } from "../decisions/project-decision.js";
+import { runDetailDecisions } from "../decisions/decision-answer.js";
 import { availableSections } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
@@ -481,7 +482,7 @@ export function buildRunDetail(
     ...(review === undefined ? {} : { ocrRecordCount: review.revision.records.length }),
     ...(review === undefined || review.invalidatedCorrections.length === 0 ? {} : { ocrReviewChanges: review.invalidatedCorrections }),
     ...(childRetry === undefined ? {} : { childRetry }),
-    ...(decision === undefined ? {} : { decision }),
+    ...runDetailDecisions(deps, authority, workflowAvailable, decision),
     ...(authority.pause?.state === "paused" ? { pausedAt: authority.pause.pausedAt } : {}),
     ...((authority.claimGeneration !== 0 && timelineEntries.length > 0) || authority.pause?.state !== "paused" ? {}
       : { heldBeforeStart: { queuedAt: authority.envelope.enqueuedAt, pausedAt: authority.pause.pausedAt } }),

@@ -22,9 +22,10 @@ import { defineWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import {
 evaluateWriteResolutionBinding,
+rebuildCommitInput,
 requireWriteResolutionBinding,
+WriteCommitInputRebuildError,
 type WriteBindingCheck,
-type WriteBindingRepositories,
 type WriteResolutionBinding,
 } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { runClaim, RunRecordSchema,type RunRecord } from "../../../../src/models/run/record.js";
@@ -38,7 +39,7 @@ deriveWriteBindingProofDigest,
 WriteIntentRecordSchema,
 type WriteIntentRecord,
 } from "../../../../src/rules/write-safety/write-safety.js";
-import { UUID_5,UUID_6,UUID_7,UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { CONFIG_SNAPSHOT, UUID_5,UUID_6,UUID_7,UUID_8 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import {
 WriteFixtureCommit,
 WriteFixturePrepare,
@@ -64,6 +65,10 @@ writeFixtureQueuedRun,
 writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { openBoundDatabaseFixture, createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
+import { COMPOSITION_EID, COMPOSITION_EFFECTIVE_DATE, TERMINATION_NODE, compositionNode } from "../../../support/helpers/separations-composition-fixtures.js";
+import { UcpathTerminationTargetSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { parkedSaveFixture, seedTerminationDependencies } from "../../assistant/scenarios/save-decision-authority.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -104,11 +109,28 @@ afterEach(async () => {
 });
 
 
-async function repositories(): Promise<WriteBindingRepositories> {
+async function repositories() {
   const opened = await openBoundDatabaseFixture("write-binding-test", manualClock(new Date(WRITE_FIXTURE_NOW)), undefined, undefined, undefined, undefined, profileFixtures.create);
   disposers.push(async () => await opened.close());
   return opened.database.authority;
 }
+
+it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination input with a %s transaction dependency", async sweep => {
+  const authority = await repositories();
+  const active = authority.runtimeConfig.get() ?? authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  const config = { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint };
+  const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
+  assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
+  seedTerminationDependencies(authority, run, sweep);
+  const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), run, intent, "recheck");
+  if (sweep === "mismatching") {
+    assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
+  } else {
+    const target = UcpathTerminationTargetSchema.parse(rebuild());
+    assert.equal(target.emplId, COMPOSITION_EID);
+    assert.equal(target.effectiveDate, COMPOSITION_EFFECTIVE_DATE);
+  }
+});
 
 function parkedRun(overrides: Readonly<{ parsedSchemaHash?: string; parsedValue?: unknown; buildId?: string }> = {}): RunRecord {
   const raw = writeFixtureQueuedRun();

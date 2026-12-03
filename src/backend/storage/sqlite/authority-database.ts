@@ -114,7 +114,7 @@ import { RunEvidenceReceiptSchema } from "../../../models/trust/evidence.js";
 import { FailureRecordSchema,failureCauseNames,settledWriteState,type FailureRecord } from "../../../models/trust/failure.js";
 import { RunCheckpointRecordSchema, checkpointLookupKey, checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { GateResultRecordSchema } from "../../../models/workflow/gates.js";
-import { ActorIdSchema, ArtifactIdSchema, BrowserSystemIdSchema, CommandIdSchema, DiagnosticBundleIdSchema, FailureFingerprintSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, ArtifactIdSchema, BrowserSystemIdSchema, CommandIdSchema, DiagnosticBundleIdSchema, FailureFingerprintSchema, FingerprintSchema, GateIdSchema, IsoInstantSchema, ItemIdSchema, LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema, RunIdSchema, RunSessionIdSchema, TraceIdSchema, WorkerIdSchema, WorkflowIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { DuoCeremonyLeaseAcquireRequestSchema,DuoCeremonyLeaseRecordSchema,DuoCeremonyLeaseReleaseOutcomeSchema,DuoCeremonyLeaseTakeoverSchema,isDuoCeremonyLeaseLive,type DuoCeremonyLeaseAcquireRequest,type DuoCeremonyLeaseRecord,type DuoCeremonyLeaseReleaseOutcome } from "../../../rules/sessions/duo-ceremony-lease.js";
 import { localDatePart,systemClock,type Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -4734,23 +4734,22 @@ export class AuthorityDatabase implements Disposable {
         parkedWriteChecks: (runId: string) => this.#database.prepare(`SELECT * FROM command_audits WHERE json_extract(payload_json,'$.request.type')='check-parked-write'
           AND json_extract(payload_json,'$.request.target.runId')=? ORDER BY created_at, id`).all(RunIdSchema.parse(runId))
           .map(row => this.#parseNativeRow("command_audits", row, CommandAuditRecordSchema)),
-        findSettingsHistory: (commandId: string) => {
-          const rows = this.#database.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
-          if (rows.length > 1) throw new Error("historical settings command has ambiguous audits");
-          const row = rows[0];
-          return row === undefined ? undefined : this.#parseNativeRow("command_audits",row,CommandAuditRecordSchema);
-        },
-        findByCommand: (commandId: string) => {
-          const rows = this.#database.prepare(`
-            SELECT * FROM command_audits WHERE command_id = ? ORDER BY id
-          `).all(commandId);
-          if (rows.length > 1) {
-            throw new Error(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
-          }
-          const row = rows[0];
-          if (row === undefined) return undefined;
-          return this.#parseNativeRow("command_audits",row,CommandAuditRecordSchema);
-        },
+        parkedWriteSelections: (runId: string, writeAttemptId: string) => this.#database.prepare(`SELECT * FROM command_audits
+          WHERE json_extract(payload_json,'$.request.type')='recheck-write' AND json_extract(payload_json,'$.request.source')='run-detail'
+            AND json_extract(payload_json,'$.result.state')='applied' AND json_type(payload_json,'$.request.payload.transactionId')='text'
+            AND json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.target.writeAttemptId')=? ORDER BY id`)
+          .all(RunIdSchema.parse(runId), WriteAttemptIdSchema.parse(writeAttemptId)).map(row => this.#parseNativeRow("command_audits", row, CommandAuditRecordSchema)),
+        ...(() => {
+          const read = (commandId: string, duplicateMessage: (count: number) => string) => {
+            const rows = this.#database.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
+            if (rows.length > 1) throw new Error(duplicateMessage(rows.length));
+            return rows[0] === undefined ? undefined : this.#parseNativeRow("command_audits", rows[0], CommandAuditRecordSchema);
+          };
+          return {
+            findSettingsHistory: (id: string) => read(id, () => "historical settings command has ambiguous audits"),
+            findByCommand: (id: string) => read(id, count => `command ${id} has ${String(count)} recorded audits; exactly one outcome may exist`),
+          };
+        })(),
       }),
       lifecycleJournal: Object.freeze({
         findRunResume: (runId: string, throughVersion?: number) => {

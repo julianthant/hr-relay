@@ -16,7 +16,7 @@ const ActivityCountSchema = z.strictObject({ action: ActivityActionSchema, statu
 export const AssistantActivityCountsSchema = z.array(ActivityCountSchema).max(ActivityActionSchema.options.length * ActivityStatusSchema.options.length);
 type ActivityRow = AssistantActivityWire["rows"][number] & Omit<z.infer<typeof ActivityCountSchema>, "count">;
 const statusLabel = { approved: "Approved", declined: "Declined", proposed: "Proposed", refused: "Refused", reviewed: "Reviewed", unknown: "Outcome unknown" } as const;
-const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun" } as const;
+const runVerbs = { pause: "Pause", resume: "Resume", cancel: "Cancel", rerun: "Rerun", "recheck-write": "Verify the saved write for" } as const;
 
 function runTarget(run: RunRecord): AssistantDataTarget {
   return { kind: "run", runId: run.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(run.envelope.enqueuedAt))), section: "logs" };

@@ -704,6 +704,8 @@ Inference runs under the selected profile's account and current model preference
 
 `src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
+To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
+
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
 dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
 command. A Separations tracker cross-check reads up to 200 rows from the saved workbook version and starts up to 20

@@ -44,6 +44,7 @@ export type AssistantProposalDraft = Readonly<{ label: string; dryRun: boolean; 
   effect: string;
   skipped?: readonly (readonly AssistantInline[])[];
   preview?: readonly (readonly AssistantInline[])[];
+  reply?: readonly AssistantReplyPart[];
   failure?: AssistantReplyPart;
   include?(signal: AbortSignal, assertCurrent: () => void): Promise<AssistantProposalDraft>;
 }>;

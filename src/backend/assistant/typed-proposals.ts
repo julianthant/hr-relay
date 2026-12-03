@@ -8,7 +8,6 @@ import type { RerunValuesResponse } from "../../models/dashboard/rerun-values.js
 import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { parseInputRunText, toRawSubmission } from "../../models/workflow/ingress.js";
 import { AssistantCommandAttributionSchema, StartCommandRequestSchema, type CommandRejectionCodeSchema, type CommandRequest, type CommandResult } from "../../rules/commands/commands.js";
-import { parseCommand } from "../../rules/commands/parse-command.js";
 import { FingerprintSchema, IsoInstantSchema, type Fingerprint } from "../../rules/identity/ids.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../rules/validation/canonical-json.js";
@@ -32,13 +31,15 @@ import { AssistantToolRefusal, referenceSchema, type AssistantPlugin, type Assis
 import { workflowWords } from "./workflow-selection.js";
 import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart, assistantSkippedRunLink } from "./replies.js";
+import { prepareRunAction, runActionCommand, runActionParameters, saveDecisionAnswerReply, type ReadSaveDecision } from "./run-action-proposals.js";
 import { activeProposalConflict, duplicateReason, guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard, type ProposalDuplicate } from "./proposal-guard.js";
 import type { RunRecord } from "../../models/run/record.js";
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
 /** Relay's typed yes: case, spacing and `. , !` are ignored; any other wording, `yes, but…` included, is a change request. */
-export function isTypedYes(text: string): boolean {
-  return TYPED_YES.has(normalizedAnswer(text));
+export function isTypedYes(text: string, proposal?: AssistantProposalSnapshot): boolean {
+  return proposal?.rows.some(({ operation }) => operation.kind === "run-action" && operation.action === "recheck-write")
+    ? normalizedAnswer(text) === "yes" : TYPED_YES.has(normalizedAnswer(text));
 }
 export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 
@@ -99,6 +100,7 @@ const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ ki
 type TypedProposalDraft = AssistantProposalDraft & Readonly<{ pdfReview?: readonly string[] }>;
 
 export function assistantProposalParts(draft: TypedProposalDraft, ask = true): AssistantReplyPart[] {
+  if (draft.reply !== undefined) return [...draft.reply];
   if (draft.label === "" && draft.failure !== undefined) return [draft.failure];
   const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
   const count = draft.rows.length;
@@ -129,6 +131,7 @@ export interface AssistantTypedProposalPorts {
   /** The stored plan's capture instant and its planned canonical inputs, raw inputs and bound workbook references, in order. */
   plannedInputs(startPlanId: string): PlannedInputs | undefined;
   readonly runs: Pick<RunRecordService, "read">;
+  readonly saveDecision?: ReadSaveDecision;
   readonly guard: AssistantProposalGuard;
   readonly rerunValues: (request: unknown) => RerunValuesResponse;
   readonly attachment: AssistantPluginDeps["attachment"];
@@ -479,13 +482,12 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
 
   const startParameters = z.strictObject({ workflow: z.string().min(1).max(80), entries: z.array(z.string().min(1).max(400)).min(1).max(ASSISTANT_START_ROWS_MAX), dryRun: z.boolean() });
   const rerunParameters = z.strictObject({ run: referenceSchema("R"), dryRun: z.boolean() });
-  const runActionParameters = z.strictObject({ run: referenceSchema("R"), action: z.enum(["pause", "resume", "cancel"]) });
   const tool = (name: string, tier: "write-local" | "leaves-machine", description: string, parameters: z.ZodType, prepare: AssistantProposalTool["prepare"]): AssistantProposalTool =>
     ({ kind: "proposal", tier, name, description, parameters, output: AssistantProposalToolOutputSchema, privacy: [], prepare });
-  const ask = " Relay shows the operator what it will do; it runs only after the operator replies yes. Say what you proposed and stop.";
+  const ask = " Describe the proposal and wait for typed yes.";
 
   const plugin: AssistantPlugin = { domain: "proposals", tools: [
-    tool("propose_workflow_start", "leaves-machine", "Propose one served workflow for 1 to 20 entries. Each entry is an input line (see describe_workflow), a run reference to reuse, or a PDF reference for Emergency Contact. For a PDF batch, use every exact attachment reference. Ask for the workflow and OnBase choice when missing. Set dryRun only if requested." + ask,
+    tool("propose_workflow_start", "leaves-machine", "Propose 1–20 entries for one workflow: input lines from describe_workflow, run references to reuse, or all exact Emergency Contact PDF references. Ask for missing workflow and OnBase choices. dryRun only if requested." + ask,
     startParameters, async (value, context) => {
       const { workflow, entries, dryRun } = startParameters.parse(value);
       const batch = ports.pdfBatch?.(context.conversationId);
@@ -504,19 +506,16 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       if (new Set(sources.map(entry => canonicalJsonStringify(entry.submission))).size !== sources.length) refuse();
       return prepareStart(descriptor, dryRun, title, sources, context.signal, () => context.assertCurrent());
     }),
-    tool("propose_rerun", "leaves-machine", "Propose rerunning one run with its own input and all of its steps. Value changes stay in the Rerun dialog. dryRun is true only when the operator asked for a dry run." + ask,
+    tool("propose_rerun", "leaves-machine", "Propose rerun with original input and all steps. Edit values in Rerun. dryRun only if requested." + ask,
       rerunParameters, async (value, context) => {
         const { run: reference, dryRun } = rerunParameters.parse(value), run = referencedRun(reference, context), source = rerunSource(run), descriptor = startable(source.workflowId, dryRun);
         const title = `Rerun ${descriptor.label}`;
         return workbookBlocked(descriptor, dryRun, title) ?? prepareStart(descriptor, dryRun, title, [{ ...source, sourceRun: run }], context.signal, () => context.assertCurrent());
       }),
-    tool("propose_run_action", "write-local", "Propose pausing, resuming or cancelling one run in the queue. The existing run command decides whether the action is allowed." + ask,
-      runActionParameters, (value, context) => {
+    tool("propose_run_action", "write-local", "Pause, resume, cancel: check=null. answer-save proposes a waiting UCPath save decision using a finished Check in UCPath reference, or null if unavailable." + ask,
+      runActionParameters, async (value, context) => {
         const input = runActionParameters.parse(value), run = referencedRun(input.run, context);
-        if (hasProtectedSubject(run.input.parsed.protectedBindings)) refuse();
-        const verb = input.action === "pause" ? "Pause" : input.action === "resume" ? "Resume" : "Cancel", workflow = label(run.envelope.workflow);
-        return Promise.resolve({ label: `${verb} ${workflow}`, dryRun: false, options: null, effect: "Changes only this run in the queue.", rows: [{ title: run.displayName ?? workflow, display: plannedRowDisplay(run.envelope.workflow, run.input.parsed),
-          operation: { kind: "run-action", runId: run.envelope.runId, expectedVersion: run.version, action: input.action } }] });
+        return prepareRunAction(input, run, context, label(run.envelope.workflow), () => plannedRowDisplay(run.envelope.workflow, run.input.parsed), ports.saveDecision);
       }),
   ] };
 
@@ -526,15 +525,11 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   }
 
   /** The command a reviewed row issues now: the fresh plan and any explicit duplicate override must still match. */
-  async function rowCommand(snapshot: Pick<AssistantProposalSnapshot, "dryRun" | "options">, row: AssistantProposalRow, signal: AbortSignal) {
+  async function rowCommand(snapshot: Pick<AssistantProposalSnapshot, "dryRun" | "options">, row: AssistantProposalRow, signal: AbortSignal):
+    Promise<{ command: CommandRequest; check?: (applying?: true) => void; subjectKey?: string }> {
     const identity = { commandId: randomUUID(), requestedAt: now(), requestedBy: ports.actorId, source: "assistant" as const };
     const { operation } = row;
-    if (operation.kind === "run-action") {
-      const run = requireTrustRun(ports.runs, operation.runId);
-      if (hasProtectedSubject(run.input.parsed.protectedBindings)) refuse();
-      if (run.version !== operation.expectedVersion) refuse("ASSISTANT_READ_STALE");
-      return { command: parseCommand({ ...identity, family: "run", type: operation.action, target: { runId: operation.runId, expectedVersion: operation.expectedVersion } }) };
-    }
+    if (operation.kind === "run-action") return runActionCommand(identity, operation, requireTrustRun(ports.runs, operation.runId), ports.saveDecision);
     if (snapshot.options === null) refuse();
     let descriptor: AnyWorkflowDescriptor, entry: StartEntry;
     if (operation.kind === "workflow-start") {
@@ -648,6 +643,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
   function answerReply(turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, SkippedStart>) {
     const { snapshot } = record, [first] = snapshot.rows;
     if (first === undefined) refuse();
+    if (first.operation.kind === "run-action" && first.operation.action === "recheck-write") return saveDecisionAnswerReply(record.rows[0]?.result);
     const parts: AssistantReplyPart[] = [{ kind: "answered", attribution: attribution(turn, snapshot, first), at: IsoInstantSchema.parse(now()) }], lines: string[] = [];
     const text = (lead: string, row: AssistantProposalRow, tail: readonly AssistantInline[]) => { parts.push({ kind: "text", runs: [{ kind: "plain", text: lead }, ...rowRuns(row), ...tail] }); };
     // The model's replay names rows by number only; the reviewed names, EIDs and files stay in the operator's parts.

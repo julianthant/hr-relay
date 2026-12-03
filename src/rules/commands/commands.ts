@@ -17,7 +17,7 @@ import { MAX_WORKERS_PER_WORKFLOW, PlannedWorkerCountSchema } from "./families/w
 export { RunDisplayNameSchema } from "../../models/run/display-name.js";
 export { OperatorReasonSchema } from "./families/envelope.js";
 export { CommandRequestSchema } from "./families/request.js";
-export { WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema, RunCommandRequestSchema } from "./families/run.js";
+export { WorkbookRowChoiceTargetSchema, WorkbookReferenceRowChoiceTargetSchema, RunCommandRequestSchema, SaveCheckEvidenceSchema } from "./families/run.js";
 export { IntakeCommandRequestSchema } from "./families/intake.js";
 export {
   ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget,
