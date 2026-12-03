@@ -5,10 +5,10 @@
 | Onboarding (sign-up) | Creating a Relay profile and signing in with Duo, owned by `src/backend/profiles/`. |
 | Onboarding workflow | Hiring a person through CRM, UCPath and I-9, owned by `src/workflows/onboarding/`. |
 | Operator | The one HR person using the dashboard. |
-| Served / mock | Dashboard data from the backend or fixtures, selected per workflow in `config/dashboard-workflow-sources.json`. [Dashboard instructions](../../src/dashboard/AGENTS.md#rules) own source-switch rules. |
+| Served / mock | Dashboard workflow data from the backend or fixtures. The static source policy also declares hidden and Assistant-only workflows. [Source selection](../../src/dashboard/app/workflow-sources.ts), [source policy](../../config/dashboard-workflow-sources.json). |
 | Dry run | `dryRun=true`: a live read and preview of every applicable form, with no UCPath submission or Kuali finalization. Local run evidence may persist. It is different from a mock run. |
 | Sign-off | The operator's explicit approval of a workflow's live dry run. Tests do not constitute sign-off. [Dashboard ready on the Mac](https://github.com/users/julianthant/projects/5) owns the release sequence. |
-| Person Lookup | A read-only UCPath person search cross-checked against CRM, also delegated to by other workflows. |
+| Person Lookup | A read-only UCPath person search or match, with optional CRM checks. Other workflows can delegate to it. |
 | Separations | One Kuali separation document processed into an employee termination across Kuali, UCPath and Kronos. Writes occur only outside dry runs. |
 | OCR | PDF page reading, record grouping and identity lookup for operator review and release. It writes nothing to HR systems. |
 | EC (Emergency Contact) | A PDF operation that delegates approved OCR records to EC members, each previewing or saving one person's primary UCPath contact. EC consumes OCR; it is a separate workflow. |
