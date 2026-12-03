@@ -14,7 +14,7 @@ import * as captures from "../../../../../src/backend/runs/queries/run-captures.
 import * as streams from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import { createTimelineEmitter } from "../../../../../src/backend/storage/events/timeline-emitter.js";
-import { readTimelineRecords } from "../../../../../src/backend/storage/events/timeline-reader.js";
+import { openTimelineLogReader } from "../../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import type { DashboardReadLanes } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { ItemAttemptHistoryResponseSchema } from "../../../../../src/models/dashboard/item-attempt-history.js";
 import { DashboardDayWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -91,7 +91,7 @@ it("serves run routes and the stream panel through the composed navigation lane"
   });
   dashboard.cleanups.push(() => runtime.stop());
   const { runtime: owner, token } = profile.dashboardInput.profile;
-  const { database } = owner.selectedContext(token);
+  const { database, admission } = owner.selectedContext(token);
   assert.equal(composed.length, 1);
   const [detailDeps] = composed;
   const config = database.authority.runtimeConfig.get();
@@ -210,7 +210,11 @@ it("serves run routes and the stream panel through the composed navigation lane"
     }
     const logHits = RunLogSearchResponseSchema.parse(JSON.parse(await get("/log-search?q=search%20the%20logs", canaryPath)));
     assert.deepEqual(logHits.matchedNoteIds, [canaryLogs.payload.notes[0]?.noteId]);
-    const committed = readTimelineRecords(database.authority.timelineEvents, 0, canary.envelope.runId).records.filter(record => record.payload.kind === "note");
+    const noteLog = openTimelineLogReader(admission.stateRoot, admission.profileBinding, 500);
+    const committed = (() => {
+      try { return noteLog.page({ after: 0, limit: 500, runId: canary.envelope.runId }).filter(record => record.payload.kind === "note"); }
+      finally { noteLog.close(); }
+    })();
     assert.deepEqual(runDetails.readCommittedRunNotes(detailDeps, canary.envelope.runId, committed).map(({ message, fields }) => ({ message, fields })),
       canaryLogs.payload.notes.map(({ message, fields }) => ({ message, fields })));
 
@@ -290,7 +294,10 @@ it("serves run routes and the stream panel through the composed navigation lane"
   assert.ok(storedReceipt);
   const itemHistory = detailDeps.itemAttemptHistory;
   assert.ok(itemHistory);
-  detailDeps.projection.ingestFromTimeline();
+  const logHead = openTimelineLogReader(admission.stateRoot, admission.profileBinding, 500);
+  try {
+    await vi.waitFor(() => { assert.equal(detailDeps.projection.logPosition(), logHead.highWaterMark()); }, { timeout: 15_000 });
+  } finally { logHead.close(); }
   const firstLogs = await readRunSection(detailDeps, runId, "logs");
   assert.ok(firstLogs.section === "logs" && firstLogs.payload.nextCursor.state === "present");
   const cursor = firstLogs.payload.nextCursor.value;
