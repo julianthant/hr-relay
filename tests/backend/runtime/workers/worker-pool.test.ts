@@ -343,6 +343,36 @@ describe("worker pool", () => {
     assert.equal(w.ports.length, 1);
   });
 
+  it("publishes death before settlement and ignores late IPC for the dead lifetime", async () => {
+    const barrier = Promise.withResolvers<void>();
+    const changes: WorkerMemberView[] = [];
+    const w = world({ settle: () => barrier.promise, onChange: view => { changes.push(view); } });
+    const { port } = await running(w);
+    const at = w.clock.now().toISOString();
+    port.exit(1, null);
+    port.ready();
+    port.exit(0, null);
+
+    const observed = w.pool.snapshot()[0];
+    assert.ok(observed);
+    assert.equal(observed.state, "exited");
+    assert.equal(changes.at(-1)?.state, "exited");
+    assert.equal(observed.exit, undefined);
+    assert.equal(w.faults.length, 0);
+    assert.deepEqual(port.sent, []);
+    assert.deepEqual(port.kills, []);
+    assert.deepEqual(w.settled, [{ code: 1, signal: null, at, outcome: "crashed" }]);
+
+    let stopped = false;
+    const stop = w.pool.stop({ workerId: member.workerId, lifetimeId: observed.lifetimeId, expectedVersion: observed.version }, "operator")
+      .then(exit => { stopped = true; return exit; });
+    await flush();
+    assert.equal(stopped, false);
+    barrier.resolve();
+    assert.equal((await stop).outcome, "crashed");
+    requireStoppedPool(w.pool.snapshot());
+  });
+
   for (const probe of ["start", "shutdown"] as const) for (const outcome of ["settled", "failed"] as const) {
     it(`holds ${probe} behind a pending first exit settlement (${outcome})`, async () => {
       let release: (error?: Error) => void = () => {};
