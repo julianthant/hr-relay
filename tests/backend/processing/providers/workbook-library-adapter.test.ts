@@ -20,7 +20,7 @@ const request = { capability: "workbooks.library" as const,
   payload: { schemaHash: deriveSchemaHash(ReadWorkbookReference.input, "output"), value: command } };
 const options = { signal: new AbortController().signal, deadlineMonotonicMs: Infinity, requestId: "fixture" };
 
-it("workbooks/read-reference — reads through the captured-run port without giving the caller a library or version selector", async () => {
+it("reads through the captured-run port without giving the caller a library or version selector", async () => {
   const calls: unknown[] = [];
   const adapter = createWorkbookLibraryAdapter({ repository, clock, runId, references: { runId, write: forbidden,
     read: input => { calls.push(input); const reference = ReadI9CheckRequests.example.reference; return ReadWorkbookReference.output.parse({
