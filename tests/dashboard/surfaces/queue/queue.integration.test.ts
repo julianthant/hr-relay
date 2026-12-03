@@ -14,7 +14,8 @@ rowInfoFacts,
 visibleQueueKeys,
 queueScopeWorkflow
 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
-import { QueuePanel,QueueRow } from "../../../../src/dashboard/surfaces/queue/queue.js";
+import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
+import { QueueRow } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
 import { QueueSkeleton, RunPanelSkeleton } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { RunStateChips } from "../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import {

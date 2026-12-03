@@ -14,7 +14,7 @@ import { createElement as createElement_m1 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m1 } from "react-dom/server";
 import { describe as describe_m1,it as it_m1 } from "vitest";
 import { orderMembers as orderMembers_m1,type QueueSurfaceWire as MemberSurfaceWire_m1 } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
-import { QueueRow as QueueRow_m1 } from "../../../../src/dashboard/surfaces/queue/queue.js";
+import { QueueRow as QueueRow_m1 } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
 import { QueueSurfaceWireSchema as QueueSurfaceWireSchema_m1,type QueueSurfaceWire as QueueSurfaceWire_m1 } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_NOW as FIXTURE_NOW_m1 } from "../../../support/helpers/dashboard/mock-world/fixture-identity.js";
 import { FIXTURE_DAY_WIRE as FIXTURE_DAY_WIRE_m1 } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -23,7 +23,7 @@ import assert_m2 from "node:assert/strict";
 import { createElement as createElement_m2 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m2 } from "react-dom/server";
 import { describe as describe_m2,it as it_m2 } from "vitest";
-import { QueueRow as QueueRow_m2 } from "../../../../src/dashboard/surfaces/queue/queue.js";
+import { QueueRow as QueueRow_m2 } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
 
 
 
