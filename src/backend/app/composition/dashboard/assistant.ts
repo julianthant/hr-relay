@@ -31,7 +31,7 @@ import { EidSchema } from '../../../../rules/identity/ids.js';
 import { AssistantToolRefusal } from '../../../assistant/plugins/plugin.js';
 import { hasProtectedSubject, protectedSubjectDisplay } from '../../../runs/start/protected-input.js';
 import { deriveSchemaHash } from '../../../../models/validation/schema-bound-value.js';
-import { UcpathCheckResultSchema } from '../../../../models/workflows/ucpath-check/read-job-row.js';
+import { UcpathCheckResult } from '../../../../models/workflows/ucpath-check/input.js';
 import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 
 function lookupEid(row: RunRecord): string | undefined {
@@ -109,10 +109,10 @@ export function createAssistantPluginDeps(options: Readonly<{
         || result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
         || result.descriptorVersion !== envelope.descriptorVersion || result.contractFingerprint !== envelope.contractFingerprint
         || result.configFingerprint !== envelope.configFingerprint || result.configSnapshotId !== envelope.configSnapshotId
-        || result.resultSchemaHash !== deriveSchemaHash(UcpathCheckResultSchema, 'output') || result.result.protectedBindings !== undefined) {
+        || result.resultSchemaHash !== deriveSchemaHash(UcpathCheckResult, 'output') || result.result.protectedBindings !== undefined) {
         throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
       }
-      const parsed = UcpathCheckResultSchema.safeParse(result.result.value);
+      const parsed = UcpathCheckResult.safeParse(result.result.value);
       if (!parsed.success) throw new AssistantToolRefusal('ASSISTANT_READ_UNAVAILABLE');
       return parsed.data;
     })),

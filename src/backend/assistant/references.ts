@@ -1,5 +1,5 @@
 /** Opaque `[[K<n>.g<generation>]]` references: the model sees tokens, never the personal values behind them. */
-export const ASSISTANT_REFERENCE_KINDS = ["P", "E", "R", "N", "S", "A", "T", "V", "U"] as const;
+export const ASSISTANT_REFERENCE_KINDS = ["P", "E", "R", "N", "S", "A", "T", "V", "U", "X"] as const;
 export type AssistantReferenceKind = typeof ASSISTANT_REFERENCE_KINDS[number];
 export interface AssistantReferenceEntry {
   readonly kind: AssistantReferenceKind;
@@ -15,9 +15,9 @@ export class AssistantReferenceError extends Error {
   constructor(readonly reason: "reference-unknown" | "reference-expired" | "reference-kind" | "reference-limit") { super(reason); this.name = "AssistantReferenceError"; }
 }
 
-const TOKEN = /\[\[([PERNSATVU])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]/gu;
+const TOKEN = /\[\[([PERNSATVUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]/gu;
 const TOKEN_SHAPED = /\[\[[A-Za-z][0-9]+\.g[0-9]+\]\]/gu;
-const EXACT_TOKEN = /^\[\[([PERNSATVU])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]$/u;
+const EXACT_TOKEN = /^\[\[([PERNSATVUX])([1-9][0-9]{0,3})\.g([1-9][0-9]{0,8})\]\]$/u;
 const MAX_ENTRIES = 500;
 
 export function createAssistantReferenceTable(generation: number) {
@@ -117,6 +117,7 @@ const SSN = /(?<ssn>(?<!\d)\d{3}[- ]?\d{2}[- ]?\d{4}(?!\d))/u.source;
 const MASK = new RegExp([
   UUID,
   /(?<email>[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/u.source,
+  /(?<transaction>\bT\d{6,}\b)/u.source,
   SSN,
   /(?<phone>(?<![\d+])(?:\+?1[ .-]?)?(?:\(\d{3}\) ?|\d{3}[ .-])\d{3}[ .-]\d{4}(?!\d))/u.source,
   /(?<digits>(?<!\d)\d+(?!\d))/u.source,
@@ -128,6 +129,7 @@ export function maskOperatorText(text: string, table: AssistantReferenceTable): 
     const groups = rest.at(-1) as Record<string, string | undefined>;
     if (groups.uuid !== undefined) return whole;
     if (groups.email !== undefined) return "[redacted email]";
+    if (groups.transaction !== undefined) return table.issue("X", whole, whole);
     if (groups.ssn !== undefined) return "[redacted SSN]";
     if (groups.phone !== undefined) return "[redacted phone]";
     if (whole.length === 8) return table.issue("E", whole, whole);
@@ -142,7 +144,7 @@ export function operatorValueSpans(masked: string): readonly string[] {
   return masked.split(/\[redacted [a-z]+\]|\[\[[^\r\n]*?\]\]|\[ \[|\] \]/giu);
 }
 
-const STORED_SSN = new RegExp([/(?<token>\[\[[PERNSATVU][1-9][0-9]{0,3}\.g[1-9][0-9]{0,8}\]\])/u.source, UUID, SSN].join("|"), "giu");
+const STORED_SSN = new RegExp([/(?<token>\[\[[PERNSATVUX][1-9][0-9]{0,3}\.g[1-9][0-9]{0,8}\]\])/u.source, UUID, SSN].join("|"), "giu");
 /** Stored operator model text as it replays: any SSN form an earlier mask let through is masked; issued tokens and UUIDs stay as stored. */
 export function maskStoredSsn(text: string): string {
   return text.replace(STORED_SSN, (whole, ...rest: unknown[]) => (rest.at(-1) as Record<string, string | undefined>).ssn === undefined ? whole : "[redacted SSN]");
