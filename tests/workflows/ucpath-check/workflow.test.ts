@@ -9,7 +9,7 @@ import { projectObservedOperatorFields } from "../../../src/backend/runs/queries
 import { createDeterministicUcpathContactPage } from "../../../src/backend/systems/ucpath/driver/contact-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { searchPersonOrgWithPagePort } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
-import { searchPersonOrgAssignmentsTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
+import { searchPersonOrgAssignmentsTask, searchPersonOrgTask } from "../../../src/backend/systems/ucpath/tasks/search-person-org.js";
 import { readExactTransactionTask } from "../../../src/backend/systems/ucpath/tasks/read-exact-transaction.js";
 import { readEmergencyContactsTask } from "../../../src/backend/systems/ucpath/tasks/read-emergency-contacts.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../src/models/events/data-observation-origin.js";
@@ -164,8 +164,22 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
   const [exampleCandidate] = SearchPersonOrg.example.results;
   assert.ok(exampleCandidate);
   const candidate = { ...exampleCandidate, emplId: canonicalInput.emplId, name: fixture.displayedName };
-  const searchResult = SearchPersonOrg.output.parse({ results: [candidate],
+  const searchFixture = SearchPersonOrg.output.parse({ results: [candidate],
     selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] } });
+  const at = fixture.observedAt;
+  const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
+    attempt: 1, traceId: "uc-080000-2222" };
+  const searchExecution = { ...execution, nodeId: search.id, taskId: search.uses.id };
+  const searchSpan = `${execution.traceId}/${search.id}#1.1`;
+  const searchCollector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution: searchExecution,
+    observationSpanPath: searchSpan, upstreamEvidence: { checkpoints: [] }, clock: manualClock(new Date(at)), onRecord() {} });
+  const searchResult = await searchPersonOrgTask.impl.run({
+    input: SearchPersonOrg.input.parse(search.bind({ input, outputs: {} })), ctx: {
+      signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
+      driver: createDeterministicUcpathPersonOrgDriver(searchFixture), recordData: searchCollector.recordData,
+      captureScreenshot: async () => {}, fail(_code: string, message: string): never { throw new Error(message); },
+    },
+  });
   const searchOutputs = { [search.id]: searchResult };
   assert.equal(evaluateNodeCondition(read.when, { input, outputs: searchOutputs }), true);
   const bound = UcpathReadEmergencyContacts.input.parse(read.bind({ input, outputs: searchOutputs }));
@@ -177,21 +191,23 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
   const derive = (outputs: Readonly<Record<string, unknown>>) => ucpathCheckWorkflow.result.derive({ input: canonicalInput, outputs });
   assert.deepEqual(derive(missing), { state: "not-found" });
 
-  const at = fixture.observedAt;
-  const execution = { workflowId: descriptor.id, runId: "22222222-2222-4222-8222-222222222222",
-    attempt: 1, traceId: "uc-080000-2222", nodeId: read.id, taskId: read.uses.id };
+  const searchEvidence = searchCollector.finalizeRead(searchResult);
   const checkpoint = RunCheckpointRecordSchema.parse({
     workflowId: execution.workflowId, runId: execution.runId, attempt: execution.attempt,
     nodeId: search.id, itemId: "33333333-3333-4333-8333-333333333333", claimGeneration: 1,
     output: { schemaHash: deriveSchemaHash(SearchPersonOrg.output, "output"), value: searchResult },
     descriptorVersion: descriptor.version, contractFingerprint: descriptor.contractFingerprint,
     implFingerprint: "a".repeat(64), writtenAt: at,
-    provenance: ["results", "selection"].map(path => ({ path, source: "live", observedAt: at, originalObservedAt: at })),
+    provenance: searchEvidence.provenance,
+    observationOrigins: searchEvidence.points.flatMap(point => observationLeafPaths(point.value).map(path => ({
+      path: [point.field, ...path], origin: resolveObservationOrigin({ ...searchExecution, spanPath: searchSpan }, point, path),
+    }))),
   });
   const first = { name: "Taylor Sample", relationship: "Friend", phone: { type: "Primary", number: "2025550199" }, address: { kind: "unspecified" } };
   const second = { name: "Morgan Example", relationship: "Parent", phone: { type: "Primary", number: "2025550100" },
     address: { kind: "explicit", fields: emergencyContactFixture.savedRow.address } };
   const spanPath = `${execution.traceId}/${read.id}#1.1`;
+  const readExecution = { ...execution, nodeId: read.id, taskId: read.uses.id };
   const origin = dataOriginViewsOf(module).find(view => view.nodeId === read.id && view.taskId === read.uses.id);
   assert.ok(origin);
   for (const [rows, expected, expectedLogs] of [
@@ -208,7 +224,7 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
     const paged = rows.length === 2 && rows[1].name !== "";
     const page = createDeterministicUcpathContactPage({ expanded,
       initial: paged ? { ...expanded, view: "paged", rows: expanded.rows.slice(0, 1) } : expanded });
-    const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution, observationSpanPath: spanPath,
+    const collector = createTaskProvenanceCollector({ descriptor, canonicalInput, execution: readExecution, observationSpanPath: spanPath,
       upstreamEvidence: { checkpoints: [checkpoint] }, clock: manualClock(new Date(at)), onRecord() {} });
     const value = await readEmergencyContactsTask.impl.run({ input: bound, ctx: {
       signal: new AbortController().signal, log: { debug() {}, info() {}, warn() {} },
@@ -219,8 +235,8 @@ it("ucpath-check/emergency-contacts — reads zero, one or several saved contact
     assert.deepEqual(derive({ ...searchOutputs, [read.id]: value }), expected);
     const event = SpanEventWireSchema.parse({ t: "data.observed", ts: at, observedAt: at, pid: 1,
       workflow: descriptor.id, runId: execution.runId, attempt: execution.attempt, traceId: execution.traceId,
-      nodeId: execution.nodeId, taskId: execution.taskId, spanPath,
-      points: redactObservedDataPoints(execution.taskId, collector.finalizeRead(value).points) });
+      nodeId: readExecution.nodeId, taskId: readExecution.taskId, spanPath,
+      points: redactObservedDataPoints(readExecution.taskId, collector.finalizeRead(value).points) });
     assert.equal(event.t, "data.observed");
     assert.deepEqual(projectObservedOperatorFields(event, origin.operatorFields).map(({ label, value }) => [label, value]), expectedLogs);
   }
