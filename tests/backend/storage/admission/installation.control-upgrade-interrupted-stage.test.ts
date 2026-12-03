@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it, vi } from "vitest";
+import { z } from "zod";
+import { composeStoppedControlCredentialInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { upgradeStoppedMachineControl } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+
+const read = (path: string) => z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(path, "utf8")));
+const write = (path: string, value: unknown) => writeFileSync(path, canonicalJsonStringify(value), { mode: 0o600 });
+const probe = (input: { signal: AbortSignal }) => ({ signal: input.signal, async probe() { assert.fail("an empty installation must not open Chromium"); } });
+
+async function upgrade(workspace: string) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try {
+    const stopped = RuntimeAdmission.acquireStoppedMachineControlMaintenance(workspace, lifetime);
+    try {
+      return await upgradeStoppedMachineControl(stopped, { plan: false, hostFacts: { primaryDisplay: null } }, systemClock, composeStoppedControlCredentialInventory, probe);
+    } finally { stopped.release(); }
+  } finally { await lifetime.close(); }
+}
+
+it("resumes a cold upgrade interrupted after staging browser roots and before advancing the receipt", async () => {
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), "control-upgrade-interrupted-stage-")));
+  try {
+    const lifetime = await RuntimeLifetimeLock.acquire(0);
+    const machineRoot = await (async () => {
+      try {
+        const machine = RuntimeAdmission.acquireMachine(workspace, "exclusive", lifetime);
+        try { return join(machine.stateRoot, "machine"); } finally { machine.release(); }
+      } finally { await lifetime.close(); }
+    })();
+    const controlRoot = join(workspace, ".tracker", "control"), control = join(controlRoot, "profile-registry.json");
+    const registry = join(machineRoot, "profiles.json"), browsers = join(machineRoot, "browser-roots.json");
+    const intent = join(controlRoot, "profile-control-upgrade.json"), archives = join(controlRoot, "profile-control-upgrades");
+    const priorRegistry = { ...read(registry), schemaVersion: 3 };
+    write(registry, priorRegistry);
+    write(control, { ...read(control), schemaVersion: 5, digest: createHash("sha256").update(canonicalJsonStringify(priorRegistry)).digest("hex"), completedRestores: [] });
+    write(join(machineRoot, "profile-registry-version.json"), { schemaVersion: 6 });
+    fs.unlinkSync(browsers);
+    for (const name of ["credential-keys", "duo-credentials"]) mkdirSync(join(machineRoot, name), { recursive: true, mode: 0o700 });
+    const pepper = join(machineRoot, "profile-pepper");
+    if (!existsSync(pepper)) writeFileSync(pepper, randomBytes(32), { mode: 0o600 });
+
+    const rename = fs.renameSync, interruption = new Error("fixture stopped before advancing the receipt");
+    const fault = vi.spyOn(fs, "renameSync").mockImplementation((source, target) => {
+      if (String(target) === intent && read(String(source)).phase === "backing-up") throw interruption;
+      rename(source, target);
+    });
+    syncBuiltinESMExports();
+    try { await assert.rejects(upgrade(workspace), interruption); }
+    finally { fault.mockRestore(); syncBuiltinESMExports(); }
+
+    const receipt = read(intent), operationId = z.uuid().parse(receipt.operationId);
+    assert.equal(receipt.phase, "preparing");
+    assert.equal(existsSync(browsers), false);
+    const stage = join(archives, `${operationId}.browser.stage`), stagedBytes = readFileSync(stage);
+    assert.deepEqual(await upgrade(workspace), { state: "upgraded", runtimeAccess: "unchanged", profileCount: 0, receiptId: operationId });
+    assert.deepEqual(readFileSync(browsers), stagedBytes);
+    assert.equal(existsSync(stage), false);
+    assert.equal(existsSync(intent), false);
+    assert.equal(read(join(archives, `${operationId}.receipt.json`)).operationId, operationId);
+  } finally { rmSync(workspace, { recursive: true, force: true }); }
+});
