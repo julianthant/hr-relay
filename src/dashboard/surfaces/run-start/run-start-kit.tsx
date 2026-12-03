@@ -425,7 +425,7 @@ export interface CheckSheet {
   readonly libraryId: string; readonly name: string; readonly pinned: boolean;
   readonly versions: readonly SheetVersion[]; readonly versionId: string; readonly versionName: string;
   readonly worksheets: readonly ReferenceWorksheet[]; readonly worksheetsState: "loading" | "ready" | "error";
-  readonly pickedSheetIds?: readonly string[];
+  readonly pickedSheetIds?: readonly string[]; readonly onRetry?: () => void;
 }
 export type ReferenceWorksheet = SheetWorksheet;
 
@@ -499,7 +499,7 @@ function CheckPickedRows({ sheets, busy, locked, onVersion, onSheets, onRemove }
     const picked = sheet.pickedSheetIds ?? [];
     const names = sheet.worksheets.filter(worksheet => picked.includes(worksheet.sheetId));
     const note = sheet.worksheetsState === "loading" ? "Loading worksheets…" : sheet.worksheetsState === "error" ? "Worksheets unavailable" : names.length === 0 ? "No worksheet in this version has Employee ID" : undefined;
-    return <SpreadsheetRow key={sheet.libraryId} name={sheet.name} versions={sheet.versions} versionId={sheet.versionId} note={note}
+    return <SpreadsheetRow key={sheet.libraryId} name={sheet.name} versions={sheet.versions} versionId={sheet.versionId} note={note} onRetry={sheet.onRetry}
       worksheets={sheet.worksheets} picked={picked} mode="many" busy={busy} locked={locked} worksheetsReady={sheet.worksheetsState === "ready"}
       onVersion={versionId => onVersion(sheet.libraryId, versionId)} onWorksheets={ids => onSheets(sheet.libraryId, ids)} onRemove={() => onRemove(sheet.libraryId)} />;
   })}</>;

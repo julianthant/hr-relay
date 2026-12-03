@@ -76,15 +76,16 @@ function WorksheetMenu({ owner, worksheets, picked, mode, disabled, max, readOnl
 }
 
 /** One picked spreadsheet: name left; worksheet chip, "v6 · Nov 24" version choice and remove right. `note` says what stops the row. */
-export function SpreadsheetRow({ name, versions, versionId, note, worksheets, picked, mode, busy, locked = false, worksheetsReady, max, onVersion, onWorksheets, onRemove, inspectWorksheets = false }: {
+export function SpreadsheetRow({ name, versions, versionId, note, worksheets, picked, mode, busy, locked = false, worksheetsReady, max, onVersion, onWorksheets, onRemove, onRetry, inspectWorksheets = false }: {
   name: string; versions: readonly SheetVersion[]; versionId: string; note?: string | undefined;
   worksheets: readonly SheetWorksheet[]; picked: readonly string[]; mode: "one" | "many"; busy: boolean; locked?: boolean; worksheetsReady: boolean; max?: number | undefined; inspectWorksheets?: boolean;
-  onVersion: (versionId: string) => void; onWorksheets: (sheetIds: readonly string[]) => void; onRemove: () => void;
+  onVersion: (versionId: string) => void; onWorksheets: (sheetIds: readonly string[]) => void; onRemove: () => void; onRetry?: (() => void) | undefined;
 }) {
   const versionsWithLabels = versions.map(({ id, name, savedAt }) => ({ id, label: `${name} · ${formatMonthDay(savedAt, undefined, "short")}` }));
   return <RunListRow title={name} description={note} lead={<Table2 aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />}>
     <WorksheetMenu owner={name} worksheets={worksheets} picked={picked} mode={mode} disabled={!worksheetsReady || busy && !inspectWorksheets}
       readOnly={inspectWorksheets} max={max} onChange={onWorksheets} />
+    {onRetry !== undefined && <Button variant="secondary" disabled={busy || locked} onClick={onRetry}>Retry</Button>}
     {inspectWorksheets
       ? <span className="text-body text-ui-muted tabular-nums">{versionsWithLabels.find(version => version.id === versionId)?.label}</span>
       : <>
