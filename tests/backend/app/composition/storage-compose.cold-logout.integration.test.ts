@@ -27,20 +27,8 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { readLocalDebugLog } from "../../../../src/backend/storage/events/local-debug-log.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { PublicProfileStateSchema } from "../../../../src/models/profiles/public-profile.js";
+import { DashboardDayWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { StorageMaintenanceCustodyUnavailableError } from "../../../../src/backend/storage/maintenance/custody-availability.js";
-
-/** Lane start mode for the measurement below, and the hosts the composed application created. */
-const laneStart = vi.hoisted((): { mode: "staggered" | "parallel" | undefined; hosts: { status(): { bootMs: readonly number[] } }[] } => ({ mode: undefined, hosts: [] }));
-vi.mock("../../../../src/backend/storage/sqlite/dashboard-read-host.js", async importOriginal => {
-  const original = await importOriginal<typeof import("../../../../src/backend/storage/sqlite/dashboard-read-host.js")>();
-  return { ...original, createDashboardReadHost: (input: Parameters<typeof original.createDashboardReadHost>[0]) => {
-    const host = original.createDashboardReadHost(laneStart.mode === undefined ? input : {
-      ...input, lanes: ["navigation", "search"], start: laneStart.mode,
-    });
-    laneStart.hosts.push(host);
-    return host;
-  } };
-});
 
 const fields = { email: "fixture@ucsd.edu", password: "disposable-fixture-password", at: "2026-10-21T12:01:00.000Z" };
 
@@ -151,7 +139,7 @@ for (const interrupted of [false, true]) it(`settles a boot-observed unfinished 
   } finally { failure?.mockRestore(); await runtime.close("shutdown"); machine.release(); await stopped.close(); }
 });
 
-it("serves the unfinished logout after restart, truthfully refuses signup, continues login and stops the shared application", async () => {
+it("settles cold logout after restart and serves authenticated Dashboard reads after sign-in", async () => {
   const f = await fixture(), stopped = await f.restart("shared");
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.f.workspace, name));
   let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
@@ -161,16 +149,22 @@ it("serves the unfinished logout after restart, truthfully refuses signup, conti
     const base = `http://127.0.0.1:${app.port}`;
     const post = async (path: string, body: unknown) => {
       const response = await fetch(`${base}/api/v1/profile/${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
-      return { status: response.status, body: PublicProfileStateSchema.parse(await response.json()) };
+      return { status: response.status, body: PublicProfileStateSchema.parse(await response.json()), headers: response.headers };
     };
     assert.deepEqual(await (await fetch(`${base}/api/v1/profile/state`)).json(), { state: "signed-out", signUpRequired: false, logoutIncomplete: true });
-    assert.deepEqual(await post("sign-up", withFixtureUcpath({ email: fields.email, password: fields.password, firstName: "New", lastName: "Fixture" })), {
-      status: 200, body: { state: "refused", code: "PROFILE_LOGOUT_INCOMPLETE" },
-    });
+    const signup = await post("sign-up", withFixtureUcpath({ email: fields.email, password: fields.password, firstName: "New", lastName: "Fixture" }));
+    assert.equal(signup.status, 200);
+    assert.deepEqual(signup.body, { state: "refused", code: "PROFILE_LOGOUT_INCOMPLETE" });
     assert.equal((await post("sign-in", { email: fields.email, password: fields.password })).body.state, "cancelling");
     await vi.waitFor(() => assert.equal(existsSync(f.operationPath), false));
     const result = await post("sign-in", { email: fields.email, password: fields.password });
     assert.equal(result.status, 200); assert.equal(result.body.state, "active");
+    const credential = result.headers.get("x-relay-session");
+    assert.ok(credential);
+    const day = "2026-10-21";
+    const dashboard = await fetch(`${base}/api/v1/dashboard?day=${day}`, { headers: { "x-relay-session": credential } });
+    assert.equal(dashboard.status, 200);
+    assert.equal(DashboardDayWireSchema.parse(await dashboard.json()).day, day);
     f.assertRetained();
     await app.stop(); app = undefined;
   } finally { await app?.stop(); await stopped.close(); }
@@ -389,28 +383,3 @@ for (const boundary of ["prepared", "commit-intent", "after-commit", "done", "re
   it(`proves native Logout2 ${boundary} custody in an owned child before cleanup`, async () => {
     await runLogoutSettlementCase(boundary);
   });
-
-it.for(["parallel", "staggered"] as const)("measures sign-in after a cancelled cold logout with a %s lane start", async (mode, { annotate }) => {
-  const f = await fixture(), stopped = await f.restart("shared");
-  for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(f.f.workspace, name));
-  laneStart.mode = mode;
-  laneStart.hosts.length = 0;
-  let app: Awaited<ReturnType<typeof composeDashboardApplication>> | undefined;
-  try {
-    app = await composeDashboardApplication({ admission: stopped.machine, lifetimeLock: stopped.lifetime, repoRoot: f.f.workspace,
-      isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, clock: f.clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
-    const base = `http://127.0.0.1:${app.port}`;
-    const signIn = async () => PublicProfileStateSchema.parse(await (await fetch(`${base}/api/v1/profile/sign-in`, { method: "POST",
-      headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify({ email: fields.email, password: fields.password }) })).json());
-    assert.equal((await signIn()).state, "cancelling");
-    const started = performance.now(), cpu = process.cpuUsage();
-    let state = "";
-    while (state !== "active" && performance.now() - started < 30_000) state = (await signIn()).state;
-    const signInActiveMs = performance.now() - started, used = process.cpuUsage(cpu);
-    assert.equal(state, "active");
-    await new Promise(resolve => setTimeout(resolve, 5_000));
-    await annotate(JSON.stringify({ measure: "cold-logout sign-in", mode, signInActiveMs, processCpuMs: (used.user + used.system) / 1_000,
-      laneBootMs: laneStart.hosts.map(host => host.status().bootMs) }));
-    await app.stop(); app = undefined;
-  } finally { laneStart.mode = undefined; await app?.stop(); await stopped.close(); }
-});
