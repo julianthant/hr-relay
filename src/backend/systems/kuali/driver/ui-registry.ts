@@ -374,4 +374,4 @@ export function auditKualiUiEvidenceBindings(input: unknown): readonly string[] 
   return issues;
 }
 
-export { KUALI_RRSS_SPACE_ID } from "./rrss-identity-ui-registry.js";
+export { KUALI_RRSS_SPACE_ID } from "./rrss-registry-evidence.js";
