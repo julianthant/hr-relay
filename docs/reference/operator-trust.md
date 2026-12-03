@@ -324,7 +324,8 @@ selection and file, not independent proof that an HR transaction completed.
 
 `ProviderCapabilityIdSchema` in `src/rules/identity/ids.ts` admits `ocr.extract`,
 `ocr.approved-snapshot`, `ocr.review`, `geocode.census`, `geocode.nominatim`, and
-`workbooks.library`. The approved-snapshot, review, and workbook adapters use local run resources. The strict request and response envelopes live in
+`workbooks.library`. The approved-snapshot, review, and workbook adapters use local run resources.
+The strict request and response envelopes live in
 `src/models/providers/providers.ts`; `src/workflow-kit/providers.ts` supplies the narrowed injected
 client interfaces. There is no failure-triage, run-summary, selector-suggestion, or other AI advisory
 capability in this implementation.
@@ -356,7 +357,8 @@ parameters to `https://geocoding.geo.census.gov/geocoder/locations`. It sends No
 address query to `https://nominatim.openstreetmap.org/search`.
 
 The task tries Census first for a US-shaped address and Nominatim otherwise or after an unavailable
-or invalid Census response. It records unavailable answers and proposed changes with source and confidence.
+or invalid Census response. It records unavailable answers and proposed changes with source and
+confidence.
 `no-match` is a produced answer. An unverified match does not apply provider suggestions.
 `src/backend/processing/providers/nominatim-owner.ts` owns the shared local channel and request
 queue; it does not make the external address query local evidence.

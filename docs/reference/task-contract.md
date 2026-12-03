@@ -268,7 +268,6 @@ Runtime `ctx.fail` constructs `TaskError`; it does not recheck membership in `er
 
 Distinct negatives use distinct codes when their meaning matters downstream.
 A timeout is a failure, never a proved no-match result.
-`TaskError` has no `decoratedBy` or `hookErrors` fields.
 Error presentation and the shared failure catalog belong to [dashboard surfaces](dashboard-surfaces.md).
 
 ### 2.5 Task names
@@ -285,7 +284,7 @@ Error presentation and the shared failure catalog belong to [dashboard surfaces]
 | `commit` | `save`, `submit`, `upload`, `create`, `update`, `delete` |
 
 Matchers and completion verifiers are reads. One contract has one effect.
-The runtime registry derives its task corpus from registered stores. There is no `KnownTaskId` generator.
+The runtime registry derives its task corpus from registered stores.
 
 ### 2.6 Bounded execution
 
@@ -452,7 +451,6 @@ Reusable system operations belong to their system store. Shared pure rules have 
 
 `defineTask` freezes the task binding. Each node produces its own typed output.
 A later task receives only its declared input mapping and cannot replace a contract schema.
-`decorateTask`, workflow `.decorate`, and `.instrument` hooks are absent.
 
 ## 5. Workflow composition
 

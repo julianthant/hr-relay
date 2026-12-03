@@ -84,7 +84,7 @@ Natural keys remain private authority data. Public projections use digest refere
 
 | Contract | Natural key | Probe | Saved-effect verifier | Negative recovery |
 | --- | --- | --- | --- | --- |
-| `ucpath/create-hire` | `ucpath:hire\|<email>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
+| `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
@@ -94,7 +94,10 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts` and `src/models/systems/kuali/save-separation-finalization.ts`.
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-paypath-work-study}.ts`,
+`src/models/systems/kuali/save-separation-finalization.ts`,
+`src/models/systems/onbase/upload-import.ts`, and
+`src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
