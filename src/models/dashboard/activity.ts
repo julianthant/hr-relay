@@ -413,12 +413,15 @@ export const ActivityReportWireSchema = z.strictObject({
       message: `status totals sum to ${String(summed)} but the report counts ${String(report.totalRuns)} runs`,
     });
   }
+  const openStatusRuns = report.statuses
+    .filter((entry) => !TERMINAL_QUEUE_STATUSES.has(entry.status))
+    .reduce((total, entry) => total + entry.runs, 0);
   if (report.terminalRuns + report.inFlightRuns !== report.totalRuns) {
-    context.addIssue({
-      code: "custom",
-      path: ["terminalRuns"],
-      message: "terminal and in-flight runs must partition the range's runs",
-    });
+    context.addIssue({ code: "custom", path: ["terminalRuns"],
+      message: "terminal and in-flight runs must partition the range's runs" });
+  }
+  if (report.inFlightRuns !== openStatusRuns) {
+    context.addIssue({ code: "custom", path: ["inFlightRuns"], message: "in-flight runs must match open status totals" });
   }
   if (report.durations.measuredRuns + report.durations.unmeasuredRuns !== report.terminalRuns) {
     context.addIssue({
@@ -431,9 +434,6 @@ export const ActivityReportWireSchema = z.strictObject({
     /* The workflow rows are a CROSS-TAB of two axes this payload also reports on their own, so every disagreement below is refused rather than reconciled. */
   const statusRuns = (status: z.infer<typeof QueueStatusSchema>): number =>
     report.statuses.find((entry) => entry.status === status)?.runs ?? 0;
-  const openStatusRuns = report.statuses
-    .filter((entry) => !TERMINAL_QUEUE_STATUSES.has(entry.status))
-    .reduce((total, entry) => total + entry.runs, 0);
   const completed = (completion: ActivityCompletion): number =>
     completion.readBack + completion.warnings + completion.warningsUnknown;
 
