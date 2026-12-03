@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Arch, build as buildApp, Platform } from "electron-builder";
 import { build as bundle } from "esbuild";
@@ -73,6 +74,7 @@ function installRuntimeDependencies(runtime: string, arch: MacArch): void {
 
 async function packageMac(arch: MacArch): Promise<void> {
   const stage = mkdtempSync(join(output, `stage-${arch}-`));
+  const cleanStage = () => rm(stage, { recursive: true, force: true, maxRetries: 5 });
   try {
     const shell = join(stage, "shell");
     const runtime = join(stage, "relay");
@@ -100,9 +102,13 @@ async function packageMac(arch: MacArch): Promise<void> {
           command("ditto", [node, join(resources, "node")]);
         } },
     });
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  } catch (error) {
+    await cleanStage().catch(cleanupError => {
+      throw new AggregateError([error, cleanupError], `Failed to build and clean up the ${arch} macOS package`);
+    });
+    throw error;
   }
+  await cleanStage();
 }
 
 if (process.platform !== "darwin") throw new Error("Relay macOS packages must be built on macOS");
