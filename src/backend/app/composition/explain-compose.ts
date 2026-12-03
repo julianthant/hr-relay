@@ -1,4 +1,4 @@
-import { captureSelectedProfileStorage } from "./storage-compose.js";
+import { captureSelectedProfileStorage } from "../../profiles/profile-runtime.js";
 import { createCredentialStore } from "../../storage/configuration/credential-store.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../storage/source-closure.js";
 

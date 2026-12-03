@@ -6,7 +6,7 @@ import { it,vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
 import * as explorerComposition from "../../../../../src/backend/app/composition/dashboard/explorer.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";

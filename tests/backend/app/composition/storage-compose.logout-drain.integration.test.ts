@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { it, vi } from "vitest";
-import { composeProfileRuntime } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { RuntimeCustodyUncertainError } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
 import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";

@@ -10,7 +10,7 @@ import type { DashboardComposeInput } from "../../../../../src/backend/app/compo
 import * as startup from "../../../../../src/backend/app/composition/dashboard/runtime-startup.js";
 import * as verifierStore from "../../../../../src/backend/storage/configuration/verifier-store.js";
 import { AuthorityDatabase } from "../../../../../src/backend/storage/sqlite/authority-database.js";
-import * as storageCompose from "../../../../../src/backend/app/composition/storage-compose.js";
+import * as storageCompose from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
