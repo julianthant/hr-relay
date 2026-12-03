@@ -7,7 +7,8 @@ import { LogDisplayRefusedError, LogIdentityRefusedError } from "../../../../src
 import { buildRunLogsSection, searchRunStepNotes } from "../../../../src/backend/runs/queries/run-logs.js";
 import { readStoredRunWorkflow } from "../../../../src/backend/runs/queries/stored-run-read.js";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
-import { readRunLogs, projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
+import { readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
+import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { TimelineAppendSchema, TimelineEventRecordSchema, type TimelineEventRecord } from "../../../../src/models/events/timeline.js";
 import { assertRunTimelineCompatible } from "../../../../src/backend/runs/queries/run-timeline-compatibility.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";

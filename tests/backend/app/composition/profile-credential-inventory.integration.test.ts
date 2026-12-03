@@ -21,7 +21,7 @@ import { workerProfileDirectory } from "../../../../src/backend/runtime/browser/
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { z } from "zod";
-import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/storage-compose.js";
+import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { composeProfileClosureInventory, composeStoppedControlCredentialInventory, scanProfileCredentialCopy } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { appendEmergencyFault } from "../../../../src/backend/logs/emergency-faults.js";
 import { releaseStoppedMachineControlUpgrade } from "../../../../src/backend/storage/maintenance/upgrade.js";

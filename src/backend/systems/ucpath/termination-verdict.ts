@@ -30,7 +30,7 @@ import { deriveIdempotencyKeyDigest } from "../../../rules/write-safety/write-sa
 import {
   TERMINATION_RECEIPT_ACCEPTED_STATUSES,
   type TerminationReceipt,
-} from "../../../rules/separations/termination-receipt.js";
+} from "../../../rules/separations/index.js";
 import {
   UcpathTerminationFilingPresenceProofSchema,
   type UcpathTerminationFilingPresenceProof,

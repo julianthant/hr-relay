@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
@@ -192,7 +192,13 @@ export function durationsFromReports(reports: readonly unknown[]): Record<string
 
 if (isDirectExecution(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
-  if (command === "durations") {
+  if (command === "compact-report") {
+    const [file] = z.tuple([z.string().min(1)]).parse(args);
+    const timings = vitestReportSchema.parse(JSON.parse(readFileSync(file, "utf8")));
+    const temp = `${file}.tmp`;
+    writeFileSync(temp, JSON.stringify(timings) + "\n");
+    renameSync(temp, file);
+  } else if (command === "durations") {
     const dir = args[0] ?? ".";
     const reports = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter(file => file.endsWith(".json"))
       .map(file => JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown);

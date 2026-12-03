@@ -1,6 +1,7 @@
 /** Header-row discovery: pure and deliberately alias-independent — generic structure only, with known aliases a bounded bonus rather than a precondition. */
 import { z } from "zod";
-import { normalizeHeader } from "../../models/fields/registry.js";
+import { matchCanonicalField } from "../../models/fields/field-match.js";
+import { normalizeHeader } from "../../models/fields/header.js";
 
 /** One ranked candidate; the served projection is imported from here rather than restated, so the served shape cannot drift from the computed one. */
 export const HeaderCandidateSchema = z.strictObject({
@@ -91,7 +92,7 @@ function rowsContainingValue(rows: readonly (readonly string[])[]): ReadonlyMap<
 /** Rank the leading rows of one sheet as header candidates; passing an empty alias set must still produce candidates. */
 export function rankHeaderRows(
   rows: readonly (readonly string[])[],
-  knownAliases: ReadonlySet<string>,
+  knownAliases?: ReadonlySet<string>,
 ): HeaderDiscovery {
   const nonEmptyRows = rows.filter((row) => row.some((cell) => !isBlank(cell)));
   if (nonEmptyRows.length === 0) return { headerRowIndex: null, candidates: [], reason: "no-rows" };
@@ -124,8 +125,8 @@ export function rankHeaderRows(
     // one, appears in no OTHER row.
     const soleUse = filled.filter((cell) => rowsWithValue.get(normalizeHeader(cell)) === 1).length
       / filled.length;
-    const aliasHits = knownAliases.size === 0
-      ? 0
+    const aliasHits = knownAliases === undefined
+      ? filled.filter((cell) => matchCanonicalField(cell) !== undefined).length
       : filled.filter((cell) => knownAliases.has(normalizeHeader(cell))).length;
 
     // Structure carries the whole decision; aliases add at most 0.15 on top and
@@ -153,16 +154,4 @@ export function rankHeaderRows(
     return { headerRowIndex: null, candidates, reason: "ambiguous-candidates" };
   }
   return { headerRowIndex: best.rowIndex, candidates, reason: "preselected" };
-}
-
-/** Every canonical alias, normalized — the bonus term's input. */
-export function canonicalAliasIndex(
-  fields: readonly { readonly aliases: readonly string[]; readonly label: string }[],
-): ReadonlySet<string> {
-  const index = new Set<string>();
-  for (const field of fields) {
-    index.add(normalizeHeader(field.label));
-    for (const alias of field.aliases) index.add(normalizeHeader(alias));
-  }
-  return index;
 }

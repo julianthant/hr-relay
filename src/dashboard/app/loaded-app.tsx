@@ -31,7 +31,8 @@ import { resolveDateSelection, routeForStartedRun } from "./navigation/date-stat
 import { launchWorkflows, useRunLaunch } from "../surfaces/run-start/run-launch-model.js";
 import { PanelRight } from "lucide-react";
 import {Suspense,useCallback,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode } from "react";
-import { CommandRequestSchema, BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
+import { BulkRunCommandRequestSchema, WorkflowBatchCommandRequestSchema, type BulkRunCommandResponse } from "../../rules/commands/commands.js";
+import { parseCommand, safeParseCommand } from "../../rules/commands/parse-command.js";
 import type { ActionDescriptorWire } from "../../models/dashboard/actions.js";
 import {
 type FrontendBootstrapWire,
@@ -127,7 +128,6 @@ const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch
 const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
 const RunLaunchHost = runLaunchHost.Component;
 const RenameRunDialog = renameRunDialog.Component;
-
 
 const NO_QUEUE_ROWS: readonly QueueSurfaceWire[] = Object.freeze([]);
 
@@ -612,7 +612,7 @@ export function LoadedApp({
     if (application === undefined || application.state !== "ready" || application.quitUnavailable === true || applicationBusy || quitting) return;
     const envelope = { commandId: crypto.randomUUID(), requestedAt: clock.now(), requestedBy: boot.actor.id, source: "dashboard" };
     const targets = application.targets.map(({ runId, expectedVersion }) => ({ runId, expectedVersion }));
-    void executeShell(CommandRequestSchema.parse({ ...envelope, family: "application", type: "pause-all-and-quit",
+    void executeShell(parseCommand({ ...envelope, family: "application", type: "pause-all-and-quit",
       target: { runtimeGeneration: application.runtimeGeneration }, payload: { targets, confirmed: true } }), "Quit requested").then(lifecycle.refresh);
   };
 
@@ -627,7 +627,7 @@ export function LoadedApp({
       commandId: answers.commandId ?? crypto.randomUUID(), requestedAt: answers.requestedAt ?? clock.now(),
       ...(answers.renameAnswer === undefined ? {} : { renameAnswer: answers.renameAnswer }) });
     if (composed.state === "refused") { toast({ tone: "danger", title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_REFUSED", {})).text }); return Promise.resolve(); }
-    const request = CommandRequestSchema.safeParse(composed.request);
+    const request = safeParseCommand(composed.request);
     if (!request.success) { toast({ tone: "danger", title: "Command refused", description: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_DISPATCH_FAILED", {})).text }); return Promise.resolve(); }
     return executeShell(request.data, action.label);
   }, [commandScope.actorId, clock, executor, executeShell, toast]);

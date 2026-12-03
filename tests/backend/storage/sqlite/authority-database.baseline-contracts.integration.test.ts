@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe,it, vi } from "vitest";
-import { buildIntakeManifest } from "../../../../src/models/intake/manifest.js";
+import { buildIntakeManifest } from "../../../../src/rules/intake/manifest-build.js";
 import { IntakeSessionSchema } from "../../../../src/models/intake/session.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { foundationFixture } from "../../../support/helpers/database-foundation/fixtures.js";

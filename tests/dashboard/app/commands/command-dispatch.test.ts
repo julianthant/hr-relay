@@ -8,8 +8,11 @@ import { jobRowFromCells } from "../../../support/helpers/ucpath-job-rows.js";
 import { composeCommandRequest, verifyShellCommandEffect, type CommandAction } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { CommandRequestSchema, CommandResultSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { type IdentityEvidencePacket, buildIdentityEvidencePacket } from "../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../src/rules/separations/write-plan.js";
+import {
+  type IdentityEvidencePacket,
+  buildIdentityEvidencePacket,
+  noSeparationWritePlan,
+} from "../../../../src/rules/separations/index.js";
 import { type IdentityGateDetail } from "../../../../src/dashboard/surfaces/run-detail/identity/identity-ceremony.js";
 import { z } from "zod";
 import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../../src/backend/runs/commands/command-arms.js";

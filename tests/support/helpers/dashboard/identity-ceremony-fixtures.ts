@@ -11,11 +11,11 @@ import type { ActionDescriptorWire } from "../../../../src/models/dashboard/acti
 
 
 
-import type { IdentityEvidencePacket } from "../../../../src/rules/separations/identity-evidence.js";
 import {
-buildIdentityEvidencePacket,
-} from "../../../../src/rules/separations/identity-evidence.js";
-import { noSeparationWritePlan } from "../../../../src/rules/separations/write-plan.js";
+  type IdentityEvidencePacket,
+  buildIdentityEvidencePacket,
+  noSeparationWritePlan,
+} from "../../../../src/rules/separations/index.js";
 
 export function identityApprovalAction(label: string): CommandAction {
   return {

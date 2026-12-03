@@ -4,8 +4,13 @@ import { EidSchema } from "../identity/ids.js";
 import { directIdentifierDisplay } from "../redaction/redaction.js";
 import { KualiTransactionNumberSchema } from "../../models/ui/kuali-separation-document.js";
 import type { UcpathTerminationProof } from "../../models/ui/ucpath-smart-hr-termination.js";
-import { UcpathUsDateSchema } from "../../models/ui/ucpath-smart-hr-termination.js";
 import { UcpathApprovalStatusSchema } from "../../models/ui/ucpath-ss-smart-hr.js";
+
+/** PeopleSoft renders and accepts `MM/DD/YYYY` on Smart HR date fields. */
+export const UcpathUsDateSchema = z.string().regex(
+  /^(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])\/\d{4}$/u,
+  "a UCPath Smart HR date is MM/DD/YYYY",
+);
 
 export const TERMINATION_RECEIPT_REFUSAL_CODES = [
   /** The receipt names a different person than identity authority established. */

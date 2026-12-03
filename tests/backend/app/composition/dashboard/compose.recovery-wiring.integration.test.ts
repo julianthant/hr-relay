@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { it, vi } from "vitest";
 import type { RunRecordServiceDependencies } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { composeDashboardRuntime } from "../../../../../src/backend/app/composition/dashboard/compose.js";
-import { composeProfileRuntime } from "../../../../../src/backend/app/composition/storage-compose.js";
+import { composeProfileRuntime } from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { SERVER_REGISTRY } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";

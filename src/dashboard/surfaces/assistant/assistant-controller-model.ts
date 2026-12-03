@@ -1,6 +1,7 @@
 import type { DashboardCommandBinding } from '../../app/dashboard-app-model.js';
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
-import { AssistantModelPreferenceCommandRequestSchema, CommandRequestSchema } from '../../../rules/commands/commands.js';
+import { AssistantModelPreferenceCommandRequestSchema } from '../../../rules/commands/commands.js';
+import { parseCommand } from '../../../rules/commands/parse-command.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
@@ -277,11 +278,11 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         message: prompt, ...(binding.subjectRef === undefined ? {} : { subjectRef: binding.subjectRef }), ...(staged?.length ? { attachments: [...staged] } : {}) }, request.abort.signal);
       if (envelope.receipt !== undefined) history?.receipt(envelope.receipt);
       if (!current()) return;
-      if (envelope.kind === 'delivery') {
-        await readBack({ type: 'settle', requestId, message: { id: 'assistant-' + requestId, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY } });
-        return;
+      const message: AssistantMessage = envelope.kind === 'result' ? presentResult(envelope.result, requestId)
+        : { id: 'assistant-' + requestId, role: 'assistant', text: ASSISTANT_UNSAVED_REPLY };
+      if (envelope.kind === 'delivery' || (envelope.result.state === 'no-reply' && envelope.result.reason === 'ASSISTANT_USAGE_LIMIT' && envelope.receipt !== undefined)) {
+        return await readBack({ type: 'settle', requestId, message });
       }
-      const message = presentResult(envelope.result, requestId);
       notifyEdit(message);
       publish(assistantReducer(withoutChainPreview(), { type: "settle", requestId, message }));
       if (envelope.result.state === 'answered' && envelope.result.reply.navigation !== undefined) {
@@ -336,7 +337,7 @@ export function createAssistantController(client: AssistantQueries, initialBindi
         return;
       }
       const before = state.sessions?.find(session => session.runId === stop.runId);
-      const outcome = await commands.executor.execute(CommandRequestSchema.parse(composed.request), { scope: commands.scope, publish: commands.feedback,
+      const outcome = await commands.executor.execute(parseCommand(composed.request), { scope: commands.scope, publish: commands.feedback,
         // The chip re-read proves the Cancel: the served row moved on or no longer offers Stop.
         readback: async (_request, reply) => {
           await refreshSessions();
