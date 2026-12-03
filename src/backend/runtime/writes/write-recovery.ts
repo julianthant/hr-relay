@@ -31,7 +31,7 @@ import { lifecycleCommandId, type RunContinuationPort } from "../../runs/lifecyc
 import type { WriteResolutionContext, WriteResolutionExecutor } from "../../runs/commands/write-resolution-command.js";
 import type { WorkflowDescriptorResolver } from "../../runs/commands/run-command-context.js";
 import type { TransactionSessionHost, WriteSequencerHooks } from "./write-sequencer.js";
-import type { ProbeReadDeps } from "./write-sequencer/idempotency-probe.js";
+import type { ProbeReadDeps } from "./idempotency-probe.js";
 import type { RunConfigFingerprintBinding } from "../workers/worker-sessions.js";
 
 /** Exact retained authority; this read never changes the run, attempt or intent. */

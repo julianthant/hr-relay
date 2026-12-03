@@ -2,12 +2,14 @@ import { testProcessImport } from "../compiled-process.js";
 import { RuntimeLifetimeLock, WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { randomUUID } from "node:crypto";
 import { deriveWriteBindingProofDigest } from "../../../src/rules/write-safety/write-safety.js";
-import { RunRecordService, workerRunLifecyclePort } from "../../../src/backend/runs/lifecycle/run-record-service.js";
-import { executeSequencedWriteCommit } from "../../../src/backend/runtime/writes/write-sequencer/write-commit.js";
+import { lifecycleCommandId, RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { createTimelineEmitter } from "../../../src/backend/storage/events/timeline-emitter.js";
 import { runQueuedSpanEvent } from "../../../src/backend/runs/commands/run-queued-span.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
 import { runClaim } from "../../../src/models/run/record.js";
+import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../src/models/write-safety/protected-input.js";
+import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../src/rules/validation/sha256.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -99,10 +101,21 @@ if (process.argv[2] === "worker") {
     const service = new RunRecordService({ database, clock, ids: { uuid: randomUUID },
       publishQueued: () => { throw new Error("test must not enqueue"); } });
     const held = { workerId: claim.workerId, claimGeneration: claim.claimGeneration };
-    assert.ok("claimedAt" in current.lifecycle);
-    executeSequencedWriteCommit(database, { run: { runId: current.envelope.runId, expectedVersion: current.version, claim: held },
-      commit, checkpoint: atomicWriteCheckpoint(commit) }, { kind: "advance-running", claim: held, claimedAt: current.lifecycle.claimedAt,
-      port: workerRunLifecyclePort(service) });
+    const lifecycle = current.lifecycle;
+    assert.ok(lifecycle.state === "running");
+    const checkpoint = atomicWriteCheckpoint(commit);
+    const run = { runId: current.envelope.runId, expectedVersion: current.version, claim: held };
+    const commandId = lifecycleCommandId("write-advance-running", { runId: run.runId, expectedVersion: run.expectedVersion,
+      writeIntentId: commit.writeIntentId, generation: commit.generation });
+    const evidenceFingerprint = sha256Hex(canonicalJsonStringify(
+      valueFreeProtectedData({ run, commit, checkpoint }, retainedRunProtectedBindings(current)),
+    ));
+    database.withAuthorityTransaction(() => {
+      database.commitWriteAttempt(commit, checkpoint);
+      assert.equal(service.workerTransition({ commandId, ...run, evidenceFingerprint,
+        lifecycle: { ...lifecycle, heartbeatAt: commit.confirmedAt, currentNodeId: checkpoint.nodeId },
+      }).state, "applied");
+    });
     assert.deepEqual(database.authority.workerSlots.get(claim.workerId), member);
     assert.equal(database.authority.runs.get(current.envelope.runId)?.claimGeneration, claim.claimGeneration);
     if (accounting === "after") manifestPath = await backup();
