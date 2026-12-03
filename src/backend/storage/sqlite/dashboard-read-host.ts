@@ -1,5 +1,5 @@
 import { channel } from "node:diagnostics_channel";
-import { watch, type FSWatcher } from "node:fs";
+import { appendFileSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isMainThread, parentPort, Worker, workerData, type MessagePort } from "node:worker_threads";
@@ -707,14 +707,13 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     port.close();
   };
   const send = (reply: LaneReply) => { port.postMessage(reply); };
-  /** Every statement proves the source, unless the read asks for one proof as its snapshot begins and one before its result returns. */
   const proved = <T>(definition: LaneReadDefinition<unknown, unknown>, read: () => T): T => {
     if (definition.sourceProof === "per-read") return lane.withProvedSource(read);
     lane.assertSource();
     return read();
   };
 
-  const serve = (definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob) => {
+  const serve = (definition: LaneReadDefinition<unknown, unknown>, message: LaneReadMessage, job: ReadJob, sample?: { queryCpu: NodeJS.CpuUsage }) => {
     const args = definition.args.parse(message.args);
     const database = definition.source === "native" ? native : history;
     const cached = definition.cache ? cache.get(message.key) : undefined;
@@ -759,7 +758,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
           job.restarted = true;
         }
         const iterator = job.chunks?.iterator ?? definition.chunks(context, args);
-        const next = iterator.next();
+        const queryStarted = sample === undefined ? undefined : process.threadCpuUsage(), next = iterator.next();
+        if (sample !== undefined && queryStarted !== undefined) sample.queryCpu = process.threadCpuUsage(queryStarted);
         if (!next.done) { job.chunks = { iterator, position }; return undefined; }
         result = next.value;
       }
@@ -826,7 +826,8 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
    * after all of their dispatches answers each. The latest message carries the run's clock and begin position.
    */
   const runRead = (definition: LaneReadDefinition<unknown, unknown>, job: ReadJob, queue: ReadJob[]) => {
-    const started = readLaneSlices.hasSubscribers ? systemClock.monotonicMs() : undefined;
+    const started = readLaneSlices.hasSubscribers && definition.name === "assistant-failure-patterns"
+      ? { wall: systemClock.monotonicMs(), cpu: process.threadCpuUsage(), queryCpu: { user: 0, system: 0 } } : undefined;
     const twins = job.requests, picked = twins[0];
     if (job.chunks === undefined) {
       const pending = picked.priority === "initial-snapshot" ? [queue, queueByPriority.interactive] : [queue];
@@ -844,7 +845,7 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     const latest = twins.reduce((last, twin) => twin.beginSeq > last.beginSeq ? twin : last);
     let reply: LaneReply | undefined;
     try {
-      const result = serve(definition, latest, job);
+      const result = serve(definition, latest, job, started);
       if (result === undefined) queue.unshift(job);
       else reply = { kind: "read", ids, ...result };
     }
@@ -856,10 +857,9 @@ function runReadLane(port: MessagePort, data: unknown, readModules: ReadonlyMap<
     if (leftInTransaction()) process.exit(LANE_TRANSACTION_EXIT_CODE);
     if (reply !== undefined) send(reply);
     leaveRead();
-    if (started !== undefined) readLaneSlices.publish({ read: definition.name, lane: start.lane, elapsedMs: systemClock.monotonicMs() - started,
-      outcome: reply === undefined ? "yielded" : reply.kind === "read" ? "completed" : "failed" });
+    if (started !== undefined) appendFileSync(`${start.path}.failure-pattern-slices`, `${JSON.stringify({ wallMs: systemClock.monotonicMs() - started.wall,
+      cpu: process.threadCpuUsage(started.cpu), queryCpu: started.queryCpu, outcome: reply === undefined ? "yielded" : reply.kind === "read" ? "completed" : "failed" })}\n`);
   };
-
   const accept = (input: unknown) => {
     const message = RequestSchema.parse(input);
     if (message.kind === "close") { close(); return; }

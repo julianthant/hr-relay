@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { it } from "vitest";
 import { z } from "zod";
 import { readAssistantFailurePatterns } from "../../../../../src/backend/app/composition/dashboard/assistant-failure-patterns.js";
@@ -22,7 +25,41 @@ const descriptor = personLookupDescriptor;
 const laneEntry = new URL("../../../../support/helpers/backend/failure-pattern-lane-observer.js", import.meta.url);
 const runsInMonth = 3_000;
 const runNumberOf = (seed: number) => runsInMonth - seed + 21;
-const samplesSchema = z.strictObject({ outcome: z.enum(["completed", "failed"]), durations: z.array(z.number().nonnegative()).nonempty() });
+const cpuUsage = z.strictObject({ user: z.number().nonnegative(), system: z.number().nonnegative() });
+const sampleSchema = z.strictObject({
+  outcome: z.enum(["yielded", "completed", "failed"]), wallMs: z.number().nonnegative(), cpu: cpuUsage, queryCpu: cpuUsage,
+});
+const cpuMs = ({ user, system }: z.infer<typeof cpuUsage>) => (user + system) / 1_000;
+const unloadedTrials = 5;
+const trials = 25;
+
+function reportSamples(path: string) {
+  const observations = readFileSync(`${path}.failure-pattern-slices`, "utf8").trim().split("\n")
+    .map(line => sampleSchema.parse(JSON.parse(line)));
+  const reads: (typeof observations)[] = [];
+  let slices: typeof observations = [];
+  for (const sample of observations) {
+    slices.push(sample);
+    if (sample.outcome === "yielded") continue;
+    reads.push(slices);
+    slices = [];
+    assert.equal(sample.outcome, "completed");
+  }
+  assert.equal(slices.length, 0);
+  assert.equal(reads.length, trials + 1);
+  const monthReads = reads.slice(0, trials);
+  assert.ok(monthReads.every(read => read.length > 1));
+  const summaries = monthReads.map((read, trial) => {
+    const peakWall = read.reduce((peak, next) => next.wallMs > peak.wallMs ? next : peak);
+    const peakCpu = read.reduce((peak, next) => cpuMs(next.cpu) > cpuMs(peak.cpu) ? next : peak);
+    const describe = (sample: z.infer<typeof sampleSchema>) => [
+      read.indexOf(sample) + 1, ...[sample.wallMs, cpuMs(sample.cpu), cpuMs(sample.queryCpu)].map(value => Number(value.toFixed(2))),
+    ];
+    return `failure-patterns probe | trial ${trial + 1} | loaded=${trial >= unloadedTrials} | slices ${read.length} | slice/wall/CPU/query CPU ms | first ${describe(read[0])} | peak wall ${describe(peakWall)} | peak CPU ${describe(peakCpu)}`;
+  }).join("\n");
+  console.info(summaries);
+  assert.ok(monthReads.every(read => read.every(sample => sample.wallMs < 20)), `peak full served read slice remains under 20 ms\n${summaries}`);
+}
 
 function failureRows(seed: number, schemaHash: Fingerprint) {
   const at = instantOffsetOf(-Math.ceil((seed - 1) / 104));
@@ -86,6 +123,7 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
     const { database, clock } = world;
     const latest = seedFailures(profile.path, database.getMeta().authorityGeneration, clock.now().toISOString());
     const lanes = createDashboardReadHost({ admission: profile.admission, database, clock, entry: laneEntry });
+    const burners: Worker[] = [];
     try {
       await lanes.ready;
       const before = database.changeKey();
@@ -93,7 +131,13 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
       const example = { runId: latest.id, day: "2026-08-03", number: runNumberOf(1), version: latest.version };
       const group = { workflow: descriptor.id, workflowLabel: descriptor.label, step: "Step unavailable",
         code: "UNEXPECTED_PAGE_STATE", count: 1, dryRun: false, runs: [example] };
-      for (let trial = 0; trial < 5; trial++) {
+      for (let trial = 0; trial < trials; trial++) {
+        if (trial === unloadedTrials) {
+          for (let index = 0; index < Math.min(availableParallelism(), 8); index++) {
+            burners.push(new Worker(`require("node:worker_threads").parentPort.postMessage(true); while (true) {}`, { eval: true, execArgv: [] }));
+          }
+          await Promise.all(burners.map(worker => once(worker, "message")));
+        }
         const month = await readAssistantFailurePatterns(lanes, { workflow: null, range: 30 }, signal);
         assert.deepEqual(month, { groups: [{ ...group, count: runsInMonth,
           runs: [example, ...[2, 3].map(seed => ({ runId: uuidOf(seed), day: "2026-08-02", number: runNumberOf(seed), version: latest.version }))] }],
@@ -102,15 +146,10 @@ it("reads 30 days of indexed terminal failures within the served read-lane slice
       const today = await readAssistantFailurePatterns(lanes, { workflow: descriptor.id, range: "today" }, signal);
       assert.deepEqual(today, { groups: [group], live: 1, dry: 0, more: false });
       assert.deepEqual(database.changeKey(), before);
-    } finally { await lanes.close(); }
-    const observations = readFileSync(`${profile.path}.failure-pattern-slices`, "utf8").trim().split("\n")
-      .map(line => samplesSchema.parse(JSON.parse(line)));
-    assert.equal(observations.length, 6);
-    const samples = observations.slice(0, 5);
-    assert.equal(observations.at(-1)?.outcome, "completed");
-    assert.ok(samples.every(({ outcome, durations }) => outcome === "completed" && durations.length > 1));
-    const peaks = samples.map(({ durations }) => Math.max(...durations));
-    console.info(`assistant failure patterns | ${String(runsInMonth)} runs in 30 days | served slice counts ${samples.map(({ durations }) => durations.length).join(", ")} | peak slice ms ${peaks.map(ms => ms.toFixed(2)).join(", ")}`);
-    assert.ok(Math.max(...peaks) < 20, "peak full served read slice remains under 20 ms");
+    } finally {
+      try { await Promise.all(burners.map(worker => worker.terminate())); }
+      finally { await lanes.close(); }
+    }
+    reportSamples(profile.path);
   } finally { await world.dispose(); }
 });
