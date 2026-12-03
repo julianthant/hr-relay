@@ -1043,7 +1043,7 @@ export function readDelegationCancellation(repositories: AuthorityRepositories, 
   if (request.commandId !== lifecycleCommandId("operator-cancel", { commandId: source.commandId, runId })
     || request.runId !== runId || audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
     || audit.result.kind !== "run" || audit.result.runId !== runId || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(retained)
-    || authored?.result.state !== "applied" || canonicalJsonStringify(authored.request) !== canonicalJsonStringify(source)
+    || authored?.result.state !== "applied" || authored.result.commandId !== source.commandId || canonicalJsonStringify(authored.request) !== canonicalJsonStringify(source)
     || !authored.versionChanges.some(change => change.target.family === "run" && change.target.runId === runId
       && change.before === request.expectedVersion && change.after === appliedVersion)) throw new Error("delegation-child-cancellation-source-mismatch");
   // The dashboard's Cancel sends no reason; the authenticated command still is the operator's cancel.

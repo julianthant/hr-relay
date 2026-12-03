@@ -222,7 +222,7 @@ function authenticateRoot(repositories: AuthorityRepositories, candidate: RunRec
       || previous.version < request.expectedVersion || source?.family !== "run" || source.type !== (origin.operation === "recover" ? "recover-run" : origin.operation)
       || source.target.runId !== previous.envelope.runId || source.target.expectedVersion !== request.expectedVersion
       || origin.commandId !== lifecycleCommandId(origin.operation === "recover" ? "operator-recover-run" : `operator-${origin.operation}`, source.commandId)
-      || audit?.result.state !== "applied" || !same(audit.request, source)
+      || audit?.result.state !== "applied" || audit.result.commandId !== source.commandId || !same(audit.request, source)
       || !audit.result.affectedTargets.some(target => target.family === "run" && target.runId === run.envelope.runId)
       || !audit.versionChanges.some(change => change.target.family === "run" && change.target.runId === run.envelope.runId
         && change.before === 0 && change.after === 1)
