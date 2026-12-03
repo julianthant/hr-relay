@@ -1,6 +1,16 @@
 {
   "modules": [
     {
+      "folder": "src/backend/runs/lifecycle",
+      "interfaces": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "private": [
+        "src/backend/runs/lifecycle/run-recovery.ts",
+        "src/backend/runs/lifecycle/run-terminalization.ts"
+      ],
+      "privateImporters": ["src/backend/runs/lifecycle/run-record-service.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/sqlite",
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/*.ts"],
