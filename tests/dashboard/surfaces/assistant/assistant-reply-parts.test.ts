@@ -24,7 +24,7 @@ async function draw(parts: readonly AssistantReplyPart[], view?: Partial<Assista
   const sessions = view && new Map([[ID, AssistantSessionViewSchema.parse({ runId: ID, rowRevision: 1, ...TEXT, state: "running", stop: null, ...view })]]);
   const host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
   await act(async () => root?.render(createElement(AssistantReplyParts, { parts, sessions, onOpen: target => opened.push(target), onStop: stop => stopped.push(stop.runId),
-    ...(crossCheck === undefined ? {} : { crossCheck: { messageId: ID, label: "Cross-check · Separations tracker", completed: 20, total: 45,
+    ...(crossCheck === undefined ? {} : { crossCheck: { messageId: ID, label: "Cross-check · Separations tracker" as const, completed: 20, total: 45,
       stopping: crossCheck.stopping, onStop: () => stopped.push("cross-check") } }) })));
   return { host, opened, stopped };
 }

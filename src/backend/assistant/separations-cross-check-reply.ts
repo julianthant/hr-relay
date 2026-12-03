@@ -1,4 +1,4 @@
-import type { AssistantInline, AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../models/dashboard/search-calendar.js";
 import { collapseWhitespace, parseUsOrIsoDate } from "../../models/fields/cell-coercion.js";
 import { LocalDateSchema } from "../../rules/identity/ids.js";
@@ -24,12 +24,14 @@ function appendRows(parts: AssistantReplyPart[], rows: AssistantInline[][]): voi
   for (let index = 0; index < rows.length; index += 20) parts.push({ kind: "bullets", report: "separations-cross-check", items: rows.slice(index, index + 20) });
 }
 
-export function renderSeparationsCrossCheck(result: Readonly<{ observations: readonly CrossCheckObservation[]; stopped: boolean; startRefused: boolean; stopUnconfirmed: number }>, total: number): CrossCheckReply {
+export function renderSeparationsCrossCheck(result: Readonly<{ observations: readonly CrossCheckObservation[]; stopped: boolean;
+  startRefusal: AssistantFailureCode | undefined; stopUnconfirmed: number }>, total: number): CrossCheckReply {
   const differences: AssistantInline[][] = [], missing: AssistantInline[][] = [];
-  let matches = 0;
+  let matches = 0, unavailable = 0;
   for (const observation of result.observations) {
     const { row, result: outcome } = observation;
     if (outcome.state === "not-found") missing.push([bold(row.fields.name), plain(` · ${row.position} · `), link(observation)]);
+    if (outcome.state === "unavailable") unavailable++;
     if (outcome.state !== "found") continue;
     const changed: AssistantInline[] = [];
     const add = (label: string, previous: string, value: string) => changed.push(plain(` · ${label} `), { kind: "value", previous, value });
@@ -53,7 +55,9 @@ export function renderSeparationsCrossCheck(result: Readonly<{ observations: rea
     parts.push(text(bold(`${String(missing.length)} not found in UCPath.`)));
     appendRows(parts, missing);
   }
-  if (checked < total) parts.push(text(plain(`${String(total - checked)} unchecked${result.startRefused ? " because one or more runs could not start" : ""}.`)));
+  if (checked < total) parts.push(text(plain(`${String(total - checked)} unchecked.`)));
+  if (unavailable > 0) parts.push(text(plain(`Verified UCPath results were unavailable for ${String(unavailable)} ${unavailable === 1 ? "row" : "rows"}.`)));
+  if (result.startRefusal !== undefined) parts.push(text(plain(`Could not start the remaining checks. ${ASSISTANT_FAILURES[result.startRefusal]}`)));
   if (result.stopUnconfirmed > 0) parts.push(text(plain(`Stop could not be confirmed for ${String(result.stopUnconfirmed)} runs.`)));
   return { parts, modelText: `${lead} ${String(matches)} match. ${String(differences.length)} differ. ${String(missing.length)} not found.` };
 }

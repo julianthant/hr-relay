@@ -26,6 +26,7 @@ import type { Clock } from '../../../../rules/time/clock.js';
 import type { RunRecordService } from '../../../runs/lifecycle/run-record-service.js';
 import type { RunRecord } from '../../../../models/run/record.js';
 import { PersonLookupCanonicalInput, personLookupWorkflow } from '../../../../workflows/person-lookup/workflow.js';
+import { ucpathCheckWorkflow } from '../../../../workflows/ucpath-check/workflow.js';
 import { directIdentifierDisplay } from '../../../../rules/redaction/redaction.js';
 import { parseCanonicalInputSnapshot } from '../../../../models/workflow/canonical-input.js';
 import { searchPartitionDay } from '../../../../models/dashboard/search-calendar.js';
@@ -223,7 +224,7 @@ export function composeAssistant(options: Readonly<{
       async cancel(run) {
         service.owner();
         const runId = run.envelope.runId, current = liveAssistantRun(options.starts.runs, runId);
-        if (current === undefined || current.envelope.workflow !== 'ucpath-check' || current.envelope.attempt !== run.envelope.attempt) return false;
+        if (current === undefined || current.envelope.workflow !== ucpathCheckWorkflow.id || current.envelope.attempt !== run.envelope.attempt) return false;
         if (current.lifecycle.state === 'terminal' || current.cancelRequested === true) return true;
         const result = await crossCheck.cancel(parseCommand({ commandId: randomUUID(), requestedAt: service.clock.now().toISOString(), requestedBy: service.actorId,
           source: 'dashboard', family: 'run', type: 'cancel', target: { runId, expectedVersion: current.version } }));

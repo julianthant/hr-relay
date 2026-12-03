@@ -41,8 +41,8 @@ function fixtureTracker({ context, transport, clock }: ServedAssistantFixture, c
       change: { kind: 'metadata', metadata: { typeId: type.id, sharePoint: null } } }, clock.now().toISOString());
     const expected = library.read(entry.libraryId), journal = library.journal(entry.libraryId);
     transport.setResponse(init => {
-      assert.equal(typeof init.body, 'string');
-      const request = AssistantTransportRequestSchema.parse(JSON.parse(String(init.body)));
+      if (typeof init.body !== 'string') throw new Error('synthetic request body required');
+      const request = AssistantTransportRequestSchema.parse(JSON.parse(init.body));
       const outbound = JSON.stringify(request);
       assert.equal(outbound.includes(String(fixtureEidBase)), false);
       assert.doesNotMatch(outbound, /Fixtureworker|2026-09-01/u);
@@ -74,8 +74,8 @@ it('serves one cross-check chip and stops admitted UCPath rows without starting 
   await withServedAssistant(async fixture => {
     const { context, origin, post } = fixture, sameWorkbook = fixtureTracker(fixture, 21);
     const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), messageId = randomUUID();
-    assert.ok(client.assistantConversation);
-    const conversation = client.assistantConversation.bind(client);
+    const conversation = client.assistantConversation?.bind(client);
+    assert.ok(conversation);
     assert.deepEqual(await post('assistant/history', { operation: 'create', conversationId, title: 'Tracker check' }),
       { state: 'saved', conversationId, revision: 1 });
     const started = client.assistantRespond({ conversationId, messageId, expectedRevision: 1, message: trackerMessage });

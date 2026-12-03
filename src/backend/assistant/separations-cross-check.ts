@@ -1,5 +1,5 @@
 import { crossCheckNotice, renderSeparationsCrossCheck } from "./separations-cross-check-reply.js";
-import { ASSISTANT_START_ROWS_MAX, type AssistantAcceptedTurn, type AssistantM1ConversationWire, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_START_ROWS_MAX, type AssistantAcceptedTurn, type AssistantFailureCode, type AssistantM1ConversationWire, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import type { WorkbookLibraryEntry } from "../../models/dashboard/workbook-library.js";
 import { collapseWhitespace, parseUsOrIsoDate } from "../../models/fields/cell-coercion.js";
 import type { RunRecord } from "../../models/run/record.js";
@@ -22,7 +22,8 @@ const position = (sheet: number, row: number) => `worksheet ${String(sheet)} dat
 export type CrossCheckFields = Readonly<{ eid: string; name: string; date: string }>;
 export type CrossCheckRow = Readonly<{ position: string; fields: CrossCheckFields; dateKey: string }>;
 export type CrossCheckResult = Readonly<{ state: "found"; fields: CrossCheckFields }> | Readonly<{ state: "not-found" | "multiple-matches" }>;
-export type CrossCheckObservation = Readonly<{ row: CrossCheckRow; run: RunRecord; result: CrossCheckResult }>;
+export type CrossCheckObservation = Readonly<{ row: CrossCheckRow; run: RunRecord;
+  result: CrossCheckResult | Readonly<{ state: "unavailable"; code: AssistantFailureCode }> }>;
 export type CrossCheckReply = Readonly<{ parts: AssistantReplyPart[]; modelText: string }>;
 
 export interface CrossCheckPorts {
@@ -80,7 +81,8 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
       rows += snapshot.rows.length;
       for (const [offset, item] of snapshot.rows.entries()) {
         const location = position(index + 1, offset + 1), values = item.matches[0]?.values;
-        const eid = EidSchema.safeParse(String(values?.eid ?? "").trim());
+        const employeeId = values?.eid;
+        const eid = EidSchema.safeParse(typeof employeeId === "number" ? String(employeeId) : typeof employeeId === "string" ? employeeId.trim() : undefined);
         const name = typeof values?.fullName === "string" ? values.fullName.trim() : "";
         const date = dateCell(values?.separationDate, readAt);
         if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I couldn't check ${location} because it needs a valid EID, name and termination date.`);
@@ -136,7 +138,8 @@ export async function runSeparationsCrossCheck(input: Readonly<{
 }>) {
   const { rows, runs, signal, operatorStopped } = input, observations: CrossCheckObservation[] = [];
   const limit = ASSISTANT_START_ROWS_MAX;
-  let completed = 0, startRefused = false, stopUnconfirmed = 0;
+  let completed = 0, stopUnconfirmed = 0;
+  let startRefusal: AssistantFailureCode | undefined;
   for (let offset = 0; offset < rows.length && !signal.aborted; offset += limit) {
     const wave = rows.slice(offset, offset + limit), members = new Map(wave.map(row => [row.fields.eid, row]));
     let started: readonly RunRecord[];
@@ -144,11 +147,11 @@ export async function runSeparationsCrossCheck(input: Readonly<{
     catch (error) {
       if (signal.aborted && (error === signal.reason || error instanceof DOMException && error.name === "AbortError")) break;
       if (!(error instanceof AssistantToolRefusal)) throw error;
-      startRefused = true;
+      startRefusal = error.code;
       break;
     }
     input.assertOwner();
-    const outcomes = await Promise.all(started.map(async admitted => {
+    const outcomes = await Promise.all(started.map(async (admitted): Promise<CrossCheckObservation | undefined> => {
       const parsed = UcpathCheckInput.safeParse(admitted.input.parsed.value);
       const row = parsed.success ? members.get(parsed.data.emplId) : undefined;
       if (row === undefined || admitted.envelope.workflow !== "ucpath-check" || admitted.envelope.dryRun) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
@@ -165,17 +168,17 @@ export async function runSeparationsCrossCheck(input: Readonly<{
       if (current.lifecycle.outcome !== "cancelled") input.progress(++completed);
       if (current.lifecycle.outcome !== "done") return undefined;
       try {
-        const result = runs.result(runId, current.version);
-        return result === null ? undefined : { row, run: current, result };
+        const result: CrossCheckObservation["result"] = runs.result(runId, current.version) ?? { state: "unavailable", code: "ASSISTANT_READ_UNAVAILABLE" };
+        return { row, run: current, result };
       } catch (error) {
-        if (error instanceof AssistantToolRefusal) return undefined;
-        throw error;
+        if (!(error instanceof AssistantToolRefusal)) throw error;
+        return { row, run: current, result: { state: "unavailable", code: error.code } };
       }
     }));
     observations.push(...outcomes.flatMap(observation => observation === undefined ? [] : [observation]));
     if (members.size > 0) throw new AssistantToolRefusal("ASSISTANT_READ_UNAVAILABLE");
   }
-  return { observations, stopped: operatorStopped(), startRefused, stopUnconfirmed };
+  return { observations, stopped: operatorStopped(), startRefusal, stopUnconfirmed };
 }
 
 export function prepareSeparationsCrossCheck(ports: CrossCheckPorts | undefined, message: string, references: AssistantReferenceTable) {

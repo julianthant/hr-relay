@@ -47,7 +47,7 @@ export async function assertCrossCheckScenario(stop: boolean) {
     const result: CrossCheckResult = index === 1 ? { state: "not-found" } : index === 3 ? { state: "multiple-matches" } : { state: "found",
       fields: { ...row.fields, name: index === 2 ? "Fixtureworker, Updated" : row.fields.name,
         date: index === 0 ? "09/02/2026" : "09/01/2026" } };
-    results.set(id, result);
+    if (index !== 6) results.set(id, result);
     records.set(id, { ...run, version: PositiveIntSchema.parse(run.version + 1), lifecycle: { state: "terminal", outcome: "done", endedAt: run.updatedAt } });
     listeners.get(id)?.();
   }
@@ -71,7 +71,7 @@ export async function assertCrossCheckScenario(stop: boolean) {
   assert.equal(records.size, stop ? 20 : 45);
   assert.deepEqual(cancelled, stop ? waves[0].slice(5) : []);
   assert.equal(listeners.size, 0);
-  assert.match(report.modelText, stop ? /^Stopped\. Checked 4 of 45 rows/u : /^Checked 44 of 45 rows/u);
+  assert.match(report.modelText, stop ? /^Stopped\. Checked 4 of 45 rows/u : /^Checked 43 of 45 rows/u);
   assert.equal(report.modelText.includes(rows[0].fields.eid), false);
   assert.doesNotMatch(report.modelText, /Fixtureworker|09\/02\/2026/u);
   const reportRows = parts.filter(part => part.kind === "bullets").flatMap(part => part.items);
@@ -80,5 +80,6 @@ export async function assertCrossCheckScenario(stop: boolean) {
     { kind: "value", previous: "2026-09-01", value: "09/02/2026" }, { kind: "value", previous: "Fixtureworker, Sample 3", value: "Fixtureworker, Updated" },
   ]);
   assert.match(JSON.stringify(parts), /1 not found in UCPath/u);
+  if (!stop) assert.match(JSON.stringify(parts), /Verified UCPath results were unavailable for 1 row/u);
   assert.doesNotMatch(JSON.stringify(parts), /Fixtureworker, Sample 5/u);
 }
