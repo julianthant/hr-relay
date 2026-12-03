@@ -31,7 +31,11 @@ export function availableVersionName(name: string, names: ReadonlySet<string>): 
   return `${base} (${suffix})`;
 }
 
-export const RowSchema = z.object({ id: z.string(), version: z.number().int().positive(), created_at: z.string(), saved_at: z.string(), payload_json: z.string() });
+const RowSchema = z.object({ id: z.string(), version: z.number().int().positive(), created_at: z.string(), saved_at: z.string(), payload_json: z.string() });
+
+export function parseWorkbookRow(value: unknown) {
+  return RowSchema.parse(value);
+}
 
 export function stored<T>(work: () => T): T {
   try { return work(); } catch (cause) {

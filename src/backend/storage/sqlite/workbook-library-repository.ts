@@ -12,7 +12,7 @@ import { type WorkbookLibraryRepository } from "../../workbooks/workbook-library
 import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook, type WorkbookOperation, type WorkbookOperationReceipt, type WorkbookType } from "../../../models/dashboard/workbooks.js";
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
-import { RowSchema, availableVersionName, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
+import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
@@ -232,7 +232,7 @@ function selectionFromRow(value: unknown) {
 }
 function fromRow(read: SavedWorkbookReader, value: unknown): SavedWorkbook {
   try {
-    const row = RowSchema.parse(value), record = read(row.payload_json);
+    const row = parseWorkbookRow(value), record = read(row.payload_json);
     if (record.libraryId !== row.id || record.version !== row.version || record.createdAt !== row.created_at || record.savedAt !== row.saved_at) throw new Error('workbook-column-conflict');
     return record;
   } catch (cause) { throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause }); }
@@ -322,7 +322,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     return { ...state, pinned: false, tags: [] };
   };
   const decodedCacheCharacters = deps.decodedCacheCharacters ?? workbookCacheCharacters;
-  const decodedRecords = storedSizeCache<{ row: z.infer<typeof RowSchema>; record: SavedWorkbook; characters: number }>(decodedCacheCharacters);
+  const decodedRecords = storedSizeCache<{ row: ReturnType<typeof parseWorkbookRow>; record: SavedWorkbook; characters: number }>(decodedCacheCharacters);
   const decodedSnapshots = storedSizeCache<{ row: z.infer<typeof SnapshotRowSchema>; snapshot: z.infer<typeof WorkbookLibrarySnapshotSchema>; characters: number }>(decodedCacheCharacters);
   let cache: {
     key: string;
@@ -339,7 +339,7 @@ function workbookLibraryRepository(deps: WorkbookLibraryRepositoryDeps, inspecte
     return cache;
   };
   const cachedFromRow = (value: unknown) => stored(() => {
-    const entry = readCache(), row = RowSchema.parse(value);
+    const entry = readCache(), row = parseWorkbookRow(value);
     const cached = entry?.records.get(row.id);
     if (cached !== undefined) return cached;
     const previous = decodedRecords.get(row.id);

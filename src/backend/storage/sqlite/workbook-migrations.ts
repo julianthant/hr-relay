@@ -6,7 +6,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { changeLogTriggers } from "./authority-change-log.js";
-import { RowSchema, availableVersionName, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
+import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
 export const WORKBOOK_LIBRARY_MIGRATION = Object.freeze({
   id: "workbook-library",
@@ -130,7 +130,7 @@ export function migrateWorkbookVersionNames(database: DatabaseSync): void {
  */
 export function assertPreMasterWorkbookHistory(database: DatabaseSync): void {
   const saved = (value: unknown) => stored(() => {
-    const row = RowSchema.parse(value), record = decodeSavedWorkbook(SavedWorkbookWireSchema.parse(JSON.parse(row.payload_json)));
+    const row = parseWorkbookRow(value), record = decodeSavedWorkbook(SavedWorkbookWireSchema.parse(JSON.parse(row.payload_json)));
     if (record.libraryId !== row.id || record.version !== row.version || record.createdAt !== row.created_at || record.savedAt !== row.saved_at) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
     return record;
   });
