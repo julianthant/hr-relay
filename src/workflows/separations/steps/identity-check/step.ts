@@ -28,14 +28,15 @@ import { EidSchema, LocalDateSchema } from "../../../../rules/identity/ids.js";
 import {
   IdentityApprovalResultSchema,
   ResolvedIdentitySubjectSchema,
-} from "../../../../rules/separations/identity-approval.js";
-import { IdentityEidSourceSchema } from "../../../../rules/separations/identity-evidence.js";
-import { JobSummaryClassificationSchema } from "../../../../rules/separations/job-summary-classification.js";
-import { kualiDepartmentOptionCode, kualiDepartmentOptionDescription } from "../../../../rules/separations/department-option.js";
+  IdentityEidSourceSchema,
+  JobSummaryClassificationSchema,
+  kualiDepartmentOptionCode,
+  kualiDepartmentOptionDescription,
+  noSeparationWritePlan,
+} from "../../../../rules/separations/index.js";
 import { classifyNameSimilarity } from "../../../../rules/matching/name-match.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
-import { noSeparationWritePlan } from "../../../../rules/separations/write-plan.js";
 import type { StepProofSpec, WorkflowAuthor, WorkflowGroupOptions } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries } from "../../../../workflow-kit/workflow-definition.js";
 import { defineWorkflowStep, requireFact } from "../../../../workflow-kit/workflow.js";

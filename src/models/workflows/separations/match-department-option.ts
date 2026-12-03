@@ -1,7 +1,7 @@
 /** Department mismatch is a durable outcome; deriving retained facts needs no freshness budget. */
 import { z } from "zod";
 import { taskId } from "../../../rules/identity/ids.js";
-import { DEPARTMENT_OPTION_REFUSAL_CODES } from "../../../rules/separations/department-option.js";
+import { DEPARTMENT_OPTION_REFUSAL_CODES } from "../../../rules/separations/index.js";
 import { KualiDepartmentOptionSchema } from "../../ui/kuali-separation-finalization.js";
 import { UcpathJobCellSchema } from "../../ui/ucpath-job-summary.js";
 import { defineTaskContract } from "../../task/task-contract.js";

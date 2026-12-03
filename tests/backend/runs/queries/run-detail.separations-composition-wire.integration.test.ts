@@ -17,9 +17,11 @@ import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { MatchIdentityOutputSchema, SeparationsMatchIdentity } from "../../../../src/models/workflows/separations/match-identity.js";
 import { IdentityGateAnswerRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { IdentityApprovalResultSchema } from "../../../../src/rules/separations/identity-approval.js";
-import type { IdentityEvidencePacket } from "../../../../src/rules/separations/identity-evidence.js";
-import { deriveIdentityEvidenceDigest } from "../../../../src/rules/separations/identity-evidence.js";
+import {
+  IdentityApprovalResultSchema,
+  type IdentityEvidencePacket,
+  deriveIdentityEvidenceDigest,
+} from "../../../../src/rules/separations/index.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../../src/workflow-kit/workflow.js";
 import { NOW } from "../../../support/fixtures/phase1c-contract-fixtures.js";

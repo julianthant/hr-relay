@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { ResolvedIdentitySubjectSchema } from "../../../rules/separations/identity-approval.js";
-import { TerminationReceiptSchema } from "../../../rules/separations/termination-receipt.js";
+import { ResolvedIdentitySubjectSchema, TerminationReceiptSchema } from "../../../rules/separations/index.js";
 import { OmittedStepResultArmSchema } from "../../workflow/step-omission.js";
 import { KualiSavedFinalizationProofSchema } from "../../ui/kuali-separation-finalization.js";
 import { UcpathPendingSweepSettlementProofSchema } from "../../ui/ucpath-smart-hr-termination.js";
