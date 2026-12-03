@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { afterEach, describe, it } from "vitest";
+import { realWorkerProcessSpawner } from "../../../../../src/backend/app/composition/dashboard/worker-process.js";
+import { createNominatimGeocodeAdapter } from "../../../../../src/backend/processing/providers/geocode-adapters.js";
+import { requireStoppedPool } from "../../../../../src/backend/runtime/workers/worker-pool.js";
 import { createBrowserRoots, workerProfileDirectory, type BrowserRootLaunchInput } from "../../../../../src/backend/storage/browser-roots.js";
+import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { createDashboardChildTestWorld, type RealChildRecord } from "../../../../support/helpers/backend/dashboard-child-world.js";
 import { createDashboardPoolTestWorld } from "../../../../support/helpers/backend/dashboard-pool-world.js";
 import { releaseAdmissionFixture, releaseAdmissionFixtures } from "../../../../support/helpers/admission-fixture.js";
@@ -10,9 +14,13 @@ const pools = createDashboardPoolTestWorld();
 const children = createDashboardChildTestWorld(() => { releaseAdmissionFixtures(); }, root => { releaseAdmissionFixture(root); });
 afterEach(async () => { await pools.cleanup(); await children.cleanup(); }, 30_000);
 
-async function realHarness(mode: "obey" | "ignore-stop") {
+async function realHarness(mode: "obey" | "ignore-stop", logWriter?: Parameters<typeof realWorkerProcessSpawner>[2]) {
   const records: RealChildRecord[] = [];
-  const h = await pools.openControlHarness({}, lifetime => ({ launch: children.stubLaunch(lifetime, mode), spawn: children.realStubSpawner(records, lifetime) }));
+  const h = await pools.openControlHarness({}, lifetime => {
+    const record = children.realStubSpawner(records, lifetime);
+    const spawn = logWriter === undefined ? undefined : realWorkerProcessSpawner(lifetime, createNominatimGeocodeAdapter({ clock: systemClock }), logWriter);
+    return { launch: children.stubLaunch(lifetime, mode), spawn: request => record(request, spawn) };
+  });
   const output = () => JSON.stringify({ records: records.map(record => record.argv.join(" ")), members: h.workers.pool.snapshot(), faults: h.faults.map(fault => fault.message) });
   return { h, records, output };
 }
@@ -24,6 +32,46 @@ async function fireDeadlines(h: Awaited<ReturnType<typeof realHarness>>["h"], ms
 }
 
 describe("real worker processes under the composed pool", () => {
+  it.each(["settled", "failed"] as const)("observes OS exit before a %s log reconciliation", async outcome => {
+    const barrier = Promise.withResolvers<void>();
+    let reconciling = false;
+    const failure = new Error("log reconciliation failed");
+    const logFaults: unknown[] = [];
+    const unexpected = (): never => { throw new Error("unexpected log writer call"); };
+    const logWriter = {
+      publish: unexpected, flush: unexpected, reportFault: (error: unknown) => { logFaults.push(error); },
+      reconcile: () => { reconciling = true; return barrier.promise; },
+    };
+    const { h, records, output } = await realHarness("obey", logWriter);
+    await pools.planWorkers(h, 1);
+    await children.waitFor(() => pools.view(h).state === "running", "a running member", output);
+    const first = records[0]; assert.ok(first?.pid !== undefined);
+    let finished = false;
+    const shutdown = h.workers.pool.stopAll("shutdown").then(views => { finished = true; return views; });
+    try {
+      await children.waitFor(() => reconciling, "log reconciliation to begin", output);
+      assert.equal(children.pidAlive(first.pid), false);
+      assert.equal(pools.view(h).state, "exited");
+      assert.equal(h.changes.at(-1)?.state, "exited");
+      assert.equal(h.settled.length, 0);
+      assert.equal(finished, false);
+    } finally {
+      if (outcome === "failed" && reconciling) barrier.reject(failure);
+      else barrier.resolve();
+    }
+    const views = await shutdown;
+    if (outcome === "failed") {
+      assert.deepEqual(logFaults, [failure]);
+      assert.deepEqual(h.faults, [failure]);
+      assert.equal(h.settled.length, 0);
+      assert.throws(() => { requireStoppedPool(views); }, { code: "WORKER_EXIT_SETTLEMENT_FAILED" });
+      return;
+    }
+    requireStoppedPool(views);
+    assert.equal(views[0]?.exit?.outcome, "stopped");
+    assert.deepEqual(h.settled, [pools.WORKER_1]);
+  }, 60_000);
+
   it("runs two real children concurrently and settles a kill -9 as a crash while the peer keeps running", async () => {
     const { h, records, output } = await realHarness("obey");
     await pools.planWorkers(h, 2);
