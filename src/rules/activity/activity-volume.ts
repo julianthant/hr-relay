@@ -1,10 +1,16 @@
-import {
-  ACTIVITY_VOLUME_MAX_YEAR_BUCKETS,
-  ACTIVITY_VOLUME_WEEK_STARTS_ON,
-  ActivityVolumeInstantSchema,
-  type ActivityVolumeGranularity,
-} from "../../models/dashboard/activity-volume.js";
+import { z } from "zod";
+import type { ActivityVolumeGranularity } from "../../models/dashboard/activity.js";
+import { IsoInstantSchema } from "../identity/ids.js";
 import { isValidActivityTimeZone } from "./activity-time-zone.js";
+
+export const ACTIVITY_VOLUME_WEEK_STARTS_ON = 0;
+export const ACTIVITY_VOLUME_MAX_YEAR_BUCKETS = 32;
+
+const ExpandedYearInstantSchema = z.string().refine((value) => {
+  if (!/^[+-]\d{6}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)) return false;
+  return Number.isFinite(Date.parse(value));
+}, "must be an ISO date-time with an expanded year and explicit offset");
+export const ActivityVolumeInstantSchema = z.union([IsoInstantSchema, ExpandedYearInstantSchema]);
 
 const MILLISECONDS_PER_DAY = 86_400_000;
 const MILLISECONDS_PER_HOUR = 3_600_000;
