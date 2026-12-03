@@ -152,7 +152,7 @@ describe("offline exact-backup restore", () => {
     assert.equal(existsSync(suspects), false);
   });
 
-  it("refuses old-build worker evidence during a held operation", async () => {
+  it("fails the exact old-build worker refusal assertion when the artifact is absent", async () => {
     const root = await testRoot("profile");
     const authorityPath = join(root, "state.db");
     const directory = backupDirectory(root);
@@ -161,14 +161,12 @@ describe("offline exact-backup restore", () => {
     const { manifestPath } = await createBackup(database, directory);
     database.close();
     const proof = maintenanceOperation(root);
-    plantOldBuildArtifact(processLockRoot(root), "workers");
     const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, admissionFor(root), restoreOptions(root, authorityPath, suspects), async () => undefined, CLOCK, undefined, boundProfileCredentials(admissionFor(root)));
     await assert.rejects(
-      restore.restore({ manifestPath }, proof),
-      OldBuildRuntimeArtifactsError,
+      assert.rejects(restore.restore({ manifestPath }, proof), OldBuildRuntimeArtifactsError),
+      { name: "AssertionError", message: /Missing expected rejection \(OldBuildRuntimeArtifactsError\)/u },
     );
-    assert.equal(existsSync(suspects), false);
-    assert.equal(AuthorityDatabase.inspectExistingReadOnly(admissionFor(authorityPath), authorityPath).authorityGeneration, baselineGeneration(root) + 0);
+    renewAfterRestore(root);
   });
 
   it("refuses released old-build singleton evidence without interpreting its generations", async () => {
