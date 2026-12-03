@@ -36,7 +36,7 @@ function environment({ path, browser = false, failStop = false }: Launch = {}): 
 
 async function launch(options: Launch = {}): Promise<ElectronApplication> {
   const app = await _electron.launch({
-    args: [checkout.main, `--user-data-dir=${join(root, "electron")}`],
+    args: [checkout.launchEntry, `--user-data-dir=${join(root, "electron")}`],
     cwd: checkout.root, env: environment(options), timeout: scaledMs(120_000) });
   opened.push(app.process());
   const asked: string[] = [];
@@ -169,7 +169,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     await dashboard(app);
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].minimize(); });
     const executable = await app.evaluate(() => process.execPath);
-    const second = spawn(executable, [checkout.main, `--user-data-dir=${join(root, "electron")}`],
+    const second = spawn(executable, [checkout.launchEntry, `--user-data-dir=${join(root, "electron")}`],
       { cwd: checkout.root, env: environment(), stdio: "ignore" });
     assert.equal(await new Promise(resolve => { second.once("exit", resolve); }), 0);
     await vi.waitFor(async () => {
