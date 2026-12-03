@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createCipheriv, createHash, randomUUID } from "node:crypto";
+import { createCipheriv, createHash, createHmac, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
@@ -111,16 +111,22 @@ async function legacyFixture() {
                 return observed;
               },
               ...(current ? {
+                profileBinding: observed.binding,
+                stateRoot: observed.stateRoot,
                 readInstallationContext: () => context,
                 assertStoppedIncompleteProfileInventory: assertHeld,
                 assertStoppedStartupRecoveryDatabase: assertHeld,
               } : {}),
             } satisfies Partial<RuntimeAdmission>;
             owner = new Proxy(admission, {
-              get(target, property) {
-                if (Object.hasOwn(overrides, property)) return Reflect.get(overrides, property);
+              get(target, property): unknown {
+                if (Object.hasOwn(overrides, property)) {
+                  const override: unknown = Reflect.get(overrides, property);
+                  return override;
+                }
                 const value: unknown = Reflect.get(target, property, target);
-                return typeof value === "function" ? value.bind(target) : value;
+                const bound: unknown = typeof value === "function" ? value.bind(target) : value;
+                return bound;
               },
             });
             adaptedAdmissions.add(owner);
@@ -342,7 +348,7 @@ it("refuses publication of a modified plan digest, binding, key, generation, or 
 });
 
 it.each(["missing predecessor head", "changed predecessor head", "mismatched native metadata", "different saved intent"] as const)(
-  "refuses publication with a %s and preserves its source",
+  "refuses publication on %s and preserves its source",
   async change => {
     const f = await legacyFixture();
     try {
@@ -459,7 +465,7 @@ it("refuses stopped restore capture when its head directory is missing", async (
 });
 
 it.each(["missing", "different bytes", "different inode"] as const)(
-  "refuses stopped restore capture and protected reads when the final head has %s",
+  "refuses stopped restore capture and protected reads on final head observation %s",
   async change => {
     const f = await stoppedProfileFixture();
     try {
@@ -544,10 +550,13 @@ it("refuses current canonical inspection when its head directory is missing", as
 it.each(["counter membership", "retired membership"] as const)("refuses incomplete credential capture with %s", async change => {
   const f = await currentFixture();
   try {
-    const head = activeHead(f.paths.head);
-    write(f.paths.head, change === "counter membership"
+    const { mac: _mac, ...head } = activeHead(f.paths.head), key = f.nativeKey.getPassword();
+    assert.ok(key);
+    const body = change === "counter membership"
       ? { ...head, counters: [{ credentialId: "synthetic-key", publicKeySpki: "AQID", count: 1, requests: [] }] }
-      : { ...head, retired: ["synthetic-key"] });
+      : { ...head, retired: ["synthetic-key"] };
+    const mac = createHmac("sha256", Buffer.from(key, "base64")).update("relay:canonical-credential-head:v1\0").update(encode(body)).digest("hex");
+    write(f.paths.head, { ...body, mac });
     refused(f.paths, f.capture, unavailable);
   } finally { await f.close(); }
 });
