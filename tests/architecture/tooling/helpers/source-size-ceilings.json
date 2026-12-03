@@ -6,7 +6,7 @@
     "src/backend/app/composition/worker-compose.ts": 828,
     "src/backend/assistant/typed-proposals.ts": 852,
     "src/backend/profiles/profile-session.ts": 1430,
-    "src/backend/runs/lifecycle/run-record-service.ts": 1678,
+    "src/backend/runs/lifecycle/run-record-service.ts": 1229,
     "src/backend/runs/projections/run-queue-projection.ts": 2338,
     "src/backend/runs/provenance/evidence-receipt.ts": 1990,
     "src/backend/runs/queries/run-detail/gate-park.ts": 1026,
@@ -172,7 +172,7 @@
     "src/workflows/separations/steps/ucpath-transaction/step.ts#build": 247
   },
   "classes": {
-    "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 46,
+    "src/backend/runs/lifecycle/run-record-service.ts#RunRecordService": 36,
     "src/backend/runs/projections/run-queue-projection.ts#RunQueueProjection": 85,
     "src/backend/storage/admission/admission.ts#RuntimeAdmission": 160,
     "src/backend/storage/sqlite/authority-database.ts#AuthorityDatabase": 195

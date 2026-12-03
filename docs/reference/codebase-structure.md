@@ -120,7 +120,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/queries/explorer.ts` and `explorer-review-spec.ts` | Definition-derived Explorer catalog and operator review: run options, scoped session requirements, ordered page/source cards and declared outcomes. |
 | `runs/queries/run-detail/read-lane.ts` | Run Detail lane dispatch, refusal mapping and single-snapshot panel batches. `src/models/dashboard/run-panel-batch.ts` bounds batch requests and responses. |
 | `runs/commands/command-refusal.ts` | Shared command rejection construction; runtime recovery imports it directly. |
-| `runs/lifecycle/` | Import `run-record-service.ts` for run creation, claims, recovery, and settlement. |
+| `runs/lifecycle/` | Import `run-record-service.ts` for run creation, claims, recovery, and settlement. It delegates requeue, retry, and recover to `run-recovery.ts`, and terminal admission and replay to `run-terminalization.ts`. `run-lifecycle-outcome.ts` supplies their shared refusal and journal helpers. |
 | `runs/projections/` | Import `run-queue-projection.ts` for the day fold and served queue rows. |
 | `runs/provenance/` | Import `evidence-receipt.ts` for receipts and `task-provenance.ts` for task evidence. |
 | `runs/queries/` | Import the read owner for each resource, such as `run-detail.ts` for detail or `canonical-runs.ts` for admitted run reads. |
