@@ -2,4 +2,4 @@
 
 ## Not built yet
 
-- Use the existing receipt and capture surfaces. The served UCPath receipt must show the transaction number, post-submit confirmation screenshot, and identity observed at commit. The operator can verify the write without opening UCPath. [Write safety](write-safety.md) owns write proof. [Operator trust](operator-trust.md) owns the receipt view.
+- UCPath receipt acceptance requires the served receipt to show the transaction number, post-submit confirmation screenshot, and identity observed at commit so the operator can verify the write in Relay. [Write safety](write-safety.md) defines write proof. [Operator trust](operator-trust.md) defines receipt evidence.
