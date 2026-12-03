@@ -93,16 +93,17 @@ it.each(["unacknowledged", "acknowledged"])("retains custody when %s shutdown ha
   try {
     thread.emit("message", { kind: "ready" });
     const close = writer.close();
-    let outcome: unknown;
-    const settled = close.then(() => { outcome = "closed"; }, (error: unknown) => { outcome = error; });
+    const outcomes: unknown[] = [];
+    const settled = close.then(() => { outcomes.push("closed"); }, (error: unknown) => { outcomes.push(error); });
     if (state === "acknowledged") thread.emit("message", { kind: "committed", through: 1, debug: [], notes: [] });
     await vi.advanceTimersByTimeAsync(31_000);
     assert.equal(faults.length, 1);
     assert.equal(faults[0].message, "log-writer-shutdown-timeout");
     assert.equal(terminate.mock.calls.length, 1);
-    assert.equal(outcome, undefined);
+    assert.equal(outcomes.length, 0);
 
     await vi.advanceTimersByTimeAsync(5_000);
+    const [outcome] = outcomes;
     assert.ok(hasUnprovedSourceClosure(outcome));
     assert.ok(outcome instanceof Error);
     assert.equal(outcome.cause, faults[0]);
