@@ -7,69 +7,62 @@ import { useServedView } from "../../state/served-clock.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
-import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import {
-  groupQueueAttempts, isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, PANEL_EXPLANATION,
-  queueGateAge, queueWarningTitle, rowChip, STARTING_LABEL,
-  type LinkedRunWire, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire,
+  groupQueueAttempts, queueGateAge, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire,
 } from "./queue-model.js";
+import type { linkedRunPresentation, RowView } from "./queue-row-model.js";
 
 export function HeaderChips({
   outcome,
   surface,
-  status,
+  view,
   nowIso,
   rollup,
 }: {
   rollup?: OperationSurfaceWire["memberRollup"];
   outcome?: QueueBusinessOutcome;
   surface: QueueSurfaceWire;
-  status: ProposedStatus;
+  view: Pick<RowView, "badge" | "chips">;
   /** the bootstrap-calibrated instant every elapsed on this panel measures against */
   nowIso: string;
 }) {
-  const testSystems = testInstanceSystems(surface.resolvedInstances);
+  const { chips, badge } = view;
   return (
     <>
       {/* A run against a TEST instance can never be mistaken for a real filing,
           and a rehearsal says so before you read its receipt. */}
-      {testSystems.length > 0 && (
+      {chips.test !== undefined && (
         <span
-          title={testInstanceHazardTitle(testSystems)}
-          className={rowChip("info", cn(dsText.caps, "!uppercase tracking-[var(--ds-tracking-caps)]"))}
+          title={chips.test.title}
+          className={chips.test.className}
         >
           test
         </span>
       )}
-      {surface.dryRun && (
+      {chips.rehearsal !== undefined && (
         <span
-          title="Dry run — this rehearsal reads the systems and writes nothing."
-          className={rowChip("rehearsal", cn(dsText.caps, "!uppercase tracking-[var(--ds-tracking-caps)]"))}
+          title={chips.rehearsal.title}
+          className={chips.rehearsal.className}
         >
           dry run
         </span>
       )}
       {/* Missing warning counts imply at least one only for warning-complete rows; other statuses invent no count. */}
-      {(surface.warnings.state === "present" || status === "doneWarnings") && (
+      {chips.warning !== undefined && (
         <span
-          title={queueWarningTitle(surface) ?? "Finished with warnings"}
-          className={rowChip("warning")}
+          title={chips.warning.title}
+          className={chips.warning.className}
         >
           <AlertTriangle aria-hidden className={dsIcon.sm} />
-          {surface.warnings.state === "present" ? surface.warnings.count : 1}
+          {chips.warning.count}
         </span>
       )}
       <QueueStatusBadge
         surface={surface}
         nowIso={nowIso}
-        status={status}
-        pauseControl={surface.pauseControl}
-        interrupt={surface.interrupt}
+        {...badge}
         outcome={outcome}
-        cancelledBy={surface.cancelledBy}
         presentation="queue"
-        {...(isNeedsDuo(surface) ? { label: NEEDS_DUO_LABEL, meaning: NEEDS_DUO_MEANING } : isStarting(surface) ? { label: STARTING_LABEL } : {})}
-        hideIcon={status !== "running" && status !== "waiting" && status !== "failed"}
       />
       {surface.surfaceKind === "operation" && (() => {
         const counts = rollup ?? surface.memberRollup;
@@ -157,16 +150,8 @@ export function ParentBackChip({
 }
 
 /** Use served child label, status and route; current-day lookup loses cross-day links. */
-export function LinkedRunChip({ link, onOpen }: { link: LinkedRunWire; onOpen: () => void }) {
-  return (
-    <PanelRedirectChip
-      label={link.label}
-      status={dsStatusOf(link.status)}
-      title={`${link.label} — this run delegated to it and is waiting on it. `
-        + `${PANEL_EXPLANATION[link.panelKind]}`}
-      onOpen={onOpen}
-    />
-  );
+export function LinkedRunChip({ view, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; onOpen: () => void }) {
+  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} onOpen={onOpen} />;
 }
 
 /** Receipt facts are one served derivation; never infer absent actions or statuses from their text. */

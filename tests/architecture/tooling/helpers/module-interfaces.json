@@ -109,6 +109,12 @@
       "frozenImports": []
     },
     {
+      "folder": "src/models/trust",
+      "interfaces": ["src/models/trust/evidence-classification.ts"],
+      "private": ["src/models/trust/evidence-classification/*.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/workflow-kit",
       "interfaces": ["src/workflow-kit/workflow.ts"],
       "private": [
@@ -122,6 +128,12 @@
       "folder": "src/models/dashboard",
       "interfaces": ["src/models/dashboard/run-detail.ts"],
       "private": ["src/models/dashboard/run-detail/*.ts"],
+      "privateImporters": [
+        "src/models/dashboard/run-detail.ts",
+        "src/models/dashboard/run-detail/identity-gate.ts",
+        "src/models/dashboard/run-detail/logs.ts",
+        "src/models/dashboard/run-detail/parked-write.ts"
+      ],
       "frozenImports": []
     },
     {

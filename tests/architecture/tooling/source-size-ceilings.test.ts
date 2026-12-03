@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import ts from "typescript";
 import { describe, it } from "vitest";
 import { z } from "zod";
-import { gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
+import { developmentRatchetBase, DEVELOPMENT_REF, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 
 const ROOTS = ["src", "scripts", "tests"];
 const BASELINE_PATH = "tests/architecture/tooling/helpers/source-size-ceilings.json";
-const DEVELOPMENT = "refs/remotes/origin/development";
 const KINDS = ["files", "functions", "classes"] as const;
 type Kind = typeof KINDS[number];
 const UNITS = { files: "lines", functions: "lines", classes: "methods" };
@@ -178,32 +179,32 @@ function git(args: string[], input?: string): Buffer {
   return execFileSync("git", args, { cwd: REPO_ROOT, input, maxBuffer: 128 * 1024 * 1024 });
 }
 
-function* sourceAt(commit: string): Generator<[string, string]> {
-  const entries = git(["ls-tree", "-rz", commit, "--", ...ROOTS]).toString("utf8").split("\0");
+function* sourceAt(commit: string, readGit: typeof git): Generator<[string, string]> {
+  const entries = readGit(["ls-tree", "-rz", commit, "--", ...ROOTS]).toString("utf8").split("\0");
   const blobs = entries.flatMap(entry => {
     const tab = entry.indexOf("\t");
     const path = entry.slice(tab + 1);
     return entry.startsWith("100") && isSourceFile(path) ? [{ path, oid: entry.slice(12, tab) }] : [];
   });
-  const data = git(["cat-file", "--batch"], blobs.map(({ oid }) => `${oid}\n`).join(""));
+  const data = readGit(["cat-file", "--batch"], blobs.map(({ oid }) => `${oid}\n`).join(""));
   let offset = 0;
   for (const { path, oid } of blobs) {
     const newline = data.indexOf(10, offset);
     const header = data.toString("utf8", offset, newline).match(/^(\S+) blob (\d+)$/u);
     const end = newline + 1 + Number(header?.[2]);
-    if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${DEVELOPMENT}`);
+    if (header?.[1] !== oid || data[end] !== 10) throw new Error(`Cannot read ${path} from ${commit}`);
     yield [path, data.toString("utf8", newline + 1, end)];
     offset = end + 1;
   }
 }
 
-function developmentBaseline(): Baseline {
-  const commit = git(["rev-parse", "--verify", `${DEVELOPMENT}^{commit}`]).toString("utf8").trim();
-  if (git(["ls-tree", "--name-only", commit, "--", BASELINE_PATH]).length > 0) {
-    return baselineSchema.parse(JSON.parse(git(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8")));
+function developmentBaseline(readGit = git): Baseline {
+  const commit = developmentRatchetBase(readGit);
+  if (readGit(["ls-tree", "--name-only", commit, "--", BASELINE_PATH]).length > 0) {
+    return baselineSchema.parse(JSON.parse(readGit(["show", `${commit}:${BASELINE_PATH}`]).toString("utf8")));
   }
   // The introducing branch starts with the actual offenders on development.
-  return oversizedBaseline(measureSizes(sourceAt(commit)));
+  return oversizedBaseline(measureSizes(sourceAt(commit, readGit)));
 }
 
 function auditTargetRatchet(
@@ -322,6 +323,52 @@ describe("source-size ceilings", () => {
         `${FILE}: baseline sets 802 lines, above the development ceiling of 801 lines. ${REMEDY}`,
         `files baseline (${BASELINE_PATH}): total 802 lines exceeds the development ceiling of 801 lines. ${REMEDY}`,
       ]);
+    }
+  });
+
+  it("uses shared history for task branches and the first parent for development", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "relay-size-ceilings-"));
+    const readGit: typeof git = (args, input) => execFileSync("git", args, { cwd, input });
+    const baselinePath = join(cwd, BASELINE_PATH);
+    const commit = (baseline: Baseline) => {
+      writeFileSync(baselinePath, JSON.stringify(baseline));
+      readGit(["add", BASELINE_PATH]);
+      readGit(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "Set size ceilings"]);
+    };
+    const base = { ...emptyBaseline(), files: { [FILE]: 810, "src/other.ts": 820 } };
+    const lowered = { ...base, files: { ...base.files, "src/other.ts": 818 } };
+    const task = { ...base, files: { ...base.files, [FILE]: 809 } };
+    const raised = { ...base, files: { ...base.files, [FILE]: 811 } };
+    const developmentRaise = { ...lowered, files: { ...lowered.files, [FILE]: 811 } };
+    try {
+      readGit(["init", "-q", "-b", "development"]);
+      mkdirSync(dirname(baselinePath), { recursive: true });
+      commit(base);
+      commit(lowered);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
+      readGit(["switch", "-q", "-c", "task", "HEAD^1"]);
+      commit(task);
+      assert.deepEqual(auditRatchet(task, lowered), [
+        `src/other.ts: baseline sets 820 lines, above the development ceiling of 818 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
+      ]);
+      assert.deepEqual(auditRatchet(task, developmentBaseline(readGit)), []);
+      commit(raised);
+      assert.deepEqual(auditRatchet(raised, developmentBaseline(readGit)), [
+        `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 1631 lines exceeds the development ceiling of 1630 lines. ${REMEDY}`,
+      ]);
+
+      readGit(["switch", "-q", "development"]);
+      commit(developmentRaise);
+      readGit(["update-ref", DEVELOPMENT_REF, "HEAD"]);
+      assert.deepEqual(auditRatchet(developmentRaise, developmentBaseline(readGit)), [
+        `${FILE}: baseline sets 811 lines, above the development ceiling of 810 lines. ${REMEDY}`,
+        `files baseline (${BASELINE_PATH}): total 1629 lines exceeds the development ceiling of 1628 lines. ${REMEDY}`,
+      ]);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
     }
   });
 
