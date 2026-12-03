@@ -20,7 +20,7 @@ const BOOT_LOG = "boot.jsonl";
 type FileStatus = ReturnType<typeof descriptorStatus>;
 const sameFile = (left: FileStatus, right: FileStatus | undefined): boolean => right !== undefined && left.dev === right.dev && left.ino === right.ino;
 
-function loadFlock(): (fd: number) => unknown {
+function loadFlock(): (fd: number) => boolean {
   const native: unknown = createRequire(import.meta.url)("koffi");
   if (typeof native !== "object" || native === null || !("version" in native) || native.version !== NATIVE_BRIDGE_VERSION
     || !("load" in native) || typeof native.load !== "function") throw new Error("boot-log-native-lock-unavailable");
@@ -29,7 +29,7 @@ function loadFlock(): (fd: number) => unknown {
   const flock: unknown = Reflect.apply(library.func, library, ["int flock(int fd, int operation)"]);
   if (typeof flock !== "function") throw new Error("boot-log-native-lock-unavailable");
   const LOCK_EX = 2;
-  return fd => Reflect.apply(flock, undefined, [fd, LOCK_EX]);
+  return fd => Reflect.apply(flock, undefined, [fd, LOCK_EX]) === 0;
 }
 
 let flock: ReturnType<typeof loadFlock> | undefined;
@@ -44,7 +44,7 @@ function withLockedBootLog<T>(path: string, flags: number, use: (fd: number, fil
   try {
     // Windows locks a byte beyond the spool cap so ordinary reads can still proceed.
     if (process.platform === "win32") unlock = lockWindowsFileDescriptor(fd, MAX_BYTES + 1);
-    else if ((flock ??= loadFlock())(fd) !== 0) throw new Error("boot-log-file-lock-failed");
+    else if (!(flock ??= loadFlock())(fd)) throw new Error("boot-log-file-lock-failed");
     const file = descriptorStatus(fd), named = fileStatus(path, true);
     if (named !== undefined && !named.isFile()) throw new Error("boot-log-path-unsafe");
     // A descriptor opened before retirement may now refer to an archived or unlinked spool.
