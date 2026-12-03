@@ -86,8 +86,10 @@ function measureSizes(sources: Iterable<readonly [string, string]>): Measurement
   const measured: Measurements = { files: new Map(), functions: new Map(), classes: new Map() };
   for (const [path, text] of sources) {
     measured.files.set(path, text.split("\n").length - Number(text.endsWith("\n") || text === ""));
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
     const measureFunctions = !path.startsWith("tests/");
+    // Test files only need an AST for classes. Let TypeScript handle possible escaped keywords.
+    if (!measureFunctions && !text.includes("class") && !text.includes("\\u")) continue;
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
     const labels = new Map<string, number>();
 
     function qualify(scope: string, name: string): string {
@@ -289,6 +291,15 @@ describe("source-size ceilings", () => {
     const source = `it("example", () => {\n${"  // test setup\n".repeat(799)}});\n`;
     assert.deepEqual(auditSizes(measureSizes([[path, source]]), emptyBaseline()), [
       `${path}: 801 lines exceeds the budget of 800 lines. ${REMEDY}`,
+    ]);
+  });
+
+  it("checks class budgets for classes declared inside test callbacks", () => {
+    const path = "tests/example.test.ts";
+    const methods = Array.from({ length: 36 }, (_, index) => `method${index}() {}`).join("\n");
+    const source = `it("example", () => { class Counter {\n${methods}\n} });`;
+    assert.deepEqual(auditSizes(measureSizes([[path, source]]), emptyBaseline()), [
+      `${path}#<anonymous>.Counter: 36 methods exceeds the budget of 35 methods. ${REMEDY}`,
     ]);
   });
 
