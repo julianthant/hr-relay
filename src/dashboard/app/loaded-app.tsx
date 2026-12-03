@@ -578,7 +578,7 @@ export function LoadedApp({
             if (folded.kind === "refused") {
               const surface = dayWire?.queueSurfaces.find(row => row.runId === request.target.runId);
               const entry = commandResultFeedEntry({ settlement: { ...folded, problem: outcome.feedback.text },
-                targetRunId: request.target.runId, expectedVersion: request.target.expectedVersion, commandId: request.commandId,
+                targetRunId: request.target.runId, partitionDay: day, expectedVersion: request.target.expectedVersion, commandId: request.commandId,
                 subject: surface?.title ?? `run ${request.target.runId}`, workflowLabel: workflowLabelOf(surface?.workflowId ?? activeWorkflowId),
                 actionLabel: label, clock: formatTime(clock.now()), actorId: request.requestedBy });
               if (entry !== undefined) setCommandResults(previous => [entry, ...previous].slice(0, 4));
@@ -596,7 +596,7 @@ export function LoadedApp({
     refreshCommandRecovery(value => value + 1);
     await execution;
     return confirmed;
-  }, [commandScope, commandFeedback, executor, client, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
+  }, [commandScope, commandFeedback, executor, client, day, dayWire, workflowLabelOf, activeWorkflowId, clock, toast, setRoute]);
 
   const pausedRuns = application?.targets.filter(target => target.pause?.state === "paused" && target.pauseUnavailable !== true) ?? [];
   const resumeAll = () => {
@@ -886,16 +886,13 @@ export function LoadedApp({
   const notificationNavigation = useRef(0);
   const openNotification = useCallback((requested: NotificationDestination, opened: () => void, refused: (message: string) => void) => {
     const request = ++notificationNavigation.current;
-    const destination = commandResultRun(requested);
-    if (destination === undefined) { refused(notificationTargetUnavailable()); return; }
+    const resolved = commandResultRun(requested);
+    if (resolved === undefined) { refused(notificationTargetUnavailable()); return; }
+    const consumed = resolved.kind === "local-command-result" ? resolved.id : undefined;
+    const entry = consumed === undefined ? undefined : commandResults.find(result => result.id === consumed);
+    const destination: NotificationDestination = entry === undefined ? resolved : { kind: "run", runId: RunIdSchema.parse(entry.targetRunId), day: entry.partitionDay };
+    if (destination.kind === "local-command-result") { opened(); return; }
     if (destination.kind === "local-bulk-result") { setBulkReview(true); opened(); return; }
-    if (destination.kind === "local-command-result") {
-      const entry = commandResults.find(result => result.id === destination.id);
-      setCommandResults(previous => previous.filter(result => result.id !== destination.id));
-      if (entry !== undefined) selectRun(entry.targetRunId);
-      opened();
-      return;
-    }
     if (destination.kind === "bulk-result" && (destination.type === "cancel" || destination.type === "retry" || destination.type === "resume")) {
       const rows = notificationContext.current.rows;
       const title = (runId: string) => rows.find(row => row.runId === runId)?.title ?? "Earlier run";
@@ -930,6 +927,7 @@ export function LoadedApp({
       setLaunchOpen(false);
       onFilter(["all"]);
       setRoute({ ...result.route, view: { ...result.route.view, queueFilter: ["all"] } });
+      if (consumed !== undefined) setCommandResults(previous => previous.filter(entry => entry.id !== consumed));
       opened();
       requestAnimationFrame(() => document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true }));
     };
@@ -946,7 +944,7 @@ export function LoadedApp({
       });
     });
     return;
-  }, [client, commandScope, leaveSettings, setRoute, setLaunchOpen, onFilter, commandResults, selectRun, workflowComposition]);
+  }, [client, commandScope, leaveSettings, setRoute, setLaunchOpen, onFilter, commandResults, workflowComposition]);
 
   const onInboxNotification = useCallback((destination: NotificationDestination, opened: () => void, refused: (message: string) => void) => {
     openNotification(destination, opened, refused);
