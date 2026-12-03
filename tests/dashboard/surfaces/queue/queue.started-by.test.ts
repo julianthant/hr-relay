@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
 import { QueueSurfaceWireSchema } from '../../../../src/models/dashboard/projection.js';
 import { queueBatches } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
-import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue.js';
+import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { StartedByLine } from '../../../../src/dashboard/surfaces/run-detail/run-state-chips.js';
 import { OperatorLabelContext } from '../../../../src/dashboard/state/operator-label.js';
 import { seedMockRuns } from '../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';

@@ -14,6 +14,9 @@ import {
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { elapsedSecondsBetween } from "../shared/status/format.js";
 import { formatDuration } from "../../lib/date-format.js";
+import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { dsClip, dsRadius, dsText } from "../../ds/theme/tokens.js";
+import { cn } from "../../lib/utils.js";
 import { useServedView } from "../../state/served-clock.js";
 
 /** ONE ROW'S ⓘ CONTENT, as a fold rather than as JSX.
@@ -581,3 +584,78 @@ export function queueItemLayout(top: readonly QueueSurfaceWire[]) {
   }
   return { displayTop, itemGroups, itemByRunId };
 }
+
+/** How a surface reaches its served actions. The default is honest emptiness. */
+export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescriptorWire[];
+
+export const NO_ACTIONS: QueueActionsOf = () => [];
+export const NO_MEMBERS: readonly QueueSurfaceWire[] = [];
+
+/** The served pipeline, one segment per step.
+ * The state vocabulary is the wire's own closed enum; each state gets a token */
+export const STEP_TONE: Record<PipelineStep["state"], string> = {
+  done: "bg-ui-info",
+  active: "bg-ui-info ring-1 ring-ui-info ring-offset-1 ring-offset-[var(--ds-surface-1)]",
+  pending: "bg-[var(--ds-border)]",
+  failed: "bg-[var(--ds-danger)]",
+  blocked: "bg-[var(--ds-status-waiting-mark)]",
+  skipped: "bg-[var(--ds-border-subtle)]",
+  // the pipeline's own `cancelled` arm, in the same hue the run-detail timeline
+  // draws a cancelled step: one span, one word, one colour.
+  cancelled: "bg-[var(--ds-status-cancelled-mark)]",
+};
+
+/** One step, including only served measurements.
+ * Ported from the demo's own `MicroSteps` title */
+export function stepTitle(step: PipelineStep): string {
+  const duration = step.durationSec === undefined ? "" : ` ${formatDuration(step.durationSec)}`;
+  const executions = step.executions === undefined ? "" : ` ×${String(step.executions)}`;
+  return `${step.label}${duration}${executions} (${step.state})`;
+}
+
+type RowChipTone = "neutral" | "info" | "warning" | "rehearsal";
+
+const ROW_CHIP_TONE: Record<RowChipTone, string> = {
+  neutral: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-recess-fg-quiet)]",
+  info: "border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]",
+  warning: "border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)] text-[color:var(--ds-status-waiting-fg)]",
+  /* A rehearsal is not a status: the neutral chip box with the rehearsal's own quiet ink. */
+  rehearsal: "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-rehearsal-fg)]",
+};
+
+export const rowChip = (tone: RowChipTone, extra?: string): string =>
+  cn(
+    // Chips truncate inside their borders; wrapping would spill values outside their track.
+    "inline-flex shrink-0 items-center border text-ellipsis",
+    dsClip.token,
+    "h-[var(--ds-h-xs)] gap-[var(--ds-space-tight)] px-[var(--ds-space-snug)]",
+    dsRadius.sm,
+    dsText.micro,
+    dsText.flush,
+    ROW_CHIP_TONE[tone],
+    extra,
+  );
+
+export const PANEL_EXPLANATION: Record<QueueSurfaceWire["panelKind"], string> = {
+  run: "Opening it shows the logs, recorded values, screenshots and operator decisions.",
+  review: "Opening it shows the run's logs and review status.",
+  group: "Opening it lists the people it holds, attention first, and you can open any one of them from there.",
+  member: "Opening it walks the set — previous, next, and a checked mark so you keep your place in it.",
+};
+
+/** Render only the served live message; absence must not receive manufactured progress text. */
+export const SUBLINE_TONE: Record<ProposedStatus, string> = {
+  waiting: "text-ui-info",
+  failed: "text-ui-danger",
+  parked: "text-[color:var(--ds-status-parked-fg)]",
+  running: "text-[color:var(--ds-status-running-fg)]",
+  cancelling: "text-[color:var(--ds-status-running-fg)]",
+  queued: "text-[color:var(--ds-fg-muted)]",
+  verifiedDone: "text-[color:var(--ds-fg-muted)]",
+  doneWarnings: "text-[color:var(--ds-fg-muted)]",
+  cancelled: "text-[color:var(--ds-fg-muted)]",
+};
+
+/** A parked write's outcome is unknown: the server withholds these until it is answered. */
+export const PARKED_WITHHELD: ReadonlySet<string> = new Set(["rerun", "delete", "cancel", "cancel-tree"]);
+export const PARKED_NOTE = "Open the run to check the write.";
