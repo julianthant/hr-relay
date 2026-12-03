@@ -16,7 +16,7 @@ import {
 import {
   SeparationsReadSeparationPlan
 } from "../../../../models/workflows/separations/read-separation-plan.js";
-import { planSeparation } from "../../../../rules/separations/separation-dates.js";
+import { planSeparationDates } from "../../../../rules/separations/separation-dates.js";
 import { KUALI_TERMINATION_TYPE_BLANK_OPTION, KUALI_TERMINATION_TYPE_OPTIONS, resolveTerminationType } from "../../../../rules/separations/index.js";
 import type { StepProofSpec, WorkflowAuthor, WorkflowGroupOptions } from "../../../../workflow-kit/workflow-definition.js";
 import { defineStep, defineStepEntries } from "../../../../workflow-kit/workflow-definition.js";
@@ -191,7 +191,7 @@ export const KUALI_EXTRACTION_OMISSION: StepManualDeclaration = {
   produces: {
     [PLAN_NODE]: ({ facts, scope, assertedAt }) => {
       const typed = KualiExtractionFactsSchema.parse(facts);
-      const resolution = planSeparation({
+      const resolution = planSeparationDates({
         documentNumber: RunDocumentSchema.parse(scope.input).documentNumber,
         employeeName: { state: "present", value: typed.employeeName },
         lastDayWorked: typedDate(typed.lastDayWorked),

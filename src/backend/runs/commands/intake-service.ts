@@ -22,11 +22,8 @@ import {
   type IntakeSession,
 } from "../../../models/intake/session.js";
 import { currentRerunState, deriveIntakeEnqueuePlan } from "../../../models/intake/enqueue.js";
-import {
-  IntakeManifestTerminalProjectionSchema,
-  rerunDiff,
-  type IntakePlanManifest,
-} from "../../../models/intake/manifest.js";
+import { IntakeManifestTerminalProjectionSchema, type IntakePlanManifest } from "../../../models/intake/manifest.js";
+import { rerunDiff } from "../../../rules/intake/manifest-build.js";
 import {
   resolveInspectSelection,
   type IntakeParse,
