@@ -222,8 +222,7 @@ it("deletes a predecessor run while the timeline still holds a debug row, then m
     database.exec("COMMIT");
     assert.equal(inspectNormalAuthority(database).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(database.prepare("SELECT count(*) AS count FROM runs").get()?.count, 0);
-    // Migration 39 moved the row to debug_events; the log cutover then left no log table in state.
-    assert.deepEqual(database.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('timeline_events','debug_events')").all(), []);
-    assert.equal(database.prepare("SELECT count(*) AS count FROM run_evidence WHERE id=?").get(debug.eventId)?.count, 0);
+    assert.equal(database.prepare("SELECT count(*) AS count FROM timeline_events WHERE kind='debug'").get()?.count, 0);
+    assert.deepEqual(database.prepare("SELECT id FROM debug_events").all().map(row => row.id), [debug.eventId]);
   } finally { database.close(); }
 });

@@ -177,14 +177,14 @@ describe("canonical run-record service", () => {
       { state: "refused", refusal: { reason: "cursor-stale" } });
   });
 
-  for (const operation of ["enqueue", "terminal"] as const) {
+  for (const operation of ["enqueue", "claim", "terminal"] as const) {
     it(`rolls back ${operation} state and journal when required timeline persistence fails`, async () => {
       const f = await fixture();
       const run = operation === "enqueue" ? undefined : created(f.service, f.request);
       // eslint-disable-next-line @typescript-eslint/unbound-method -- invoked with the original statement.
       const nativeGet = StatementSync.prototype.get;
       const read = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (this: StatementSync, ...args) {
-        if (/INSERT INTO run_evidence/iu.test(this.sourceSQL)) throw new Error("injected timeline failure");
+        if (/INSERT INTO timeline_events/iu.test(this.sourceSQL)) throw new Error("injected timeline failure");
         return Reflect.apply(nativeGet, this, args);
       });
       try {
@@ -194,6 +194,7 @@ describe("canonical run-record service", () => {
         const commandId = operation === "enqueue" ? f.request.commandId : UUID_5;
         assert.throws(() => {
           if (operation === "enqueue") f.service.create(f.request);
+          else if (operation === "claim") f.service.claimNext({ commandId, workflow: WORKFLOW_ID, workerId: WORKER_ID, runtimeConfig: f.runtimeConfig });
           else {
             assert.ok(run);
             f.service.transition({ commandId, runId: run.envelope.runId, expectedVersion: run.version,
@@ -239,7 +240,7 @@ describe("canonical run-record service", () => {
     const running = runningRun(f.service, f.request, f.runtimeConfig);
     const raw = new DatabaseSync(join(f.root, "state.db"));
     try {
-      raw.exec("CREATE TRIGGER injected_gate_event BEFORE INSERT ON run_evidence WHEN json_extract(NEW.payload_json, '$.payload.event.t') = 'gate.opened' BEGIN SELECT RAISE(ABORT, 'injected gate event'); END");
+      raw.exec("CREATE TRIGGER injected_gate_event BEFORE INSERT ON timeline_events WHEN json_extract(NEW.payload_json, '$.payload.event.t') = 'gate.opened' BEGIN SELECT RAISE(ABORT, 'injected gate event'); END");
       const before = f.database.getMeta();
       const events = f.database.authority.timelineEvents.page({});
       const commandId = "83000000-0000-4000-8000-000000000007";
@@ -445,11 +446,11 @@ describe("canonical run-record service", () => {
     if (outcome.state !== "deleted" || !("tombstones" in outcome)) throw new Error("tree delete refused");
     assert.deepEqual(outcome.tombstones.map((entry) => entry.runId),
       [...members.map((member) => member.envelope.runId), anchor.envelope.runId]);
-    const deletionOrder=["tombstone","delegation_dependencies","run_delegations","diagnostic_files","diagnostic_snapshots","run_receipts","run_results","run_failures","run_state_facts","run_evidence","gate_results","run_checkpoints","dryrun_results","run_search","runs","cascade-complete"];
+    const deletionOrder=["tombstone","delegation_dependencies","run_delegations","diagnostic_files","diagnostic_snapshots","run_receipts","run_results","run_failures","run_state_facts","timeline_events","gate_results","run_checkpoints","dryrun_results","run_search","runs","cascade-complete"];
     assert.deepEqual(deleteSteps, [...members, anchor].flatMap(run=>deletionOrder.map(step=>({runId:run.envelope.runId,step}))));
     for (const tombstone of outcome.tombstones) {
       assert.deepEqual(database.authority.deletedRuns.get(tombstone.runId), tombstone);
-      assert.deepEqual(tombstone.removed, [{ table: "run_results", rows: 1 }, { table: "run_evidence", rows: 2 }, { table: "run_search", rows: 1 }, { table: "runs", rows: 1 }]);
+      assert.deepEqual(tombstone.removed, [{ table: "run_results", rows: 1 }, { table: "timeline_events", rows: 2 }, { table: "run_search", rows: 1 }, { table: "runs", rows: 1 }]);
       assert.equal(tombstone.tallyVersion, 3);
     }
     assert.equal(database.getMeta().authorityGeneration, beforeDelete + 1);

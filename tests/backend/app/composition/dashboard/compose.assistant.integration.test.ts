@@ -23,7 +23,6 @@ import { populateGlobal } from "vitest/runtime";
 import { DashboardApp } from "../../../../../src/dashboard/app/dashboard-app.js";
 import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
 import * as workerCapacity from "../../../../../src/backend/runs/commands/run-worker-capacity.js";
-
 import * as assistantComposition from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import { attributionOwnsCommand } from "../../../../../src/backend/app/composition/dashboard/assistant.js";
 import { buildRunDetail } from "../../../../../src/backend/runs/queries/run-detail.js";
@@ -148,11 +147,9 @@ it('serves the read tools through authenticated composition without private prov
     assert.equal(response.status, 200, wire);
     const detail = RunDetailWireSchema.parse(JSON.parse(wire));
     assert.equal(detail.timeline.events.length, 12, wire);
-
     const mainRunDetail = pluginComposition.mock.lastCall?.[0].runDetail;
     assert.ok(mainRunDetail);
     await vi.waitFor(() => assert.equal(buildRunDetail(mainRunDetail, run.envelope.runId).timeline.events.length, 12));
-
     const ask = (message: string, selected?: string) => send(clientDoor(client), { message, ...(selected === undefined ? {} : { subjectRef: selected }) });
     const outputs: unknown[] = [];
     let turns = 0;
@@ -252,7 +249,7 @@ it('refuses a selected-run revision changed after the provider POST before readi
 });
 
 it('serves preference CAS and replay', async () => {
-  await withServedAssistant(async ({ context, transport, clock, originalFetch, origin, post, flushLogs, debugRecords }) => {
+  await withServedAssistant(async ({ context, transport, clock, originalFetch, origin, post }) => {
     const preferenceResponse = await originalFetch(`${origin}/api/v1/assistant/model-preference`);
       assert.equal(preferenceResponse.status, 200);
       assert.equal(preferenceResponse.headers.get('cache-control'), 'no-store');
@@ -269,16 +266,19 @@ it('serves preference CAS and replay', async () => {
       const selected = CommandResultSchema.parse(await post('commands', command));
       assert.equal(selected.state, 'applied');
       const changed = AssistantModelPreferenceViewSchema.parse(await (await originalFetch(`${origin}/api/v1/assistant/model-preference`)).json());
-      assert.equal(changed.revision, view.revision + 1); assert.deepEqual(changed.preference, command.payload);
-      await flushLogs(); const beforeReplay = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
+      assert.equal(changed.revision, view.revision + 1);
+      assert.deepEqual(changed.preference, command.payload);
+      const beforeReplay = { generation: context.database.getMeta().authorityGeneration, timeline: context.database.authority.timelineEvents.page({ limit: 500 }),
+        debug: context.database.authority.timelineEvents.debugPage({ limit: 500 }) };
       assert.equal(CommandResultSchema.parse(await post('commands', command)).state, 'already-applied');
-      await flushLogs(); assertOnlyLoopStallWrites(context.database, beforeReplay, debugRecords);
-      const beforeForeign = transport.calls.length, beforeForeignFault = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords });
+      assertOnlyLoopStallWrites(context.database, beforeReplay);
+      const beforeForeign = transport.calls.length, beforeForeignFault = faultAuthoritySnapshot({ database: context.database, stateRoot: context.admission.stateRoot });
       const foreign = { ...command, commandId: randomUUID(), target: { ...command.target, profileId: randomUUID(), expectedRevision: changed.revision } };
       assert.notEqual(CommandResultSchema.parse(await post('commands', foreign)).state, 'applied');
       assert.equal(transport.calls.length, beforeForeign);
-      await flushLogs(); assertHttpFaultOnly({ database: context.database, stateRoot: context.admission.stateRoot, debug: debugRecords }, beforeForeignFault, 1);
-      assert.equal(context.database.authority.commands.get(foreign.commandId), undefined); assert.equal(context.database.authority.commandAudits.findByCommand(foreign.commandId), undefined);
+      assertHttpFaultOnly({ database: context.database, stateRoot: context.admission.stateRoot }, beforeForeignFault, 1);
+      assert.equal(context.database.authority.commands.get(foreign.commandId), undefined);
+      assert.equal(context.database.authority.commandAudits.findByCommand(foreign.commandId), undefined);
 
   });
 });
