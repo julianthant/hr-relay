@@ -6,7 +6,7 @@ import type { HostConfigFacts } from "../../../models/config/host-display.js";
 import type { SettingsFileRecord } from "../../../models/config/settings.js";
 import { ConfigSnapshotRecordSchema } from "../../../models/config/snapshot.js";
 import { ERROR_CATALOG,ErrorCatalogCodeSchema,type ErrorCatalogCode } from "../../../models/failures/error-catalog.js";
-import { bindErrorOrigin,causeChainToken,serializeErrorCauses } from "../../../models/failures/error-origins.js";
+import { bindErrorOrigin,causeChainToken,serializeErrorCauses,type ErrorCause } from "../../../models/failures/error-origins.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { personStartupTransition,PersonStartupStandingRefusedError,UNCHECKED_STARTUP_STANDING,type HeldStartupStanding,type PersonStartupEvent,type PersonStartupStanding } from "../../../rules/storage/person-startup-standing.js";
 import { systemClock,type Clock } from "../../../rules/time/clock.js";
@@ -129,7 +129,8 @@ interface StartupPersonStoreDependencies {
   readonly withStoppedMachineStorage: <Result>(workspace: string, lifetime: RuntimeLifetimeLock,
     work: (machine: RuntimeAdmission, owned: RuntimeAdmission[]) => Promise<Result>) => Promise<Result>;
   readonly profileBrowserClosure: ProfileBrowserClosure;
-  readonly appendEmergencyFault: (input: { stateRoot: string; build: string; code: string; error: Error; now: Date; area: string; reason: string }) => unknown;
+  readonly appendEmergencyFault: (input: { stateRoot: string; build: string; code: string; now: Date; area: string; reason: string;
+    cause?: Pick<ErrorCause, "name" | "stack"> }) => unknown;
   readonly rebuildStagedProjections: (stateRoot: string, appVersion: string, clock: Clock, admission: RuntimeAdmission) =>
     (stagedPath: string, restoreAdmission: OfflineMaintenanceOperation) => Promise<void>;
   readonly openStoppedStartupRecovery: (machine: RuntimeAdmission, admission: RuntimeAdmission, clock: Clock) => AuthorityDatabase;
@@ -167,11 +168,9 @@ function logRefusalReason(dependencies: StartupPersonStoreDependencies, stateRoo
   // The refusal is already held for the person; a boot log that cannot be written must not turn it into a boot failure.
   try {
     const build = buildVersion(), now = clock.now();
-    appendEmergencyFault({ stateRoot, build, code: refusal.code, error: new Error(reason), now, area, reason });
+    appendEmergencyFault({ stateRoot, build, code: refusal.code, now, area, reason });
     for (const cause of serializeErrorCauses(refusal.cause)) {
-      const diagnostic = new Error(cause.name);
-      diagnostic.stack = cause.stack;
-      appendEmergencyFault({ stateRoot, build, code: cause.code, error: diagnostic, now, area, reason: cause.reason });
+      appendEmergencyFault({ stateRoot, build, code: cause.code, cause, now, area, reason: cause.reason });
     }
   } catch { /* best effort */ }
 }
