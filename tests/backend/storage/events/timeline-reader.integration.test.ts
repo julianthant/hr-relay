@@ -5,19 +5,18 @@ import { describe,it } from "vitest";
 import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { NOW } from "../../../support/helpers/database-foundation/fixtures.js";
-import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { resolutionApp,resolutionCommand,resolutionFixture } from "../../../support/helpers/failure-resolution/fixtures.js";
 
 function snapshot(f: Awaited<ReturnType<typeof resolutionFixture>>, excludeHttpDiagnostics = false) {
   const sql = new DatabaseSync(f.path);
   try { return JSON.stringify({ ...(excludeHttpDiagnostics ? {} : { generation: f.db.getMeta().authorityGeneration }),
-    tables: Object.fromEntries(["runs", "run_failures", "commands", "command_audits", "run_evidence", "run_receipts"]
-      .map(table => [table, sql.prepare(`SELECT * FROM ${table} ORDER BY 1`).all()])) }); }
+    tables: Object.fromEntries(["runs", "run_failures", "commands", "command_audits", "timeline_events", "run_receipts"]
+      .map(table => [table, sql.prepare(`SELECT * FROM ${table}${excludeHttpDiagnostics && table === "timeline_events" ? " WHERE kind <> 'debug'" : ""} ORDER BY 1`).all()])) }); }
   finally { sql.close(); }
 }
 
 describe("D resolution command authority", () => {
-  it("strict history binds scope/time/source and duplicate identity, and run evidence outlives log pruning", async () => {
+  it("strict history binds scope/time/source, duplicate identity and ordinary retention", async () => {
     const f = await resolutionFixture();
     try {
       f.kernel.execute(resolutionCommand());
@@ -28,8 +27,8 @@ describe("D resolution command authority", () => {
         assert.equal(TimelineAppendSchema.safeParse(bad).success, false);
       }
       assert.throws(() => f.db.authority.timelineEvents.append({ ...append, retentionDate: "2026-09-08" }), /identity-conflict/u);
-      f.db.authority.timelineEvents.pruneLogs({ timelineBefore: "2026-09-10" });
-      assert.deepEqual(f.db.authority.timelineEvents.get(record.eventId), record);
+      assert.ok(f.db.authority.timelineEvents.pruneBefore("2026-09-10") >= 1);
+      assert.equal(f.db.authority.timelineEvents.get(record.eventId), undefined);
       assert.equal(f.db.authority.failureResolution.read(f.record.runId, f.record.failureId)?.resolution.status, "resolved");
     } finally { await f.dispose(); }
   });
@@ -39,7 +38,6 @@ describe("D actual HTTP admission", () => {
   it("admits actor and server time, refuses forged actor/Host/Origin and malformed actions without mutation", async () => {
     const f = await resolutionFixture();
     try {
-      const logs = captureLogs(f.db);
       const app = resolutionApp(f); const before = snapshot(f, true);
       const headers = { host: "localhost", origin: "http://localhost", "content-type": "application/json" };
       for (const input of [
@@ -50,7 +48,7 @@ describe("D actual HTTP admission", () => {
       ]) {
         const response = await app.request("http://localhost/api/v1/commands", { method: "POST", headers: input.headers, body: JSON.stringify(input.body) });
         assert.equal(response.status, input.status, await response.text()); assert.equal(snapshot(f, true), before);
-        const diagnostics = logs.debug();
+        const diagnostics = f.db.authority.timelineEvents.debugPage({ limit: 1000 }).filter(row => row.payload.kind === "debug");
         assert.ok(diagnostics.every(row => row.payload.kind === "debug" && row.payload.event.category === "http"));
       }
       const command = resolutionCommand({ requestedAt: "2000-01-01T00:00:00.000Z" });

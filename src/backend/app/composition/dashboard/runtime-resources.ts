@@ -13,7 +13,7 @@ import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js
 import { createDebugEventWriter,type DebugEventEmitter } from "../../../logs/debug-events.js";
 import { composeLoopDelayMonitor,type LoopDelayMonitor } from "../../../logs/loop-delay.js";
 import { appendEmergencyFault, withEmergencyTimelineWriter } from "../../../logs/emergency-faults.js";
-import { importAvailableBootDiagnostics } from "../../../storage/events/local-debug-log.js";
+import { importLocalDebugLogViaWriter } from "../../../storage/events/local-debug-log.js";
 import { startLogWriter,type LogWriter } from "../../../storage/events/log-writer.js";
 import { runQueuedSpanEvent } from "../../../runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -180,15 +180,16 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
   });
   const statePath = join(stateRoot, "state.db");
   admission.assertAuthorityDatabase(statePath);
-  // A copy profile's history archive is upgraded here, before the log writer attaches it for validation only.
-  database.dashboardHistory();
   const logWriter = startLogWriter({ statePath, root: stateRoot, onFault: error => {
     try { appendEmergencyFault({ stateRoot, build: appVersion, now: clock.now(), error,
       code: "LOG_WRITER_FAILED", area: "log-writer", reason: "database-unavailable" }); }
     catch { input.workerProcess?.faultSink?.(JSON.stringify({ code: "LOG_WRITER_FAILED", reason: "boot-log-unavailable" })); }
   } });
   const unbindLogPublisher = database.bindLogPublisher(logWriter.publish, "writer-thread");
-  const stopLogWriter = () => { unbindLogPublisher(); return logWriter.close(); };
+  const stopLogWriter = () => {
+    unbindLogPublisher();
+    return logWriter.close();
+  };
   startupCleanups.push(stopLogWriter);
   // Read lanes start while the writer reconciles the log files.
   const readLanes = (() => {
@@ -247,7 +248,6 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
     });
   });
 
-
   const backupDirectory = join(stateRoot, "backups", "authority");
   const backupServiceState: BackupServiceState = BackupServiceStateSchema.parse({
     state: "never-run",
@@ -256,8 +256,8 @@ export function prepareDashboardRuntime(input: DashboardComposeInput, startupCle
 
   const loggingRepository = withEmergencyTimelineWriter(database.authority.timelineEvents, { stateRoot, clock, build: appVersion });
   const bootImport = (async () => {
-    await Promise.all([importAvailableBootDiagnostics(stateRoot, logWriter.appendDebug), logWriter.flush()]);
-    await Promise.all([importAvailableBootDiagnostics(machineAdmission.stateRoot, logWriter.appendDebug), logWriter.flush()]);
+    await Promise.all([importLocalDebugLogViaWriter(stateRoot, logWriter.appendDebug), logWriter.flush()]);
+    await Promise.all([importLocalDebugLogViaWriter(machineAdmission.stateRoot, logWriter.appendDebug), logWriter.flush()]);
   })();
   void bootImport.catch(() => {});
   const debugEvents = createDebugEventWriter({ enqueue: logWriter.appendDebug, clock, build: appVersion, development: frontend === "vite-dev" });
