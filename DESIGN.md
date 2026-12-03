@@ -116,7 +116,7 @@ builders type. `kit.html` renders the real primitives (`kit/kit-page.tsx`); star
 ## Themes
 
 `data-demo-theme` on `<html>` and `<body>` selects the theme; `useDemoTheme` in `ds/theme/theme.ts`
-writes it from the signed-in person's saved preference. Light is the root default. A theme change
+writes it from the signed-in person's saved preference. Light is the root default (`:root` in `ds/theme/dashboard-theme.css`). A theme change
 is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/theme/tokens.css`).
 
 | Token | Role | Light | Dark |
