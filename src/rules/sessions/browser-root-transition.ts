@@ -20,7 +20,7 @@ type CallbackRow = Partial<Record<BrowserRootLaunchCallback, BrowserRootLaunchSt
 const callbacks: Readonly<Record<BrowserRootLaunchState, Readonly<CallbackRow>>> = deepFreeze({
   launching: { opened: "open", closing: "closing", uncertain: "unknown" },
   open: { closing: "closing", uncertain: "unknown" },
-  closing: { closed: "closed", uncertain: "unknown" },
+  closing: { closing: "closing", closed: "closed", uncertain: "unknown" },
   closed: {},
   unknown: {},
 });

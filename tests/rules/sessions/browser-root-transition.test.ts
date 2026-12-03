@@ -11,7 +11,7 @@ const callbacks = ["opened", "closing", "closed", "uncertain"] as const;
 const legalCallbacks: Record<BrowserRootLaunchState, Partial<Record<(typeof callbacks)[number], BrowserRootLaunchState>>> = {
   launching: { opened: "open", closing: "closing", uncertain: "unknown" },
   open: { closing: "closing", uncertain: "unknown" },
-  closing: { closed: "closed", uncertain: "unknown" },
+  closing: { closing: "closing", closed: "closed", uncertain: "unknown" },
   closed: {},
   unknown: {},
 };
