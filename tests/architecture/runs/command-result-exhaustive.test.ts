@@ -22,7 +22,7 @@ const EXEMPT = new Set([
 const COMMAND_EXECUTOR = "src/dashboard/app/commands/command-executor.ts";
 const DASHBOARD_CLIENT_ADAPTER = "src/dashboard/client/index.ts";
 const RUN_LAUNCH_MODEL = "src/dashboard/surfaces/run-start/run-launch-model.ts";
-const RUN_START_SURFACE = "src/dashboard/surfaces/run-start/run-start.tsx";
+const RUN_START_LIFECYCLE = "src/dashboard/surfaces/run-start/run-start-lifecycle-model.ts";
 
 function sourceFiles(root: string): readonly string[] {
   const absolute = join(REPO_ROOT, root);
@@ -428,8 +428,8 @@ describe("command-result-exhaustive", () => {
 
     const launch = parseSource(RUN_LAUNCH_MODEL);
     expect(isRunBindingDelegation(launch)).toBe(true);
-    const surface = parseSource(RUN_START_SURFACE);
-    expect(callSites(surface, "launchService.submit").some((call) => call.arguments[1]?.getText() === "binding")).toBe(true);
+    const lifecycle = parseSource(RUN_START_LIFECYCLE);
+    expect(callSites(lifecycle, "launchService.submit").some((call) => call.arguments[1]?.getText() === "binding")).toBe(true);
   });
 
   it("keeps raw dispatch inside the executor and client adapter only", () => {

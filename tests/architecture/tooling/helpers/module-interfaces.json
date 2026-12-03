@@ -31,6 +31,19 @@
       "frozenImports": []
     },
     {
+      "folder": "src/dashboard/surfaces/run-start",
+      "interfaces": [
+        "src/dashboard/surfaces/run-start/run-launch.tsx",
+        "src/dashboard/surfaces/run-start/run-start.tsx"
+      ],
+      "private": [
+        "src/dashboard/surfaces/run-start/run-start-footer.tsx",
+        "src/dashboard/surfaces/run-start/run-start-lifecycle-model.ts",
+        "src/dashboard/surfaces/run-start/run-start-sections.tsx"
+      ],
+      "frozenImports": []
+    },
+    {
       "folder": "src/rules/commands",
       "interfaces": [
         "src/rules/commands/commands.ts",
