@@ -87,30 +87,10 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 - Docs-only changes need link, whitespace and affected generated-output checks and any tests that
   parse the edited documents; prose alone needs no runtime suite.
 
-### WSL CI runner pool
-
-- Require approval for all external contributors under repository Actions settings. Review the
-  workflow changes before approving a fork run and leave any workflow that targets self-hosted
-  runners unapproved. The repository runner labels are `self-hosted`, `linux` and `wsl`.
-- Install Git, `flock`, Node matching `.node-version`, the runner's system dependencies including
-  ICU, and the Playwright Chromium system libraries on the WSL host. Install the checksum-verified
-  GitHub Actions Linux runner archive as
-  `/opt/relay-actions/actions-runner.tar.gz`. Install `relay-actions-runner` from
-  `.github/workflows/wsl-runner/` in `/usr/local/libexec/` as a root-owned executable, and the
-  service template in `/etc/systemd/system/`. Create four locked system users and groups
-  `relay-actions-1` through `relay-actions-4` with no login shell. Set `/etc/relay-actions-operator`
-  to the Linux account whose authenticated `gh` can administer repository runners. The operator
-  file and the `/var/lib/relay-actions` parent must be root-owned, with parent mode `0755`.
-  The runner services receive separate working directories and homes, `umask 0022` and just-in-time
-  registration for one job.
-- Reload systemd and enable and start `relay-actions-runner@{1,2,3}.service`. Confirm all three
-  are online before enabling `RELAY_WSL_RUNNERS`. The cap is three jobs and three Vitest workers
-  per job. Leave slot 4 disabled because four jobs breached `windows_floor_gb`. Change the per-job
-  worker cap in both Ubuntu test steps in `checks.yml` and the CPU quota in the service.
-- If the pool goes offline, set the `RELAY_WSL_RUNNERS` repository variable to `false`, cancel any
-  affected queued run and use the next task push. To remove the pool, leave the variable off,
-  drain and disable the four services, remove their registrations in GitHub Actions settings,
-  then remove the service, helper, operator file, slot data and dedicated accounts.
+- The WSL pool caps concurrency at three jobs and three Vitest workers per job. To change
+  either cap, see the [WSL runner runbook](.github/workflows/wsl-runner/README.md).
+- If the WSL pool goes offline, set the repository variable `RELAY_WSL_RUNNERS` to `false`,
+  cancel any affected queued run and use the next task push.
 
 ## PR instructions
 

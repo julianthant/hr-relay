@@ -66,7 +66,7 @@
     "tests/dashboard/surfaces/run-start/run-start.test.ts": 820,
     "tests/dashboard/surfaces/sessions/session-preview-command-model.served.test.ts": 823,
     "tests/models/preflight/preflight.test.ts": 819,
-    "tests/scripts/test/ci-files.workflow.test.ts": 830,
+    "tests/scripts/test/ci-files.workflow.test.ts": 808,
     "tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts": 1704,
     "tests/support/fixtures/receipt-run-fixtures.ts": 862,
     "tests/support/processes/credential-source-retention-worker.ts": 963,

@@ -28,6 +28,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 PrivateDevices=true
 PrivateTmp=true
+TemporaryFileSystem=/tmp/.X11-unix:ro
 TemporaryFileSystem=/dev/shm:rw,nosuid,nodev,mode=1777
 TemporaryFileSystem=/mnt:ro
 BindReadOnlyPaths=-/mnt/wsl/resolv.conf
