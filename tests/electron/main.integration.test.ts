@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { _electron, chromium, type ElectronApplication, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, it, vi } from "vitest";
-import { z } from "zod";
 import { scaledMs } from "../support/time-scale.js";
-import { electronCheckout, electronFixtureOptions } from "../support/helpers/electron-checkout.js";
+import { ELECTRON_FIXTURE_NODE_OPTIONS, electronCheckout, electronFixtureOptions } from "../support/helpers/electron-checkout.js";
 
 const ORIGIN = /^http:\/\/127\.0\.0\.1:3941\//u;
 const QUESTION = "relay-test-quit-question:";
-const require = createRequire(import.meta.url);
-const electronBinary = z.string().parse(require("electron"));
-const playwrightLoader = join(dirname(require.resolve("playwright-core/package.json")), "lib", "server", "electron", "loader.js");
 
 let root: string;
 // The shell copy and private backend bundle every launch runs: the real shell would start the shared dist/backend on the real workspace.
@@ -27,27 +22,21 @@ const questions = new WeakMap<ElectronApplication, string[]>();
 
 interface Launch { path?: string; browser?: boolean; failStop?: boolean }
 
-function environment({ path, ...fixture }: Launch = {}): Record<string, string> {
-  const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-  return { ...env, RELAY_RUNTIME_PROFILE: "staging", NODE_OPTIONS: fixtureOptions(fixture), ...(path === undefined ? {} : { PATH: path }) };
-}
-
-function fixtureOptions({ browser = false, failStop = false }: Launch = {}): string {
-  return electronFixtureOptions(join(root, "Relay-staging"), checkout.generation,
-    { ...browser ? { browser: chromium.executablePath() } : {}, ...failStop ? { failStop: "" } : {} });
-}
-
-/** Playwright drops NODE_OPTIONS before it starts Electron, so a wrapper restores the sidecar's binding preload. */
-function electronWithFixture(options: Launch): string {
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  const wrapper = join(root, "electron-with-fixture.sh");
-  writeFileSync(wrapper, `#!/bin/sh\nNODE_OPTIONS=${quote(fixtureOptions(options))} exec ${quote(electronBinary)} -r ${quote(playwrightLoader)} "$@"\n`, { mode: 0o700 });
-  return wrapper;
+function environment({ path, browser = false, failStop = false }: Launch = {}): Record<string, string> {
+  const env = Object.fromEntries(Object.entries(process.env)
+    .filter((entry): entry is [string, string] => entry[0] !== "NODE_OPTIONS" && entry[1] !== undefined));
+  return {
+    ...env,
+    RELAY_RUNTIME_PROFILE: "staging",
+    [ELECTRON_FIXTURE_NODE_OPTIONS]: electronFixtureOptions(join(root, "Relay-staging"), checkout.generation,
+      { ...browser ? { browser: chromium.executablePath() } : {}, ...failStop ? { failStop: "" } : {} }),
+    ...(path === undefined ? {} : { PATH: path }),
+  };
 }
 
 async function launch(options: Launch = {}): Promise<ElectronApplication> {
-  const app = await _electron.launch({ executablePath: electronWithFixture(options),
-    args: [checkout.main, `--user-data-dir=${join(root, "electron")}`],
+  const app = await _electron.launch({
+    args: [checkout.launchEntry, `--user-data-dir=${join(root, "electron")}`],
     cwd: checkout.root, env: environment(options), timeout: scaledMs(120_000) });
   opened.push(app.process());
   const asked: string[] = [];
@@ -148,6 +137,8 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
 
   it("opens one sandboxed dashboard window on the backend and quits with no process left", async () => {
     const app = await launch();
+    assert.equal(realpathSync(app.process().spawnfile), realpathSync(await app.evaluate(() => process.execPath)),
+      "Playwright must launch the Electron executable directly");
     const page = await dashboard(app);
     assert.equal(await page.evaluate(() => typeof (globalThis as { require?: unknown }).require), "undefined");
     assert.equal(await page.evaluate(() => typeof (globalThis as { process?: unknown }).process), "undefined");
@@ -178,7 +169,7 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
     await dashboard(app);
     await app.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].minimize(); });
     const executable = await app.evaluate(() => process.execPath);
-    const second = spawn(executable, [checkout.main, `--user-data-dir=${join(root, "electron")}`],
+    const second = spawn(executable, [checkout.launchEntry, `--user-data-dir=${join(root, "electron")}`],
       { cwd: checkout.root, env: environment(), stdio: "ignore" });
     assert.equal(await new Promise(resolve => { second.once("exit", resolve); }), 0);
     await vi.waitFor(async () => {
