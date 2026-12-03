@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { Arch, build as buildApp, Platform } from "electron-builder";
 import { build as bundle } from "esbuild";
@@ -104,7 +105,7 @@ async function packageMac(arch: MacArch): Promise<void> {
     });
   } catch (error) {
     await cleanStage().catch(cleanupError => {
-      throw new AggregateError([error, cleanupError], `Failed to build and clean up the ${arch} macOS package`);
+      throw new AggregateError([error, cleanupError], `Failed to build and clean up the ${arch} macOS package`, { cause: error });
     });
     throw error;
   }
@@ -120,4 +121,17 @@ if (requested.length > 1 || (arch !== undefined && arch !== "arm64" && arch !== 
 const architectures: readonly MacArch[] = arch === undefined ? ["arm64", "x64"] : [arch];
 mkdirSync(output, { recursive: true });
 command("npm", ["run", "web:build"]);
-for (const target of architectures) await packageMac(target);
+// shortcut: the pinned signer opens files concurrently, remove this when its scanner bounds file opens.
+const signerHooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "fs" && context.parentURL?.endsWith("/node_modules/isbinaryfile/lib/index.js")) {
+      return nextResolve("graceful-fs", context);
+    }
+    return nextResolve(specifier, context);
+  },
+});
+try {
+  for (const target of architectures) await packageMac(target);
+} finally {
+  signerHooks.deregister();
+}
