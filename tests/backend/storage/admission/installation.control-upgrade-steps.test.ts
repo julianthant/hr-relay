@@ -139,10 +139,10 @@ describe("stopped control-upgrade receipt refusals", () => {
   it("refuses a receipt that vanishes between its presence check and its read", async () => {
     const stopped = await stoppedAt("preparing"), lstat = fs.lstatSync;
     let fired = false;
-    const vanish = vi.spyOn(fs, "lstatSync").mockImplementation(((path: fs.PathLike, options?: fs.StatSyncOptions) => {
+    const vanish = vi.spyOn(fs, "lstatSync").mockImplementation((path: fs.PathLike, options?: fs.StatSyncOptions) => {
       if (!fired && String(path) === stopped.intent && options?.throwIfNoEntry === false) { fired = true; fs.unlinkSync(stopped.intent); }
       return options === undefined ? lstat(path) : lstat(path, options);
-    }) as typeof fs.lstatSync);
+    });
     syncBuiltinESMExports();
     try { refuses(stopped, "profile-control-upgrade-evidence-missing"); }
     finally { vanish.mockRestore(); syncBuiltinESMExports(); }
