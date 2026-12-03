@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
 import {
 invokeBoundedTask
-} from "../../../../src/backend/runtime/writes/write-sequencer.js";
+} from "../../../../src/backend/runtime/writes/write-sequencer/bounded-task.js";
 import { TaskIdSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock,type TestClock } from "../../../../src/rules/time/clock.js";
 import {
