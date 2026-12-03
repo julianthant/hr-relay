@@ -87,7 +87,7 @@ for the product, [architecture](docs/ARCHITECTURE.md) for its design, the
 - Docs-only changes need link, whitespace and affected generated-output checks and any tests that
   parse the edited documents; prose alone needs no runtime suite.
 
-- The WSL pool caps concurrency at three jobs and three Vitest workers per job. To change
+- The WSL pool caps concurrency at two jobs and three Vitest workers per job. To change
   either cap, see the [WSL runner runbook](.github/workflows/wsl-runner/README.md).
 - If the WSL pool goes offline, set the repository variable `RELAY_WSL_RUNNERS` to `false`,
   cancel any affected queued run and use the next task push.

@@ -17,15 +17,16 @@
 4. Set `/etc/relay-actions-operator` to the Linux account whose authenticated `gh` can administer
    repository runners. The operator file and `/var/lib/relay-actions` must be root-owned, and
    `/var/lib/relay-actions` must have mode `0755`.
-5. Reload systemd, then enable and start `relay-actions-runner@{1,2,3}.service`. Confirm all three
+5. Reload systemd, then enable and start `relay-actions-runner@{1,2}.service`. Confirm both
    runners are online with labels `self-hosted`, `linux`, and `wsl` before setting the repository
    variable `RELAY_WSL_RUNNERS` to `true`.
 
 ## Change capacity or take the pool offline
 
-Keep slot 4 disabled. Four simultaneous jobs breached `windows_floor_gb`. To change capacity,
-adjust the enabled services and measure Windows available memory under load. To change workers
-per job, update both Ubuntu test steps in [checks.yml](../checks.yml) and the service CPU quota.
+Keep slots 3 and 4 disabled. Three or four simultaneous jobs breached `windows_floor_gb`.
+To change capacity, adjust the enabled services and measure Windows available memory under load.
+To change workers per job, update both Ubuntu test steps in [checks.yml](../checks.yml) and the
+service CPU quota.
 
 If the pool goes offline, set `RELAY_WSL_RUNNERS` to `false`, cancel any affected queued run,
 and use the next task push. To remove the pool, keep the variable off, drain and disable the four
