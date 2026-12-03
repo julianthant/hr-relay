@@ -100,7 +100,7 @@
     "src/backend/runs/provenance/evidence-receipt.ts#deriveReceipt": 620,
     "src/backend/runs/provenance/task-provenance.ts#createTaskProvenanceCollector": 260,
     "src/backend/runs/queries/explorer-review-spec.ts#buildExplorerReviewSpec": 257,
-    "src/backend/runs/queries/run-detail.ts#buildRunDetail": 270,
+    "src/backend/runs/queries/run-detail.ts#buildRunDetail": 261,
     "src/backend/runs/start/plan.ts#planStart": 226,
     "src/backend/runs/start/rerun-values.ts#readRerunValues": 261,
     "src/backend/runs/start/rerun-values.ts#readRerunValues.<anonymous>": 249,

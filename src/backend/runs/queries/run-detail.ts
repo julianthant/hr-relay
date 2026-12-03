@@ -317,20 +317,11 @@ export function buildRunDetail(
     const historicalNodes = assertRunTimelineCompatible(authority, timeline, {
       timeline: deps.timeline, authority: { listCheckpoints: readCheckpoints, listGateResults: () => readStoredGateRecords(deps, authority, storedWorkflow) },
     }, row, skipTimeline ? undefined : nativeRecords, descriptorDrift);
-    if (descriptorView?.timeline !== undefined && timeline !== undefined && historicalNodes.size > 0) {
-      const resolveDeclaredOwner = runTimelineOwnerResolver(timeline);
+    if (descriptorView?.timeline !== undefined && historicalNodes.size > 0) {
       const labels = new Map(row?.taskSpans.map(span => [nodeIdOfTaskSpanPath(span.spanPath), span.name]));
-      const recorded = [...historicalNodes].map(id => ({ id, label: labels.get(id) ?? id }));
-      timeline = projectRunTimeline(descriptorView.timeline, recorded.filter(node => resolveDeclaredOwner(node.id).kind === "unowned-reference")
-        .map(node => referenceComparisonForGate(node.id) === undefined ? node : { ...node, label: "Review reference spreadsheet differences" }));
-
-      const historical = recorded.filter(node => resolveDeclaredOwner(node.id).kind === "undeclared");
-      if (historical.length > 0) {
-        const keys = new Set(timeline.map(category => category.key));
-        let key = "historical-steps";
-        for (let suffix = 2; keys.has(key); suffix++) key = `historical-steps-${suffix}`;
-        timeline = [...timeline, { key, label: "Historical steps", nodes: historical }];
-      }
+      timeline = projectRunTimeline(descriptorView.timeline, [...historicalNodes].map(id => ({
+        id, label: referenceComparisonForGate(id) === undefined ? labels.get(id) ?? id : "Review reference spreadsheet differences",
+      })));
     }
   }
   const nativeOf = (record: (typeof nativeRecords)[number], nodeId?: string): NativeRunEventWire => {

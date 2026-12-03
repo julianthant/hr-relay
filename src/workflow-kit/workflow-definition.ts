@@ -796,27 +796,27 @@ export function projectRunTimeline(
   if (reference === undefined && recorded.length === 0) return timeline;
   const owners = timeline.filter(category => category !== reference);
   const resolveOwner = runTimelineOwnerResolver(owners);
-  const nodesByOwner = new Map<RunTimelineCategory, RunTimelineCategory["nodes"][number][]>();
-  const projected = new Set<string>();
-  for (const node of [...reference?.nodes ?? [], ...recorded]) {
-    if (projected.has(node.id) || resolveOwner(node.id).kind !== "unowned-reference") continue;
-    const owner = resolveOwner(node.id, true);
-    if (owner.kind !== "owned") continue;
-    projected.add(node.id);
-    const nodes = nodesByOwner.get(owner.step);
-    if (nodes === undefined) nodesByOwner.set(owner.step, [node]);
-    else nodes.push(node);
-  }
-  return owners.map(owner => {
-    const additions = nodesByOwner.get(owner);
+  const retained = new Set(recorded.map(node => node.id));
+  const candidates = new Map(reference?.nodes.map(node => [node.id, node]));
+  for (const node of recorded) if (!candidates.has(node.id)) candidates.set(node.id, node);
+  const nodesByCategory = Map.groupBy(candidates.values(), ({ id }) => {
+    if (resolveOwner(id).kind === "owned") return undefined;
+    const owner = resolveOwner(id, true);
+    if (owner.kind === "owned") return owner.step;
+    return owner.kind !== "ambiguous" && retained.has(id) ? "historical" : undefined;
+  });
+  const projected = owners.map(owner => {
+    const additions = nodesByCategory.get(owner);
     if (additions === undefined) return owner;
     const nodeIds = additions.filter(node => node.id.startsWith(REFERENCE_FIELDS_PREFIX)).map(node => node.id);
-    return {
-      ...owner,
-      nodes: [...owner.nodes, ...additions],
-      ...(nodeIds.length === 0 ? {} : { referenceCheck: { label: "Check reference spreadsheets", nodeIds } }),
-    };
+    return { ...owner, nodes: [...owner.nodes, ...additions],
+      ...(nodeIds.length === 0 ? {} : { referenceCheck: { label: "Check reference spreadsheets", nodeIds } }) };
   });
+  const historical = nodesByCategory.get("historical");
+  if (historical === undefined) return projected;
+  let key = "historical-steps";
+  for (let suffix = 2; owners.some(owner => owner.key === key); suffix++) key = `historical-steps-${suffix}`;
+  return [...projected, { key, label: "Historical steps", nodes: historical }];
 }
 
 function referenceStages<Input extends z.ZodType>(
